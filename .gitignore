@@ -27,7 +27,7 @@ public/workbox-*.js.map
 tsconfig.tsbuildinfo
 
 # Data
-data/
+/data/
 
 # IDE / Dart tooling (from research)
 .idea/

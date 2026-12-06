@@ -1,0 +1,1601 @@
+Vermin Dist
+Arbitrator Fuzz
+Tycoctavia Fuzz
+Scream 808
+Chrome Custom
+Chrome
+Fassel
+Throaty
+Vetta Wah
+Weeper
+Bitcrusher
+Tremolo/Autopan
+Dynamix Flanger
+Deluxe Phaser
+Teemah!
+Dual Pitch
+Simple Pitch
+Harmonic Tremolo
+Wringer Fuzz
+Cali Q Graphic
+Stupor OD
+Obsidian 7000
+PlastiChorus
+Thrifter Fuzz
+Stereo Width
+Kinky Boost
+Double Take
+Bleat Chop Trem
+Script Phase
+Ring Modulator
+Panner
+Opto Tremolo
+Pattern Tremolo
+Barberpole
+Frequency Shift
+Tron Up
+Tron Down
+Spin Cycle
+Slow Filter
+Seeker
+Obi Wah
+Comet Trails
+Bias Tremolo
+Tri Chorus
+Phaser
+Analog Flanger
+Dual Phaser
+Rotary Drum
+Rotary Drum/Horn
+Panned Phaser
+Dimension
+80A Flanger
+AC Flanger
+Jet Flanger
+Analog Chorus
+Deranged Master
+Deez One Vintage
+Deez One Mod
+Dhyana Drive
+Low/High Shelf
+Asheville Pattrn
+ZeroAmp Bass DI
+Heir Apparent
+Alpaca Rouge
+Pebble Phaser
+Bighorn Fuzz
+Acoustic Sim
+Stereo Imager
+Swedish Chainsaw
+Pocket Fuzz
+Retro Reel
+Ratatouille Dist
+Ampeg Liquifier
+Sweeper
+Vital Boost
+Pillars
+FlexoVibe
+4-Voice Chorus
+Parametric
+Triple Rotary
+Teardrop Bass Q
+Plugin 1/2
+Plugin 3/4
+Send 1
+Send 2
+Send 3
+Send 4
+FX Loop 1
+FX Loop 2
+FX Loop 3
+FX Loop 4
+Valve Driver
+Tremolo
+Clawthorn Drive
+3 Note Generator
+4 OSC Generator
+Smart Harmony
+V Tron
+Voice Box
+Synth String
+Synth O Matic
+Octi Synth
+Growler
+Attack Synth
+Sub Oct Fuzz
+Bass Octaver
+Octave Fuzz
+Classic Dist
+Colordrive
+Facial Fuzz
+Fuzz Pi
+Heavy Dist
+Jumbo Fuzz
+L6 Distortion
+Overdrive
+Tube Drive
+U-Vibe
+Pitch Vibrato
+Ampeg Scrambler
+Tone Sovereign
+Xenomorph Fuzz
+Legendary Drive
+Horizon Drive
+Ballistic Fuzz
+Bronze Master
+String Theory
+Synth Lead
+Analog Synth
+Seismik Synth
+Saturn 5 RingMod
+Double Bass
+Synth Harmony
+Rez Synth
+Buzz Wave
+Vital Dist
+Dark Dove Fuzz
+Prize Drive
+Regal Bass DI
+2x15 Brute
+1x15 Ampeg B15
+4x12 XXL V30
+1x12 US Deluxe
+2x12 Blue Bell
+1x12 Grammatico
+4x12 Brit V30
+4x12 Blckbck H30
+4x12 Mandarin
+1x10 US Princess
+4x12 Cali V30
+4x12 1960A T75
+2x12 Double C12N
+4x12 MOON T75
+4x12 Uber T75
+8x10 SVT AV
+4x12 Greenback25
+4x10 Tweed P10R
+2x12 Jazz Rivet
+4x10 Garden
+2x12 Mail C12Q
+4x12 Uber V30
+2x12 Mandarin
+1x12 Cali EXT
+2x12 Silver Bell
+1x12 Epicenter
+4x12 Greenback20
+4x10 Ampeg Pro
+1x12 Blue Bell
+1x12 Open Cast
+1x12 Open Cream
+2x12 Match G25
+2x12 Match H30
+1x12 Cali IV
+2x12 Interstate
+1x12 Fullerton
+4x12 Greenback30
+2x15 US Dripman
+6x10 Cali Power
+1x8 Small Tweed
+Soup Pro Ellipse
+4x12 WhoWatt 100
+No Cab
+4x10 US Super
+4x12 SoloLead EM
+4x12 Cartog C90
+4x12 Cartog Guv
+Crossover
+Mixer
+Poly Pitch
+Poly Sustain
+Feedbacker
+Shimmer
+Dynamic Hall
+Dynamic Plate
+Spring
+'63 Spring
+Nonlinear
+Hot Springs
+Harmony Delay
+Pitch Echo
+Heliosphere
+Dynamic Bloom
+3 OSC Synth
+12-String
+Poly Detune
+Poly Wham
+Poly Capo
+Studio Tube Pre
+WhoWatt 100
+US Small Tweed
+US Double Vib
+US Double Nrm
+US Deluxe Vib
+US Deluxe Nrm
+Tweed Blues Brt
+Tweed Blues Nrm
+Ampeg B-15NF
+Stone Age 185
+Solo Lead OD
+Solo Lead Clean
+Solo Lead Crunch
+Ampeg SVT Brt
+Ampeg SVT Nrm
+PV Panama
+Mandarin 80
+Mail Order Twin
+Jazz Rivet 120
+Interstate Zed
+German Ubersonic
+German Mahadeva
+G Cougar 800
+Essex A30
+Essex A15
+Divided Duo
+Cali Rectifire
+Cali Bass
+Cali 400 Ch1
+Cali 400 Ch2
+Brit Plexi Brt
+Brit Plexi Jump
+Brit Plexi Nrm
+Brit P75 Brt
+Brit P75 Nrm
+Brit J45 Brt
+Brit J45 Nrm
+Brit 2204
+ANGL Meteor
+A30 Fawn Brt
+A30 Fawn Nrm
+Matchstick Ch1
+Matchstick Ch2
+Matchstick Jump
+Cali IV Rhythm 1
+Cali IV Rhythm 2
+Cali IV Lead
+Litigator
+Archetype Lead
+Archetype Clean
+Del Sol 300
+Woody Blue
+Badonk
+Busy One Jump
+Busy One Ch2
+Busy One Ch1
+Derailed Ingrid
+Voltage Queen
+Cartographer
+Brit Trem Brt
+Brit Trem Jump
+Brit Trem Nrm
+Agua 51
+Placater Dirty
+Cali Texas Ch2
+Placater Clean
+Cali Texas Ch1
+Ampeg SVT-4 PRO
+Revv Gen Red
+GrammaticoLG Brt
+GrammaticoLG Jmp
+GrammaticoLG Nrm
+Fullerton Brt
+Fullerton Jump
+Fullerton Nrm
+Revv Gen Purple
+US Princess
+Das Benzin Lead
+Das Benzin Mega
+Mandarin Rocker
+Ventoux
+Moo)))n Nrm
+Moo)))n Jump
+Moo)))n Brt
+PV Vitriol Lead
+PV VitriolCrunch
+Voltage
+Clarity
+Kinetic
+Aristocrat
+PV Vitriol Clean
+Elmsley
+Agua Sledge
+US Dripman Norm
+Grammatico GSG
+Mandarin Bass 200
+Brit 2203
+US Super Norm
+US Super Vib
+German Xtra Blue
+German Xtra Red
+EV Panama Red
+EV Panama Blue
+US Tweedman
+US Princess 76
+US Luxe Black
+US 5W Tweed
+Solid 100
+Mandarin Plus 200
+Essex TB30CC
+Brit Plexi
+Brit MegaBass
+Brit 2203MV
+Ampeg B15NF 66
+Path 2A
+Path 2B
+Path 2A+B
+Ampeg SVT 50th
+Revv 120 Red
+US Double Black
+WhoWatt 103
+US Drip Bass
+Shuffling Looper
+10 Switch Looper
+Revv 120 Purple
+1 Switch Looper
+Deluxe Looper
+US Super Black
+Brit Jujube
+Matchstick 30
+Amp Clone
+Amp+Cab Clone
+Distortion Clone
+Preamp Clone
+Mandarin Rock 3
+Brit Super 100
+Prosecutor
+Omega Granophyre
+Essex Vibe
+Rock Box Boost
+Rock Box Dist
+Dimension W
+Mercator Dist
+PortaBox 424
+AppFxHarnessMono
+GateNoiseGateStereo
+GateHorizonGateStereo
+GateHardGateStereo
+FilterMysterFilterStereo
+FilterAutoFilterStereo
+FilterMutantFilterStereo
+CompressorDeluxeCompStereo
+CompressorRochesterCompStereo
+CompressorOptoCompStereo
+CompressorKinkyCompStereo
+CompressorLAStudioCompStereo
+CompressorRedSqueezeStereo
+CompressorAutoSwellStereo
+Compressor3BandCompStereo
+AppFxHarnessSideChainStereo
+FilterAutoFilterMono
+FilterMutantFilterMono
+FilterMysterFilterMono
+GateNoiseGateMono
+GateHorizonGateMono
+GateHardGateMono
+DM4BlueComp
+DM4TubeComp
+DM4RedComp
+DM4BlueCompTreb
+DM4VettaJuice
+DM4VettaComp
+DM4BoostComp
+CompressorRochesterCompMono
+CompressorOptoCompMono
+CompressorDeluxeCompMono
+CompressorKinkyCompMono
+CompressorLAStudioCompMono
+CompressorRedSqueezeMono
+CompressorAutoSwellMono
+Compressor3BandCompMono
+FilterVocoderFilterBankMono
+AppFxHarnessSideChainMono
+DelayRatchetStereo
+DelayStutterEditStereo
+DelayGlitchStereo
+EuclideanDelayStereo_Victoria
+DL4TubeEchoStereo
+DL4TapeEchoStereo
+DL4SweepEchoStereo
+DL4PingPong
+DL4MultiheadStereo
+DL4LowResDelay
+DL4EchoPlatterStereo
+DL4DynamicDelayStereo
+DL4DigDelayWithMod
+DL4DigDelay
+DL4StereoDelay
+DL4AutoVolStereo
+DL4AnalogDelayStereoMod
+DL4AnalogDelayStereo
+ReverbDynRoomStereo
+ReverbDynAmbienceStereo
+ReverbSearchlightsStereo
+ReverbChamberStereo
+ReverbPlateStereo
+ReverbCaveStereo
+ReverbRoomStereo
+ReverbTileStereo
+ReverbEchoStereo
+ReverbHallStereo
+ReverbDuckingStereo
+ReverbPlateauxStereo
+ReverbParticleStereo
+ReverbOctoStereo
+ReverbGlitzStereo
+ReverbGanymedeStereo
+ReverbDoubleTankStereo
+DelayVintageDigitalStereoV2
+DelayTransistorTapeStereo
+DelaySwellVintageDigitalStereo
+DelaySwellAdriaticStereo
+DelaySweepEchoStereo
+DelayMultitap6Stereo
+DelayReverseDelayStereo
+DelayPingPongStereo
+DelayMultiPassStereo
+DelayMultitap4Stereo
+DelayDuckedDelayStereo
+DelaySimpleDelayStereo
+DelayModChorusEchoStereo
+DelayDualDelayStereo
+DelayCrissCrossStereo
+DelayCosmosEchoStereo
+DelayBucketBrigadeStereo
+DelayAdriaticDelayStereo
+DelayElephantManStereo
+DelayADTStereo
+AppNullModelStereo
+AppFxHarnessTrailsStereo
+ReverbSearchlightsMono
+ReverbPlateauxMono
+ReverbGlitzMono
+ReverbGanymedeMono
+ReverbDoubleTankMono
+ReverbDynRoomMono
+ReverbDynAmbienceMono
+EuclideanDelayMono_Victoria
+DelayStutterEditMono
+DelayRatchetMono
+DelayGlitchMono
+DL4Reverse
+L6PhazeEko
+L6BubbleEcho
+TapeEater
+SampleAndHold
+Warble_Matic
+DelayVintageDigitalMonoV2
+DelayTransistorTapeMono
+DelaySwellVintageDigitalMono
+DelaySwellAdriaticMono
+DelaySweepEchoMono
+ChorusTriangleSineMono
+DelayReverseDelayMono
+DelayMultiPassMono
+DelayDuckedDelayMono
+DelayModChorusEchoMono
+DelaySimpleDelayMono
+DelayCrissCrossMono
+DelayCosmosEchoMono
+DelayBucketBrigadeMono
+DelayElephantManMono
+DelayAdriaticDelayMono
+DelayADTMono
+AppNullModelMono
+AppFxHarnessTrailsMono
+ChorusStereo
+VolPanPanStereo
+VolPanVolStereo
+EQGraphic10BandStereo
+DistMegaphoneStereo
+SendStereo1_2
+SendStereo3_4
+ReturnStereo1_2
+ReturnStereo3_4
+FXLoopStereo1_2
+FXLoopStereo3_4
+EQSimple3BandStereo
+VolPanGainStereo
+EQLowCutHighCutStereo
+DistIndustrialFuzzStereo
+DistHedgehogD9Stereo
+Tremolo60sBiasTremStereo
+TremoloOpticalTremStereo
+PhaserUbiquitousVibeStereo
+WahTeardrop310Stereo
+WahUKWah846Stereo
+PitchTwinHarmonyStereo
+PitchPitchWhamStereo
+Rotary122RotaryStereo
+Rotary145RotaryStereo
+RotaryVibeRotaryStereo
+RingModulatorPitchRingModStereo
+RingModulatorAMRingModStereo
+PhaserScriptModPhaseStereo
+FlangerCourtesanFlangeStereo
+FlangerGrayFlangerStereo
+FlangerHarmonicFlangerStereo
+ChorusTrinityChorusStereo
+Chorus70sChorusStereo
+VibratoBubbleVibratoStereo
+DistTriangleFuzzStereo
+DistCompulsiveDriveStereo
+DistTopSecretODStereo
+DistVerminDistStereo
+DistArbitratorFuzzStereo
+DistTycoctaviaFuzzStereo
+DistScream808GainStage
+DistScream808Stereo
+WahChromeCustomStereo
+WahChromeStereo
+WahColorfulStereo
+WahConductorStereo
+WahFasselStereo
+WahThroatyStereo
+WahVettaWahStereo
+WahWeeperStereo
+DistBitcrusherStereo
+TremoloTremoloStereo
+DistKWBStereo
+FlangerDynamixFlangerStereo
+PhaserDeluxePhaserStereo
+DistTimmyGainStage
+DistTeemahStereo
+PitchDualPitchStereo
+PitchSimplePitchStereo
+TremoloHarmonicStereo
+DistWringerFuzzStereo
+CaliQStereo
+DistStuporODStereo
+DistObsidian7000Stereo
+ChorusPlastiChorusStereo
+DistThrifterFuzzStereo
+VolPanStereoWidthStereo
+DistKinkyBoostStereo
+DelayDoubleDoubleStereo
+TremoloPatternStereo
+MM4ScriptPhase
+MM4RingModulator
+MM4Panner
+MM4OptoTremolo
+MM4PatternTrem
+MM4BarberpolePhaser
+MM4FrequencyShifter
+FM4TronUp
+FM4TronDown
+FM4Throbber
+FM4SpinCycle
+FM4SlowFilter
+FM4Seeker
+FM4QFilter
+FM4ObiWah
+FM4CometTrails
+MM4BiasTremolo
+MM4TriChorus
+MM4Phaser
+MM4AnalogFlanger
+MM4DualPhaser
+MM4RotaryDrum
+MM4RotaryDrumHorn
+MM4PannedPhaser
+MM4Dimension
+M1380AFlanger
+M13ACFlanger
+MM4JetFlanger
+MM4AnalogChorus
+DistDerangedMasterStereo
+DistDeezOneVintageStereo
+DistDeezOneModStereo
+DistDhyanaDriveStereo
+EQSimpleTiltStereo
+EQLowShelfHighShelfStereo
+FilterAshevillePattrnStereo
+DistZeroAmpBassDIStereo
+DistHeirApparentStereo
+DistAlpacaRougeStereo
+PhaserPebblePhaserStereo
+DistRamsHeadStereo
+AcousGtrSimStereo
+VolPanStereoImagerStereo
+DistSwedishChainsawStereo
+DistPocketFuzzStereo
+RetroReelStereo
+DistRatatouilleDistStereo
+ChorusAmpegLiquifierStereo
+DistVitalBoostStereo
+DistPillarsStereo
+FlexoVibeStereo
+Chorus4VoiceStereo
+PitchBoctaverStereo
+EQParametricStereo
+Rotary3RotorStereo
+WahTeardropBassQStereo
+PluginStereo1_2
+PluginStereo3_4
+AppFxHarnessStereo
+EQGraphic10BandMono
+DistMegaphoneMono
+ChorusMono
+VolPanVolMono
+SendMono1
+SendMono2
+SendMono3
+SendMono4
+ReturnMono1
+ReturnMono2
+ReturnMono3
+ReturnMono4
+FXLoopMono1
+FXLoopMono2
+FXLoopMono3
+FXLoopMono4
+EQSimple3BandMono
+VolPanGainMono
+EQLowCutHighCutMono
+Tremolo60sBiasTremMono
+PhaserUbiquitousVibeMono
+DistValveDriverMono
+DistHedgehogD9Mono
+DistIndustrialFuzzMono
+WahTeardrop310Mono
+WahUKWah846Mono
+PitchTwinHarmonyMono
+PitchPitchWhamMono
+RingModulatorAMRingModMono
+PhaserScriptModPhaseMono
+FlangerCourtesanFlangeMono
+FlangerGrayFlangerMono
+FlangerHarmonicFlangerMono
+Chorus70sChorusMono
+VibratoBubbleVibratoMono
+DistTriangleFuzzMono
+DistMinotaurHighBand
+DistMinotaurLowBand
+DistMinotaurMidBand
+DistMinotaurMono
+DistCompulsiveDriveMono
+DistTopSecretODMono
+DistVerminDistMono
+DistArbitratorFuzzMono
+DistTycoctaviaFuzzMono
+DistScream808Mono
+TremoloOpticalTremMono
+ChorusTriangleMono
+WahChromeCustomMono
+WahChromeMono
+WahColorfulMono
+WahConductorMono
+WahFasselMono
+WahThroatyMono
+WahVettaWahMono
+WahWeeperMono
+DistBitcrusherMono
+TremoloTremoloMono
+DistKWBMono
+PitchDualPitchMono
+FlangerDynamixFlangerMono
+PhaserDeluxePhaserMono
+DistTeemahMono
+PitchSimplePitchMono
+TremoloHarmonicMono
+DistWringerFuzzMono
+CaliQMono
+DistStuporODMono
+DistObsidian7000Mono
+DistClawthornDriveMono
+ChorusPlastiChorusMono
+Synth3NoteGeneratorMono
+Synth4OSCGeneratorMono
+DistThrifterFuzzMono
+DistKinkyBoostMono
+DelayDoubleDoubleMono
+TremoloPatternMono
+M13TwoVoiceHarmony
+FM4VoiceBox
+FM4SynthString
+FM4SynthOMatic
+FM4OctiSynth
+FM4Growler
+FM4AttackSynth
+DM4SubOctFuzz
+DM4BassOctaver
+DM4JetFuzz
+DM4OctaveFuzz
+DM4Screamer
+DM4BuzzSaw
+DM4ClassicDistortion
+DM4ColorDrive
+DM4FacialFuzz
+DM4FuzzPi
+DM4HeavyDistortion
+DM4JumboFuzz
+DM4Line6Distortion
+DM4Line6Drive
+DM4Overdrive
+DM4TubeDrive
+MM4PitchVibrato
+DistDerangedMasterMono
+DistDeezOneVintageMono
+DistDeezOneModMono
+DistDhyanaDriveMono
+DistAmpegScramblerODMono
+EQSimpleTiltMono
+EQLowShelfHighShelfMono
+FilterAshevillePattrnMono
+DistZeroAmpBassDIMono
+DistToneSovereignMono
+DistHeirApparentMono
+DistXenomorphFuzzMono
+DistAlpacaRougeMono
+PhaserPebblePhaserMono
+DistLegendaryDriveMono
+DistRamsHeadMono
+AcousGtrSimMono
+DistSwedishChainsawMono
+DistHorizonDriveMono
+DistBallisticFuzzMono
+DistPocketFuzzMono
+RetroReelMono
+DistRatatouilleDistMono
+KillerZ
+Line6BronzeMaster
+SynthFX
+SynthString
+SynthLead
+SynthAnalog
+SeismicSynth
+Saturn5RingMod
+DoubleBass
+SynthHarmony
+ChorusAmpegLiquifierMono
+DistVitalDistMono
+DistVitalBoostMono
+DistPillarsMono
+FlexoVibeMono
+Chorus4VoiceMono
+PitchBoctaverMono
+DistDarkDoveFuzzMono
+DistPrizeDriveMono
+DistRegalBassDIMono
+EQParametricMono
+Rotary3RotorMono
+WahTeardropBassQMono
+PluginMono1
+PluginMono3
+PluginMono4
+PluginMono2
+Synth4OSCGeneratorStereo
+Synth3NoteGeneratorStereo
+AppFxHarnessInternalBypassStereo
+AppFxHarnessInternalBypassMono
+CabMicIr_2x15BruteWithPan
+CabMicIr_1x15AmpegB15WithPan
+CabMicIr_4x12XXLV30WithPan
+CabMicIr_1x12USDeluxeWithPan
+CabMicIr_2x12BlueBellWithPan
+CabMicIr_1x12GrammaticoWithPan
+CabMicIr_4x12BritV30WithPan
+CabMicIr_4x12BlackbackH30WithPan
+CabMicIr_4x12MandarinWithPan
+CabMicIr_1x10USPrincessWithPan
+CabMicIr_4x12CaliV30WithPan
+CabMicIr_4x121960AT75WithPan
+CabMicIr_2x12DoubleC12NWithPan
+CabMicIr_4x12MOONT75WithPan
+CabMicIr_4x12UberT75WithPan
+CabMicIr_8x10SVTAVWithPan
+CabMicIr_4x12Greenback25WithPan
+CabMicIr_4x10TweedP10RWithPan
+CabMicIr_2x12JazzRivetWithPan
+CabMicIr_4x10GardenWithPan
+CabMicIr_2x12MailC12QWithPan
+CabMicIr_4x12UberV30WithPan
+CabMicIr_2x12MandarinWithPan
+CabMicIr_1x12CaliEXTWithPan
+CabMicIr_2x12SilverBellWithPan
+CabMicIr_1x12EpicenterWithPan
+CabMicIr_4x12Greenback20WithPan
+CabMicIr_4x10AmpegProWithPan
+CabMicIr_1x12BlueBellWithPan
+CabMicIr_1x12OpenCastWithPan
+CabMicIr_1x12OpenCreamWithPan
+CabMicIr_2x12MatchG25WithPan
+CabMicIr_2x12MatchH30WithPan
+CabMicIr_1x12CaliIVWithPan
+CabMicIr_2x12InterstateWithPan
+CabMicIr_1x12FullertonWithPan
+CabMicIr_4x12Greenback30WithPan
+CabMicIr_2x15USDripmanWithPan
+CabMicIr_6x10CaliPowerWithPan
+CabMicIr_1x8SmallTweedWithPan
+CabMicIr_SoupProEllipseWithPan
+CabMicIr_4x12WhoWatt100WithPan
+CabMicIr_NoCab
+ImpulseResponseWithPan
+CabMicIr_4x10USSuperWithPan
+CabMicIr_4x12SoloLeadEMWithPan
+CabMicIr_4x12CartogC90WithPan
+CabMicIr_4x12CartogGuvWithPan
+AppCabIRHarnessDual
+AppDSPSplitDyn
+AppDSPSplitY
+AppDSPSplitXOver
+AppDSPSplitAB
+AppDSPJoin
+AppSplitJoinHarness
+PolyPitch
+DelayPolySustain
+FeedbackSim
+AppFxHarness8xInternalBypassMono
+ReverbShimmerStereo
+ReverbRotatingStereo
+DynPlateStereo
+ReverbSpringStereo
+Reverb63SpringStereo
+ReverbNonLinearStereo
+ReverbHxSpringStereo
+DelayHarmonyDelayStereo
+DelayPitchStereo
+DelayHeliosphereStereo
+ReverbDynBloomStereo
+AppFxHarness8xTrailsStereo
+ReverbNonLinearMono
+ReverbHxSpringMono
+ReverbShimmerMono
+ReverbRotatingMono
+ReverbDynBloomMono
+DynPlateMono
+DelayPitchMono
+DelayHeliosphereMono
+AppFxHarness8xTrailsMono
+SynthSubtractiveStereo
+DistValveDriverStereo
+DistMinotaurStereo
+DistClawthornDriveStereo
+DistAmpegScramblerODStereo
+DistToneSovereignStereo
+DistXenomorphFuzzStereo
+DistLegendaryDriveStereo
+DistHorizonDriveStereo
+DistBallisticFuzzStereo
+DistVitalDistStereo
+DistDarkDoveFuzzStereo
+DistPrizeDriveStereo
+DistRegalBassDIStereo
+AppFxHarness8xStereo
+PitchTwelveStringMono
+PolyChorus
+PolyDowntune
+AppFxHarness8xMono
+PreampVintagePre
+AmpWhoWatt100
+PreampWhoWatt100
+AmpUSSmallTweed
+PreampUSSmallTweed
+AmpUSDoubleVib
+PreampUSDoubleVib
+AmpUSDoubleNrm
+PreampUSDoubleNrm
+AmpUSDeluxeVib
+PreampUSDeluxeVib
+AmpUSDeluxeNrm
+PreampUSDeluxeNrm
+AmpTweedBluesBrt
+AmpTweedBluesNrm
+PreampTweedBluesBrt
+PreampTweedBluesNrm
+AmpTucknGo
+PreampTucknGo
+AmpStoneAge185
+PreampStoneAge185
+AmpSoupPro
+PreampSoupPro
+AmpSoloLeadOD
+PreampSoloLeadOD
+AmpSoloLeadClean
+AmpSoloLeadCrunch
+PreampSoloLeadClean
+PreampSoloLeadCrunch
+AmpSVBeastBrt
+AmpSVBeastNrm
+PreampSVBeastBrt
+PreampSVBeastNrm
+AmpPVPanama
+PreampPVPanama
+AmpMandarin80
+PreampMandarin80
+AmpMailOrderTwin
+PreampMailOrderTwin
+AmpLine6Epic
+PreampLine6Epic
+AmpLine6Elektrik
+PreampLine6Elektrik
+AmpLine6Doom
+PreampLine6Doom
+AmpJazzRivet120
+PreampJazzRivet120
+AmpInterstateZed
+PreampInterstateZed
+AmpGermanUbersonic
+PreampGermanUbersonic
+AmpGermanMahadeva
+PreampGermanMahadeva
+AmpGCougar800
+PreampGCougar800
+AmpEssexA30
+PreampEssexA30
+AmpEssexA15
+PreampEssexA15
+AmpDividedDuo
+PreampDividedDuo
+AmpCaliRectifire
+PreampCaliRectifire
+AmpCaliBass
+PreampCaliBass
+AmpCali400Ch1
+AmpCali400Ch2
+PreampCali400Ch1
+PreampCali400Ch2
+AmpBritPlexiBrt
+AmpBritPlexiJump
+AmpBritPlexiNrm
+PreampBritPlexiBrt
+PreampBritPlexiJump
+PreampBritPlexiNrm
+AmpBritP75Brt
+AmpBritP75Nrm
+PreampBritP75Brt
+PreampBritP75Nrm
+AmpBritJ45Brt
+AmpBritJ45Nrm
+PreampBritJ45Brt
+PreampBritJ45Nrm
+AmpBrit2204
+PreampBrit2204
+AmpANGLMeteor
+PreampANGLMeteor
+AmpA30FawnBrt
+AmpA30FawnNrm
+PreampA30FawnBrt
+PreampA30FawnNrm
+AmpMatchstickCh1
+AmpMatchstickCh2
+AmpMatchstickJump
+PreampMatchstickCh1
+PreampMatchstickCh2
+PreampMatchstickJump
+AmpCaliIVR1
+AmpCaliIVR2
+PreampCaliIVR1
+PreampCaliIVR2
+AmpCaliIVLead
+PreampCaliIVLead
+AmpLine62204Mod
+PreampLine62204Mod
+AmpLine6Fatality
+PreampLine6Fatality
+PreampLine62204ModV2
+AmpLine6Litigator
+PreampLine6Litigator
+AmpArchetypeLead
+PreampArchetypeLead
+AmpArchetypeClean
+PreampArchetypeClean
+AmpDelSol300
+PreampDelSol300
+AmpWoodyBlue
+PreampWoodyBlue
+AmpLine6Badonk
+PreampLine6Badonk
+AmpBusyOneJump
+PreampBusyOneJump
+AmpBusyOneCh2
+PreampBusyOneCh2
+AmpBusyOneCh1
+PreampBusyOneCh1
+AmpDerailedIngrid
+PreampDerailedIngrid
+AmpVoltageQueen
+PreampVoltageQueen
+AmpCartographer
+PreampCartographer
+AmpBritTremBrt
+AmpBritTremJump
+AmpBritTremNrm
+PreampBritTremBrt
+PreampBritTremJump
+PreampBritTremNrm
+AmpAgua51
+PreampAgua51
+AmpPlacaterDirty
+PreampPlacaterDirty
+AmpCaliTexasCh2
+PreampCaliTexasCh2
+AmpPlacaterClean
+PreampPlacaterClean
+AmpCaliTexasCh1
+PreampCaliTexasCh1
+AmpSVT4Pro
+PreampSVT4Pro
+AmpRevvGenRed
+AmpGrammaticoBrt
+AmpGrammaticoJump
+AmpGrammaticoNrm
+PreampGrammaticoBrt
+PreampGrammaticoJump
+PreampGrammaticoNrm
+AmpFullertonBrt
+AmpFullertonJump
+AmpFullertonNrm
+PreampFullertonBrt
+PreampFullertonJump
+PreampFullertonNrm
+PreampRevvGenRed
+AmpRevvGenPurple
+PreampRevvGenPurple
+AmpUSPrincess
+PreampUSPrincess
+AmpDasBenzinLead
+PreampDasBenzinLead
+AmpDasBenzinMega
+PreampDasBenzinMega
+AmpMandarinRocker
+PreampMandarinRocker
+PreampLine6Ventoux
+AmpLine6Ventoux
+AmpMoonNrm
+AmpMoonJump
+AmpMoonBrt
+PreampMoonNrm
+PreampMoonJump
+PreampMoonBrt
+AmpPVVitriolLead
+AmpPVVitriolCrunch
+AmpLine6Voltage
+AmpLine6Clarity
+AmpLine6Kinetic
+AmpLine6Carillon
+AmpLine6Aristocrat
+AmpLine6Oblivion
+PreampLine6Oblivion
+PreampLine6Kinetic
+PreampLine6Aristocrat
+PreampLine6Carillon
+PreampLine6Clarity
+PreampLine6Voltage
+PreampPVVitriolLead
+PreampPVVitriolCrunch
+AmpPVVitriolClean
+PreampLine6Elmsley
+AmpLine6Elmsley
+AmpAguaSledge
+PreampAguaSledge
+PreampPVVitriolClean
+AmpUSDripmanNorm
+PreampUSDripmanNorm
+AmpGSG100
+PreampGSG100
+AmpMandarinBass200
+PreampMandarinBass200
+AmpBrit2203
+PreampBrit2203
+AmpUSSuperNorm
+PreampUSSuperNorm
+AmpUSSuperVib
+PreampUSSuperVib
+AmpGermanXtraBlue
+AmpGermanXtraRed
+PreampGermanXtraRed
+PreampGermanXtraBlue
+AmpEVPanamaRed
+AmpEVPanamaBlue
+PreampEVPanamaBlue
+PreampEVPanamaRed
+AmpAgouraUSTweedman
+AmpAgouraUSPrincess76
+AmpAgouraUSLuxeBlack
+AmpAgouraUS5WTweed
+AmpAgouraSolid100
+AmpAgouraMandarinPlus200
+AmpAgouraEssexTB30
+AmpAgouraBritPlexi
+AmpAgouraBritMegaBass
+AmpAgouraBrit2203MV
+AmpAgouraAmpegB15NF66
+AppAmpHarness
+InputNone
+AppInputHarness
+OutputPath2A
+OutputPath2B
+OutputPath2A_B
+OutputNone
+AppOutputHarness
+AmpAgouraAmpegSVT
+AmpAgouraRevvCh4Red
+AmpAgouraUSDoubleBlack
+AmpAgouraWhoWatt103
+AmpAgouraAgua751
+AmpAgouraEssexTB30CC
+AmpAgouraEVPanamaBlue
+AmpAgouraUSDripBass
+AppFXHarnessLooper
+LooperShufflingMono
+LooperShufflingStereo
+LooperStereo
+AmpAgouraRevvCh3Purple
+AmpAgouraGermanXtraBlue
+AmpAgouraGermanXtraRed
+LooperMono
+LooperOneSwitchMono
+LooperOneSwitchStereo
+AmpAgouraEVPanamaRed
+LooperHelixMono
+LooperHelixOneSwitchMono
+LooperHelixOneSwitchStereo
+LooperHelixStereo
+AppFxHarnessDynamics3BandMono
+AppFxHarnessDynamics3BandStereo
+AppFxHarnessDynamicsMono
+AppFxHarnessDynamicsStereo
+AmpAgouraCali2CPlus
+AmpAgouraUSSuperBlack
+AmpAgouraBritJujube
+AmpAgouraMatchstick30
+AmpFlexNet
+AppCloneHarness
+AmpCabFlexNet
+DistFlexNet
+PreampFlexNet
+InputHost
+InputHostSelect
+OutputHost
+AmpAgouraMandarinRockerMk3
+AmpAgouraBritSuper100
+AmpAgouraLine6Prosecutor
+AmpAgouraOmegaGrano
+VibratoEssexVibeMono
+VibratoEssexVibeStereo
+DistRockBoxBoostMono
+DistRockBoxBoostStereo
+DistRockBoxMono
+DistRockBoxStereo
+ChorusDimensionWMono
+ChorusDimensionWStereo
+DistMercatorMono
+DistMercatorStereo
+DistPortaBox424Mono
+DistPortaBox424Stereo
+Sensitivity
+Sens
+Frequency
+Freq
+Resonance
+Reso
+Attack
+Release
+Level
+Mode
+FilterGain
+FltGain
+Filter Q
+Decay
+FreqDepth
+FrDpth
+Direction
+Directn
+Peak
+Range
+Drive
+Threshold
+Thresh
+Rel Offset
+ROffset
+Taper
+Sidechain
+EvtIdx
+CpuMonitor
+Mod Gain
+Time
+FX Level
+FX Lvl
+Operation
+Oper'n
+Transport
+TSync1
+First
+Last
+Steps
+Boomerang
+Bmrng
+Ramp
+Speed
+Pitch
+HP Filter
+HP Filt
+LP Filter
+LP Filt
+Delay Div
+Dly Div
+Feedback
+Feedbk
+Slice Fdbk
+SlicFbk
+Shuffle
+Revers
+Seq Drift
+Drift
+Smoothing
+Smooth
+Interval 1
+Int 1
+Interval 2
+Int 2
+Low Cut
+High Cut
+Hi Cut
+Step Time
+StpTime
+Fill
+Rotate
+Wow Flt
+Dry Thru
+DryThr
+Treble
+Depth
+Offset
+Spread
+Heads 1-2
+Head12
+Heads 3-4
+Head34
+F16_meta
+Tone
+ModSpeed
+L Time
+LFeedback
+L Fdbk
+R Time
+RFeedback
+R Fdbk
+TSync2
+Swell
+Predelay
+Predly
+Damping
+Dampng
+Diffusion
+Diffusn
+Mot Rate
+M Rate
+Low Freq
+LoFreq
+Low Gain
+LoGain
+Lo Cut
+EarlyReflc
+Reflec
+RoomSize
+RoomSz
+Shape
+Modulation
+Intensity
+Intnsty
+Pitch 1
+Cents 1
+Pitch 2
+Cents 2
+Pitch Mix
+PitchMx
+Dwell
+Condition
+Conditn
+Rate
+Xover
+Mod Mix
+Bit Depth
+BitDpth
+Sample Rate
+SamplRt
+Scale
+Headroom
+Headrm
+Wow Fluttr
+BBD Size
+BBDSize
+StartFreq
+DutyCycle
+Duty C
+T1 Scale
+T1Scale
+T1 Pan
+T1 Level
+T1 Lvl
+T2 Scale
+T2Scale
+T2 Pan
+T2 Level
+T2 Lvl
+T3 Scale
+T3Scale
+T3 Pan
+T3 Level
+T3 Lvl
+T4 Scale
+T4Scale
+T4 Pan
+T4 Level
+T4 Lvl
+T5 Scale
+T5Scale
+T5 Pan
+T5 Level
+T5 Lvl
+T6 Scale
+T6Scale
+T6 Pan
+T6 Level
+T6 Lvl
+Mod Mode
+Pattern
+DynAttack
+Dyn Atk
+Dyn Rel
+Dyn Type
+DynTyp
+Left Time
+Right Time
+Left Mix
+L Mix
+Right Mix
+R Mix
+Time A
+Time B
+Feedbk A
+Fdbk A
+Feedbk B
+Fdbk B
+Pan A
+Pan B
+Crossfeed
+Xfeed
+Mod Rate
+ModDepth
+Phase
+FB Tone
+Splice
+Delay 1
+Delay 2
+WowFlutr1
+W/Flt1
+WowFlutr2
+W/Flt2
+Saturate1
+Satur 1
+Saturate2
+Satur 2
+Deck 1 Vol
+D1 Vol
+Deck 2 Vol
+D2 Vol
+Deck 2 Pol
+D2 Pol
+Mod Depth
+TapeSpeed
+TapeSpd
+Texture
+Textur
+Deck 1 Pan
+D1 Pan
+Deck 2 Pan
+D2 Pan
+EnvThresh
+Send
+Return
+2 Pol
+WavShape
+Wave
+Psition
+Curve
+31.25 Hz
+31.25Hz
+62.5 Hz
+125 Hz
+250 Hz
+500 Hz
+1 kHz
+2 kHz
+4 kHz
+8 kHz
+16 kHz
+Grit
+Focus
+Space
+Mid Freq
+MidFreq
+Mid Gain
+MidGain
+High Gain
+HiGain
+Compress
+Comp
+Gate
+Stability
+Stbilty
+Oscillator
+Lamp Bias
+Lamp
+V1 Key
+V1 Scale
+V1 Scal
+V1 Shift
+V1 Shft
+V1 Level
+V1 Lvl
+V1 Pan
+V2 Key
+V2 Scale
+V2 Scal
+V2 Shift
+V2 Shft
+V2 Level
+V2 Lvl
+V2 Pan
+Heel Pitch
+HeelPit
+Toe Pitch
+ToePit
+SlowSpeed
+Slow
+FastSpeed
+Fast
+RampTime
+SpkrBlend
+Blend
+TempoSync2
+DutyCyc
+Octave
+FM Amount
+FM Amnt
+FM Shape
+FM Shp
+FM Duty
+FM Octave
+FM Oct
+FM Pitch
+FMPitch
+AM Freq
+LFO Rate
+LFO Rte
+LFO Shape
+LFO Shp
+Color
+FreezeLFO
+FrzLFO
+Width
+Manual
+Regen
+Enhance
+Enhanc
+Harmonic
+Harmnic
+L Depth
+C Depth
+R Depth
+LFO Prst
+LFO Pst
+LFO Man
+L Boost
+C Boost
+R Boost
+Cho Rate
+Ch Rate
+Vib Rate
+Vib Depth
+VibDpth
+ChoRate
+Rise Time
+Rise
+RiseTimeSwitch
+Sustain
+Peak Type
+Version
+Fuzz
+Fc Low
+Fc High
+Open
+Close
+Hold Time
+Hold
+Push Diode
+Push
+Pull Diode
+Pull
+Asymm
+Ctl Select
+Ctl Sel
+Phasing
+Recycle
+CV Dyn
+Max Delay
+Max Dly
+CVTrackng
+CV Trak
+Env Lag
+Env Input
+Env In
+CV Decay
+CV Dcay
+Stages
+Clipping
+Bass Cut
+BasCut
+TrebleCut
+TrebCut
+Cliping
+Intrvl1
+Intrvl2
+Dry Pan
+DryPan
+Interval
+Intervl
+Cents
+Shift Level
+ShftLvl
+Shift Pan
+ShfPan
+Bass Freq
+Bas Frq
+Treb Freq
+Trb Frq
+Fuzz Type
+FzType
+80Hz
+240Hz
+750Hz
+2200Hz
+6600Hz
+Grunt
+Master
+LoMid Freq
+LM Frq
+Lo Mid
+HiMid Freq
+HM Frq
+Hi Mid
+Dist
+Notch Freq
+N Freq
+Notch Gain
+N Gain
+Thick
+LR In Swap
+LRSwap
+Balance
+R Polarity
+RPolrity
+Boost
+Bright
+Doubles
+Slop
+Dry Level
+Dry Lvl
+Wet Level
+Wet Lvl
+Step1
+Step2
+Step3
+Step4
+AM/FM
+Vol Sens
+VolSen
+Type
+VolSens
+Depth1
+Depth2
+Depth3
+Stage
+LFOShape
+Drum
+Horn Depth
+Horn
+Pan Speed
+Pan Rt
+Voice
