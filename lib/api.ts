@@ -1,4 +1,5 @@
 import type { DecodedPresetSummary, HspPresetResult, Message } from './types'
+import type { HspDocument } from './server/helix-schema'
 import { getAiSettings } from './storage'
 
 export interface ChatResponse {
@@ -12,7 +13,9 @@ const BASE = '/api'
 export async function sendChat(
   messages: Message[],
   signal?: AbortSignal,
-  currentPresetSummary?: DecodedPresetSummary | null
+  currentPresetSummary?: DecodedPresetSummary | null,
+  currentPresetDocument?: HspDocument | null,
+  lockStructure?: boolean
 ): Promise<ChatResponse> {
   const aiSettings = getAiSettings()
   const res = await fetch(`${BASE}/chat`, {
@@ -24,11 +27,16 @@ export async function sendChat(
     body: JSON.stringify({
       messages,
       ...(currentPresetSummary ? { currentPresetSummary } : {}),
+      ...(currentPresetDocument ? { currentPresetDocument } : {}),
+      ...(typeof lockStructure === 'boolean' ? { lockStructure } : {}),
       aiConfig: {
         provider: aiSettings.provider,
         model: aiSettings.model,
         apiKey: aiSettings.apiKey,
         tavilyApiKey: aiSettings.tavilyApiKey ?? '',
+        localBaseUrl: aiSettings.localBaseUrl ?? 'http://127.0.0.1:11434/v1',
+        webSearchMode: aiSettings.webSearchMode ?? 'auto',
+        searxngUrl: aiSettings.searxngUrl ?? 'http://127.0.0.1:8080',
       },
     }),
   })
@@ -54,7 +62,12 @@ export async function sendChat(
 
 export async function decodeHspFile(
   file: File
-): Promise<{ summary: DecodedPresetSummary; hspString: string; filename: string }> {
+): Promise<{
+  summary: DecodedPresetSummary
+  document: HspDocument
+  hspString: string
+  filename: string
+}> {
   const formData = new FormData()
   formData.append('file', file)
   const res = await fetch(`${BASE}/decode`, {
@@ -68,6 +81,7 @@ export async function decodeHspFile(
   const hspString = await file.text()
   return {
     summary: data.summary,
+    document: data.document,
     hspString,
     filename: file.name.endsWith('.hsp') ? file.name : `${file.name}.hsp`,
   }

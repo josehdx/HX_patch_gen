@@ -13,6 +13,9 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   model: 'gemini-2.5-flash',
   apiKey: '',
   tavilyApiKey: '',
+  localBaseUrl: 'http://127.0.0.1:11434/v1',
+  webSearchMode: 'auto',
+  searxngUrl: 'http://127.0.0.1:8080',
 }
 
 export function getAiSettings(): AiSettings {
@@ -24,14 +27,35 @@ export function getAiSettings(): AiSettings {
     const provider =
       parsed?.provider === 'gemini' ||
       parsed?.provider === 'anthropic' ||
-      parsed?.provider === 'openai'
+      parsed?.provider === 'openai' ||
+      parsed?.provider === 'local'
         ? parsed.provider
         : 'gemini'
+    const webSearchMode =
+      parsed?.webSearchMode === 'auto' ||
+      parsed?.webSearchMode === 'tavily' ||
+      parsed?.webSearchMode === 'duckduckgo' ||
+      parsed?.webSearchMode === 'searxng' ||
+      parsed?.webSearchMode === 'off'
+        ? parsed.webSearchMode
+        : 'auto'
     return {
       provider,
-      model: typeof parsed?.model === 'string' && parsed.model.trim() ? parsed.model.trim() : DEFAULT_AI_SETTINGS.model,
+      model:
+        typeof parsed?.model === 'string' && parsed.model.trim()
+          ? parsed.model.trim()
+          : DEFAULT_AI_SETTINGS.model,
       apiKey: typeof parsed?.apiKey === 'string' ? parsed.apiKey : '',
       tavilyApiKey: typeof parsed?.tavilyApiKey === 'string' ? parsed.tavilyApiKey : '',
+      localBaseUrl:
+        typeof parsed?.localBaseUrl === 'string' && parsed.localBaseUrl.trim()
+          ? parsed.localBaseUrl.trim()
+          : DEFAULT_AI_SETTINGS.localBaseUrl,
+      webSearchMode,
+      searxngUrl:
+        typeof parsed?.searxngUrl === 'string' && parsed.searxngUrl.trim()
+          ? parsed.searxngUrl.trim()
+          : DEFAULT_AI_SETTINGS.searxngUrl,
     }
   } catch {
     return DEFAULT_AI_SETTINGS

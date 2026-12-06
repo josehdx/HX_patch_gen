@@ -1,16 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { runChat, SYSTEM_PROMPT_FULL } from '@/lib/server/ai-tools'
-import type { AiProvider } from '@/lib/types'
+import type { AiProvider, WebSearchMode } from '@/lib/types'
 
 export const maxDuration = 300
 
+const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
 function resolveProvider(raw?: string): AiProvider {
-  if (raw === 'anthropic' || raw === 'openai' || raw === 'gemini') return raw
+  if (raw === 'anthropic' || raw === 'openai' || raw === 'gemini' || raw === 'local') {
+    return raw
+  }
   return 'gemini'
+}
+
+function normalizeLocalBaseUrl(raw?: string): string {
+  const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
+  const parsed = new URL(candidate)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Local LLM URL must use http:// or https://')
+  }
+  if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
+    throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
+  }
+  let base = parsed.toString().replace(/\/+$/, '')
+  if (!base.endsWith('/v1')) base = `${base}/v1`
+  return base
 }
 
 function resolveApiKey(provider: AiProvider, clientKey?: string): string {
   const trimmed = (clientKey ?? '').trim()
+  if (provider === 'local') return trimmed || 'local-llm'
   if (trimmed) return trimmed
   if (provider === 'gemini') {
     return (
@@ -30,6 +49,7 @@ function resolveModel(provider: AiProvider, clientModel?: string): string {
   if (trimmed) return trimmed
   if (provider === 'gemini') return process.env.GEMINI_MODEL || 'gemini-2.5-flash'
   if (provider === 'anthropic') return process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
+  if (provider === 'local') return 'qwen2.5:14b'
   return process.env.OPENAI_MODEL || 'gpt-5-mini'
 }
 
@@ -37,7 +57,7 @@ export async function POST(request: NextRequest) {
   console.log('[chat] request received')
 
   const body = await request.json()
-  const { messages, currentPresetSummary, aiConfig } = body
+  const { messages, currentPresetSummary, currentPresetDocument, lockStructure, aiConfig } = body
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
@@ -53,9 +73,12 @@ export async function POST(request: NextRequest) {
   if (currentPresetSummary && cleanMessages.length > 0) {
     const lastIdx = cleanMessages.length - 1
     if (cleanMessages[lastIdx].role === 'user') {
+      const lockNote = lockStructure
+        ? '\n[lockStructure=true: Use modify_helix_template. Keep the existing signal chain structure, block order, block models, split/merge/output routing, and stereo pan settings intact; only change @enabled states, tune parameters, and update name/tempo.]'
+        : '\n[lockStructure=false: You may modify the existing preset via modify_helix_template or generate a new one via generate_helix_preset.]'
       cleanMessages[lastIdx] = {
         ...cleanMessages[lastIdx],
-        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${JSON.stringify(currentPresetSummary)}`,
+        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${JSON.stringify(currentPresetSummary)}${lockNote}`,
       }
     }
   }
@@ -67,8 +90,22 @@ export async function POST(request: NextRequest) {
     (aiConfig?.tavilyApiKey ?? '').trim() ||
     (process.env.TAVILY_API_KEY ?? '').trim()
   )
+  const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
+  const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
 
-  if (!apiKey) {
+  let localBaseUrl: string | undefined
+  if (provider === 'local') {
+    try {
+      localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
+    } catch (err) {
+      return NextResponse.json(
+        { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
+        { status: 400 }
+      )
+    }
+  }
+
+  if (!apiKey && provider !== 'local') {
     return NextResponse.json(
       {
         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
@@ -86,7 +123,12 @@ export async function POST(request: NextRequest) {
       model,
       apiKey,
       tavilyApiKey,
+      localBaseUrl,
+      webSearchMode,
+      searxngUrl,
       systemInstruction: SYSTEM_PROMPT_FULL,
+      currentPresetDocument: currentPresetDocument ?? undefined,
+      lockStructure: Boolean(lockStructure),
     })
 
     console.log('[chat] done')

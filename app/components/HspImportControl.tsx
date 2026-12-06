@@ -27,6 +27,7 @@ export default function HspImportControl({
         filename: result.filename,
         hspString: result.hspString,
         summary: result.summary,
+        document: result.document,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to import .hsp file')

@@ -73,6 +73,7 @@ export default function Home() {
   const [theme, setThemeState] = useState<AppTheme>('dark')
   const [aiSettings, setAiSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS)
   const [showSettings, setShowSettings] = useState(false)
+  const [lockStructure, setLockStructure] = useState(false)
 
   const abortRef = useRef<AbortController | null>(null)
   const chatEndRef = useRef<HTMLDivElement>(null)
@@ -173,7 +174,9 @@ export default function Home() {
       const res = await sendChat(
         apiMessages,
         controller.signal,
-        activePreset?.summary ?? null
+        activePreset?.summary ?? null,
+        activePreset?.document ?? null,
+        lockStructure
       )
 
       const nextPreset = res.hsp ?? activePreset
@@ -397,7 +400,9 @@ export default function Home() {
               title="AI Provider & API Key Settings"
               className="hidden sm:flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-2 px-2.5 py-1.5 text-[11px] text-fg-2 hover:text-fg hover:border-white/20 transition-colors"
             >
-              <span className="capitalize font-medium">{aiSettings.provider}</span>
+              <span className="capitalize font-medium">
+                {aiSettings.provider === 'local' ? 'Local' : aiSettings.provider}
+              </span>
               <span className="text-fg-4">•</span>
               <span className="font-mono text-fg-3 max-w-[140px] truncate">{aiSettings.model}</span>
             </button>
@@ -526,7 +531,25 @@ export default function Home() {
         </div>
 
         {/* Input Bar */}
-        <div className="border-t border-white/10 bg-surface-1/80 p-4">
+        <div className="border-t border-white/10 bg-surface-1/80 p-4 space-y-2">
+          {activePreset && (
+            <div className="mx-auto max-w-3xl flex items-center justify-between text-[11px] text-fg-3">
+              <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={lockStructure}
+                  onChange={(e) => setLockStructure(e.target.checked)}
+                  className="rounded border-white/20 bg-surface-2 text-accent focus:ring-0"
+                />
+                <span>
+                  Lock Structure{' '}
+                  <span className="text-fg-4">
+                    (keep routing, models &amp; stereo pan intact; only tune params/bypass)
+                  </span>
+                </span>
+              </label>
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault()

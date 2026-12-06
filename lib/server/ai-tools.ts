@@ -1,19 +1,26 @@
 import { GoogleGenAI, type Content, type FunctionDeclaration, type Part } from '@google/genai'
-import type { AiProvider } from '../types'
+import type { AiProvider, WebSearchMode } from '../types'
 import {
   getModel,
   HelixModelCategory,
   listModelsByCategory,
   searchModels,
+  validateAndClampParams,
 } from './helix-catalog'
-import { encodeHspPreset, HighLevelPresetSpec } from './hsp-encoder'
+import {
+  HspDocument,
+  serializeHspDocument,
+  validateHspDocument,
+} from './helix-schema'
+import { encodeHspPreset, HighLevelPresetSpec, sanitizeHspFilename } from './hsp-encoder'
 import { DecodedPresetSummary, decodeHspString } from './hsp-decoder'
-import { webSearch } from './tavily'
+import { searchRigTone } from './tavily'
 
 export interface HspResult {
   filename: string
   hspString: string
   summary: DecodedPresetSummary
+  document?: HspDocument
 }
 
 export interface RunChatResult {
@@ -28,7 +35,12 @@ export interface RunChatOptions {
   model: string
   apiKey: string
   tavilyApiKey?: string
+  localBaseUrl?: string
+  webSearchMode?: WebSearchMode
+  searxngUrl?: string
   systemInstruction: string
+  currentPresetDocument?: HspDocument
+  lockStructure?: boolean
 }
 
 const VALID_CATEGORIES: HelixModelCategory[] = [
@@ -189,6 +201,46 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'modify_helix_template',
+    description:
+      'Modify an already-loaded/imported Helix Stadium Native .hsp preset in place. Use this when the user wants to tweak parameters, bypass states, name, or tempo of the active preset (and ALWAYS use this when lockStructure=true).',
+    parametersJsonSchema: {
+      type: 'object',
+      required: ['updates'],
+      properties: {
+        name: {
+          type: 'string',
+          description: 'Optional new preset name.',
+        },
+        tempo: {
+          type: 'number',
+          description: 'Optional new tempo in BPM.',
+        },
+        updates: {
+          type: 'array',
+          description: 'List of block updates to apply.',
+          items: {
+            type: 'object',
+            required: ['flowIndex', 'blockKey'],
+            properties: {
+              flowIndex: { type: 'number', description: '0 or 1' },
+              blockKey: { type: 'string', description: 'e.g. "b02"' },
+              enabled: { type: 'boolean', description: 'Optional @enabled state' },
+              model: {
+                type: 'string',
+                description: 'Optional new model ID (ignored when lockStructure=true)',
+              },
+              params: {
+                type: 'object',
+                description: 'Key-value map of parameter overrides to merge and clamp.',
+              },
+            },
+          },
+        },
+      },
+    },
+  },
 ]
 
 export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
@@ -220,13 +272,20 @@ After \`generate_helix_preset\` succeeds, summarize the signal chain, key settin
 async function executeHelixTool(
   name: string,
   input: Record<string, unknown>,
-  tavilyApiKey: string | undefined,
+  opts: Pick<
+    RunChatOptions,
+    'tavilyApiKey' | 'webSearchMode' | 'searxngUrl' | 'currentPresetDocument' | 'lockStructure'
+  >,
   collectedSources: { title: string; url: string }[],
   onHspGenerated: (hsp: HspResult) => void
 ): Promise<Record<string, unknown>> {
   if (name === 'search_rig_tone') {
     const query = String(input.query ?? '')
-    const res = await webSearch(query, tavilyApiKey)
+    const res = await searchRigTone(query, {
+      mode: opts.webSearchMode,
+      tavilyApiKey: opts.tavilyApiKey,
+      searxngUrl: opts.searxngUrl,
+    })
     if (res.sources.length > 0) {
       collectedSources.push(...res.sources)
     }
@@ -302,6 +361,7 @@ async function executeHelixTool(
       filename: encoded.filename,
       hspString: encoded.hspString,
       summary: decoded.summary,
+      document: encoded.document,
     })
 
     return {
@@ -309,6 +369,164 @@ async function executeHelixTool(
       filename: encoded.filename,
       summary: decoded.summary,
       validation: { valid: true, errors: [] },
+    }
+  }
+
+  if (name === 'modify_helix_template') {
+    if (!opts.currentPresetDocument) {
+      return {
+        ok: false,
+        error: 'No active preset document is loaded to modify.',
+      }
+    }
+
+    const doc = structuredClone(opts.currentPresetDocument)
+    const lockStructure = Boolean(opts.lockStructure)
+    const skippedStructuralEdits: string[] = []
+    const warnings: string[] = []
+
+    if (typeof input.name === 'string' && input.name.trim()) {
+      doc.meta.name = input.name.trim()
+    }
+    if (typeof input.tempo === 'number' && Number.isFinite(input.tempo)) {
+      doc.preset.params.tempo = input.tempo
+    }
+
+    const updates = Array.isArray(input.updates) ? input.updates : []
+    for (const upd of updates) {
+      if (!upd || typeof upd !== 'object') continue
+      const u = upd as {
+        flowIndex?: number
+        blockKey?: string
+        enabled?: boolean
+        model?: string
+        params?: Record<string, unknown>
+      }
+      const flowIdx = typeof u.flowIndex === 'number' ? u.flowIndex : 0
+      const blockKey = String(u.blockKey ?? '')
+      const flow = doc.preset.flow[flowIdx]
+      const block = flow?.[blockKey]
+
+      if (!block) {
+        skippedStructuralEdits.push(`Block ${flowIdx}:${blockKey} not found`)
+        continue
+      }
+
+      if (
+        lockStructure &&
+        (block.type === 'input' ||
+          block.type === 'output' ||
+          block.type === 'split' ||
+          block.type === 'join')
+      ) {
+        skippedStructuralEdits.push(
+          `Skipped routing block ${flowIdx}:${blockKey} (${block.type}) while lockStructure=true`
+        )
+        continue
+      }
+
+      if (typeof u.enabled === 'boolean') {
+        block['@enabled'] = { ...(block['@enabled'] ?? {}), value: u.enabled }
+      }
+
+      const primarySlot = block.slot?.[0]
+      if (!primarySlot) continue
+
+      if (typeof u.model === 'string' && u.model.trim() && u.model !== primarySlot.model) {
+        if (lockStructure) {
+          skippedStructuralEdits.push(
+            `Skipped model change on ${flowIdx}:${blockKey} (${primarySlot.model} -> ${u.model}) while lockStructure=true`
+          )
+        } else {
+          // Check if placing a mono block downstream of a stereo block
+          const isMonoNew = !u.model.toLowerCase().includes('stereo')
+          const hasUpstreamStereo = Object.values(flow).some(
+            (b) =>
+              b.path === block.path &&
+              b.position < block.position &&
+              b.slot?.[0]?.model?.toLowerCase().includes('stereo')
+          )
+          if (isMonoNew && hasUpstreamStereo) {
+            warnings.push(
+              `Warning: "${u.model}" at ${flowIdx}:${blockKey} may collapse an upstream stereo signal to mono.`
+            )
+          }
+          primarySlot.model = u.model.trim()
+        }
+      }
+
+      if (u.params && typeof u.params === 'object') {
+        const filteredParams: Record<string, unknown> = {}
+        for (const [pKey, pVal] of Object.entries(u.params)) {
+          if (
+            lockStructure &&
+            (pKey.toLowerCase() === 'pan' || pKey.toLowerCase().endsWith('pan')) &&
+            (block.type === 'cab' ||
+              block.type === 'split' ||
+              block.type === 'join' ||
+              block.type === 'output')
+          ) {
+            skippedStructuralEdits.push(
+              `Skipped Pan edit (${pKey}) on ${flowIdx}:${blockKey} while lockStructure=true`
+            )
+            continue
+          }
+          filteredParams[pKey] = pVal
+        }
+
+        const existingFlat: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(primarySlot.params ?? {})) {
+          if (v && typeof v === 'object' && 'value' in v) {
+            existingFlat[k] = v.value
+          }
+        }
+        const merged = { ...existingFlat, ...filteredParams }
+        const clamped = validateAndClampParams(primarySlot.model, merged)
+
+        for (const [k, v] of Object.entries(clamped)) {
+          primarySlot.params[k] = {
+            ...(primarySlot.params[k] ?? {}),
+            value: v,
+          }
+        }
+      }
+    }
+
+    const validation = validateHspDocument(doc)
+    if (!validation.valid) {
+      return {
+        ok: false,
+        errors: validation.errors,
+        lockedStructure: lockStructure,
+        skippedStructuralEdits,
+      }
+    }
+
+    const hspString = serializeHspDocument(doc)
+    const decoded = decodeHspString(hspString)
+    if (!decoded.ok || !decoded.summary) {
+      return {
+        ok: false,
+        errors: [decoded.error ?? 'Failed to decode modified preset'],
+      }
+    }
+
+    const filename = sanitizeHspFilename(doc.meta.name)
+    onHspGenerated({
+      filename,
+      hspString,
+      summary: decoded.summary,
+      document: doc,
+    })
+
+    return {
+      ok: true,
+      filename,
+      summary: decoded.summary,
+      validation,
+      lockedStructure: lockStructure,
+      skippedStructuralEdits,
+      ...(warnings.length > 0 ? { warnings } : {}),
     }
   }
 
@@ -351,7 +569,7 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
       const output = await executeHelixTool(
         name,
         args,
-        opts.tavilyApiKey,
+        opts,
         collectedSources,
         (hsp) => {
           generatedHsp = hsp
@@ -439,7 +657,7 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
       const output = await executeHelixTool(
         tu.name ?? '',
         tu.input ?? {},
-        opts.tavilyApiKey,
+        opts,
         collectedSources,
         (hsp) => {
           generatedHsp = hsp
@@ -481,8 +699,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   let generatedHsp: HspResult | undefined
   let finalText = ''
 
+  const endpoint =
+    opts.provider === 'local' && opts.localBaseUrl
+      ? `${opts.localBaseUrl.replace(/\/+$/, '')}/chat/completions`
+      : 'https://api.openai.com/v1/chat/completions'
+
   for (let turn = 0; turn < 8; turn++) {
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -493,11 +716,23 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         tools,
         messages: conversation,
       }),
+      signal: opts.provider === 'local' ? AbortSignal.timeout(180_000) : undefined,
     })
 
     if (!res.ok) {
       const errBody = await res.text()
-      throw new Error(`OpenAI API error (${res.status}): ${errBody}`)
+      if (
+        opts.provider === 'local' &&
+        (errBody.toLowerCase().includes('does not support tools') ||
+          errBody.toLowerCase().includes('tool'))
+      ) {
+        throw new Error(
+          `Local model "${opts.model}" does not support tool calling (${res.status}). Select a tool-calling model such as Qwen 2.5/3 or Llama 3.1+ and ensure context length is at least 16k.`
+        )
+      }
+      throw new Error(
+        `${opts.provider === 'local' ? 'Local LLM' : 'OpenAI'} API error (${res.status}): ${errBody}`
+      )
     }
 
     const data = (await res.json()) as {
@@ -534,7 +769,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       const output = await executeHelixTool(
         tc.function.name,
         args,
-        opts.tavilyApiKey,
+        opts,
         collectedSources,
         (hsp) => {
           generatedHsp = hsp
@@ -559,7 +794,7 @@ export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
   if (opts.provider === 'anthropic') {
     return runAnthropicChat(opts)
   }
-  if (opts.provider === 'openai') {
+  if (opts.provider === 'openai' || opts.provider === 'local') {
     return runOpenAIChat(opts)
   }
   return runGeminiChat(opts)

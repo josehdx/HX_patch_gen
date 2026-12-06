@@ -1,10 +1,17 @@
-export type AiProvider = 'gemini' | 'anthropic' | 'openai'
+import type { HspDocument } from './server/helix-schema'
+
+export type AiProvider = 'gemini' | 'anthropic' | 'openai' | 'local'
+
+export type WebSearchMode = 'auto' | 'tavily' | 'duckduckgo' | 'searxng' | 'off'
 
 export interface AiSettings {
   provider: AiProvider
   model: string
   apiKey: string
   tavilyApiKey?: string
+  localBaseUrl?: string
+  webSearchMode?: WebSearchMode
+  searxngUrl?: string
 }
 
 export interface Message {
@@ -43,6 +50,7 @@ export interface HspPresetResult {
   filename: string
   hspString: string
   summary: DecodedPresetSummary
+  document?: HspDocument
 }
 
 export interface ChatMessage extends Message {
