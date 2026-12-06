@@ -1,0 +1,410 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ─── Themes ─────────────────────────────────────────────────────────────────*/
+
+:root, [data-theme="dark"] {
+  --bg:         #202124;
+  --surface:    #292a2d;
+  --surface-2:  #35363a;
+  --surface-3:  #3c4043;
+  --primary:    #8ab4f8;
+  --on-primary: #1a1c1e;
+  --fg:         #e8eaed;
+  --fg-2:       #bdc1c6;
+  --fg-3:       #9aa0a6;
+  --fg-4:       #5f6368;
+  --scrollbar:  rgba(255,255,255,0.15);
+  --scrollbar-h:rgba(255,255,255,0.25);
+  --error-bg:     rgba(127,29,29,0.25);
+  --error-border: rgba(185,28,28,0.35);
+  --error-fg:     #f87171;
+}
+
+[data-theme="light"] {
+  --bg:         #f0f2f5;
+  --surface:    #ffffff;
+  --surface-2:  #f0f2f5;
+  --surface-3:  #e4e6ea;
+  --primary:    #1a73e8;
+  --on-primary: #ffffff;
+  --fg:         #202124;
+  --fg-2:       #3c4043;
+  --fg-3:       #5f6368;
+  --fg-4:       #80868b;
+  --scrollbar:  rgba(0,0,0,0.15);
+  --scrollbar-h:rgba(0,0,0,0.25);
+}
+
+/* Tweed — Fender tweed warmth, tobacco brown with cream and gold */
+[data-theme="tweed"] {
+  --bg:         #221608;
+  --surface:    #2e1e0c;
+  --surface-2:  #3d2a14;
+  --surface-3:  #4d361c;
+  --primary:    #d4a843;
+  --on-primary: #130900;
+  --fg:         #f5e6c8;
+  --fg-2:       #cfb98a;
+  --fg-3:       #a08a5c;
+  --fg-4:       #705e38;
+  --scrollbar:  rgba(212,168,67,0.2);
+  --scrollbar-h:rgba(212,168,67,0.4);
+}
+
+/* Amber — glowing tube amp, deep black with molten orange */
+[data-theme="amber"] {
+  --bg:         #160f00;
+  --surface:    #201600;
+  --surface-2:  #2c1e00;
+  --surface-3:  #3a2800;
+  --primary:    #ffab40;
+  --on-primary: #160800;
+  --fg:         #ffe4a0;
+  --fg-2:       #ffc84a;
+  --fg-3:       #c89020;
+  --fg-4:       #8a6010;
+  --scrollbar:  rgba(255,171,64,0.2);
+  --scrollbar-h:rgba(255,171,64,0.4);
+}
+
+/* British — Marshall olive green with gold plate */
+[data-theme="british"] {
+  --bg:         #0c1a0c;
+  --surface:    #142014;
+  --surface-2:  #1c2e1c;
+  --surface-3:  #243c24;
+  --primary:    #c9a227;
+  --on-primary: #080e00;
+  --fg:         #e2edd6;
+  --fg-2:       #b0c498;
+  --fg-3:       #7a9860;
+  --fg-4:       #4e6c38;
+  --scrollbar:  rgba(201,162,39,0.2);
+  --scrollbar-h:rgba(201,162,39,0.4);
+}
+
+/* Oxblood — vintage tolex burgundy, rich dark red */
+[data-theme="oxblood"] {
+  --bg:         #180808;
+  --surface:    #220e0e;
+  --surface-2:  #301414;
+  --surface-3:  #3e1c1c;
+  --primary:    #e07070;
+  --on-primary: #180000;
+  --fg:         #f5dede;
+  --fg-2:       #d4a8a8;
+  --fg-3:       #a87070;
+  --fg-4:       #7a4444;
+  --scrollbar:  rgba(224,112,112,0.2);
+  --scrollbar-h:rgba(224,112,112,0.4);
+}
+
+/* OLED — pure black, cyan accent */
+[data-theme="oled"] {
+  --bg:         #000000;
+  --surface:    #0d0d0d;
+  --surface-2:  #1a1a1a;
+  --surface-3:  #242424;
+  --primary:    #00bcd4;
+  --on-primary: #000e10;
+  --fg:         #e0e0e0;
+  --fg-2:       #b0b0b0;
+  --fg-3:       #808080;
+  --fg-4:       #505050;
+  --scrollbar:  rgba(0,188,212,0.2);
+  --scrollbar-h:rgba(0,188,212,0.4);
+}
+
+/* Silver Panel — boutique amp, brushed aluminium */
+[data-theme="silver"] {
+  --bg:         #1a1c1e;
+  --surface:    #26292c;
+  --surface-2:  #32363a;
+  --surface-3:  #3e4348;
+  --primary:    #b8a882;
+  --on-primary: #0e0c08;
+  --fg:         #dce3e8;
+  --fg-2:       #a8b4bc;
+  --fg-3:       #748088;
+  --fg-4:       #4a5258;
+  --scrollbar:  rgba(184,168,130,0.2);
+  --scrollbar-h:rgba(184,168,130,0.4);
+}
+
+/* Pedalboard — signal chain, industrial olive */
+[data-theme="pedalboard"] {
+  --bg:         #0f1410;
+  --surface:    #171d18;
+  --surface-2:  #1f2820;
+  --surface-3:  #283328;
+  --primary:    #5a9e4a;
+  --on-primary: #020800;
+  --fg:         #c8d4c0;
+  --fg-2:       #96a88e;
+  --fg-3:       #647c5c;
+  --fg-4:       #405038;
+  --scrollbar:  rgba(90,158,74,0.2);
+  --scrollbar-h:rgba(90,158,74,0.4);
+}
+
+/* Blackface — Fender blackface era, navy with silver */
+[data-theme="blackface"] {
+  --bg:         #0a0e1a;
+  --surface:    #111827;
+  --surface-2:  #1a2436;
+  --surface-3:  #223044;
+  --primary:    #7eb8d4;
+  --on-primary: #020810;
+  --fg:         #d8dff0;
+  --fg-2:       #a0aac4;
+  --fg-3:       #6878a0;
+  --fg-4:       #3c4a70;
+  --scrollbar:  rgba(126,184,212,0.2);
+  --scrollbar-h:rgba(126,184,212,0.4);
+}
+
+/* Plexi — Marshall Plexi gold, dark brown */
+[data-theme="plexi"] {
+  --bg:         #1a1200;
+  --surface:    #251a00;
+  --surface-2:  #332400;
+  --surface-3:  #422e00;
+  --primary:    #d4930a;
+  --on-primary: #0e0600;
+  --fg:         #f0e6c8;
+  --fg-2:       #c8b078;
+  --fg-3:       #967840;
+  --fg-4:       #6a5020;
+  --scrollbar:  rgba(212,147,10,0.2);
+  --scrollbar-h:rgba(212,147,10,0.4);
+}
+
+/* Tweed Light — cream linen, warm tobacco text, gold primary */
+[data-theme="tweed-lt"] {
+  --bg:         #efe9d6;
+  --surface:    #fdf7ea;
+  --surface-2:  #efe9d6;
+  --surface-3:  #e2d7bc;
+  --primary:    #9a7418;
+  --on-primary: #fdf7ea;
+  --fg:         #2e1a04;
+  --fg-2:       #4e3010;
+  --fg-3:       #7a5828;
+  --fg-4:       #a88040;
+  --scrollbar:  rgba(154,116,24,0.25);
+  --scrollbar-h:rgba(154,116,24,0.45);
+}
+
+/* Amber Light — warm parchment, deep amber */
+[data-theme="amber-lt"] {
+  --bg:         #f5edcc;
+  --surface:    #fdf8e8;
+  --surface-2:  #f5edcc;
+  --surface-3:  #e8dab0;
+  --primary:    #c07800;
+  --on-primary: #fdf8e8;
+  --fg:         #2a1c00;
+  --fg-2:       #4a3208;
+  --fg-3:       #7a5818;
+  --fg-4:       #aa8030;
+  --scrollbar:  rgba(192,120,0,0.25);
+  --scrollbar-h:rgba(192,120,0,0.45);
+}
+
+/* British Light — sage parchment, forest green text, gold primary */
+[data-theme="british-lt"] {
+  --bg:         #e8eddc;
+  --surface:    #f6faf0;
+  --surface-2:  #e8eddc;
+  --surface-3:  #d8e4c8;
+  --primary:    #7a6010;
+  --on-primary: #f6faf0;
+  --fg:         #101a06;
+  --fg-2:       #203810;
+  --fg-3:       #3a5a20;
+  --fg-4:       #608048;
+  --scrollbar:  rgba(122,96,16,0.25);
+  --scrollbar-h:rgba(122,96,16,0.45);
+}
+
+/* Oxblood Light — blush cream, deep burgundy */
+[data-theme="oxblood-lt"] {
+  --bg:         #f0e4e4;
+  --surface:    #fdf5f5;
+  --surface-2:  #f0e4e4;
+  --surface-3:  #e4d0d0;
+  --primary:    #8a2020;
+  --on-primary: #fdf5f5;
+  --fg:         #200808;
+  --fg-2:       #3a1010;
+  --fg-3:       #682828;
+  --fg-4:       #a05050;
+  --scrollbar:  rgba(138,32,32,0.25);
+  --scrollbar-h:rgba(138,32,32,0.45);
+}
+
+/* Silver Light — platinum panel, warm charcoal text */
+[data-theme="silver-lt"] {
+  --bg:         #e8eaec;
+  --surface:    #f8f9fa;
+  --surface-2:  #e8eaec;
+  --surface-3:  #d8dce0;
+  --primary:    #7a6840;
+  --on-primary: #f8f9fa;
+  --fg:         #16181a;
+  --fg-2:       #363c40;
+  --fg-3:       #546068;
+  --fg-4:       #8a9298;
+  --scrollbar:  rgba(122,104,64,0.25);
+  --scrollbar-h:rgba(122,104,64,0.45);
+}
+
+/* Pedalboard Light — military sage, dark olive text */
+[data-theme="pedalboard-lt"] {
+  --bg:         #dce8d8;
+  --surface:    #f0f8ec;
+  --surface-2:  #dce8d8;
+  --surface-3:  #cad8c4;
+  --primary:    #386820;
+  --on-primary: #f0f8ec;
+  --fg:         #0c1c08;
+  --fg-2:       #1c3810;
+  --fg-3:       #365828;
+  --fg-4:       #5a8048;
+  --scrollbar:  rgba(56,104,32,0.25);
+  --scrollbar-h:rgba(56,104,32,0.45);
+}
+
+/* Blackface Light — silver-blue Fender panel, navy text */
+[data-theme="blackface-lt"] {
+  --bg:         #d8e4f0;
+  --surface:    #f0f6fd;
+  --surface-2:  #d8e4f0;
+  --surface-3:  #c4d4e8;
+  --primary:    #1a5a9a;
+  --on-primary: #f0f6fd;
+  --fg:         #060e1c;
+  --fg-2:       #102040;
+  --fg-3:       #283c68;
+  --fg-4:       #506090;
+  --scrollbar:  rgba(26,90,154,0.25);
+  --scrollbar-h:rgba(26,90,154,0.45);
+}
+
+/* Plexi Light — warm parchment, deep mahogany text */
+[data-theme="plexi-lt"] {
+  --bg:         #f0e8c8;
+  --surface:    #fdf6e4;
+  --surface-2:  #f0e8c8;
+  --surface-3:  #e4d4a4;
+  --primary:    #8a6000;
+  --on-primary: #fdf6e4;
+  --fg:         #1c1000;
+  --fg-2:       #3a2800;
+  --fg-3:       #6a4810;
+  --fg-4:       #9a7030;
+  --scrollbar:  rgba(138,96,0,0.25);
+  --scrollbar-h:rgba(138,96,0,0.45);
+}
+
+/* ─── Base ───────────────────────────────────────────────────────────────────*/
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: 'Google Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+* { box-sizing: border-box; }
+
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-h); }
+
+/* Light-mode error colours */
+[data-theme="light"],
+[data-theme$="-lt"] {
+  --error-bg:     rgba(254,226,226,0.9);
+  --error-border: rgba(185,28,28,0.3);
+  --error-fg:     #b91c1c;
+}
+
+/* Light-mode border override — white/10 is invisible on light bg */
+[data-theme="light"] .border-white\/10,
+[data-theme$="-lt"]  .border-white\/10  { border-color: rgba(0,0,0,0.10) !important; }
+[data-theme="light"] .border-white\/20,
+[data-theme$="-lt"]  .border-white\/20  { border-color: rgba(0,0,0,0.16) !important; }
+[data-theme="light"] .divide-white\/10 > * + *,
+[data-theme$="-lt"]  .divide-white\/10 > * + * { border-color: rgba(0,0,0,0.10) !important; }
+
+/* ─── Prose (AI markdown) ────────────────────────────────────────────────────*/
+
+.prose-ai p {
+  font-size: 0.9rem;
+  line-height: 1.7;
+  color: var(--fg);
+  margin-bottom: 0.5rem;
+}
+
+.prose-ai p:last-child { margin-bottom: 0; }
+
+.prose-ai h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--fg);
+  margin-top: 0.75rem;
+  margin-bottom: 0.4rem;
+}
+
+.prose-ai h3 {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--fg-2);
+  margin-top: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.prose-ai ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.4rem 0;
+}
+
+.prose-ai ul li {
+  font-size: 0.875rem;
+  color: var(--fg-2);
+  padding: 0.15rem 0 0.15rem 1rem;
+  position: relative;
+}
+
+.prose-ai ul li::before {
+  content: '·';
+  position: absolute;
+  left: 0.25rem;
+  color: var(--primary);
+  font-weight: bold;
+}
+
+.prose-ai strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* ─── Animations ─────────────────────────────────────────────────────────────*/
+
+@keyframes bounce-dot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.4; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
+.typing-dot:nth-child(1) { animation: bounce-dot 1.2s ease-in-out infinite 0ms; }
+.typing-dot:nth-child(2) { animation: bounce-dot 1.2s ease-in-out infinite 150ms; }
+.typing-dot:nth-child(3) { animation: bounce-dot 1.2s ease-in-out infinite 300ms; }

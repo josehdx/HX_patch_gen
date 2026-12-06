@@ -1,0 +1,2187 @@
+rpshnosj{
+  "meta": {
+    "app_name": "Helix Native",
+    "app_version": 58851328,
+    "date": 0,
+    "device_id": 2490625,
+    "device_version": 0,
+    "name": "000_Like a Stone"
+  },
+  "preset": {
+    "cursor": {
+      "flow": 0,
+      "path": 0,
+      "position": 12
+    },
+    "flow": [
+      {
+        "b00": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b10",
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 0,
+          "slot": [
+            {
+              "model": "C63_InputHost",
+              "params": {
+                "Trim": {
+                  "controller": {
+                    "automation": 117571584
+                  },
+                  "value": 3.5762786865234375e-7
+                },
+                "decay": {
+                  "controller": {
+                    "automation": 117571586,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.009999999776482582
+                  },
+                  "snapshots": null,
+                  "value": 0.2268099966389686
+                },
+                "noiseGate": {
+                  "controller": {
+                    "automation": 117506048,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": false
+                },
+                "threshold": {
+                  "controller": {
+                    "automation": 117571585
+                  },
+                  "value": -45.9839973449707
+                }
+              }
+            }
+          ],
+          "type": "input"
+        },
+        "b01": {
+          "@enabled": {
+            "controller": {
+              "automation": 117506051,
+              "max": true,
+              "midisource": 0,
+              "min": false
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 1,
+          "slot": [
+            {
+              "model": "L6SPB_AcousGtrSimStereo",
+              "params": {
+                "Body": {
+                  "controller": {
+                    "automation": 117571587,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.33799999952316284
+                },
+                "Level": {
+                  "controller": {
+                    "automation": 117571590,
+                    "max": 6.0,
+                    "midisource": 0,
+                    "min": -60.0
+                  },
+                  "value": -0.7319998741149902
+                },
+                "Mode": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 3,
+                    "midisource": 84082812,
+                    "min": 0
+                  },
+                  "value": 2
+                },
+                "Shimmer": {
+                  "controller": {
+                    "automation": 117571589,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.4180000126361847
+                },
+                "Top": {
+                  "controller": {
+                    "automation": 117571588,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.15299999713897705
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b02": {
+          "@enabled": {
+            "controller": {
+              "automation": 0,
+              "max": true,
+              "midisource": 84082798,
+              "min": false,
+              "type": "targetbypass"
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "Trails": {
+                "controller": {
+                  "max": null,
+                  "midisource": 0,
+                  "min": null
+                }
+              }
+            }
+          },
+          "path": 0,
+          "position": 2,
+          "slot": [
+            {
+              "model": "VIC_DelayPolySustain",
+              "params": {
+                "Attack": {
+                  "controller": {
+                    "automation": 117571592,
+                    "max": 5.0,
+                    "midisource": 0,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 1.0358999994531275
+                },
+                "AutoEQ": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082689,
+                    "min": 0.0
+                  },
+                  "value": 1.0
+                },
+                "Decay": {
+                  "controller": {
+                    "automation": 117571593,
+                    "max": 5.0,
+                    "midisource": 0,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 0.9036000234425068
+                },
+                "FX Level": {
+                  "controller": {
+                    "automation": 117571596,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.550000011920929
+                },
+                "FreezeSwitch": {
+                  "value": false
+                },
+                "Interval": {
+                  "controller": {
+                    "automation": 117571591,
+                    "max": 24,
+                    "midisource": 0,
+                    "min": -36
+                  },
+                  "value": -18
+                },
+                "Level": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 6.0,
+                    "midisource": 84082688,
+                    "min": -60.0
+                  },
+                  "value": 6.0
+                },
+                "ModDepth": {
+                  "controller": {
+                    "automation": 117571595,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.21699999272823334
+                },
+                "ModFreq": {
+                  "controller": {
+                    "automation": 117571594,
+                    "max": 10.0,
+                    "midisource": 0,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 2.4957999881476165
+                },
+                "Operation": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 2,
+                    "midisource": 84082809,
+                    "min": 0
+                  },
+                  "value": 2
+                },
+                "RandDepth": {
+                  "controller": {
+                    "automation": 117571597,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.1860000044107437
+                },
+                "RandSpeed": {
+                  "controller": {
+                    "automation": 117571598,
+                    "max": 1.0,
+                    "midisource": 0,
+                    "min": 0.0
+                  },
+                  "value": 0.12600000202655792
+                },
+                "SyncSelect1": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082811,
+                    "min": 1
+                  },
+                  "value": 6
+                },
+                "SyncSelect2": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082810,
+                    "min": 1
+                  },
+                  "value": 6
+                },
+                "TempoSync1": {
+                  "value": true
+                },
+                "TempoSync2": {
+                  "value": true
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b03": {
+          "@enabled": {
+            "controller": {
+              "automation": 0,
+              "max": true,
+              "midisource": 84082799,
+              "min": false,
+              "type": "targetbypass"
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 5,
+          "slot": [
+            {
+              "model": "VIC_FeedbackSim",
+              "params": {
+                "Attack": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082691,
+                    "min": 0.15000000596046448
+                  },
+                  "value": 1.531889796257019
+                },
+                "DryCtrl": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 2,
+                    "midisource": 84082807,
+                    "min": 0
+                  },
+                  "value": 0
+                },
+                "DryLevel": {
+                  "controller": {
+                    "max": 0.0,
+                    "midisource": 84082693,
+                    "min": -60.0
+                  },
+                  "value": 0.0
+                },
+                "Enable": {
+                  "value": false
+                },
+                "FeedbackType": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 11,
+                    "midisource": 84082808,
+                    "min": 0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 1
+                },
+                "Gain": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082690,
+                    "min": 0.0
+                  },
+                  "value": 0.5433070659637451
+                },
+                "OffsetThresh": {
+                  "controller": {
+                    "max": -2.0,
+                    "midisource": 84082696,
+                    "min": -40.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": -30.724409103393555
+                },
+                "OnsetThresh": {
+                  "controller": {
+                    "max": 30.0,
+                    "midisource": 84082695,
+                    "min": 3.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 14.480315208435059
+                },
+                "Reference": {
+                  "controller": {
+                    "automation": 117506052,
+                    "max": 1,
+                    "midisource": 0,
+                    "min": 0
+                  },
+                  "value": 1
+                },
+                "ReleaseTime": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082692,
+                    "min": 0.15000000596046448
+                  },
+                  "value": 0.9791337847709656
+                },
+                "Retrigger": {
+                  "controller": {
+                    "automation": 117506053,
+                    "max": 1,
+                    "midisource": 0,
+                    "min": 0
+                  },
+                  "value": 0
+                },
+                "SilenceThresh": {
+                  "controller": {
+                    "max": -30.0,
+                    "midisource": 84082694,
+                    "min": -120.0
+                  },
+                  "value": -100.15747833251953
+                },
+                "Trails": {
+                  "controller": {
+                    "automation": 117506054,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false
+                  },
+                  "value": false
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b04": {
+          "@enabled": {
+            "controller": {
+              "automation": 117506055,
+              "max": true,
+              "midisource": 0,
+              "min": false
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 3,
+          "slot": [
+            {
+              "model": "L6SPB_PolyWham",
+              "params": {
+                "AutoEQ": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082701,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.7244094610214233
+                },
+                "HeelShift": {
+                  "controller": {
+                    "max": 24,
+                    "midisource": 84082698,
+                    "min": -24,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 5
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082703,
+                    "min": -60.0
+                  },
+                  "value": -0.23622143268585205
+                },
+                "Mix": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 1.0,
+                    "midisource": 84082702,
+                    "min": 0.0
+                  },
+                  "value": 1.0
+                },
+                "Position": {
+                  "controller": {
+                    "automation": 117571599,
+                    "max": 1.0,
+                    "midisource": 84082699,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.0
+                },
+                "ToeShift": {
+                  "controller": {
+                    "max": 24,
+                    "midisource": 84082700,
+                    "min": -24,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 24
+                },
+                "Tracking": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 3,
+                    "midisource": 84082806,
+                    "min": 0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 3
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b05": {
+          "@enabled": {
+            "controller": {
+              "automation": 0,
+              "max": true,
+              "midisource": 84082761,
+              "min": false,
+              "type": "targetbypass"
+            },
+            "snapshots": null,
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 6,
+          "slot": [
+            {
+              "model": "HD2_WahFasselMono",
+              "params": {
+                "FcHigh": {
+                  "controller": {
+                    "max": 5000.0,
+                    "midisource": 84082706,
+                    "min": 500.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 500.0
+                },
+                "FcLow": {
+                  "controller": {
+                    "max": 500.0,
+                    "midisource": 84082705,
+                    "min": 20.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 20.0
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082708,
+                    "min": -60.0
+                  },
+                  "value": -12.708660125732422
+                },
+                "Mix": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082707,
+                    "min": 0.0
+                  },
+                  "value": 0.17322835326194763
+                },
+                "Pedal": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 1.0,
+                    "midisource": 84082704,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.0
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b06": {
+          "@enabled": {
+            "controller": {
+              "automation": 0,
+              "max": true,
+              "midisource": 84082815,
+              "min": false,
+              "type": "targetbypass"
+            },
+            "snapshots": null,
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 7,
+          "slot": [
+            {
+              "model": "HD2_DistScream808Mono",
+              "params": {
+                "Gain": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082709,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.4724409580230713
+                },
+                "Level": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082711,
+                    "min": 0.0
+                  },
+                  "value": 0.8503937125205994
+                },
+                "Tone": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082710,
+                    "min": 0.0
+                  },
+                  "value": 0.7165354490280151
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b07": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b11",
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {}
+          },
+          "path": 1,
+          "position": 13,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "P35_OutputPath2A",
+              "params": {
+                "gain": {
+                  "value": 0.0
+                },
+                "pan": {
+                  "value": 0.5
+                }
+              }
+            }
+          ],
+          "type": "output"
+        },
+        "b08": {
+          "@enabled": {
+            "controller": {
+              "automation": 117506056
+            },
+            "snapshots": null,
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 8,
+          "slot": [
+            {
+              "model": "HD2_AmpGSG100",
+              "params": {
+                "Bass": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082713,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.29921260476112366
+                },
+                "Bias": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082724,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.4960629940032959
+                },
+                "BiasX": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082725,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.4960629940032959
+                },
+                "Bright": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 2,
+                    "midisource": 84082805,
+                    "min": 0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0
+                },
+                "ChVol": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082717,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.8031495809555054
+                },
+                "Drive": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082712,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.35433071851730347
+                },
+                "FETBoost": {
+                  "controller": {
+                    "automation": 117506060,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": false
+                },
+                "Hum": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082722,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.5039370059967041
+                },
+                "JazzRock": {
+                  "controller": {
+                    "automation": 117506058,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": false
+                },
+                "Master": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082718,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.4566929042339325
+                },
+                "Mid": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082714,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.7952755689620972
+                },
+                "MidSwitch": {
+                  "controller": {
+                    "automation": 117506057,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": true
+                },
+                "ODDrive": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082719,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.4330708682537079
+                },
+                "ODLevel": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082720,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.3858267664909363
+                },
+                "ODSwitch": {
+                  "controller": {
+                    "automation": 117506059,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": true
+                },
+                "PAB": {
+                  "controller": {
+                    "automation": 117506061,
+                    "max": true,
+                    "midisource": 0,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": false
+                },
+                "Presence": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082716,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.6614173054695129
+                },
+                "Ripple": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082723,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.5039370059967041
+                },
+                "Sag": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082721,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.5196850299835205
+                },
+                "Treble": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082715,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.6141732335090637
+                }
+              }
+            }
+          ],
+          "type": "amp"
+        },
+        "b09": {
+          "@enabled": {
+            "controller": {
+              "automation": 117506062,
+              "max": true,
+              "midisource": 0,
+              "min": false
+            },
+            "snapshots": null,
+            "value": true
+          },
+          "favorite": 0,
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "CpuMonitor": {
+                "value": false
+              },
+              "EvtIdx": {
+                "value": -1
+              },
+              "bypass": {
+                "value": false
+              },
+              "dual": {
+                "value": true
+              },
+              "upper": {
+                "value": true
+              }
+            }
+          },
+          "path": 0,
+          "position": 9,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "HD2_CabMicIr_1x12OpenCastWithPan",
+              "params": {
+                "Angle": {
+                  "value": 0.0
+                },
+                "Delay": {
+                  "value": 0.0
+                },
+                "Distance": {
+                  "value": 1.0
+                },
+                "HighCut": {
+                  "value": 6500.0
+                },
+                "IrData": {
+                  "value": 0
+                },
+                "Level": {
+                  "value": 0.0
+                },
+                "LowCut": {
+                  "value": 80.0
+                },
+                "Mic": {
+                  "value": 0
+                },
+                "Pan": {
+                  "value": 0.0
+                },
+                "Position": {
+                  "value": 0.4000000059604645
+                }
+              }
+            },
+            {
+              "@enabled": true,
+              "model": "HD2_CabMicIr_1x12OpenCastWithPan",
+              "params": {
+                "Angle": {
+                  "value": 0.0
+                },
+                "Delay": {
+                  "value": 0.018000001087784767
+                },
+                "Distance": {
+                  "value": 1.0
+                },
+                "HighCut": {
+                  "value": 6500.0
+                },
+                "IrData": {
+                  "value": 0
+                },
+                "Level": {
+                  "value": 0.0
+                },
+                "LowCut": {
+                  "value": 80.0
+                },
+                "Mic": {
+                  "value": 5
+                },
+                "Pan": {
+                  "value": 1.0
+                },
+                "Position": {
+                  "value": 0.4000000059604645
+                }
+              }
+            }
+          ],
+          "type": "cab"
+        },
+        "b10": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b00",
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {}
+          },
+          "path": 0,
+          "position": 13,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "C63_OutputHost",
+              "params": {
+                "gain": {
+                  "value": 0.0
+                },
+                "pan": {
+                  "value": 0.5
+                }
+              }
+            }
+          ],
+          "type": "output"
+        },
+        "b11": {
+          "@enabled": {
+            "snapshots": null,
+            "value": true
+          },
+          "endpoint": "b07",
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "bypass": {
+                "value": false
+              }
+            }
+          },
+          "path": 0,
+          "position": 12,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "P35_AppDSPSplitAB",
+              "params": {
+                "RouteTo": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082814,
+                    "min": 0.0
+                  },
+                  "value": 0.5
+                },
+                "enable": {
+                  "value": true
+                }
+              }
+            }
+          ],
+          "type": "split"
+        },
+        "b13": {
+          "@enabled": {
+            "controller": {
+              "automation": 0,
+              "max": true,
+              "midisource": 84082813,
+              "min": false
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "CpuMonitor": {
+                "value": false
+              },
+              "EvtIdx": {
+                "value": -1
+              },
+              "bypass": {
+                "value": false
+              },
+              "upper": {
+                "value": true
+              }
+            }
+          },
+          "path": 0,
+          "position": 10,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "HX2_EQParametricStereo",
+              "params": {
+                "HighCut": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082746,
+                    "min": 20.0
+                  },
+                  "value": 8515.43359375
+                },
+                "HighCutEnable": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082745,
+                    "min": false
+                  },
+                  "value": true
+                },
+                "HighCutSlope": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 3,
+                    "midisource": 84082803,
+                    "min": 0
+                  },
+                  "value": 0
+                },
+                "HighEnable": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082738,
+                    "min": false
+                  },
+                  "value": true
+                },
+                "HighFreq": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082739,
+                    "min": 20.0
+                  },
+                  "value": 4582.3623046875
+                },
+                "HighGain": {
+                  "controller": {
+                    "max": 24.0,
+                    "midisource": 84082741,
+                    "min": -24.0
+                  },
+                  "value": 2.0787391662597656
+                },
+                "HighQ": {
+                  "controller": {
+                    "max": 20.0,
+                    "midisource": 84082740,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 1.510236144065857
+                },
+                "HighShelfEnable": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082742,
+                    "min": false
+                  },
+                  "value": false
+                },
+                "HighShelfFreq": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082743,
+                    "min": 20.0
+                  },
+                  "value": 20.0
+                },
+                "HighShelfGain": {
+                  "controller": {
+                    "max": 24.0,
+                    "midisource": 84082744,
+                    "min": -24.0
+                  },
+                  "value": -24.0
+                },
+                "Level": {
+                  "controller": {
+                    "max": 12.0,
+                    "midisource": 84082747,
+                    "min": -60.0
+                  },
+                  "value": 0.09448957443237305
+                },
+                "LowCut": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082726,
+                    "min": 20.0
+                  },
+                  "value": 20.0
+                },
+                "LowCutEnable": {
+                  "controller": {
+                    "automation": 117506063
+                  },
+                  "value": true
+                },
+                "LowCutSlope": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 3,
+                    "midisource": 84082804,
+                    "min": 0
+                  },
+                  "value": 0
+                },
+                "LowEnable": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082730,
+                    "min": false
+                  },
+                  "value": true
+                },
+                "LowFreq": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082731,
+                    "min": 20.0
+                  },
+                  "value": 177.3228302001953
+                },
+                "LowGain": {
+                  "controller": {
+                    "max": 24.0,
+                    "midisource": 84082733,
+                    "min": -24.0
+                  },
+                  "value": -2.456693172454834
+                },
+                "LowQ": {
+                  "controller": {
+                    "max": 20.0,
+                    "midisource": 84082732,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 1.510236144065857
+                },
+                "LowShelfEnable": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082727,
+                    "min": false
+                  },
+                  "value": false
+                },
+                "LowShelfFreq": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082728,
+                    "min": 20.0
+                  },
+                  "value": 20.0
+                },
+                "LowShelfGain": {
+                  "controller": {
+                    "max": 24.0,
+                    "midisource": 84082729,
+                    "min": -24.0
+                  },
+                  "value": -24.0
+                },
+                "MidEnable": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082734,
+                    "min": false
+                  },
+                  "value": true
+                },
+                "MidFreq": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082735,
+                    "min": 20.0
+                  },
+                  "value": 1278.5826416015625
+                },
+                "MidGain": {
+                  "controller": {
+                    "max": 24.0,
+                    "midisource": 84082737,
+                    "min": -24.0
+                  },
+                  "value": 3.59055233001709
+                },
+                "MidQ": {
+                  "controller": {
+                    "max": 20.0,
+                    "midisource": 84082736,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 1.040157437324524
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b14": {
+          "@enabled": {
+            "controller": {
+              "automation": 117506049,
+              "max": true,
+              "midisource": 0,
+              "min": false
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "CpuMonitor": {
+                "value": false
+              },
+              "EvtIdx": {
+                "value": -1
+              },
+              "bypass": {
+                "value": false
+              },
+              "upper": {
+                "value": true
+              }
+            }
+          },
+          "path": 0,
+          "position": 4,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "HD2_PitchPitchWhamMono",
+              "params": {
+                "Heel": {
+                  "controller": {
+                    "max": 24,
+                    "midisource": 84082698,
+                    "min": -24
+                  },
+                  "value": 5
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082703,
+                    "min": -60.0
+                  },
+                  "value": -0.23622143268585205
+                },
+                "Mix": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082702,
+                    "min": 0.0
+                  },
+                  "value": 1.0
+                },
+                "Pedal": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082699,
+                    "min": 0.0
+                  },
+                  "value": 0.0
+                },
+                "Toe": {
+                  "controller": {
+                    "max": 24,
+                    "midisource": 84082700,
+                    "min": -24
+                  },
+                  "value": 24
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        }
+      },
+      {
+        "b00": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b11",
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {}
+          },
+          "path": 0,
+          "position": 0,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "C63_InputNone",
+              "params": {
+                "Trim": {
+                  "value": 0.0
+                },
+                "decay": {
+                  "value": 0.10000000149011612
+                },
+                "noiseGate": {
+                  "value": false
+                },
+                "threshold": {
+                  "value": -48.0
+                }
+              }
+            }
+          ],
+          "type": "input"
+        },
+        "b04": {
+          "@enabled": {
+            "snapshots": null,
+            "value": true
+          },
+          "branch": "b14",
+          "endpoint": "b05",
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "bypass": {
+                "value": false
+              }
+            }
+          },
+          "path": 0,
+          "position": 11,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "P35_AppDSPSplitY",
+              "params": {
+                "BalanceA": {
+                  "value": 0.5
+                },
+                "BalanceB": {
+                  "value": 0.5
+                },
+                "enable": {
+                  "value": true
+                }
+              }
+            }
+          ],
+          "type": "split"
+        },
+        "b05": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b04",
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {}
+          },
+          "path": 1,
+          "position": 13,
+          "slot": [
+            {
+              "@enabled": true,
+              "model": "C63_OutputHost",
+              "params": {
+                "gain": {
+                  "value": 0.0
+                },
+                "pan": {
+                  "value": 0.5
+                }
+              }
+            }
+          ],
+          "type": "output"
+        },
+        "b06": {
+          "@enabled": {
+            "controller": {
+              "max": true,
+              "midisource": 84082778,
+              "min": false,
+              "type": "targetbypass"
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 2,
+          "slot": [
+            {
+              "model": "HD2_Rotary122RotaryStereo",
+              "params": {
+                "Blend": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082784,
+                    "min": 0.0
+                  },
+                  "value": 0.4960629940032959
+                },
+                "Drive": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082783,
+                    "min": 0.0
+                  },
+                  "value": 0.29921260476112366
+                },
+                "FastSpeed": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082781,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.7086614370346069
+                },
+                "Headroom": {
+                  "controller": {
+                    "max": 12.0,
+                    "midisource": 84082787,
+                    "min": -12.0
+                  },
+                  "value": 0.09448814392089844
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082786,
+                    "min": -60.0
+                  },
+                  "value": -5.433069229125977
+                },
+                "Mix": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082785,
+                    "min": 0.0
+                  },
+                  "value": 0.4330708682537079
+                },
+                "RampTime": {
+                  "controller": {
+                    "max": 2,
+                    "midisource": 84082782,
+                    "min": 0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0
+                },
+                "SlowSpeed": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082780,
+                    "min": 0.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0.8031495809555054
+                },
+                "Speed": {
+                  "controller": {
+                    "max": true,
+                    "midisource": 84082779,
+                    "min": false,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": false
+                },
+                "SyncSelect1": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082802,
+                    "min": 1
+                  },
+                  "value": 12
+                },
+                "SyncSelect2": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082801,
+                    "min": 1
+                  },
+                  "value": 12
+                },
+                "TempoSync1": {
+                  "value": true
+                },
+                "TempoSync2": {
+                  "value": true
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b07": {
+          "@enabled": {
+            "controller": {
+              "automation": 0,
+              "max": true,
+              "midisource": 84082748,
+              "min": false
+            },
+            "snapshots": null,
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "Trails": {
+                "controller": {
+                  "max": true,
+                  "midisource": 84082760,
+                  "min": false,
+                  "type": "param"
+                },
+                "snapshots": null,
+                "value": true
+              }
+            }
+          },
+          "path": 0,
+          "position": 12,
+          "slot": [
+            {
+              "model": "VIC_ReverbRotatingStereo",
+              "params": {
+                "BassBoost": {
+                  "controller": {
+                    "max": 3.0,
+                    "midisource": 84082756,
+                    "min": -15.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": -8.196850776672363
+                },
+                "BassFreq": {
+                  "controller": {
+                    "max": 500.0,
+                    "midisource": 84082755,
+                    "min": 20.0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 329.9212646484375
+                },
+                "Damping": {
+                  "controller": {
+                    "max": 20000.0,
+                    "midisource": 84082752,
+                    "min": 500.0
+                  },
+                  "value": 3110.236083984375
+                },
+                "Decay": {
+                  "controller": {
+                    "max": 45.099998474121094,
+                    "midisource": 84082749,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 4.351968288421631
+                },
+                "Diffusion": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082751,
+                    "min": 0.0
+                  },
+                  "value": 0.36220473051071167
+                },
+                "HighCut": {
+                  "controller": {
+                    "max": 20100.0,
+                    "midisource": 84082758,
+                    "min": 500.0
+                  },
+                  "value": 8525.1962890625
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082759,
+                    "min": -60.0
+                  },
+                  "value": -14.267714500427246
+                },
+                "LowCut": {
+                  "controller": {
+                    "max": 1000.0,
+                    "midisource": 84082757,
+                    "min": 19.899999618530273
+                  },
+                  "value": 274.5716552734375
+                },
+                "Mix": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082753,
+                    "min": 0.0
+                  },
+                  "value": 0.22834645211696625
+                },
+                "Motion": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082754,
+                    "min": 0.0
+                  },
+                  "value": 0.5590550899505615
+                },
+                "Predelay": {
+                  "controller": {
+                    "max": 0.20000000298023224,
+                    "midisource": 84082750,
+                    "min": 0.0
+                  },
+                  "value": 0.03307086601853371
+                },
+                "RoomSize": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 2,
+                    "midisource": 84082797,
+                    "min": 0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b11": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b00",
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 13,
+          "slot": [
+            {
+              "model": "C63_OutputHost",
+              "params": {
+                "gain": {
+                  "value": -0.02000093460083008
+                },
+                "pan": {
+                  "value": 0.5
+                }
+              }
+            }
+          ],
+          "type": "output"
+        },
+        "b13": {
+          "@enabled": {
+            "controller": {
+              "max": true,
+              "midisource": 84082788,
+              "min": false
+            },
+            "snapshots": null,
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 3,
+          "slot": [
+            {
+              "model": "HD2_TremoloOpticalTremStereo",
+              "params": {
+                "Intensity": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082790,
+                    "min": 0.0
+                  },
+                  "value": 1.0
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082792,
+                    "min": -60.0
+                  },
+                  "value": 1.3228329420089722
+                },
+                "Speed": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082789,
+                    "min": 0.0
+                  },
+                  "value": 0.7007874250411987
+                },
+                "Spread": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082791,
+                    "min": 0.0
+                  },
+                  "value": 0.7637795209884644
+                },
+                "SyncSelect1": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082800,
+                    "min": 1
+                  },
+                  "value": 12
+                },
+                "TempoSync1": {
+                  "value": true
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b14": {
+          "@enabled": {
+            "controller": {
+              "automation": 117506050,
+              "max": true,
+              "midisource": 0,
+              "min": false
+            },
+            "snapshots": null,
+            "value": false
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            },
+            "params": {
+              "Trails": {
+                "controller": {
+                  "max": true,
+                  "midisource": 84082777,
+                  "min": false
+                },
+                "value": false
+              }
+            }
+          },
+          "path": 1,
+          "position": 12,
+          "slot": [
+            {
+              "model": "HD2_DelayCrissCrossStereo",
+              "params": {
+                "BitDepth": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 7,
+                    "midisource": 84082794,
+                    "min": 0
+                  },
+                  "value": 7
+                },
+                "Crossfeed": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082770,
+                    "min": 0.0
+                  },
+                  "value": 0.4015747904777527
+                },
+                "FeedbackA": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082764,
+                    "min": 0.0
+                  },
+                  "value": 0.29921260476112366
+                },
+                "FeedbackB": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082765,
+                    "min": 0.0
+                  },
+                  "value": 0.29921260476112366
+                },
+                "Headroom": {
+                  "controller": {
+                    "max": 12.0,
+                    "midisource": 84082771,
+                    "min": -12.0
+                  },
+                  "value": -11.622047424316406
+                },
+                "HighCut": {
+                  "controller": {
+                    "max": 20100.0,
+                    "midisource": 84082776,
+                    "min": 500.0
+                  },
+                  "value": 4975.59033203125
+                },
+                "Level": {
+                  "controller": {
+                    "max": 6.0,
+                    "midisource": 84082769,
+                    "min": -60.0
+                  },
+                  "value": -1.7952758073806763
+                },
+                "LowCut": {
+                  "controller": {
+                    "max": 500.0,
+                    "midisource": 84082775,
+                    "min": 19.899999618530273
+                  },
+                  "value": 19.899999618530273
+                },
+                "Mix": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082768,
+                    "min": 0.0
+                  },
+                  "value": 0.25984251499176025
+                },
+                "ModDepth": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082773,
+                    "min": 0.0
+                  },
+                  "value": 0.0
+                },
+                "ModRate": {
+                  "controller": {
+                    "max": 10.0,
+                    "midisource": 84082772,
+                    "min": 0.10000000149011612
+                  },
+                  "value": 0.10000000149011612
+                },
+                "PanA": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082766,
+                    "min": 0.0
+                  },
+                  "value": 0.0
+                },
+                "PanB": {
+                  "controller": {
+                    "max": 1.0,
+                    "midisource": 84082767,
+                    "min": 0.0
+                  },
+                  "value": 1.0
+                },
+                "Phase": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 2,
+                    "midisource": 84082795,
+                    "min": 0,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 0
+                },
+                "SampleRate": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 7,
+                    "midisource": 84082793,
+                    "min": 0
+                  },
+                  "value": 7
+                },
+                "Shape": {
+                  "controller": {
+                    "max": 3,
+                    "midisource": 84082774,
+                    "min": 2,
+                    "type": "param"
+                  },
+                  "snapshots": null,
+                  "value": 2
+                },
+                "SyncSelect1": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082796,
+                    "min": 1
+                  },
+                  "value": 12
+                },
+                "SyncSelect2": {
+                  "controller": {
+                    "automation": 0,
+                    "max": 19,
+                    "midisource": 84082697,
+                    "min": 1
+                  },
+                  "value": 12
+                },
+                "TempoSync1": {
+                  "value": true
+                },
+                "TempoSync2": {
+                  "value": true
+                },
+                "TimeA": {
+                  "controller": {
+                    "max": 2.0,
+                    "midisource": 84082762,
+                    "min": 0.0
+                  },
+                  "value": 0.0
+                },
+                "TimeB": {
+                  "controller": {
+                    "max": 2.0,
+                    "midisource": 84082763,
+                    "min": 0.0
+                  },
+                  "value": 0.0
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        }
+      }
+    ],
+    "params": {
+      "activesnapshot": 1,
+      "inputlevel": 0.06000065803527832,
+      "inst1Z": "FirstBlock",
+      "inst2Z": "FirstBlock",
+      "outputlevel": -7.667998552322388,
+      "tempo": 120.0
+    },
+    "snapshots": [
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 1",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": true
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 2",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": true
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 3",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": true
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 4",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": false
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 5",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": false
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 6",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": true
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 7",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": true
+      },
+      {
+        "color": "auto",
+        "name": "SNAPSHOT 8",
+        "source": 0,
+        "tempo": 120.0,
+        "valid": true
+      }
+    ]
+  }
+}
