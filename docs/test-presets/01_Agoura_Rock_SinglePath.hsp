@@ -1,0 +1,467 @@
+rpshnosj{
+  "meta": {
+    "device_id": 2490624,
+    "device_version": 0,
+    "date": 1796575627,
+    "name": "01 Agoura Rock SinglePath"
+  },
+  "preset": {
+    "cursor": {
+      "flow": 0,
+      "path": 0,
+      "position": 1
+    },
+    "flow": [
+      {
+        "b00": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b01",
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 0,
+          "slot": [
+            {
+              "model": "C63_InputHost",
+              "params": {}
+            }
+          ],
+          "type": "input"
+        },
+        "b01": {
+          "@enabled": {
+            "value": true
+          },
+          "endpoint": "b00",
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 13,
+          "slot": [
+            {
+              "model": "C63_OutputHost",
+              "params": {}
+            }
+          ],
+          "type": "output"
+        },
+        "b02": {
+          "@enabled": {
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 1,
+          "slot": [
+            {
+              "model": "HD2_DistAlpacaRougeMono",
+              "params": {
+                "Drive": {
+                  "value": 1
+                },
+                "HiCut": {
+                  "value": 0
+                },
+                "Volume": {
+                  "value": 0.7200000286102295
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b03": {
+          "@enabled": {
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 2,
+          "slot": [
+            {
+              "model": "Agoura_AmpBrit2203MV",
+              "params": {
+                "AmpCabPeak2Fc": {
+                  "value": 1000
+                },
+                "AmpCabPeak2G": {
+                  "value": 0
+                },
+                "AmpCabPeak2Q": {
+                  "value": 0.7070000171661377
+                },
+                "AmpCabPeakFc": {
+                  "value": 100
+                },
+                "AmpCabPeakG": {
+                  "value": 0
+                },
+                "AmpCabPeakQ": {
+                  "value": 0.7070000171661377
+                },
+                "AmpCabShelfF": {
+                  "value": 1000
+                },
+                "AmpCabShelfG": {
+                  "value": 0
+                },
+                "AmpCabZFir": {
+                  "value": 0
+                },
+                "AmpCabZUpdate": {
+                  "value": 0
+                },
+                "Bass": {
+                  "value": 0.25999999046325684
+                },
+                "Drive": {
+                  "value": 0.62
+                },
+                "Hype": {
+                  "value": 0
+                },
+                "Jack": {
+                  "value": 0
+                },
+                "Level": {
+                  "value": 6
+                },
+                "Master": {
+                  "value": 0.68
+                },
+                "Mid": {
+                  "value": 0.5
+                },
+                "Presence": {
+                  "value": 0.9200000166893004
+                },
+                "Ripple": {
+                  "value": 0
+                },
+                "Sag": {
+                  "value": 0
+                },
+                "Treble": {
+                  "value": 0.8700000047683716
+                },
+                "ZPrePost": {
+                  "value": 0.30000001192092896
+                }
+              }
+            }
+          ],
+          "type": "amp"
+        },
+        "b04": {
+          "@enabled": {
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 3,
+          "slot": [
+            {
+              "model": "HD2_CabMicIr_4x12BritV30WithPan",
+              "params": {
+                "Angle": {
+                  "value": 45
+                },
+                "Delay": {
+                  "value": 0
+                },
+                "Distance": {
+                  "value": 2.5
+                },
+                "HighCut": {
+                  "value": 9000
+                },
+                "IrData": {
+                  "value": 0
+                },
+                "Level": {
+                  "value": 0
+                },
+                "LowCut": {
+                  "value": 80
+                },
+                "Mic": {
+                  "value": 2
+                },
+                "Pan": {
+                  "value": 0.5
+                },
+                "Position": {
+                  "value": 0
+                }
+              }
+            }
+          ],
+          "type": "cab"
+        },
+        "b05": {
+          "@enabled": {
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 4,
+          "slot": [
+            {
+              "model": "HX2_EQParametricMono",
+              "params": {
+                "HighCut": {
+                  "value": 20000
+                },
+                "HighCutEnable": {
+                  "value": true
+                },
+                "HighCutSlope": {
+                  "value": 1
+                },
+                "HighEnable": {
+                  "value": true
+                },
+                "HighFreq": {
+                  "value": 5000
+                },
+                "HighGain": {
+                  "value": 0
+                },
+                "HighQ": {
+                  "value": 0.7070000171661377
+                },
+                "HighShelfEnable": {
+                  "value": true
+                },
+                "HighShelfFreq": {
+                  "value": 8000
+                },
+                "HighShelfGain": {
+                  "value": 0
+                },
+                "Level": {
+                  "value": 0
+                },
+                "LowCut": {
+                  "value": 20
+                },
+                "LowCutEnable": {
+                  "value": true
+                },
+                "LowCutSlope": {
+                  "value": 1
+                },
+                "LowEnable": {
+                  "value": true
+                },
+                "LowFreq": {
+                  "value": 573.381103515625
+                },
+                "LowGain": {
+                  "value": -2
+                },
+                "LowQ": {
+                  "value": 2.9000000953674316
+                },
+                "LowShelfEnable": {
+                  "value": true
+                },
+                "LowShelfFreq": {
+                  "value": 80
+                },
+                "LowShelfGain": {
+                  "value": 0.5
+                },
+                "MidEnable": {
+                  "value": true
+                },
+                "MidFreq": {
+                  "value": 1829.7281494140625
+                },
+                "MidGain": {
+                  "value": -0.4000000059604645
+                },
+                "MidQ": {
+                  "value": 2.200000047683716
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b06": {
+          "@enabled": {
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 5,
+          "slot": [
+            {
+              "model": "HD2_DL4AnalogDelayStereo",
+              "params": {
+                "Bass": {
+                  "value": 0.6299999952316284
+                },
+                "Feedback": {
+                  "value": 0.2300000041723251
+                },
+                "Level": {
+                  "value": 0
+                },
+                "Mix": {
+                  "value": 0.22
+                },
+                "SyncSelect1": {
+                  "value": 6
+                },
+                "TempoSync1": {
+                  "value": false
+                },
+                "Time": {
+                  "value": 0.19499999284744263
+                },
+                "Treble": {
+                  "value": 0.07000000029802322
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        },
+        "b07": {
+          "@enabled": {
+            "value": true
+          },
+          "harness": {
+            "@enabled": {
+              "value": true
+            }
+          },
+          "path": 0,
+          "position": 6,
+          "slot": [
+            {
+              "model": "HD2_ReverbGanymedeStereo",
+              "params": {
+                "Decay": {
+                  "value": 0.7400000095367432
+                },
+                "Level": {
+                  "value": 0
+                },
+                "Mix": {
+                  "value": 0.25
+                },
+                "Modulation": {
+                  "value": 0.699999988079071
+                },
+                "Predelay": {
+                  "value": 0.08299999684095383
+                },
+                "Tone": {
+                  "value": 0.6000000238418579
+                }
+              }
+            }
+          ],
+          "type": "fx"
+        }
+      }
+    ],
+    "params": {
+      "activesnapshot": 0,
+      "inputlevel": 0,
+      "outputlevel": 0,
+      "inst1Z": "FirstBlock",
+      "inst2Z": "FirstBlock",
+      "tempo": 124
+    },
+    "snapshots": [
+      {
+        "name": "Rhythm",
+        "color": 0,
+        "source": 0,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Lead Boost",
+        "color": 0,
+        "source": 1,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Cleanish",
+        "color": 0,
+        "source": 2,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Ambient",
+        "color": 0,
+        "source": 3,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Snapshot 5",
+        "color": 0,
+        "source": 4,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Snapshot 6",
+        "color": 0,
+        "source": 5,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Snapshot 7",
+        "color": 0,
+        "source": 6,
+        "tempo": 124,
+        "valid": true
+      },
+      {
+        "name": "Snapshot 8",
+        "color": 0,
+        "source": 7,
+        "tempo": 124,
+        "valid": true
+      }
+    ]
+  }
+}

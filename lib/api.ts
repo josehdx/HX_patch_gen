@@ -1,157 +1,87 @@
-import { v4 as uuidv4 } from 'uuid'
-import type { Message, QrResult } from './types'
-import { getDefaultDevice } from './storage'
+import type { DecodedPresetSummary, HspPresetResult, Message } from './types'
+import { getAiSettings } from './storage'
 
 export interface ChatResponse {
   message: string
-  qr?: QrResult
+  hsp?: HspPresetResult
   sources?: { title: string; url: string }[]
 }
 
 const BASE = '/api'
 
-function getDeviceId(): string {
-  if (typeof window === 'undefined') return ''
-  let id = localStorage.getItem('device_id')
-  if (!id) { id = uuidv4(); localStorage.setItem('device_id', id) }
-  return id
-}
-
-function getToken(): string | null {
-  if (typeof window === 'undefined') return null
-  return localStorage.getItem('auth_token')
-}
-
-function setToken(token: string) {
-  localStorage.setItem('auth_token', token)
-}
-
-async function authenticate(): Promise<void> {
-  const res = await fetch(`${BASE}/auth/device`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ deviceId: getDeviceId() }),
-  })
-  if (!res.ok) throw new Error(`Auth failed: ${res.status}`)
-  const data = await res.json()
-  setToken(data.token)
-}
-
-export async function initAuth(): Promise<void> {
-  if (!getToken()) await authenticate()
-}
-
-export async function sendChat(messages: Message[], signal?: AbortSignal, device?: string): Promise<ChatResponse> {
-  let token = getToken()
-  if (!token) {
-    await authenticate()
-    token = getToken()!
-  }
-
+export async function sendChat(
+  messages: Message[],
+  signal?: AbortSignal,
+  currentPresetSummary?: DecodedPresetSummary | null
+): Promise<ChatResponse> {
+  const aiSettings = getAiSettings()
   const res = await fetch(`${BASE}/chat`, {
     method: 'POST',
     signal,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      'x-default-device': device ?? getDefaultDevice(),
     },
-    body: JSON.stringify({ messages }),
+    body: JSON.stringify({
+      messages,
+      ...(currentPresetSummary ? { currentPresetSummary } : {}),
+      aiConfig: {
+        provider: aiSettings.provider,
+        model: aiSettings.model,
+        apiKey: aiSettings.apiKey,
+        tavilyApiKey: aiSettings.tavilyApiKey ?? '',
+      },
+    }),
   })
-
-  if (res.status === 401) {
-    localStorage.removeItem('auth_token')
-    await authenticate()
-    return sendChat(messages, undefined, device)
-  }
 
   if (!res.ok) {
     let message = `Server error ${res.status}`
     try {
       const body = await res.json()
       if (body?.error && typeof body.error === 'string') message = body.error
-    } catch { /* ignore parse errors */ }
+    } catch {
+      /* ignore parse errors */
+    }
     throw new Error(message)
   }
 
   const data = await res.json()
   return {
     message: data.message ?? '',
-    qr: data.qr,
+    hsp: data.hsp,
     sources: data.sources,
   }
 }
 
-export async function scanQrFromFile(file: File): Promise<{ qrString: string; imageBase64: string } | null> {
-  let token = getToken()
-  if (!token) { await authenticate(); token = getToken()! }
+export async function decodeHspFile(
+  file: File
+): Promise<{ summary: DecodedPresetSummary; hspString: string; filename: string }> {
   const formData = new FormData()
   formData.append('file', file)
-  const res = await fetch(`${BASE}/scan-qr`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}` },
-    body: formData,
-  })
-  if (!res.ok) return null
-  const data = await res.json()
-  if (!data.found) return null
-  return { qrString: data.qrString, imageBase64: data.imageBase64 }
-}
-
-export interface DecodeResult {
-  presetName: string
-  deviceName: string
-  deviceId?: string
-  settings: import('./types').QrResult['settings']
-}
-
-export async function decodeQr(qrString: string): Promise<DecodeResult | null> {
-  let token = getToken()
-  if (!token) { await authenticate(); token = getToken() }
   const res = await fetch(`${BASE}/decode`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ qrString }),
+    body: formData,
   })
-  if (!res.ok) return null
-  return res.json()
-}
-
-
-export async function identifyQr(importNote: string): Promise<{ artist: string | null; song: string | null }> {
-  let token = getToken()
-  if (!token) { await authenticate(); token = getToken()! }
-  try {
-    const res = await fetch(`${BASE}/identify-qr`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ importNote }),
-    })
-    if (!res.ok) return { artist: null, song: null }
-    return res.json()
-  } catch {
-    return { artist: null, song: null }
-  }
-}
-
-export async function convertPreset(qrString: string, targetDevice: string, presetName?: string): Promise<import('./types').QrResult | null> {
-  let token = getToken()
-  if (!token) { await authenticate(); token = getToken()! }
-
-  const res = await fetch(`${BASE}/convert`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-      'x-default-device': targetDevice,
-    },
-    body: JSON.stringify({ qrString, targetDevice, presetName }),
-  })
-  if (!res.ok) {
-    let message = `Conversion failed (${res.status})`
-    try { const b = await res.json(); if (b?.error) message = b.error } catch { /* ignore */ }
-    throw new Error(message)
-  }
   const data = await res.json()
-  return data.qr ?? null
+  if (!res.ok) {
+    throw new Error(data?.error ?? `Failed to decode .hsp file (${res.status})`)
+  }
+  const hspString = await file.text()
+  return {
+    summary: data.summary,
+    hspString,
+    filename: file.name.endsWith('.hsp') ? file.name : `${file.name}.hsp`,
+  }
+}
+
+export function downloadHspFile(filename: string, hspString: string): void {
+  const safeName = filename.endsWith('.hsp') ? filename : `${filename}.hsp`
+  const blob = new Blob([hspString], { type: 'application/octet-stream' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = safeName
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
 }

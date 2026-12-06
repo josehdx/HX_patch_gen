@@ -1,20 +1,42 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getDeviceIdFromRequest } from '@/lib/server/jwt'
-import { decodeQRString } from '@/lib/server/qr-encoder'
+import { decodeHspString } from '@/lib/server/hsp-decoder'
 
 export async function POST(request: NextRequest) {
-  const deviceId = getDeviceIdFromRequest(request.headers.get('Authorization'))
-  if (!deviceId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const contentType = request.headers.get('content-type') ?? ''
+    let rawHsp = ''
 
-  const body = await request.json()
-  const { qrString } = body
+    if (contentType.includes('multipart/form-data')) {
+      const formData = await request.formData()
+      const file = formData.get('file') as File | null
+      if (!file) {
+        return NextResponse.json({ error: 'Missing .hsp file' }, { status: 400 })
+      }
+      rawHsp = await file.text()
+    } else {
+      const body = await request.json()
+      if (typeof body?.hspString === 'string') {
+        rawHsp = body.hspString
+      } else if (typeof body?.content === 'string') {
+        rawHsp = body.content
+      }
+    }
 
-  if (!qrString || typeof qrString !== 'string') {
-    return NextResponse.json({ error: 'Missing qrString' }, { status: 400 })
+    if (!rawHsp.trim()) {
+      return NextResponse.json({ error: 'Missing .hsp content' }, { status: 400 })
+    }
+
+    const decoded = decodeHspString(rawHsp)
+    if (!decoded.ok) {
+      return NextResponse.json({ error: decoded.error ?? 'Invalid .hsp file' }, { status: 400 })
+    }
+
+    return NextResponse.json({
+      summary: decoded.summary,
+      document: decoded.document,
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to decode .hsp file'
+    return NextResponse.json({ error: message }, { status: 500 })
   }
-
-  const result = decodeQRString(qrString)
-  if (!result) return NextResponse.json({ error: 'Invalid or unsupported QR code' }, { status: 400 })
-
-  return NextResponse.json(result)
 }

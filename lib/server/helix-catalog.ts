@@ -1,0 +1,279 @@
+import fs from 'fs'
+import path from 'path'
+
+export type HelixModelCategory =
+  | 'amp'
+  | 'cab'
+  | 'distortion'
+  | 'delay'
+  | 'reverb'
+  | 'modulation'
+  | 'dynamics'
+  | 'eq'
+  | 'filter'
+  | 'pitch'
+  | 'synth'
+  | 'wah'
+  | 'routing'
+  | 'other'
+
+export interface HelixParamSchema {
+  valueType: 'float' | 'integer' | 'boolean' | 'string'
+  min: number | null
+  max: number | null
+  observedMin?: number | null
+  observedMax?: number | null
+  sampleValue?: number | boolean | string
+}
+
+export interface HelixCatalogModel {
+  model: string
+  type: string
+  category: HelixModelCategory
+  verifiedParams: boolean
+  maxSlotsSeen?: number
+  occurrences?: number
+  harnessParams?: string[]
+  params: Record<string, HelixParamSchema>
+}
+
+interface RawStadiumCatalog {
+  stats?: { uniqueModels?: number }
+  models: Record<
+    string,
+    {
+      model: string
+      type: string
+      maxSlotsSeen?: number
+      occurrences?: number
+      harnessParams?: string[]
+      params: Record<string, HelixParamSchema>
+    }
+  >
+}
+
+const DATA_DIR = path.join(process.cwd(), 'lib', 'server', 'data')
+
+function mapBinaryBlockToModelId(rawName: string): string {
+  if (rawName.startsWith('AmpAgoura') && rawName !== 'AmpAgoura') {
+    return `Agoura_Amp${rawName.slice('AmpAgoura'.length)}`
+  }
+  if (rawName.startsWith('Amp') && !rawName.startsWith('AmpCab') && rawName !== 'AmpAddCab') {
+    return `HD2_Amp${rawName.slice('Amp'.length)}`
+  }
+  if (rawName.startsWith('Preamp')) {
+    return `HD2_Preamp${rawName.slice('Preamp'.length)}`
+  }
+  if (rawName.startsWith('CabMicIr_')) {
+    return `HD2_CabMicIr_${rawName.slice('CabMicIr_'.length)}`
+  }
+  if (rawName.startsWith('EQParametric')) {
+    return `HX2_EQParametric${rawName.slice('EQParametric'.length)}`
+  }
+  if (rawName.startsWith('Dyn')) {
+    return `VIC_Dyn${rawName.slice('Dyn'.length)}`
+  }
+  return rawName
+}
+
+function inferCategory(modelId: string, blockType: string): HelixModelCategory {
+  const lower = modelId.toLowerCase()
+  if (blockType === 'amp' || lower.includes('amp') || lower.includes('preamp')) return 'amp'
+  if (blockType === 'cab' || lower.includes('cab') || lower.includes('ir_')) return 'cab'
+  if (blockType === 'input' || blockType === 'output' || blockType === 'split' || blockType === 'join' || lower.includes('split') || lower.includes('join') || lower.includes('input') || lower.includes('output') || lower.includes('looper') || lower.includes('send') || lower.includes('return')) return 'routing'
+  if (lower.includes('wah')) return 'wah'
+  if (lower.includes('dist') || lower.includes('fuzz') || lower.includes('drive') || lower.includes('scream') || lower.includes('rat') || lower.includes('klon') || lower.includes('tube')) return 'distortion'
+  if (lower.includes('delay') || lower.includes('echo') || lower.includes('dly')) return 'delay'
+  if (lower.includes('reverb') || lower.includes('verb') || lower.includes('hall') || lower.includes('plate') || lower.includes('spring') || lower.includes('room')) return 'reverb'
+  if (lower.includes('chorus') || lower.includes('flang') || lower.includes('phas') || lower.includes('trem') || lower.includes('vib') || lower.includes('rotary') || lower.includes('mod')) return 'modulation'
+  if (lower.includes('dyn') || lower.includes('comp') || lower.includes('gate') || lower.includes('limit')) return 'dynamics'
+  if (lower.includes('eq') || lower.includes('shelf') || lower.includes('graphic') || lower.includes('parametric')) return 'eq'
+  if (lower.includes('filter') || lower.includes('tron') || lower.includes('autofilter')) return 'filter'
+  if (lower.includes('pitch') || lower.includes('wham') || lower.includes('octav') || lower.includes('poly')) return 'pitch'
+  if (lower.includes('synth') || lower.includes('fm') || lower.includes('growl')) return 'synth'
+  return 'other'
+}
+
+function loadCatalog(): {
+  models: Map<string, HelixCatalogModel>
+  verifiedCount: number
+  catalogOnlyCount: number
+  registryNames: string[]
+} {
+  const models = new Map<string, HelixCatalogModel>()
+  let verifiedCount = 0
+  let catalogOnlyCount = 0
+
+  const catalogPath = path.join(DATA_DIR, 'stadium-catalog.json')
+  if (fs.existsSync(catalogPath)) {
+    const raw = JSON.parse(fs.readFileSync(catalogPath, 'utf8')) as RawStadiumCatalog
+    for (const [id, entry] of Object.entries(raw.models ?? {})) {
+      models.set(id, {
+        model: entry.model || id,
+        type: entry.type || 'fx',
+        category: inferCategory(id, entry.type || 'fx'),
+        verifiedParams: true,
+        maxSlotsSeen: entry.maxSlotsSeen,
+        occurrences: entry.occurrences,
+        harnessParams: entry.harnessParams,
+        params: entry.params ?? {},
+      })
+      verifiedCount++
+    }
+  }
+
+  const binaryBlocksPath = path.join(DATA_DIR, '03_binary_blocks_filtered.txt')
+  if (fs.existsSync(binaryBlocksPath)) {
+    const lines = fs.readFileSync(binaryBlocksPath, 'utf8').split(/\r?\n/)
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const mappedId = mapBinaryBlockToModelId(trimmed)
+      if (!models.has(mappedId)) {
+        const type = mappedId.includes('Amp') ? 'amp' : mappedId.includes('Cab') ? 'cab' : 'fx'
+        models.set(mappedId, {
+          model: mappedId,
+          type,
+          category: inferCategory(mappedId, type),
+          verifiedParams: false,
+          params: {},
+        })
+        catalogOnlyCount++
+      }
+    }
+  }
+
+  const registryPath = path.join(DATA_DIR, '04_binary_registry_slice.txt')
+  const registryNames = fs.existsSync(registryPath)
+    ? fs.readFileSync(registryPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+    : []
+
+  return { models, verifiedCount, catalogOnlyCount, registryNames }
+}
+
+const catalogState = loadCatalog()
+
+export function getCatalogStats(): {
+  verifiedCount: number
+  catalogOnlyCount: number
+  totalCount: number
+  registryNamesCount: number
+} {
+  return {
+    verifiedCount: catalogState.verifiedCount,
+    catalogOnlyCount: catalogState.catalogOnlyCount,
+    totalCount: catalogState.models.size,
+    registryNamesCount: catalogState.registryNames.length,
+  }
+}
+
+export function getModel(modelId: string): HelixCatalogModel | undefined {
+  return catalogState.models.get(modelId)
+}
+
+export function listModelsByCategory(
+  category: HelixModelCategory,
+  verifiedOnly = false
+): HelixCatalogModel[] {
+  const results: HelixCatalogModel[] = []
+  for (const m of catalogState.models.values()) {
+    if (m.category === category && (!verifiedOnly || m.verifiedParams)) {
+      results.push(m)
+    }
+  }
+  return results
+}
+
+export function searchModels(
+  query: string,
+  category?: HelixModelCategory,
+  verifiedOnly = false
+): HelixCatalogModel[] {
+  const q = query.trim().toLowerCase()
+  const results: HelixCatalogModel[] = []
+  for (const m of catalogState.models.values()) {
+    if (category && m.category !== category) continue
+    if (verifiedOnly && !m.verifiedParams) continue
+    if (!q || m.model.toLowerCase().includes(q)) {
+      results.push(m)
+    }
+  }
+  return results
+}
+
+export function validateAndClampParams(
+  modelId: string,
+  rawParams: Record<string, unknown>
+): Record<string, number | boolean | string> {
+  const model = catalogState.models.get(modelId)
+  const out: Record<string, number | boolean | string> = {}
+
+  if (!model || !model.verifiedParams) {
+    for (const [k, v] of Object.entries(rawParams)) {
+      if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
+        out[k] = v
+      }
+    }
+    return out
+  }
+
+  for (const [paramName, schema] of Object.entries(model.params)) {
+    const rawVal = rawParams[paramName]
+    if (rawVal === undefined) {
+      if (schema.sampleValue !== undefined) {
+        out[paramName] = schema.sampleValue
+      }
+      continue
+    }
+
+    if (schema.valueType === 'boolean') {
+      out[paramName] = Boolean(rawVal)
+      continue
+    }
+
+    if (schema.valueType === 'string') {
+      out[paramName] = String(rawVal)
+      continue
+    }
+
+    // integer or float
+    let num = typeof rawVal === 'number' ? rawVal : Number(rawVal)
+    if (!Number.isFinite(num)) {
+      num = typeof schema.sampleValue === 'number' ? schema.sampleValue : 0
+    }
+
+    let minBound: number | null = schema.min
+    let maxBound: number | null = schema.max
+
+    if (minBound === null && maxBound === null) {
+      const lowerName = paramName.toLowerCase()
+      if (lowerName === 'pan' || lowerName.endsWith('pan')) {
+        minBound = 0
+        maxBound = 1
+      } else if (lowerName === 'lowcut' || lowerName === 'highcut') {
+        minBound = 20
+        maxBound = 20100
+      } else if (lowerName === 'distance') {
+        minBound = 1
+        maxBound = 12
+      } else if (lowerName === 'mic') {
+        minBound = 0
+        maxBound = 15
+      } else if (lowerName === 'level') {
+        minBound = -60
+        maxBound = 12
+      }
+    }
+
+    if (minBound !== null && num < minBound) num = minBound
+    if (maxBound !== null && num > maxBound) num = maxBound
+
+    if (schema.valueType === 'integer') {
+      num = Math.round(num)
+    }
+
+    out[paramName] = num
+  }
+
+  return out
+}

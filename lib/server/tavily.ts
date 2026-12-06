@@ -1,25 +1,20 @@
-import db from './db'
-
 const TAVILY_API_URL = 'https://api.tavily.com/search'
+const searchCache = new Map<string, SearchResult>()
 
 export interface SearchResult {
   text: string
   sources: { title: string; url: string }[]
 }
 
-export async function webSearch(query: string): Promise<SearchResult> {
-  // Check cache first
-  const cached = db.prepare('SELECT result FROM web_search_cache WHERE query = ?').get(query) as { result: string } | undefined
-  if (cached) {
-    try {
-      const parsed = JSON.parse(cached.result)
-      if (parsed && typeof parsed.text === 'string') return parsed as SearchResult
-    } catch {}
-    // Legacy cache entry (plain string)
-    return { text: cached.result, sources: [] }
-  }
+export async function webSearch(
+  query: string,
+  apiKeyOverride?: string
+): Promise<SearchResult> {
+  // Check in-memory cache first
+  const cached = searchCache.get(query)
+  if (cached) return cached
 
-  const apiKey = process.env.TAVILY_API_KEY
+  const apiKey = (apiKeyOverride || process.env.TAVILY_API_KEY || '').trim()
   if (!apiKey) return { text: 'Web search unavailable — no TAVILY_API_KEY configured.', sources: [] }
 
   const res = await fetch(TAVILY_API_URL, {
@@ -39,7 +34,7 @@ export async function webSearch(query: string): Promise<SearchResult> {
     .slice(0, 4000)
 
   const result: SearchResult = { text: text || 'No results found.', sources }
-  db.prepare('INSERT OR REPLACE INTO web_search_cache (query, result, cached_at) VALUES (?, ?, datetime(\'now\'))').run(query, JSON.stringify(result))
+  searchCache.set(query, result)
 
   return result
 }

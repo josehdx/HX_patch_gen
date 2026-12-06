@@ -1,8 +1,8 @@
 {
-  "id": "/?app=mighty-qr",
-  "name": "Mighty AI QR",
-  "short_name": "Mighty QR",
-  "description": "Generate NUX MightyAmp QR codes from natural language tone descriptions",
+  "id": "/?app=helix-stadium-patch-ai",
+  "name": "Helix Stadium Native Patch AI",
+  "short_name": "Helix AI",
+  "description": "Generate, inspect, and refine Line 6 Helix Stadium Native .hsp presets with AI",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#202124",
