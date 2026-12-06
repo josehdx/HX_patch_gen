@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AiProvider, AiSettings, WebSearchMode } from '@/lib/types'
 import { saveAiSettings } from '@/lib/storage'
 
@@ -70,6 +70,30 @@ export default function SettingsModal({
 
   const [showKey, setShowKey] = useState(false)
   const [showTavily, setShowTavily] = useState(false)
+  const [targetVersion, setTargetVersion] = useState<string>(
+    initialSettings.targetVersion || '1.3.3.1'
+  )
+  const [catalogMeta, setCatalogMeta] = useState<{
+    availableVersions: string[]
+    countsByVersion: Record<string, number>
+  }>({
+    availableVersions: ['1.3.3.1', '1.4.0'],
+    countsByVersion: {},
+  })
+
+  useEffect(() => {
+    fetch('/api/catalog-meta')
+      .then((r) => r.json())
+      .then((d) => {
+        if (Array.isArray(d?.availableVersions) && d.availableVersions.length > 0) {
+          setCatalogMeta({
+            availableVersions: d.availableVersions,
+            countsByVersion: d.countsByVersion ?? {},
+          })
+        }
+      })
+      .catch(() => {})
+  }, [])
 
   const handleProviderChange = (next: AiProvider) => {
     setProvider(next)
@@ -119,6 +143,7 @@ export default function SettingsModal({
       localBaseUrl: localBaseUrl.trim() || 'http://127.0.0.1:11434/v1',
       webSearchMode,
       searxngUrl: searxngUrl.trim() || 'http://127.0.0.1:8080',
+      targetVersion,
     }
     saveAiSettings(next)
     onSaved(next)
@@ -352,6 +377,31 @@ export default function SettingsModal({
               className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
             />
           )}
+        </div>
+
+        {/* Helix Stadium Native Version */}
+        <div className="space-y-1.5 pt-2 border-t border-white/10">
+          <label className="block text-xs font-medium text-fg-2">
+            Helix Stadium Native Version
+          </label>
+          <select
+            value={targetVersion}
+            onChange={(e) => setTargetVersion(e.target.value)}
+            className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+          >
+            {catalogMeta.availableVersions.map((ver) => {
+              const count = catalogMeta.countsByVersion[ver]
+              return (
+                <option key={ver} value={ver}>
+                  v{ver}
+                  {typeof count === 'number' ? ` (${count} models)` : ''}
+                </option>
+              )
+            })}
+          </select>
+          <p className="text-[10px] text-fg-4">
+            Selecting 1.3.3.1 restricts amps and FX to models compatible with v1.3.3.1; selecting 1.4.0 unlocks newer v1.4 models.
+          </p>
         </div>
 
         <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">

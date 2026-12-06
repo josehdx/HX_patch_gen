@@ -16,6 +16,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   localBaseUrl: 'http://127.0.0.1:11434/v1',
   webSearchMode: 'auto',
   searxngUrl: 'http://127.0.0.1:8080',
+  targetVersion: '1.3.3.1',
 }
 
 export function getAiSettings(): AiSettings {
@@ -56,6 +57,10 @@ export function getAiSettings(): AiSettings {
         typeof parsed?.searxngUrl === 'string' && parsed.searxngUrl.trim()
           ? parsed.searxngUrl.trim()
           : DEFAULT_AI_SETTINGS.searxngUrl,
+      targetVersion:
+        typeof parsed?.targetVersion === 'string' && parsed.targetVersion.trim()
+          ? parsed.targetVersion.trim()
+          : DEFAULT_AI_SETTINGS.targetVersion,
     }
   } catch {
     return DEFAULT_AI_SETTINGS

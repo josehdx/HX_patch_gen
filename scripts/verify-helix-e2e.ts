@@ -3,7 +3,11 @@ import path from 'path'
 import { decodeHspString } from '../lib/server/hsp-decoder'
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import { validateHspDocument } from '../lib/server/helix-schema'
-import { getCatalogStats, searchModels } from '../lib/server/helix-catalog'
+import {
+  getCatalogStats,
+  getCountsByVersion,
+  searchModels,
+} from '../lib/server/helix-catalog'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -43,13 +47,38 @@ function writeAndVerifyPreset(
 }
 
 function main() {
-  // 1. Assert 240 parameter-verified models
+  // 1. Assert 240+ parameter-verified models and version counts
   const stats = getCatalogStats()
+  const countsByVersion = getCountsByVersion()
   console.log('Catalog stats:', stats)
+  console.log('Counts by version:', countsByVersion)
   assert(
-    stats.verifiedCount === 240,
-    `Expected 240 verified models, got ${stats.verifiedCount}`
+    (countsByVersion['1.3.3.1'] ?? 0) === 240,
+    `Expected 240 models for 1.3.3.1, got ${countsByVersion['1.3.3.1']}`
   )
+  assert(
+    (countsByVersion['1.4.0'] ?? 0) > 240,
+    `Expected >240 models for 1.4.0, got ${countsByVersion['1.4.0']}`
+  )
+
+  // Version gating check: v1.4.0-only model rejected on 1.3.3.1, allowed on 1.4.0
+  const v14Rejected = encodeHspPreset(
+    {
+      name: 'V14 Gating Test',
+      flows: [{ blocks: [{ modelId: 'Agoura_AmpBritSL100', type: 'amp' }] }],
+    },
+    '1.3.3.1'
+  )
+  assert(!v14Rejected.ok, 'Expected Agoura_AmpBritSL100 to be REJECTED for targetVersion 1.3.3.1')
+  const v14Allowed = encodeHspPreset(
+    {
+      name: 'V14 Gating Test',
+      flows: [{ blocks: [{ modelId: 'Agoura_AmpBritSL100', type: 'amp' }] }],
+    },
+    '1.4.0'
+  )
+  assert(v14Allowed.ok, `Expected Agoura_AmpBritSL100 to be ALLOWED for targetVersion 1.4.0: ${v14Allowed.errors.join('; ')}`)
+  console.log('[PASS] Version gating: Agoura_AmpBritSL100 rejected on 1.3.3.1, allowed on 1.4.0')
 
   // 2. Decode & validate docs/000_Like a Stone.hsp
   const samplePath = path.join(process.cwd(), 'docs', '000_Like a Stone.hsp')

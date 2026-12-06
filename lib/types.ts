@@ -12,6 +12,7 @@ export interface AiSettings {
   localBaseUrl?: string
   webSearchMode?: WebSearchMode
   searxngUrl?: string
+  targetVersion?: string
 }
 
 export interface Message {

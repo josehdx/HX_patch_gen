@@ -28,9 +28,11 @@ export interface HelixParamSchema {
 
 export interface HelixCatalogModel {
   model: string
+  displayName?: string
   type: string
   category: HelixModelCategory
   verifiedParams: boolean
+  minVersion?: string
   maxSlotsSeen?: number
   occurrences?: number
   harnessParams?: string[]
@@ -38,18 +40,44 @@ export interface HelixCatalogModel {
 }
 
 interface RawStadiumCatalog {
+  availableVersions?: string[]
+  defaultVersion?: string
+  installedPluginVersion?: string
   stats?: { uniqueModels?: number }
   models: Record<
     string,
     {
       model: string
+      displayName?: string
       type: string
+      minVersion?: string
       maxSlotsSeen?: number
       occurrences?: number
       harnessParams?: string[]
       params: Record<string, HelixParamSchema>
     }
   >
+}
+
+export function compareStadiumVersions(a: string, b: string): number {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0)
+  const len = Math.max(pa.length, pb.length)
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0
+    const vb = pb[i] ?? 0
+    if (va !== vb) return va - vb
+  }
+  return 0
+}
+
+export function isModelAllowedForVersion(
+  model: HelixCatalogModel | undefined,
+  targetVersion: string
+): boolean {
+  if (!model) return false
+  const minVer = model.minVersion ?? '1.3.3.1'
+  return compareStadiumVersions(minVer, targetVersion) <= 0
 }
 
 const DATA_DIR = path.join(process.cwd(), 'lib', 'server', 'data')
@@ -99,20 +127,32 @@ function loadCatalog(): {
   verifiedCount: number
   catalogOnlyCount: number
   registryNames: string[]
+  availableVersions: string[]
+  defaultVersion: string
 } {
   const models = new Map<string, HelixCatalogModel>()
   let verifiedCount = 0
   let catalogOnlyCount = 0
+  let availableVersions: string[] = ['1.3.3.1']
+  let defaultVersion = '1.3.3.1'
 
   const catalogPath = path.join(DATA_DIR, 'stadium-catalog.json')
   if (fs.existsSync(catalogPath)) {
     const raw = JSON.parse(fs.readFileSync(catalogPath, 'utf8')) as RawStadiumCatalog
+    if (Array.isArray(raw.availableVersions) && raw.availableVersions.length > 0) {
+      availableVersions = raw.availableVersions
+    }
+    if (typeof raw.defaultVersion === 'string' && raw.defaultVersion.trim()) {
+      defaultVersion = raw.defaultVersion.trim()
+    }
     for (const [id, entry] of Object.entries(raw.models ?? {})) {
       models.set(id, {
         model: entry.model || id,
+        displayName: entry.displayName || entry.model || id,
         type: entry.type || 'fx',
         category: inferCategory(id, entry.type || 'fx'),
         verifiedParams: true,
+        minVersion: entry.minVersion || defaultVersion,
         maxSlotsSeen: entry.maxSlotsSeen,
         occurrences: entry.occurrences,
         harnessParams: entry.harnessParams,
@@ -148,10 +188,39 @@ function loadCatalog(): {
     ? fs.readFileSync(registryPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
     : []
 
-  return { models, verifiedCount, catalogOnlyCount, registryNames }
+  return {
+    models,
+    verifiedCount,
+    catalogOnlyCount,
+    registryNames,
+    availableVersions,
+    defaultVersion,
+  }
 }
 
 const catalogState = loadCatalog()
+
+export function getAvailableVersions(): string[] {
+  return [...catalogState.availableVersions]
+}
+
+export function getDefaultVersion(): string {
+  return catalogState.defaultVersion
+}
+
+export function getCountsByVersion(): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const ver of catalogState.availableVersions) {
+    let count = 0
+    for (const m of catalogState.models.values()) {
+      if (m.verifiedParams && isModelAllowedForVersion(m, ver)) {
+        count++
+      }
+    }
+    counts[ver] = count
+  }
+  return counts
+}
 
 export function getCatalogStats(): {
   verifiedCount: number
@@ -173,13 +242,15 @@ export function getModel(modelId: string): HelixCatalogModel | undefined {
 
 export function listModelsByCategory(
   category: HelixModelCategory,
-  verifiedOnly = false
+  verifiedOnly = false,
+  targetVersion?: string
 ): HelixCatalogModel[] {
   const results: HelixCatalogModel[] = []
   for (const m of catalogState.models.values()) {
-    if (m.category === category && (!verifiedOnly || m.verifiedParams)) {
-      results.push(m)
-    }
+    if (m.category !== category) continue
+    if (verifiedOnly && !m.verifiedParams) continue
+    if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
+    results.push(m)
   }
   return results
 }
@@ -187,14 +258,20 @@ export function listModelsByCategory(
 export function searchModels(
   query: string,
   category?: HelixModelCategory,
-  verifiedOnly = false
+  verifiedOnly = false,
+  targetVersion?: string
 ): HelixCatalogModel[] {
   const q = query.trim().toLowerCase()
   const results: HelixCatalogModel[] = []
   for (const m of catalogState.models.values()) {
     if (category && m.category !== category) continue
     if (verifiedOnly && !m.verifiedParams) continue
-    if (!q || m.model.toLowerCase().includes(q)) {
+    if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
+    if (
+      !q ||
+      m.model.toLowerCase().includes(q) ||
+      (m.displayName && m.displayName.toLowerCase().includes(q))
+    ) {
       results.push(m)
     }
   }

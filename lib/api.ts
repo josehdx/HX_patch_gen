@@ -29,6 +29,7 @@ export async function sendChat(
       ...(currentPresetSummary ? { currentPresetSummary } : {}),
       ...(currentPresetDocument ? { currentPresetDocument } : {}),
       ...(typeof lockStructure === 'boolean' ? { lockStructure } : {}),
+      targetVersion: aiSettings.targetVersion ?? '1.3.3.1',
       aiConfig: {
         provider: aiSettings.provider,
         model: aiSettings.model,

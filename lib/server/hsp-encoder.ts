@@ -9,7 +9,7 @@ import {
   serializeHspDocument,
   validateHspDocument,
 } from './helix-schema'
-import { getModel, validateAndClampParams } from './helix-catalog'
+import { getModel, isModelAllowedForVersion, validateAndClampParams } from './helix-catalog'
 
 export interface HighLevelSlotSpec {
   modelId: string
@@ -96,12 +96,40 @@ export function sanitizeHspFilename(name: string): string {
   return `${cleaned || 'Helix_Stadium_Preset'}.hsp`
 }
 
-export function encodeHspPreset(spec: HighLevelPresetSpec): EncodeHspResult {
+export function encodeHspPreset(
+  spec: HighLevelPresetSpec,
+  targetVersion?: string
+): EncodeHspResult {
   const tempo = typeof spec.tempo === 'number' && Number.isFinite(spec.tempo) ? spec.tempo : 120
   const flowsSpec = Array.isArray(spec.flows) ? spec.flows.slice(0, 2) : []
 
   if (flowsSpec.length === 0) {
     return { ok: false, errors: ['At least 1 flow is required'] }
+  }
+
+  if (targetVersion) {
+    const versionErrors: string[] = []
+    for (const f of flowsSpec) {
+      for (const blk of f.blocks ?? []) {
+        const m = getModel(blk.modelId)
+        if (m && !isModelAllowedForVersion(m, targetVersion)) {
+          versionErrors.push(
+            `Model "${blk.modelId}" requires Helix Stadium Native v${m.minVersion} (targetVersion is v${targetVersion})`
+          )
+        }
+        if (blk.dualCabSlot) {
+          const dm = getModel(blk.dualCabSlot.modelId)
+          if (dm && !isModelAllowedForVersion(dm, targetVersion)) {
+            versionErrors.push(
+              `Dual-cab model "${blk.dualCabSlot.modelId}" requires Helix Stadium Native v${dm.minVersion} (targetVersion is v${targetVersion})`
+            )
+          }
+        }
+      }
+    }
+    if (versionErrors.length > 0) {
+      return { ok: false, errors: versionErrors }
+    }
   }
 
   const builtFlows: HspFlow[] = flowsSpec.map((flowSpec, flowIdx) => {

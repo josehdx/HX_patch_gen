@@ -405,6 +405,8 @@ export default function Home() {
               </span>
               <span className="text-fg-4">•</span>
               <span className="font-mono text-fg-3 max-w-[140px] truncate">{aiSettings.model}</span>
+              <span className="text-fg-4">•</span>
+              <span className="font-mono text-fg-3">v{aiSettings.targetVersion ?? '1.3.3.1'}</span>
             </button>
             <button
               type="button"

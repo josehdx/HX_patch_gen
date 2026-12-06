@@ -1,8 +1,10 @@
 import { GoogleGenAI, type Content, type FunctionDeclaration, type Part } from '@google/genai'
 import type { AiProvider, WebSearchMode } from '../types'
 import {
+  getDefaultVersion,
   getModel,
   HelixModelCategory,
+  isModelAllowedForVersion,
   listModelsByCategory,
   searchModels,
   validateAndClampParams,
@@ -41,6 +43,7 @@ export interface RunChatOptions {
   systemInstruction: string
   currentPresetDocument?: HspDocument
   lockStructure?: boolean
+  targetVersion?: string
 }
 
 const VALID_CATEGORIES: HelixModelCategory[] = [
@@ -274,11 +277,17 @@ async function executeHelixTool(
   input: Record<string, unknown>,
   opts: Pick<
     RunChatOptions,
-    'tavilyApiKey' | 'webSearchMode' | 'searxngUrl' | 'currentPresetDocument' | 'lockStructure'
+    | 'tavilyApiKey'
+    | 'webSearchMode'
+    | 'searxngUrl'
+    | 'currentPresetDocument'
+    | 'lockStructure'
+    | 'targetVersion'
   >,
   collectedSources: { title: string; url: string }[],
   onHspGenerated: (hsp: HspResult) => void
 ): Promise<Record<string, unknown>> {
+  const targetVersion = opts.targetVersion || getDefaultVersion()
   if (name === 'search_rig_tone') {
     const query = String(input.query ?? '')
     const res = await searchRigTone(query, {
@@ -294,12 +303,14 @@ async function executeHelixTool(
 
   if (name === 'list_helix_models') {
     const category = String(input.category ?? 'other') as HelixModelCategory
-    const models = listModelsByCategory(category, true)
+    const models = listModelsByCategory(category, true, targetVersion)
     return {
       category,
+      targetVersion,
       count: models.length,
       models: models.map((m) => ({
         modelId: m.model,
+        displayName: m.displayName ?? m.model,
         type: m.type,
         paramCount: Object.keys(m.params).length,
       })),
@@ -309,12 +320,14 @@ async function executeHelixTool(
   if (name === 'search_helix_models') {
     const query = String(input.query ?? '')
     const category = input.category ? (String(input.category) as HelixModelCategory) : undefined
-    const models = searchModels(query, category, true)
+    const models = searchModels(query, category, true, targetVersion)
     return {
       query,
+      targetVersion,
       count: models.length,
       models: models.slice(0, 40).map((m) => ({
         modelId: m.model,
+        displayName: m.displayName ?? m.model,
         category: m.category,
         type: m.type,
         paramCount: Object.keys(m.params).length,
@@ -329,10 +342,16 @@ async function executeHelixTool(
       const m = getModel(id)
       if (!m || !m.verifiedParams) {
         result[id] = { error: 'Model not found in verified catalog' }
+      } else if (!isModelAllowedForVersion(m, targetVersion)) {
+        result[id] = {
+          error: `Model "${id}" requires Helix Stadium Native v${m.minVersion} and is not available in targetVersion v${targetVersion}. Pick a model supported in v${targetVersion}.`,
+        }
       } else {
         result[id] = {
+          displayName: m.displayName ?? m.model,
           category: m.category,
           type: m.type,
+          minVersion: m.minVersion,
           params: m.params,
         }
       }
@@ -342,7 +361,7 @@ async function executeHelixTool(
 
   if (name === 'generate_helix_preset') {
     const spec = input as unknown as HighLevelPresetSpec
-    const encoded = encodeHspPreset(spec)
+    const encoded = encodeHspPreset(spec, targetVersion)
     if (!encoded.ok || !encoded.hspString || !encoded.filename) {
       return {
         ok: false,
@@ -438,6 +457,13 @@ async function executeHelixTool(
             `Skipped model change on ${flowIdx}:${blockKey} (${primarySlot.model} -> ${u.model}) while lockStructure=true`
           )
         } else {
+          const newModelEntry = getModel(u.model.trim())
+          if (newModelEntry && !isModelAllowedForVersion(newModelEntry, targetVersion)) {
+            skippedStructuralEdits.push(
+              `Rejected model "${u.model.trim()}" on ${flowIdx}:${blockKey}: requires v${newModelEntry.minVersion} (targetVersion is v${targetVersion})`
+            )
+            continue
+          }
           // Check if placing a mono block downstream of a stereo block
           const isMonoNew = !u.model.toLowerCase().includes('stereo')
           const hasUpstreamStereo = Object.values(flow).some(

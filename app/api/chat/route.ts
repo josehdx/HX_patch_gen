@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { runChat, SYSTEM_PROMPT_FULL } from '@/lib/server/ai-tools'
+import { getAvailableVersions, getDefaultVersion } from '@/lib/server/helix-catalog'
 import type { AiProvider, WebSearchMode } from '@/lib/types'
 
 export const maxDuration = 300
@@ -57,7 +58,21 @@ export async function POST(request: NextRequest) {
   console.log('[chat] request received')
 
   const body = await request.json()
-  const { messages, currentPresetSummary, currentPresetDocument, lockStructure, aiConfig } = body
+  const {
+    messages,
+    currentPresetSummary,
+    currentPresetDocument,
+    lockStructure,
+    targetVersion: rawTargetVersion,
+    aiConfig,
+  } = body
+
+  const availableVersions = getAvailableVersions()
+  const defaultVersion = getDefaultVersion()
+  const targetVersion =
+    typeof rawTargetVersion === 'string' && availableVersions.includes(rawTargetVersion)
+      ? rawTargetVersion
+      : defaultVersion
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
@@ -114,7 +129,9 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  console.log(`[chat] provider=${provider} model=${model} msgs=${cleanMessages.length}`)
+  console.log(
+    `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} msgs=${cleanMessages.length}`
+  )
 
   try {
     const result = await runChat({
@@ -126,9 +143,10 @@ export async function POST(request: NextRequest) {
       localBaseUrl,
       webSearchMode,
       searxngUrl,
-      systemInstruction: SYSTEM_PROMPT_FULL,
+      systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.`,
       currentPresetDocument: currentPresetDocument ?? undefined,
       lockStructure: Boolean(lockStructure),
+      targetVersion,
     })
 
     console.log('[chat] done')
