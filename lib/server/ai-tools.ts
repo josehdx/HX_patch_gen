@@ -1301,7 +1301,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const lockStructureRules =
     opts.lockStructure && opts.currentPresetDocument
       ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_helix_models\` or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\`.\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Pitch/Whammy, Drive, Delay, or Reverb block), because omitting \`enabled\` leaves it OFF.\n4. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it.
-5. When modifying an existing preset, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call. Report EVERY enabled block and setting honestly from \`finalBlocks\`.`
+5. When modifying an existing preset, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call. Report EVERY enabled block and setting honestly from \`finalBlocks\`.
+6. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing. NEVER list unchanged blocks or routing blocks (\`b00\`, \`input\`, \`output\`, \`split\`, \`join\`), and NEVER invent \`blockKey\` values not present in the active preset.`
       : ''
 
   const systemContent =
@@ -1328,6 +1329,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const maxTurns = opts.provider === 'local' ? 16 : 12
   let localWebSearchCalls = 0
   let clarificationRequested = false
+  let localTruncationRetried = false
 
   for (let turn = 0; turn < maxTurns; turn++) {
     const res = await fetch(endpoint, {
@@ -1339,6 +1341,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       body: JSON.stringify({
         model: opts.model,
         ...(clarificationRequested ? {} : { tools }),
+        ...(opts.provider === 'local' ? { max_tokens: 2048 } : {}),
         messages: conversation,
       }),
       signal: opts.provider === 'local' ? AbortSignal.timeout(180_000) : undefined,
@@ -1362,6 +1365,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
     const data = (await res.json()) as {
       choices: Array<{
+        finish_reason?: string | null
         message: {
           role: string
           content: string | null
@@ -1442,7 +1446,22 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       }
     }
 
-    if (toolCalls.length === 0) break
+    if (toolCalls.length === 0) {
+      if (
+        opts.provider === 'local' &&
+        data.choices?.[0]?.finish_reason === 'length' &&
+        !localTruncationRetried
+      ) {
+        localTruncationRetried = true
+        conversation.push({
+          role: 'user',
+          content:
+            'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (no unchanged or invented blockKeys).',
+        })
+        continue
+      }
+      break
+    }
 
     conversation.push(assistantMsgForHistory)
 
