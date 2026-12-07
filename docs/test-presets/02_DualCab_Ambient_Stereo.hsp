@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796641726,
+    "date": 1796648019,
     "name": "02 DualCab Ambient Stereo"
   },
   "preset": {
@@ -66,28 +66,25 @@ rpshnosj{
           "position": 1,
           "slot": [
             {
-              "model": "HX2_CompressorDeluxeCompMono",
+              "model": "HX2_CompressorLAStudioCompMono",
               "params": {
-                "Attack": {
-                  "value": 0.027000000700354576
+                "Emphasis": {
+                  "value": 0.30000001192092896
                 },
-                "Knee": {
-                  "value": 5.300000190734863
+                "Gain": {
+                  "value": 0.5
                 },
                 "Level": {
-                  "value": 6.899993896484375
+                  "value": 0
                 },
                 "Mix": {
-                  "value": 0.7099999785423279
+                  "value": 0.699999988079071
                 },
-                "Ratio": {
-                  "value": 1
+                "PeakReduction": {
+                  "value": 0.6499999761581421
                 },
-                "Release": {
-                  "value": 0.6359999775886536
-                },
-                "Threshold": {
-                  "value": -31.899999618530273
+                "Type": {
+                  "value": false
                 }
               }
             }
@@ -107,7 +104,7 @@ rpshnosj{
           "position": 2,
           "slot": [
             {
-              "model": "Agoura_AmpUS5WTweed",
+              "model": "Agoura_AmpUSLuxeBlack",
               "params": {
                 "AmpCabPeak2Fc": {
                   "value": 1000
@@ -128,10 +125,10 @@ rpshnosj{
                   "value": 0.7070000171661377
                 },
                 "AmpCabShelfF": {
-                  "value": 1000
+                  "value": 3000
                 },
                 "AmpCabShelfG": {
-                  "value": 0
+                  "value": 12
                 },
                 "AmpCabZFir": {
                   "value": 0
@@ -139,20 +136,20 @@ rpshnosj{
                 "AmpCabZUpdate": {
                   "value": 0
                 },
-                "Boost": {
+                "Bass": {
+                  "value": 0.4000000059604645
+                },
+                "Channel": {
                   "value": 0
                 },
                 "Drive": {
-                  "value": 0.3799999952316284
+                  "value": 0.4000000059604645
                 },
                 "Hype": {
                   "value": 0
                 },
-                "Jack": {
-                  "value": 1
-                },
                 "Level": {
-                  "value": 2.799999952316284
+                  "value": 0.5
                 },
                 "Master": {
                   "value": 1
@@ -162,6 +159,18 @@ rpshnosj{
                 },
                 "Sag": {
                   "value": 0
+                },
+                "Treble": {
+                  "value": 0.6499999761581421
+                },
+                "VibBass": {
+                  "value": 0.75
+                },
+                "VibTreb": {
+                  "value": 0.30000001192092896
+                },
+                "VibratoVolume": {
+                  "value": 0.44999998807907104
                 },
                 "ZPrePost": {
                   "value": 0.30000001192092896
@@ -220,16 +229,16 @@ rpshnosj{
               }
             },
             {
-              "model": "HD2_CabMicIr_1x10USPrincessWithPan",
+              "model": "HD2_CabMicIr_1x12OpenCastWithPan",
               "params": {
                 "Angle": {
-                  "value": 45
+                  "value": 0
                 },
                 "Delay": {
                   "value": 0
                 },
                 "Distance": {
-                  "value": 4
+                  "value": 3.5
                 },
                 "HighCut": {
                   "value": 8500
@@ -250,7 +259,7 @@ rpshnosj{
                   "value": 0.8
                 },
                 "Position": {
-                  "value": 0.6299999952316284
+                  "value": 0.4000000059604645
                 }
               }
             }
@@ -270,34 +279,46 @@ rpshnosj{
           "position": 4,
           "slot": [
             {
-              "model": "HD2_Chorus4VoiceStereo",
+              "model": "HD2_Chorus70sChorusStereo",
               "params": {
-                "Depth": {
-                  "value": 0.7200000286102295
+                "ChorusIntensity": {
+                  "value": 0.550000011920929
                 },
-                "HPFFrq": {
-                  "value": 271
-                },
-                "HighShelf": {
-                  "value": 1.2000000476837158
+                "Headroom": {
+                  "value": 6.5
                 },
                 "Level": {
-                  "value": 4.199999809265137
+                  "value": 0.4000000059604645
                 },
                 "Mix": {
-                  "value": 0.6700000166893005
+                  "value": 0.47999998927116394
                 },
-                "NumVoices": {
-                  "value": 2
+                "Mode": {
+                  "value": false
                 },
-                "Speed": {
-                  "value": 0.5
+                "Spread": {
+                  "value": 0.6000000238418579
+                },
+                "Stereo": {
+                  "value": false
                 },
                 "SyncSelect1": {
                   "value": 6
                 },
+                "SyncSelect2": {
+                  "value": 6
+                },
                 "TempoSync1": {
                   "value": false
+                },
+                "TempoSync2": {
+                  "value": false
+                },
+                "VibratoDepth": {
+                  "value": 0.5
+                },
+                "VibratoRate": {
+                  "value": 0.5
                 }
               }
             }
@@ -317,13 +338,22 @@ rpshnosj{
           "position": 5,
           "slot": [
             {
-              "model": "HD2_DL4AnalogDelayStereo",
+              "model": "HD2_DelayCosmosEchoStereo",
               "params": {
                 "Bass": {
-                  "value": 0.6299999952316284
+                  "value": 0
+                },
+                "DryThru": {
+                  "value": false
+                },
+                "FBTone": {
+                  "value": 0.3799999952316284
                 },
                 "Feedback": {
-                  "value": 0.2300000041723251
+                  "value": 0.3199999928474426
+                },
+                "Headroom": {
+                  "value": 7.699999809265137
                 },
                 "Level": {
                   "value": 0
@@ -331,17 +361,32 @@ rpshnosj{
                 "Mix": {
                   "value": 0.35
                 },
+                "Mode": {
+                  "value": 2
+                },
+                "Ramp": {
+                  "value": 0.75
+                },
+                "Splice": {
+                  "value": 0
+                },
+                "Spread": {
+                  "value": 1
+                },
                 "SyncSelect1": {
                   "value": 6
                 },
                 "TempoSync1": {
-                  "value": false
+                  "value": true
                 },
                 "Time": {
-                  "value": 0.19499999284744263
+                  "value": 0.6119999885559082
                 },
                 "Treble": {
-                  "value": 0.07000000029802322
+                  "value": 0
+                },
+                "WowFlutter": {
+                  "value": 0.1899999976158142
                 }
               }
             }
@@ -361,25 +406,40 @@ rpshnosj{
           "position": 6,
           "slot": [
             {
-              "model": "HD2_ReverbGanymedeStereo",
+              "model": "VIC_DynPlateStereo",
               "params": {
+                "BassBoost": {
+                  "value": 2
+                },
+                "BassFreq": {
+                  "value": 204
+                },
+                "Damping": {
+                  "value": 6000
+                },
                 "Decay": {
-                  "value": 0.7400000095367432
+                  "value": 0.7999999523162842
+                },
+                "HighCut": {
+                  "value": 9200
                 },
                 "Level": {
                   "value": 0
                 },
+                "LowCut": {
+                  "value": 213
+                },
+                "MatrFreq": {
+                  "value": 0.18000000715255737
+                },
                 "Mix": {
-                  "value": 0.42
+                  "value": 0.41999998688697815
                 },
-                "Modulation": {
-                  "value": 0.699999988079071
+                "PreDelay": {
+                  "value": 0.019999999552965164
                 },
-                "Predelay": {
-                  "value": 0.08299999684095383
-                },
-                "Tone": {
-                  "value": 0.6000000238418579
+                "VarDelayAmpl": {
+                  "value": 0.5799999833106995
                 }
               }
             }

@@ -240,6 +240,29 @@ export function getModel(modelId: string): HelixCatalogModel | undefined {
   return catalogState.models.get(modelId)
 }
 
+function compareCatalogModels(a: HelixCatalogModel, b: HelixCatalogModel): number {
+  const aPreferred =
+    ((a.type === 'amp' || a.category === 'amp') && a.model.startsWith('Agoura_')) ||
+    ((a.type === 'cab' || a.category === 'cab') && a.model.endsWith('WithPan'))
+      ? 0
+      : 1
+  const bPreferred =
+    ((b.type === 'amp' || b.category === 'amp') && b.model.startsWith('Agoura_')) ||
+    ((b.type === 'cab' || b.category === 'cab') && b.model.endsWith('WithPan'))
+      ? 0
+      : 1
+  if (aPreferred !== bPreferred) return aPreferred - bPreferred
+
+  const aOcc = a.occurrences ?? 0
+  const bOcc = b.occurrences ?? 0
+  const aObserved = aOcc > 0 ? 0 : 1
+  const bObserved = bOcc > 0 ? 0 : 1
+  if (aObserved !== bObserved) return aObserved - bObserved
+
+  if (aOcc !== bOcc) return bOcc - aOcc
+  return a.model.localeCompare(b.model)
+}
+
 export function listModelsByCategory(
   category: HelixModelCategory,
   verifiedOnly = false,
@@ -252,7 +275,7 @@ export function listModelsByCategory(
     if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
     results.push(m)
   }
-  return results
+  return results.sort(compareCatalogModels)
 }
 
 const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
@@ -299,11 +322,154 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['la-2a', 'dynacomp'], ['lastudio', 'redsqueeze', 'rochester']],
 ]
 
+const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
+  'distance',
+  'level',
+  'time',
+  'delay',
+  'pan',
+  'mix',
+  'drive',
+  'master',
+  'chvol',
+  'bass',
+  'mid',
+  'treble',
+  'presence',
+  'gain',
+  'tone',
+  'output',
+  'feedback',
+  'depth',
+  'rate',
+  'speed',
+  'decay',
+  'dwell',
+  'lowcut',
+  'highcut',
+  'attack',
+  'release',
+  'threshold',
+  'q',
+  'spring count',
+])
+
 export function isNormalizedContinuousParam(
   _paramName: string,
   schema: HelixParamSchema
 ): boolean {
   return schema.valueType === 'integer' && schema.min === 0 && schema.max === 1
+}
+
+export function isContinuousNumericParam(
+  paramName: string,
+  schema: HelixParamSchema
+): boolean {
+  if (schema.valueType === 'float') return true
+  if (schema.valueType !== 'integer') return false
+  if (schema.min === 0 && schema.max === 1) return true
+  if (typeof schema.min === 'number' && Number.isFinite(schema.min) && !Number.isInteger(schema.min)) {
+    return true
+  }
+  if (typeof schema.max === 'number' && Number.isFinite(schema.max) && !Number.isInteger(schema.max)) {
+    return true
+  }
+  return CONTINUOUS_NUMERIC_PARAM_NAMES.has(paramName.toLowerCase())
+}
+
+function resolveNumericBounds(
+  paramName: string,
+  schema: HelixParamSchema
+): { minBound: number | null; maxBound: number | null } {
+  let minBound: number | null =
+    typeof schema.min === 'number' && Number.isFinite(schema.min) ? schema.min : null
+  let maxBound: number | null =
+    typeof schema.max === 'number' && Number.isFinite(schema.max) ? schema.max : null
+
+  if (minBound === null && maxBound === null) {
+    const lowerName = paramName.toLowerCase()
+    if (lowerName === 'pan' || lowerName.endsWith('pan')) {
+      minBound = 0
+      maxBound = 1
+    } else if (lowerName === 'lowcut' || lowerName === 'highcut') {
+      minBound = 20
+      maxBound = 20100
+    } else if (lowerName === 'distance') {
+      minBound = 1
+      maxBound = 12
+    } else if (lowerName === 'mic') {
+      minBound = 0
+      maxBound = 15
+    } else if (lowerName === 'level') {
+      minBound = -60
+      maxBound = 12
+    }
+  }
+  return { minBound, maxBound }
+}
+
+export function getSafeDefaultParamValue(
+  model: HelixCatalogModel,
+  paramName: string,
+  schema: HelixParamSchema
+): number | boolean | string | undefined {
+  if (schema.valueType === 'boolean' || schema.valueType === 'string') {
+    return schema.sampleValue
+  }
+
+  const { minBound, maxBound } = resolveNumericBounds(paramName, schema)
+  let num: number | undefined =
+    typeof schema.sampleValue === 'number' && Number.isFinite(schema.sampleValue)
+      ? schema.sampleValue
+      : undefined
+
+  const isAmp = model.type === 'amp' || model.category === 'amp'
+  const isCab = model.type === 'cab' || model.category === 'cab'
+  const isDelay = model.type === 'delay' || model.category === 'delay'
+  const isZeroOcc = (model.occurrences ?? 0) === 0
+
+  if (isAmp && paramName === 'ChVol' && (num === undefined || num === 0)) {
+    num = 0.7
+  } else if (isCab && paramName === 'Pan') {
+    num = 0.5
+  } else if (isZeroOcc && (num === undefined || num === 0)) {
+    if (isAmp && paramName === 'Master') {
+      num = 0.7
+    } else if (
+      ['Bass', 'Mid', 'Treble', 'Presence', 'Bias', 'Drive', 'Gain', 'Tone', 'Output'].includes(
+        paramName
+      )
+    ) {
+      num = 0.5
+    } else if (paramName === 'Mix') {
+      num = 0.35
+    } else if (paramName === 'Feedback') {
+      num = 0.3
+    } else if (isDelay && paramName === 'Time') {
+      num = 0.4
+    } else if (isCab && paramName === 'Distance') {
+      num = 2.5
+    } else if (isCab && paramName === 'LowCut') {
+      num = 80
+    } else if (isCab && paramName === 'HighCut') {
+      num = 8500
+    }
+  }
+
+  if (num === undefined) return undefined
+
+  if (typeof minBound === 'number' && Number.isFinite(minBound) && num < minBound) {
+    num = minBound
+  }
+  if (typeof maxBound === 'number' && Number.isFinite(maxBound) && num > maxBound) {
+    num = maxBound
+  }
+
+  if (schema.valueType === 'integer' && !isContinuousNumericParam(paramName, schema)) {
+    num = Math.round(num)
+  }
+
+  return num
 }
 
 export function searchModels(
@@ -338,7 +504,7 @@ export function searchModels(
       results.push(m)
     }
   }
-  return results
+  return results.sort(compareCatalogModels)
 }
 
 export function validateAndClampParams(
@@ -360,8 +526,9 @@ export function validateAndClampParams(
   for (const [paramName, schema] of Object.entries(model.params)) {
     const rawVal = rawParams[paramName]
     if (rawVal === undefined) {
-      if (schema.sampleValue !== undefined) {
-        out[paramName] = schema.sampleValue
+      const safeDefault = getSafeDefaultParamValue(model, paramName, schema)
+      if (safeDefault !== undefined) {
+        out[paramName] = safeDefault
       }
       continue
     }
@@ -382,33 +549,16 @@ export function validateAndClampParams(
       num = typeof schema.sampleValue === 'number' ? schema.sampleValue : 0
     }
 
-    let minBound: number | null = schema.min
-    let maxBound: number | null = schema.max
+    const { minBound, maxBound } = resolveNumericBounds(paramName, schema)
 
-    if (minBound === null && maxBound === null) {
-      const lowerName = paramName.toLowerCase()
-      if (lowerName === 'pan' || lowerName.endsWith('pan')) {
-        minBound = 0
-        maxBound = 1
-      } else if (lowerName === 'lowcut' || lowerName === 'highcut') {
-        minBound = 20
-        maxBound = 20100
-      } else if (lowerName === 'distance') {
-        minBound = 1
-        maxBound = 12
-      } else if (lowerName === 'mic') {
-        minBound = 0
-        maxBound = 15
-      } else if (lowerName === 'level') {
-        minBound = -60
-        maxBound = 12
-      }
+    if (typeof minBound === 'number' && Number.isFinite(minBound) && num < minBound) {
+      num = minBound
+    }
+    if (typeof maxBound === 'number' && Number.isFinite(maxBound) && num > maxBound) {
+      num = maxBound
     }
 
-    if (minBound !== null && num < minBound) num = minBound
-    if (maxBound !== null && num > maxBound) num = maxBound
-
-    if (schema.valueType === 'integer' && !isNormalizedContinuousParam(paramName, schema)) {
+    if (schema.valueType === 'integer' && !isContinuousNumericParam(paramName, schema)) {
       num = Math.round(num)
     }
 

@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796641726,
+    "date": 1796648019,
     "name": "01 Agoura Rock SinglePath"
   },
   "preset": {
@@ -66,16 +66,16 @@ rpshnosj{
           "position": 1,
           "slot": [
             {
-              "model": "HD2_DistAlpacaRougeMono",
+              "model": "HD2_DistMinotaurMono",
               "params": {
-                "Drive": {
-                  "value": 1
+                "Gain": {
+                  "value": 0.4
                 },
-                "HiCut": {
-                  "value": 0
+                "Level": {
+                  "value": 0.65
                 },
-                "Volume": {
-                  "value": 0.7200000286102295
+                "Tone": {
+                  "value": 0.5400000214576721
                 }
               }
             }
@@ -231,19 +231,19 @@ rpshnosj{
           "position": 4,
           "slot": [
             {
-              "model": "HX2_EQParametricMono",
+              "model": "HX2_EQParametricStereo",
               "params": {
                 "HighCut": {
-                  "value": 20000
+                  "value": 7500
                 },
                 "HighCutEnable": {
                   "value": true
                 },
                 "HighCutSlope": {
-                  "value": 1
+                  "value": 2
                 },
                 "HighEnable": {
-                  "value": true
+                  "value": false
                 },
                 "HighFreq": {
                   "value": 5000
@@ -258,7 +258,7 @@ rpshnosj{
                   "value": true
                 },
                 "HighShelfFreq": {
-                  "value": 8000
+                  "value": 650
                 },
                 "HighShelfGain": {
                   "value": 0
@@ -267,46 +267,46 @@ rpshnosj{
                   "value": 0
                 },
                 "LowCut": {
-                  "value": 20
+                  "value": 75
                 },
                 "LowCutEnable": {
                   "value": true
                 },
                 "LowCutSlope": {
-                  "value": 1
+                  "value": 2
                 },
                 "LowEnable": {
-                  "value": true
+                  "value": false
                 },
                 "LowFreq": {
-                  "value": 573.381103515625
+                  "value": 150
                 },
                 "LowGain": {
-                  "value": -2
+                  "value": 0
                 },
                 "LowQ": {
-                  "value": 2.9000000953674316
+                  "value": 0.7070000171661377
                 },
                 "LowShelfEnable": {
                   "value": true
                 },
                 "LowShelfFreq": {
-                  "value": 80
+                  "value": 650
                 },
                 "LowShelfGain": {
-                  "value": 0.5
+                  "value": 0
                 },
                 "MidEnable": {
-                  "value": true
+                  "value": false
                 },
                 "MidFreq": {
-                  "value": 1829.7281494140625
+                  "value": 2000
                 },
                 "MidGain": {
-                  "value": -0.4000000059604645
+                  "value": 0
                 },
                 "MidQ": {
-                  "value": 2.200000047683716
+                  "value": 0.7070000171661377
                 }
               }
             }
@@ -326,13 +326,22 @@ rpshnosj{
           "position": 5,
           "slot": [
             {
-              "model": "HD2_DL4AnalogDelayStereo",
+              "model": "HD2_DelayCosmosEchoStereo",
               "params": {
                 "Bass": {
-                  "value": 0.6299999952316284
+                  "value": 0
+                },
+                "DryThru": {
+                  "value": false
+                },
+                "FBTone": {
+                  "value": 0.3799999952316284
                 },
                 "Feedback": {
-                  "value": 0.2300000041723251
+                  "value": 0.3199999928474426
+                },
+                "Headroom": {
+                  "value": 7.699999809265137
                 },
                 "Level": {
                   "value": 0
@@ -340,17 +349,32 @@ rpshnosj{
                 "Mix": {
                   "value": 0.22
                 },
+                "Mode": {
+                  "value": 2
+                },
+                "Ramp": {
+                  "value": 0.75
+                },
+                "Splice": {
+                  "value": 0
+                },
+                "Spread": {
+                  "value": 1
+                },
                 "SyncSelect1": {
                   "value": 6
                 },
                 "TempoSync1": {
-                  "value": false
+                  "value": true
                 },
                 "Time": {
-                  "value": 0.19499999284744263
+                  "value": 0.6119999885559082
                 },
                 "Treble": {
-                  "value": 0.07000000029802322
+                  "value": 0
+                },
+                "WowFlutter": {
+                  "value": 0.1899999976158142
                 }
               }
             }
@@ -370,25 +394,40 @@ rpshnosj{
           "position": 6,
           "slot": [
             {
-              "model": "HD2_ReverbGanymedeStereo",
+              "model": "VIC_DynPlateStereo",
               "params": {
+                "BassBoost": {
+                  "value": 2
+                },
+                "BassFreq": {
+                  "value": 204
+                },
+                "Damping": {
+                  "value": 6000
+                },
                 "Decay": {
-                  "value": 0.7400000095367432
+                  "value": 0.7999999523162842
+                },
+                "HighCut": {
+                  "value": 9200
                 },
                 "Level": {
                   "value": 0
                 },
+                "LowCut": {
+                  "value": 213
+                },
+                "MatrFreq": {
+                  "value": 0.18000000715255737
+                },
                 "Mix": {
-                  "value": 0.25
+                  "value": 0.36000001430511475
                 },
-                "Modulation": {
-                  "value": 0.699999988079071
+                "PreDelay": {
+                  "value": 0.019999999552965164
                 },
-                "Predelay": {
-                  "value": 0.08299999684095383
-                },
-                "Tone": {
-                  "value": 0.6000000238418579
+                "VarDelayAmpl": {
+                  "value": 0.5799999833106995
                 }
               }
             }

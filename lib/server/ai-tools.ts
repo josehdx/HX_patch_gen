@@ -3,9 +3,11 @@ import type { AiProvider, WebSearchMode } from '../types'
 import {
   getDefaultVersion,
   getModel,
+  getSafeDefaultParamValue,
+  type HelixCatalogModel,
   HelixModelCategory,
+  isContinuousNumericParam,
   isModelAllowedForVersion,
-  isNormalizedContinuousParam,
   listModelsByCategory,
   searchModels,
   validateAndClampParams,
@@ -230,10 +232,15 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
             properties: {
               flowIndex: { type: 'number', description: '0 or 1' },
               blockKey: { type: 'string', description: 'e.g. "b02"' },
-              enabled: { type: 'boolean', description: 'Optional @enabled state' },
+              enabled: {
+                type: 'boolean',
+                description:
+                  "Explicitly set enabled: true to activate a currently disabled block, or false to bypass it. Omitting enabled keeps the block's existing bypass state.",
+              },
               model: {
                 type: 'string',
-                description: 'Optional new model ID (ignored when lockStructure=true)',
+                description:
+                  'Optional new model ID. Ignored when lockStructure=true—do NOT pass model when lockStructure=true.',
               },
               params: {
                 type: 'object',
@@ -273,6 +280,207 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 
 After \`generate_helix_preset\` succeeds, summarize the signal chain, key settings, and tone character concisely for the user.`
 
+/**
+ * Builds a compact, type-safe parameter schema map for local LLMs.
+ * Omits redundant boolean min/max and guards against non-numeric bounds.
+ */
+export function buildCompactLocalParams(
+  model: HelixCatalogModel
+): Record<string, Record<string, unknown>> {
+  const formatCompactValue = (v: unknown): unknown =>
+    typeof v === 'number' && Number.isFinite(v)
+      ? Number.isInteger(v)
+        ? v
+        : Number(v.toFixed(4))
+      : v
+
+  const compactParams: Record<string, Record<string, unknown>> = {}
+  for (const [pName, pDef] of Object.entries(model.params)) {
+    const type = isContinuousNumericParam(pName, pDef) ? 'float' : pDef.valueType
+    if (type === 'boolean') {
+      compactParams[pName] = {
+        type: 'boolean',
+        ...(pDef.sampleValue !== undefined ? { default: Boolean(pDef.sampleValue) } : {}),
+      }
+      continue
+    }
+
+    const entry: Record<string, unknown> = { type }
+    const rawMin = pDef.min ?? pDef.observedMin
+    if (typeof rawMin === 'number' && Number.isFinite(rawMin)) {
+      entry.min = formatCompactValue(rawMin)
+    }
+    const rawMax = pDef.max ?? pDef.observedMax
+    if (typeof rawMax === 'number' && Number.isFinite(rawMax)) {
+      entry.max = formatCompactValue(rawMax)
+    }
+    const safeDefault = getSafeDefaultParamValue(model, pName, pDef)
+    if (safeDefault !== undefined) {
+      entry.default = formatCompactValue(safeDefault)
+    }
+    compactParams[pName] = entry
+  }
+  return compactParams
+}
+
+export interface DuplicateCategoryGroup {
+  category: HelixModelCategory
+  blocks: Array<{
+    flowIndex: number
+    blockKey: string
+    modelId: string
+    enabled: boolean
+  }>
+}
+
+const DUPLICATE_CATEGORY_KEYWORDS: Partial<Record<HelixModelCategory, string[]>> = {
+  pitch: ['whammy', 'wham', 'pitch', 'octav', 'shifter', 'harmon'],
+  delay: ['delay', 'echo', 'slapback'],
+  reverb: ['reverb', 'verb', 'spring', 'hall', 'plate'],
+  distortion: ['distortion', 'overdrive', 'drive', 'fuzz', 'boost', 'screamer', 'od'],
+  modulation: ['chorus', 'tremolo', 'rotary', 'phaser', 'flanger', 'vibe', 'modulation'],
+  wah: ['wah'],
+  eq: ['eq', 'equalizer'],
+  dynamics: ['compressor', 'comp', 'gate', 'limiter'],
+  amp: ['amp', 'amplifier'],
+  cab: ['cab', 'cabinet', 'speaker'],
+}
+
+/**
+ * Scans processing blocks across all flows and returns FX/amp/cab categories
+ * that appear 2 or more times in the active preset.
+ */
+export function findDuplicateCategoryGroups(
+  summary: DecodedPresetSummary
+): DuplicateCategoryGroup[] {
+  const byCategory = new Map<
+    HelixModelCategory,
+    DuplicateCategoryGroup['blocks']
+  >()
+
+  for (const flow of summary.flows) {
+    for (const b of flow.blocks) {
+      if (b.type === 'input' || b.type === 'output' || b.type === 'split' || b.type === 'join') {
+        continue
+      }
+      const primary = b.slots[0]
+      if (!primary) continue
+      const cat = primary.category as HelixModelCategory
+      if (!cat || cat === 'other' || (cat as string) === 'routing') continue
+      const list = byCategory.get(cat) ?? []
+      list.push({
+        flowIndex: flow.flowIndex,
+        blockKey: b.blockKey,
+        modelId: primary.modelId,
+        enabled: b.enabled,
+      })
+      byCategory.set(cat, list)
+    }
+  }
+
+  const groups: DuplicateCategoryGroup[] = []
+  for (const [category, blocks] of byCategory.entries()) {
+    if (blocks.length >= 2) {
+      groups.push({ category, blocks })
+    }
+  }
+  return groups
+}
+
+/**
+ * Determines whether the user's message targets a specific sibling in a duplicate
+ * category group, all siblings, an ambiguous generic reference, or none.
+ */
+export function analyzeDuplicateTargetIntent(
+  userText: string,
+  group: DuplicateCategoryGroup
+): {
+  status: 'none' | 'explicit' | 'all' | 'ambiguous'
+  matchedBlockKeys: string[]
+} {
+  const lower = userText.toLowerCase()
+  const compact = lower.replace(/[^a-z0-9]/g, '')
+  const tokens = lower.split(/[^a-z0-9]+/).filter(Boolean)
+
+  const keywords = DUPLICATE_CATEGORY_KEYWORDS[group.category] ?? []
+  const mentionsCategory = keywords.some((kw) => lower.includes(kw))
+
+  if (/\b(both|all|each)\b/.test(lower) && mentionsCategory) {
+    return {
+      status: 'all',
+      matchedBlockKeys: group.blocks.map((b) => `${b.flowIndex}:${b.blockKey}`),
+    }
+  }
+
+  // Split each modelId into alphanumeric tokens >= 3 chars to find distinguishing fragments
+  const blockTokens = group.blocks.map((b) => ({
+    key: `${b.flowIndex}:${b.blockKey}`,
+    blockKeyLower: b.blockKey.toLowerCase(),
+    modelLower: b.modelId.toLowerCase(),
+    modelCompact: b.modelId.toLowerCase().replace(/[^a-z0-9]/g, ''),
+    parts: b.modelId
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((p) => p.length >= 3),
+  }))
+
+  const matched = new Set<string>()
+  for (const bt of blockTokens) {
+    // 1. Exact blockKey word-boundary match
+    if (new RegExp(`\\b${bt.blockKeyLower}\\b`).test(lower)) {
+      matched.add(bt.key)
+      continue
+    }
+    // 2. Exact modelId substring
+    if (lower.includes(bt.modelLower) || compact.includes(bt.modelCompact)) {
+      matched.add(bt.key)
+      continue
+    }
+    // 3. Distinguishing fragment/suffix match (e.g. "whammono" / "mono" vs "polywham" / "poly")
+    const siblingParts = new Set(
+      blockTokens.filter((other) => other.key !== bt.key).flatMap((other) => other.parts)
+    )
+    const uniqueParts = bt.parts.filter((p) => !siblingParts.has(p))
+    const hasUniqueTokenMatch = uniqueParts.some(
+      (p) => tokens.includes(p) || (p.length >= 4 && compact.includes(p))
+    )
+    // Also check common suffixes like "mono" / "poly" / "stereo" if unique to this modelId
+    const suffixCandidates = ['mono', 'poly', 'polyphonic', 'stereo', 'dual']
+    const hasUniqueSuffix = suffixCandidates.some(
+      (suf) =>
+        bt.modelLower.includes(suf) &&
+        !blockTokens.some((other) => other.key !== bt.key && other.modelLower.includes(suf)) &&
+        (tokens.includes(suf) || compact.includes(suf))
+    )
+
+    if (hasUniqueTokenMatch || hasUniqueSuffix) {
+      matched.add(bt.key)
+    }
+  }
+
+  if (matched.size > 0 && matched.size < group.blocks.length) {
+    return { status: 'explicit', matchedBlockKeys: [...matched] }
+  }
+  if (matched.size === group.blocks.length) {
+    return { status: 'all', matchedBlockKeys: [...matched] }
+  }
+
+  if (mentionsCategory) {
+    return { status: 'ambiguous', matchedBlockKeys: [] }
+  }
+
+  return { status: 'none', matchedBlockKeys: [] }
+}
+
+function getLatestUserMessage(messages: Array<{ role: string; content: string }>): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') {
+      return messages[i].content.split('[Active Helix Stadium Native Preset Context]')[0].trim()
+    }
+  }
+  return ''
+}
+
 async function executeHelixTool(
   name: string,
   input: Record<string, unknown>,
@@ -285,7 +493,7 @@ async function executeHelixTool(
     | 'lockStructure'
     | 'targetVersion'
     | 'provider'
-  >,
+  > & { latestUserMessage?: string },
   collectedSources: { title: string; url: string }[],
   onHspGenerated: (hsp: HspResult) => void
 ): Promise<Record<string, unknown>> {
@@ -391,27 +599,10 @@ async function executeHelixTool(
           error: `Model "${id}" requires Helix Stadium Native v${m.minVersion} and is not available in targetVersion v${targetVersion}. Pick a model supported in v${targetVersion}.`,
         }
       } else if (isLocal) {
-        const roundIfFloat = (v: number) => (Number.isInteger(v) ? v : Number(v.toFixed(4)))
-        const compactParams: Record<string, Record<string, unknown>> = {}
-        for (const [pName, pDef] of Object.entries(m.params)) {
-          const entry: Record<string, unknown> = {}
-          entry.type = isNormalizedContinuousParam(pName, pDef) ? 'float' : pDef.valueType
-          const minVal = pDef.min ?? pDef.observedMin
-          if (minVal !== null && minVal !== undefined) entry.min = roundIfFloat(minVal)
-          const maxVal = pDef.max ?? pDef.observedMax
-          if (maxVal !== null && maxVal !== undefined) entry.max = roundIfFloat(maxVal)
-          if (pDef.sampleValue !== undefined) {
-            entry.default =
-              typeof pDef.sampleValue === 'number'
-                ? roundIfFloat(pDef.sampleValue)
-                : pDef.sampleValue
-          }
-          compactParams[pName] = entry
-        }
         result[id] = {
           displayName: m.displayName ?? m.model,
           category: m.category,
-          params: compactParams,
+          params: buildCompactLocalParams(m),
         }
       } else {
         result[id] = {
@@ -480,7 +671,102 @@ async function executeHelixTool(
     const doc = structuredClone(opts.currentPresetDocument)
     const lockStructure = Boolean(opts.lockStructure)
     const skippedStructuralEdits: string[] = []
+    const skippedUnrequestedSiblings: string[] = []
+    const droppedParams: string[] = []
     const warnings: string[] = []
+
+    const rawUpdates = Array.isArray(input.updates) ? input.updates : []
+    const blockedUpdateKeys = new Set<string>()
+
+    // Duplicate-FX targeting & clarification guardrails
+    const currentDecoded = decodeHspString(serializeHspDocument(doc))
+    if (currentDecoded.ok && currentDecoded.summary) {
+      const duplicateGroups = findDuplicateCategoryGroups(currentDecoded.summary)
+      const latestUserMsg = opts.latestUserMessage ?? ''
+
+      for (const group of duplicateGroups) {
+        const groupKeyMap = new Map(
+          group.blocks.map((b) => [`${b.flowIndex}:${b.blockKey}`, b])
+        )
+        const referencedUpdates = rawUpdates.filter((upd) => {
+          if (!upd || typeof upd !== 'object') return false
+          const u = upd as { flowIndex?: number; blockKey?: string; enabled?: boolean; params?: unknown }
+          const key = `${typeof u.flowIndex === 'number' ? u.flowIndex : 0}:${String(u.blockKey ?? '')}`
+          return groupKeyMap.has(key) && (typeof u.enabled === 'boolean' || (u.params && typeof u.params === 'object'))
+        })
+        if (referencedUpdates.length === 0) continue
+
+        const intent = analyzeDuplicateTargetIntent(latestUserMsg, group)
+
+        if (intent.status === 'ambiguous') {
+          const disabledCount = group.blocks.filter((b) => !b.enabled).length
+          const triesToEnable = referencedUpdates.some(
+            (upd) => (upd as { enabled?: boolean }).enabled === true
+          )
+          if (group.blocks.length >= 2 && (!triesToEnable || disabledCount >= 2)) {
+            return {
+              ok: false,
+              needsClarification: true,
+              category: group.category,
+              candidates: group.blocks.map((b) => ({
+                flowIndex: b.flowIndex,
+                blockKey: b.blockKey,
+                modelId: b.modelId,
+                currentlyEnabled: b.enabled,
+              })),
+              instruction:
+                'STOP calling tools. Ask the user which specific block from the active preset they want to enable/disable/tweak, listing each candidate modelId, blockKey, and current ON/OFF state.',
+            }
+          }
+        } else if (intent.status === 'explicit') {
+          const matchedSet = new Set(intent.matchedBlockKeys)
+          const matchedLabels = intent.matchedBlockKeys
+            .map((k) => {
+              const b = groupKeyMap.get(k)
+              return b ? `${k} (${b.modelId})` : k
+            })
+            .join(', ')
+
+          for (const upd of referencedUpdates) {
+            const u = upd as { flowIndex?: number; blockKey?: string; enabled?: boolean; params?: unknown }
+            const key = `${typeof u.flowIndex === 'number' ? u.flowIndex : 0}:${String(u.blockKey ?? '')}`
+            if (matchedSet.has(key)) continue
+            const origBlock = groupKeyMap.get(key)
+            if (!origBlock) continue
+            // Allow explicit disable (enabled === false), but block turning ON or tweaking disabled siblings
+            if (u.enabled === true || (!origBlock.enabled && u.enabled !== false)) {
+              blockedUpdateKeys.add(key)
+              skippedUnrequestedSiblings.push(
+                `Skipped ${key} (${origBlock.modelId}): user specifically targeted ${matchedLabels}`
+              )
+            }
+          }
+        } else if (intent.status === 'none') {
+          const enablingDisabledSiblings = referencedUpdates.filter((upd) => {
+            const u = upd as { flowIndex?: number; blockKey?: string; enabled?: boolean }
+            if (u.enabled !== true) return false
+            const key = `${typeof u.flowIndex === 'number' ? u.flowIndex : 0}:${String(u.blockKey ?? '')}`
+            const origBlock = groupKeyMap.get(key)
+            return Boolean(origBlock && !origBlock.enabled)
+          })
+          if (enablingDisabledSiblings.length >= 2) {
+            return {
+              ok: false,
+              needsClarification: true,
+              category: group.category,
+              candidates: group.blocks.map((b) => ({
+                flowIndex: b.flowIndex,
+                blockKey: b.blockKey,
+                modelId: b.modelId,
+                currentlyEnabled: b.enabled,
+              })),
+              instruction:
+                'STOP calling tools. Ask the user which specific block from the active preset they want to enable/disable/tweak, listing each candidate modelId, blockKey, and current ON/OFF state.',
+            }
+          }
+        }
+      }
+    }
 
     if (typeof input.name === 'string' && input.name.trim()) {
       doc.meta.name = input.name.trim()
@@ -489,7 +775,7 @@ async function executeHelixTool(
       doc.preset.params.tempo = input.tempo
     }
 
-    const updates = Array.isArray(input.updates) ? input.updates : []
+    const updates = rawUpdates
     for (const upd of updates) {
       if (!upd || typeof upd !== 'object') continue
       const u = upd as {
@@ -501,6 +787,9 @@ async function executeHelixTool(
       }
       const flowIdx = typeof u.flowIndex === 'number' ? u.flowIndex : 0
       const blockKey = String(u.blockKey ?? '')
+      if (blockedUpdateKeys.has(`${flowIdx}:${blockKey}`)) {
+        continue
+      }
       const flow = doc.preset.flow[flowIdx]
       const block = flow?.[blockKey]
 
@@ -584,6 +873,16 @@ async function executeHelixTool(
             existingFlat[k] = v.value
           }
         }
+        const modelEntry = getModel(primarySlot.model)
+        if (modelEntry && modelEntry.verifiedParams) {
+          for (const pKey of Object.keys(filteredParams)) {
+            if (!(pKey in modelEntry.params)) {
+              droppedParams.push(
+                `${flowIdx}:${blockKey} (${primarySlot.model}) ignored unknown param '${pKey}'`
+              )
+            }
+          }
+        }
         const merged = { ...existingFlat, ...filteredParams }
         const clamped = validateAndClampParams(primarySlot.model, merged)
 
@@ -623,6 +922,16 @@ async function executeHelixTool(
       document: doc,
     })
 
+    const finalBlocks = decoded.summary.flows.flatMap((f) =>
+      f.blocks.map((b) => ({
+        flowIndex: f.flowIndex,
+        blockKey: b.blockKey,
+        type: b.type,
+        model: b.slots[0]?.modelId,
+        enabled: b.enabled,
+      }))
+    )
+
     if (isLocal) {
       const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
       return {
@@ -631,6 +940,12 @@ async function executeHelixTool(
         name: decoded.summary.name,
         tempo: decoded.summary.tempo,
         blockCount,
+        lockedStructure: lockStructure,
+        ...(skippedStructuralEdits.length > 0 ? { skippedStructuralEdits } : {}),
+        ...(skippedUnrequestedSiblings.length > 0 ? { skippedUnrequestedSiblings } : {}),
+        ...(droppedParams.length > 0 ? { droppedParams } : {}),
+        ...(warnings.length > 0 ? { warnings } : {}),
+        finalBlocks,
       }
     }
 
@@ -641,6 +956,8 @@ async function executeHelixTool(
       validation,
       lockedStructure: lockStructure,
       skippedStructuralEdits,
+      ...(skippedUnrequestedSiblings.length > 0 ? { skippedUnrequestedSiblings } : {}),
+      ...(droppedParams.length > 0 ? { droppedParams } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
     }
   }
@@ -657,6 +974,8 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const collectedSources: { title: string; url: string }[] = []
   let generatedHsp: HspResult | undefined
+  let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
+  const latestUserMessage = getLatestUserMessage(opts.messages)
   let finalText = ''
 
   for (let turn = 0; turn < 8; turn++) {
@@ -684,10 +1003,11 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
       const output = await executeHelixTool(
         name,
         args,
-        opts,
+        { ...opts, currentPresetDocument: activePresetDoc, latestUserMessage },
         collectedSources,
         (hsp) => {
           generatedHsp = hsp
+          if (hsp.document) activePresetDoc = hsp.document
         }
       )
       responseParts.push({
@@ -717,6 +1037,8 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const collectedSources: { title: string; url: string }[] = []
   let generatedHsp: HspResult | undefined
+  let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
+  const latestUserMessage = getLatestUserMessage(opts.messages)
   let finalText = ''
 
   for (let turn = 0; turn < 8; turn++) {
@@ -976,10 +1298,16 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     },
   }))
 
+  const lockStructureRules =
+    opts.lockStructure && opts.currentPresetDocument
+      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_helix_models\` or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\`.\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Pitch/Whammy, Drive, Delay, or Reverb block), because omitting \`enabled\` leaves it OFF.\n4. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it.
+5. When modifying an existing preset, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call. Report EVERY enabled block and setting honestly from \`finalBlocks\`.`
+      : ''
+
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`.\n3. Call \`get_helix_model_params\` ONCE with all chosen \`modelIds\`.\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).`
-      : opts.systemInstruction
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. When searching for cabs, pass \`category: 'cab'\` (e.g. \`search_helix_models({ query: '2x12', category: 'cab' })\`) and pick a cab in 1 turn. On fresh generation, prefer top-ranked \`Agoura_Amp*\` / factory-verified models, set audible \`ChVol\` (~0.65–0.85) on \`HD2_Amp*\` models, and keep single-cab \`Pan\` at \`0.5\`.\n3. Call \`get_helix_model_params\` ONCE with all chosen \`modelIds\`.\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).\n5. Keep intermediate tool-calling turns concise or empty—do NOT write draft summaries before \`generate_helix_preset\` succeeds; write the rig summary and signal chain explanation only in your final response after preset generation.${lockStructureRules}`
+      : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
     { role: 'system', content: systemContent },
@@ -988,6 +1316,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const collectedSources: { title: string; url: string }[] = []
   let generatedHsp: HspResult | undefined
+  let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
+  const latestUserMessage = getLatestUserMessage(opts.messages)
   let finalText = ''
 
   const endpoint =
@@ -997,6 +1327,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const maxTurns = opts.provider === 'local' ? 16 : 12
   let localWebSearchCalls = 0
+  let clarificationRequested = false
 
   for (let turn = 0; turn < maxTurns; turn++) {
     const res = await fetch(endpoint, {
@@ -1007,7 +1338,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       },
       body: JSON.stringify({
         model: opts.model,
-        tools,
+        ...(clarificationRequested ? {} : { tools }),
         messages: conversation,
       }),
       signal: opts.provider === 'local' ? AbortSignal.timeout(180_000) : undefined,
@@ -1135,10 +1466,11 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           output = await executeHelixTool(
             tc.function.name,
             args,
-            opts,
+            { ...opts, currentPresetDocument: activePresetDoc, latestUserMessage },
             collectedSources,
             (hsp) => {
               generatedHsp = hsp
+              if (hsp.document) activePresetDoc = hsp.document
             }
           )
         }
@@ -1146,12 +1478,16 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         output = await executeHelixTool(
           tc.function.name,
           args,
-          opts,
+          { ...opts, currentPresetDocument: activePresetDoc, latestUserMessage },
           collectedSources,
           (hsp) => {
             generatedHsp = hsp
+            if (hsp.document) activePresetDoc = hsp.document
           }
         )
+      }
+      if (output && output.needsClarification === true) {
+        clarificationRequested = true
       }
       conversation.push({
         role: 'tool',

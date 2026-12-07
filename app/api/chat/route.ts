@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { runChat, SYSTEM_PROMPT_FULL } from '@/lib/server/ai-tools'
+import { findDuplicateCategoryGroups, runChat, SYSTEM_PROMPT_FULL } from '@/lib/server/ai-tools'
 import { getAvailableVersions, getDefaultVersion } from '@/lib/server/helix-catalog'
 import type { AiProvider, WebSearchMode } from '@/lib/types'
 
@@ -89,11 +89,23 @@ export async function POST(request: NextRequest) {
     const lastIdx = cleanMessages.length - 1
     if (cleanMessages[lastIdx].role === 'user') {
       const lockNote = lockStructure
-        ? '\n[lockStructure=true: Use modify_helix_template. Keep the existing signal chain structure, block order, block models, split/merge/output routing, and stereo pan settings intact; only change @enabled states, tune parameters, and update name/tempo.]'
+        ? '\n[lockStructure=true: Use modify_helix_template ONLY. Do NOT call search_helix_models or list_helix_models, and do NOT pass model in modify_helix_template. Keep the existing signal chain structure, block order, block models, split/merge/output routing, and stereo pan settings intact; only change @enabled states (explicitly set enabled: true on any bypassed block you want active), tune parameters, and update name/tempo. Report only the actual saved state from finalBlocks.]'
         : '\n[lockStructure=false: You may modify the existing preset via modify_helix_template or generate a new one via generate_helix_preset.]'
+      const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
+      const duplicateNote =
+        duplicateGroups.length > 0
+          ? `\n[Duplicate FX Families in Active Preset]: ${duplicateGroups
+              .map(
+                (g) =>
+                  `${g.category}: ${g.blocks
+                    .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
+                    .join(', ')}`
+              )
+              .join(' | ')}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono), enable/tweak ONLY that block and leave sibling variations untouched. If the user asks to enable/disable/tweak an effect family listed under [Duplicate FX Families in Active Preset] WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask the user which specific block from the preset they mean.`
+          : ''
       cleanMessages[lastIdx] = {
         ...cleanMessages[lastIdx],
-        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${JSON.stringify(currentPresetSummary)}${lockNote}`,
+        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${JSON.stringify(currentPresetSummary)}${lockNote}${duplicateNote}`,
       }
     }
   }

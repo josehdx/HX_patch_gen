@@ -6,10 +6,17 @@ import { validateHspDocument } from '../lib/server/helix-schema'
 import {
   getCatalogStats,
   getCountsByVersion,
+  getModel,
   searchModels,
   validateAndClampParams,
 } from '../lib/server/helix-catalog'
-import { extractFallbackLocalToolCalls, filterLocalStageToolCalls } from '../lib/server/ai-tools'
+import {
+  analyzeDuplicateTargetIntent,
+  buildCompactLocalParams,
+  extractFallbackLocalToolCalls,
+  filterLocalStageToolCalls,
+  findDuplicateCategoryGroups,
+} from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -305,6 +312,127 @@ function main() {
     searchModels('Tube Screamer', 'distortion', true, '1.3.3.1').length > 0,
     'Expected Tube Screamer synonym search to return verified drives'
   )
+
+  // 9. Exhaustive regression: buildCompactLocalParams across all 761 verified models
+  const allVerified = searchModels('', undefined, true)
+  assert(allVerified.length >= 700, `Expected >= 700 verified models, got ${allVerified.length}`)
+  for (const m of allVerified) {
+    const compact = buildCompactLocalParams(m)
+    for (const [pName, pEntry] of Object.entries(compact)) {
+      if (pEntry.min !== undefined) {
+        assert(
+          typeof pEntry.min === 'number' && Number.isFinite(pEntry.min),
+          `Non-finite min on ${m.model}.${pName}: ${String(pEntry.min)}`
+        )
+      }
+      if (pEntry.max !== undefined) {
+        assert(
+          typeof pEntry.max === 'number' && Number.isFinite(pEntry.max),
+          `Non-finite max on ${m.model}.${pName}: ${String(pEntry.max)}`
+        )
+      }
+    }
+  }
+  const gsg100 = allVerified.find((m) => m.model === 'HD2_AmpGSG100')
+  assert(!!gsg100, 'Expected HD2_AmpGSG100 in verified catalog')
+  const gsgCompact = buildCompactLocalParams(gsg100!)
+  assert(
+    gsgCompact.FETBoost?.type === 'boolean',
+    `Expected HD2_AmpGSG100.FETBoost type === 'boolean', got ${String(gsgCompact.FETBoost?.type)}`
+  )
+
+  // 10. Regression: audio defaults, continuous float preservation, & searchModels ranking
+  const clampedBrit2203 = validateAndClampParams('HD2_AmpBrit2203', { Drive: 0.65, Master: 0.8 })
+  assert(clampedBrit2203.ChVol === 0.7, `Expected HD2_AmpBrit2203.ChVol === 0.7, got ${clampedBrit2203.ChVol}`)
+  assert(clampedBrit2203.Drive === 0.65, `Expected HD2_AmpBrit2203.Drive === 0.65, got ${clampedBrit2203.Drive}`)
+  assert(clampedBrit2203.Master === 0.8, `Expected HD2_AmpBrit2203.Master === 0.8, got ${clampedBrit2203.Master}`)
+  assert(clampedBrit2203.Bass === 0.5, `Expected HD2_AmpBrit2203.Bass === 0.5, got ${clampedBrit2203.Bass}`)
+
+  const clampedWhoWatt = validateAndClampParams('HD2_CabMicIr_4x12WhoWatt100WithPan', { Mic: 2 })
+  assert(clampedWhoWatt.Pan === 0.5, `Expected WhoWatt Pan === 0.5, got ${clampedWhoWatt.Pan}`)
+  assert(clampedWhoWatt.Distance === 2.5, `Expected WhoWatt Distance === 2.5, got ${clampedWhoWatt.Distance}`)
+  assert(clampedWhoWatt.LowCut === 80, `Expected WhoWatt LowCut === 80, got ${clampedWhoWatt.LowCut}`)
+  assert(clampedWhoWatt.HighCut === 8500, `Expected WhoWatt HighCut === 8500, got ${clampedWhoWatt.HighCut}`)
+
+  const clampedOpenCastDefault = validateAndClampParams('HD2_CabMicIr_1x12OpenCastWithPan', {})
+  assert(clampedOpenCastDefault.Pan === 0.5, `Expected OpenCast default Pan === 0.5, got ${clampedOpenCastDefault.Pan}`)
+  const clampedOpenCastExplicit = validateAndClampParams('HD2_CabMicIr_1x12OpenCastWithPan', { Pan: 0.2 })
+  assert(clampedOpenCastExplicit.Pan === 0.2, `Expected OpenCast explicit Pan === 0.2, got ${clampedOpenCastExplicit.Pan}`)
+
+  const clampedDigDelay = validateAndClampParams('HD2_DL4DigDelay', {
+    Time: 0.4,
+    Feedback: 0.35,
+    Mix: 0.3,
+  })
+  assert(clampedDigDelay.Time === 0.4, `Expected HD2_DL4DigDelay.Time === 0.4, got ${clampedDigDelay.Time}`)
+  assert(
+    typeof clampedDigDelay.SyncSelect1 === 'number' &&
+      clampedDigDelay.SyncSelect1 >= 1 &&
+      clampedDigDelay.SyncSelect1 <= 19,
+    `Expected SyncSelect1 in [1..19], got ${clampedDigDelay.SyncSelect1}`
+  )
+
+  const amp2203Top = searchModels('2203', 'amp', true, '1.3.3.1')[0]?.model
+  assert(amp2203Top === 'Agoura_AmpBrit2203MV', `Expected Agoura_AmpBrit2203MV first, got ${amp2203Top}`)
+  const screamTop = searchModels('Scream', 'distortion', true, '1.3.3.1')[0]?.model
+  assert(screamTop === 'HD2_DistScream808Mono', `Expected HD2_DistScream808Mono first, got ${screamTop}`)
+
+  assert(
+    buildCompactLocalParams(getModel('HD2_DL4DigDelay')!).Time.type === 'float',
+    'Expected HD2_DL4DigDelay.Time compact type === float'
+  )
+  assert(
+    buildCompactLocalParams(getModel('HD2_AmpBrit2203')!).ChVol.default === 0.7,
+    'Expected HD2_AmpBrit2203.ChVol compact default === 0.7'
+  )
+
+  for (const m of allVerified) {
+    const clamped = validateAndClampParams(m.model, {})
+    for (const [pName, val] of Object.entries(clamped)) {
+      if (typeof val === 'number') {
+        assert(Number.isFinite(val), `Non-finite clamped value on ${m.model}.${pName}: ${val}`)
+      }
+    }
+  }
+
+  // 11. Regression: duplicate-FX detection and target intent resolution
+  const likeAStoneRaw = fs.readFileSync(path.join(process.cwd(), 'docs/000_Like a Stone.hsp'), 'utf8')
+  const likeAStoneDec = decodeHspString(likeAStoneRaw)
+  assert(likeAStoneDec.ok && !!likeAStoneDec.summary, 'Failed to decode docs/000_Like a Stone.hsp')
+  const dupGroups = findDuplicateCategoryGroups(likeAStoneDec.summary!)
+  const pitchGroup = dupGroups.find((g) => g.category === 'pitch')
+  assert(!!pitchGroup && pitchGroup.blocks.length === 2, 'Expected pitch duplicate group with 2 blocks')
+
+  const intentWhamMono = analyzeDuplicateTargetIntent(
+    'Enable WhamMono, tweak for Like a Stone solo',
+    pitchGroup!
+  )
+  assert(
+    intentWhamMono.status === 'explicit' &&
+      intentWhamMono.matchedBlockKeys.length === 1 &&
+      intentWhamMono.matchedBlockKeys[0] === '0:b14',
+    `Expected explicit 0:b14 for WhamMono, got ${JSON.stringify(intentWhamMono)}`
+  )
+
+  const intentAmbiguous = analyzeDuplicateTargetIntent(
+    'Enable the whammy and tweak for Like a Stone solo',
+    pitchGroup!
+  )
+  assert(
+    intentAmbiguous.status === 'ambiguous',
+    `Expected ambiguous for generic whammy, got ${JSON.stringify(intentAmbiguous)}`
+  )
+
+  const intentPoly = analyzeDuplicateTargetIntent('Enable PolyWham only', pitchGroup!)
+  assert(
+    intentPoly.status === 'explicit' &&
+      intentPoly.matchedBlockKeys.length === 1 &&
+      intentPoly.matchedBlockKeys[0] === '0:b04',
+    `Expected explicit 0:b04 for PolyWham, got ${JSON.stringify(intentPoly)}`
+  )
+
+  const intentAll = analyzeDuplicateTargetIntent('Enable both whammy pedals', pitchGroup!)
+  assert(intentAll.status === 'all', `Expected all for both whammy pedals, got ${JSON.stringify(intentAll)}`)
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
