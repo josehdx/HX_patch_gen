@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-06T23:49:43.652Z",
+  "generatedAt": "2026-12-07T00:05:29.455Z",
   "stats": {
-    "filesScanned": 91,
-    "filesParsed": 91,
+    "filesScanned": 182,
+    "filesParsed": 182,
     "uniqueModels": 761,
     "maxFlows": 2,
     "pathsSeen": [
@@ -64,7 +64,7 @@
       "model": "Agoura_AmpAgua751",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -167,7 +167,7 @@
       "model": "Agoura_AmpAmpegB15NF66",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -334,7 +334,7 @@
       "model": "Agoura_AmpAmpegSVT",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 10,
+      "occurrences": 20,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -589,7 +589,7 @@
       "model": "Agoura_AmpBrit2203MV",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -780,7 +780,7 @@
       "model": "Agoura_AmpBritMegaBass",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -979,7 +979,7 @@
       "model": "Agoura_AmpBritPlexi",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -1178,7 +1178,7 @@
       "model": "Agoura_AmpEVPanamaBlue",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -1359,7 +1359,7 @@
       "model": "Agoura_AmpEVPanamaRed",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -1540,7 +1540,7 @@
       "model": "Agoura_AmpEssexTB30CC",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 14,
+      "occurrences": 28,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -1731,7 +1731,7 @@
       "model": "Agoura_AmpGermanXtraBlue",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -1952,7 +1952,7 @@
       "model": "Agoura_AmpGermanXtraRed",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -2173,7 +2173,7 @@
       "model": "Agoura_AmpMandarinPlus200",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -2354,7 +2354,7 @@
       "model": "Agoura_AmpMandarinRockerMk3",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -2545,7 +2545,7 @@
       "model": "Agoura_AmpMatchstick30",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -2744,7 +2744,7 @@
       "model": "Agoura_AmpRevvCh3Purple",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -2973,7 +2973,7 @@
       "model": "Agoura_AmpRevvCh4Red",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -3204,7 +3204,7 @@
       "model": "Agoura_AmpSolid100",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -3411,7 +3411,7 @@
       "model": "Agoura_AmpUS5WTweed",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -3576,7 +3576,7 @@
       "model": "Agoura_AmpUSDoubleBlack",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -3807,7 +3807,7 @@
       "model": "Agoura_AmpUSDripBass",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -4022,7 +4022,7 @@
       "model": "Agoura_AmpUSLuxeBlack",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 14,
+      "occurrences": 28,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -4221,7 +4221,7 @@
       "model": "Agoura_AmpUSPrincess76",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -4388,7 +4388,7 @@
       "model": "Agoura_AmpWhoWatt103",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -4587,7 +4587,7 @@
       "model": "C63_InputHost",
       "type": "input",
       "maxSlotsSeen": 1,
-      "occurrences": 111,
+      "occurrences": 222,
       "harnessParams": [],
       "params": {
         "Trim": {
@@ -4630,7 +4630,7 @@
       "model": "C63_InputNone",
       "type": "input",
       "maxSlotsSeen": 1,
-      "occurrences": 74,
+      "occurrences": 148,
       "harnessParams": [],
       "params": {
         "Trim": {
@@ -4673,7 +4673,7 @@
       "model": "C63_OutputHost",
       "type": "output",
       "maxSlotsSeen": 1,
-      "occurrences": 144,
+      "occurrences": 288,
       "harnessParams": [],
       "params": {
         "gain": {
@@ -4700,7 +4700,7 @@
       "model": "HD2_AmpBusyOneJump",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -4859,7 +4859,7 @@
       "model": "HD2_AmpDerailedIngrid",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -4978,7 +4978,7 @@
       "model": "HD2_AmpGSG100",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 9,
+      "occurrences": 18,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -5151,7 +5151,7 @@
       "model": "HD2_AmpJazzRivet120",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -5228,7 +5228,7 @@
       "model": "HD2_AmpLine6Badonk",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -5329,7 +5329,7 @@
       "model": "HD2_AmpLine6Clarity",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -5416,7 +5416,7 @@
       "model": "HD2_AmpMatchstickCh1",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -5525,7 +5525,7 @@
       "model": "HD2_AmpSVT4Pro",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -5708,7 +5708,7 @@
       "model": "HD2_AmpSoloLeadClean",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -5817,7 +5817,7 @@
       "model": "HD2_AmpSoloLeadCrunch",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -5926,7 +5926,7 @@
       "model": "HD2_AmpSoloLeadOD",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -6035,7 +6035,7 @@
       "model": "HD2_AmpUSSuperVib",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6154,7 +6154,7 @@
       "model": "HD2_AmpWoodyBlue",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6265,7 +6265,7 @@
       "model": "HD2_CabMicIr_1x10USPrincessWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6360,7 +6360,7 @@
       "model": "HD2_CabMicIr_1x12EpicenterWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6456,7 +6456,7 @@
       "model": "HD2_CabMicIr_1x12OpenCastWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 16,
+      "occurrences": 32,
       "harnessParams": [
         "CpuMonitor",
         "EvtIdx",
@@ -6553,7 +6553,7 @@
       "model": "HD2_CabMicIr_1x12OpenCreamWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 10,
+      "occurrences": 20,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6648,7 +6648,7 @@
       "model": "HD2_CabMicIr_1x12USDeluxeWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 9,
+      "occurrences": 18,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6744,7 +6744,7 @@
       "model": "HD2_CabMicIr_1x15AmpegB15WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6840,7 +6840,7 @@
       "model": "HD2_CabMicIr_1x8SmallTweedWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -6935,7 +6935,7 @@
       "model": "HD2_CabMicIr_2x12BlueBellWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7030,7 +7030,7 @@
       "model": "HD2_CabMicIr_2x12DoubleC12NWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7125,7 +7125,7 @@
       "model": "HD2_CabMicIr_2x12MandarinWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7221,7 +7221,7 @@
       "model": "HD2_CabMicIr_2x12MatchG25WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7317,7 +7317,7 @@
       "model": "HD2_CabMicIr_2x12MatchH30WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7413,7 +7413,7 @@
       "model": "HD2_CabMicIr_2x12SilverBellWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 13,
+      "occurrences": 26,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7509,7 +7509,7 @@
       "model": "HD2_CabMicIr_2x15BruteWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7605,7 +7605,7 @@
       "model": "HD2_CabMicIr_2x15USDripmanWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7701,7 +7701,7 @@
       "model": "HD2_CabMicIr_4x10AmpegProWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 7,
+      "occurrences": 14,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7797,7 +7797,7 @@
       "model": "HD2_CabMicIr_4x10GardenWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7893,7 +7893,7 @@
       "model": "HD2_CabMicIr_4x10USSuperWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -7988,7 +7988,7 @@
       "model": "HD2_CabMicIr_4x121960AT75WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8084,7 +8084,7 @@
       "model": "HD2_CabMicIr_4x12BlackbackH30WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8179,7 +8179,7 @@
       "model": "HD2_CabMicIr_4x12BritV30WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8275,7 +8275,7 @@
       "model": "HD2_CabMicIr_4x12CaliV30WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 16,
+      "occurrences": 32,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8370,7 +8370,7 @@
       "model": "HD2_CabMicIr_4x12CartogGuvWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8465,7 +8465,7 @@
       "model": "HD2_CabMicIr_4x12Greenback20WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8560,7 +8560,7 @@
       "model": "HD2_CabMicIr_4x12Greenback25WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8655,7 +8655,7 @@
       "model": "HD2_CabMicIr_4x12Greenback30WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8750,7 +8750,7 @@
       "model": "HD2_CabMicIr_4x12SoloLeadEMWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8845,7 +8845,7 @@
       "model": "HD2_CabMicIr_4x12UberT75WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -8940,7 +8940,7 @@
       "model": "HD2_CabMicIr_4x12UberV30WithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9035,7 +9035,7 @@
       "model": "HD2_CabMicIr_8x10SVTAVWithPan",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 13,
+      "occurrences": 26,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9131,7 +9131,7 @@
       "model": "HD2_CabMicIr_NoCab",
       "type": "cab",
       "maxSlotsSeen": 2,
-      "occurrences": 58,
+      "occurrences": 116,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9146,7 +9146,7 @@
       "model": "HD2_CaliQMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9209,7 +9209,7 @@
       "model": "HD2_CaliQStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9272,7 +9272,7 @@
       "model": "HD2_Chorus4VoiceStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9359,7 +9359,7 @@
       "model": "HD2_Chorus70sChorusMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9462,7 +9462,7 @@
       "model": "HD2_Chorus70sChorusStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 12,
+      "occurrences": 24,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9581,7 +9581,7 @@
       "model": "HD2_ChorusAmpegLiquifierMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9660,7 +9660,7 @@
       "model": "HD2_ChorusAmpegLiquifierStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9747,7 +9747,7 @@
       "model": "HD2_ChorusMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9834,7 +9834,7 @@
       "model": "HD2_ChorusPlastiChorusMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -9921,7 +9921,7 @@
       "model": "HD2_ChorusStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -10016,7 +10016,7 @@
       "model": "HD2_ChorusTrinityChorusStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -10143,7 +10143,7 @@
       "model": "HD2_DL4AnalogDelayStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10223,7 +10223,7 @@
       "model": "HD2_DL4AnalogDelayStereoMod",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10303,7 +10303,7 @@
       "model": "HD2_DL4AutoVolStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10383,7 +10383,7 @@
       "model": "HD2_DL4LowResDelay",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10463,7 +10463,7 @@
       "model": "HD2_DL4SweepEchoStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10551,7 +10551,7 @@
       "model": "HD2_DL4TapeEchoStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10639,7 +10639,7 @@
       "model": "HD2_DM4BassOctaver",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -10686,7 +10686,7 @@
       "model": "HD2_DelayAdriaticDelayMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10790,7 +10790,7 @@
       "model": "HD2_DelayAdriaticDelayStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10910,7 +10910,7 @@
       "model": "HD2_DelayBucketBrigadeMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -10990,7 +10990,7 @@
       "model": "HD2_DelayBucketBrigadeStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -11078,7 +11078,7 @@
       "model": "HD2_DelayCosmosEchoMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -11214,7 +11214,7 @@
       "model": "HD2_DelayCosmosEchoStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 14,
+      "occurrences": 28,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -11358,7 +11358,7 @@
       "model": "HD2_DelayCrissCrossStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 9,
+      "occurrences": 18,
       "harnessParams": [
         "Trails"
       ],
@@ -11547,7 +11547,7 @@
       "model": "HD2_DelayDoubleDoubleMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -11602,7 +11602,7 @@
       "model": "HD2_DelayDualDelayStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 8,
+      "occurrences": 16,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -11754,7 +11754,7 @@
       "model": "HD2_DelayDuckedDelayMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -11874,7 +11874,7 @@
       "model": "HD2_DelayDuckedDelayStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12002,7 +12002,7 @@
       "model": "HD2_DelayElephantManMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12098,7 +12098,7 @@
       "model": "HD2_DelayElephantManStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12210,7 +12210,7 @@
       "model": "HD2_DelayModChorusEchoStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12330,7 +12330,7 @@
       "model": "HD2_DelayMultitap6Stereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12554,7 +12554,7 @@
       "model": "HD2_DelayPingPongStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12650,7 +12650,7 @@
       "model": "HD2_DelayReverseDelayMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12754,7 +12754,7 @@
       "model": "HD2_DelayReverseDelayStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12866,7 +12866,7 @@
       "model": "HD2_DelaySimpleDelayMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -12930,7 +12930,7 @@
       "model": "HD2_DelaySimpleDelayStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -13002,7 +13002,7 @@
       "model": "HD2_DelayTransistorTapeMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -13090,7 +13090,7 @@
       "model": "HD2_DelayTransistorTapeStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 13,
+      "occurrences": 26,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -13194,7 +13194,7 @@
       "model": "HD2_DelayVintageDigitalMonoV2",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -13298,7 +13298,7 @@
       "model": "HD2_DelayVintageDigitalStereoV2",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 11,
+      "occurrences": 22,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -13410,7 +13410,7 @@
       "model": "HD2_DistAlpacaRougeMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13449,7 +13449,7 @@
       "model": "HD2_DistAmpegScramblerODMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13496,7 +13496,7 @@
       "model": "HD2_DistBallisticFuzzMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13535,7 +13535,7 @@
       "model": "HD2_DistClawthornDriveMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13622,7 +13622,7 @@
       "model": "HD2_DistCompulsiveDriveMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13677,7 +13677,7 @@
       "model": "HD2_DistDarkDoveFuzzStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13716,7 +13716,7 @@
       "model": "HD2_DistDeezOneModMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13763,7 +13763,7 @@
       "model": "HD2_DistDerangedMasterMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13810,7 +13810,7 @@
       "model": "HD2_DistDhyanaDriveMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13857,7 +13857,7 @@
       "model": "HD2_DistHedgehogD9Mono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13896,7 +13896,7 @@
       "model": "HD2_DistHeirApparentMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 15,
+      "occurrences": 30,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -13967,7 +13967,7 @@
       "model": "HD2_DistHorizonDriveMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14030,7 +14030,7 @@
       "model": "HD2_DistIndustrialFuzzMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14093,7 +14093,7 @@
       "model": "HD2_DistKWBMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14164,7 +14164,7 @@
       "model": "HD2_DistKinkyBoostMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 11,
+      "occurrences": 22,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14203,7 +14203,7 @@
       "model": "HD2_DistMegaphoneMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14266,7 +14266,7 @@
       "model": "HD2_DistMinotaurMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 22,
+      "occurrences": 44,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14305,7 +14305,7 @@
       "model": "HD2_DistMinotaurStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14344,7 +14344,7 @@
       "model": "HD2_DistObsidian7000Mono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14463,7 +14463,7 @@
       "model": "HD2_DistPocketFuzzMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14494,7 +14494,7 @@
       "model": "HD2_DistPrizeDriveMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 10,
+      "occurrences": 20,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14549,7 +14549,7 @@
       "model": "HD2_DistRatatouilleDistMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14588,7 +14588,7 @@
       "model": "HD2_DistRegalBassDIMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 15,
+      "occurrences": 30,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14635,7 +14635,7 @@
       "model": "HD2_DistScream808Mono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 21,
+      "occurrences": 42,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14674,7 +14674,7 @@
       "model": "HD2_DistSwedishChainsawMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14721,7 +14721,7 @@
       "model": "HD2_DistTeemahMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 7,
+      "occurrences": 14,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14776,7 +14776,7 @@
       "model": "HD2_DistTycoctaviaFuzzMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14807,7 +14807,7 @@
       "model": "HD2_DistVerminDistMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14846,7 +14846,7 @@
       "model": "HD2_DistVitalDistMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14901,7 +14901,7 @@
       "model": "HD2_DistZeroAmpBassDIMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -14964,7 +14964,7 @@
       "model": "HD2_EQGraphic10BandMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15067,7 +15067,7 @@
       "model": "HD2_FM4Growler",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15146,7 +15146,7 @@
       "model": "HD2_FM4ObiWah",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15225,7 +15225,7 @@
       "model": "HD2_FM4SynthOMatic",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15288,7 +15288,7 @@
       "model": "HD2_MM4Dimension",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15351,7 +15351,7 @@
       "model": "HD2_MM4PatternTrem",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "CpuMonitor",
         "EvtIdx",
@@ -15431,7 +15431,7 @@
       "model": "HD2_PhaserDeluxePhaserMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15526,7 +15526,7 @@
       "model": "HD2_PhaserScriptModPhaseMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 9,
+      "occurrences": 18,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15581,7 +15581,7 @@
       "model": "HD2_PhaserScriptModPhaseStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15644,7 +15644,7 @@
       "model": "HD2_PhaserUbiquitousVibeMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15723,7 +15723,7 @@
       "model": "HD2_PitchDualPitchStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15842,7 +15842,7 @@
       "model": "HD2_PitchPitchWhamMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "CpuMonitor",
         "EvtIdx",
@@ -15898,7 +15898,7 @@
       "model": "HD2_PitchSimplePitchMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -15961,7 +15961,7 @@
       "model": "HD2_PitchTwinHarmonyMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -16056,7 +16056,7 @@
       "model": "HD2_PreampAguaSledge",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -16135,7 +16135,7 @@
       "model": "HD2_PreampVintagePre",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx"
       ],
@@ -16196,7 +16196,7 @@
       "model": "HD2_PreampWoodyBlue",
       "type": "amp",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -16307,7 +16307,7 @@
       "model": "HD2_RetroReelMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -16378,7 +16378,7 @@
       "model": "HD2_RetroReelStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -16449,7 +16449,7 @@
       "model": "HD2_ReverbGanymedeStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16513,7 +16513,7 @@
       "model": "HD2_ReverbGlitzStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16633,7 +16633,7 @@
       "model": "HD2_ReverbHallStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16697,7 +16697,7 @@
       "model": "HD2_ReverbHxSpringMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16769,7 +16769,7 @@
       "model": "HD2_ReverbHxSpringStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16841,7 +16841,7 @@
       "model": "HD2_ReverbParticleStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16889,7 +16889,7 @@
       "model": "HD2_ReverbPlateStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -16953,7 +16953,7 @@
       "model": "HD2_ReverbPlateauxStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -17057,7 +17057,7 @@
       "model": "HD2_ReverbSearchlightsStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -17153,7 +17153,7 @@
       "model": "HD2_RingModulatorPitchRingModStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -17272,7 +17272,7 @@
       "model": "HD2_Rotary122RotaryStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 8,
+      "occurrences": 16,
       "harnessParams": [],
       "params": {
         "Blend": {
@@ -17387,7 +17387,7 @@
       "model": "HD2_Rotary145RotaryStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -17506,7 +17506,7 @@
       "model": "HD2_Synth3NoteGeneratorStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "CpuMonitor",
         "EvtIdx",
@@ -17714,7 +17714,7 @@
       "model": "HD2_Tremolo60sBiasTremMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -17777,7 +17777,7 @@
       "model": "HD2_Tremolo60sBiasTremStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -17848,7 +17848,7 @@
       "model": "HD2_TremoloHarmonicMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -17943,7 +17943,7 @@
       "model": "HD2_TremoloHarmonicStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18046,7 +18046,7 @@
       "model": "HD2_TremoloOpticalTremMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18101,7 +18101,7 @@
       "model": "HD2_TremoloOpticalTremStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 9,
+      "occurrences": 18,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18164,7 +18164,7 @@
       "model": "HD2_TremoloPatternStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18267,7 +18267,7 @@
       "model": "HD2_TremoloTremoloMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18338,7 +18338,7 @@
       "model": "HD2_TremoloTremoloStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18417,7 +18417,7 @@
       "model": "HD2_VibratoBubbleVibratoMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18504,7 +18504,7 @@
       "model": "HD2_VibratoBubbleVibratoStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18599,7 +18599,7 @@
       "model": "HD2_VolPanGainMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 4,
+      "occurrences": 8,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18622,7 +18622,7 @@
       "model": "HD2_VolPanGainStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18645,7 +18645,7 @@
       "model": "HD2_VolPanVolMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 59,
+      "occurrences": 118,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18676,7 +18676,7 @@
       "model": "HD2_VolPanVolStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 27,
+      "occurrences": 54,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18707,7 +18707,7 @@
       "model": "HD2_WahChromeCustomMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18762,7 +18762,7 @@
       "model": "HD2_WahFasselMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 14,
+      "occurrences": 28,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18817,7 +18817,7 @@
       "model": "HD2_WahTeardrop310Mono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18856,7 +18856,7 @@
       "model": "HD2_WahThroatyMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18911,7 +18911,7 @@
       "model": "HD2_WahUKWah846Mono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -18950,7 +18950,7 @@
       "model": "HD2_WahWeeperMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -19005,7 +19005,7 @@
       "model": "HX2_CompressorDeluxeCompMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 18,
+      "occurrences": 36,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19077,7 +19077,7 @@
       "model": "HX2_CompressorDeluxeCompStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19149,7 +19149,7 @@
       "model": "HX2_CompressorKinkyCompMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19205,7 +19205,7 @@
       "model": "HX2_CompressorLAStudioCompMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 21,
+      "occurrences": 42,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19269,7 +19269,7 @@
       "model": "HX2_CompressorLAStudioCompStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 12,
+      "occurrences": 24,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19333,7 +19333,7 @@
       "model": "HX2_CompressorOptoCompMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 10,
+      "occurrences": 20,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19381,7 +19381,7 @@
       "model": "HX2_CompressorOptoCompStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19429,7 +19429,7 @@
       "model": "HX2_CompressorRedSqueezeMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19469,7 +19469,7 @@
       "model": "HX2_CompressorRedSqueezeStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19509,7 +19509,7 @@
       "model": "HX2_CompressorRochesterCompMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 8,
+      "occurrences": 16,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19589,7 +19589,7 @@
       "model": "HX2_DM4TubeComp",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -19621,7 +19621,7 @@
       "model": "HX2_EQParametricMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 18,
+      "occurrences": 36,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -19836,7 +19836,7 @@
       "model": "HX2_EQParametricStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 26,
+      "occurrences": 52,
       "harnessParams": [
         "CpuMonitor",
         "EvtIdx",
@@ -20052,7 +20052,7 @@
       "model": "HX2_FilterAutoFilterMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -20156,7 +20156,7 @@
       "model": "HX2_GateHardGateMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -20212,7 +20212,7 @@
       "model": "HX2_GateNoiseGateMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "ControlSource",
         "EvtIdx",
@@ -20252,7 +20252,7 @@
       "model": "L6SPB_AcousGtrSimMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -20307,7 +20307,7 @@
       "model": "L6SPB_AcousGtrSimStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 8,
+      "occurrences": 16,
       "harnessParams": [],
       "params": {
         "Body": {
@@ -20358,7 +20358,7 @@
       "model": "L6SPB_PolyDowntune",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -20413,7 +20413,7 @@
       "model": "L6SPB_PolyPitch",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -20548,7 +20548,7 @@
       "model": "L6SPB_PolyWham",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 8,
+      "occurrences": 16,
       "harnessParams": [],
       "params": {
         "AutoEQ": {
@@ -20615,7 +20615,7 @@
       "model": "P35_AppDSPJoin",
       "type": "join",
       "maxSlotsSeen": 1,
-      "occurrences": 25,
+      "occurrences": 50,
       "harnessParams": [
         "bypass"
       ],
@@ -20676,7 +20676,7 @@
       "model": "P35_AppDSPSplitAB",
       "type": "split",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "bypass"
       ],
@@ -20705,7 +20705,7 @@
       "model": "P35_AppDSPSplitDyn",
       "type": "split",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "bypass"
       ],
@@ -20758,7 +20758,7 @@
       "model": "P35_AppDSPSplitXOver",
       "type": "split",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "bypass"
       ],
@@ -20795,7 +20795,7 @@
       "model": "P35_AppDSPSplitY",
       "type": "split",
       "maxSlotsSeen": 1,
-      "occurrences": 38,
+      "occurrences": 76,
       "harnessParams": [
         "bypass"
       ],
@@ -20832,7 +20832,7 @@
       "model": "P35_OutputPath2A",
       "type": "output",
       "maxSlotsSeen": 1,
-      "occurrences": 58,
+      "occurrences": 116,
       "harnessParams": [],
       "params": {
         "gain": {
@@ -20859,7 +20859,7 @@
       "model": "TapeEater",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -20914,7 +20914,7 @@
       "model": "VIC_DelayGlitchMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -21066,7 +21066,7 @@
       "model": "VIC_DelayGlitchStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -21218,7 +21218,7 @@
       "model": "VIC_DelayPolySustain",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 14,
+      "occurrences": 28,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -21362,7 +21362,7 @@
       "model": "VIC_DelayStutterEditStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -21521,7 +21521,7 @@
       "model": "VIC_DynPlateMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 3,
+      "occurrences": 6,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -21625,7 +21625,7 @@
       "model": "VIC_DynPlateStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 36,
+      "occurrences": 72,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -21729,7 +21729,7 @@
       "model": "VIC_FeedbackSim",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 8,
+      "occurrences": 16,
       "harnessParams": [],
       "params": {
         "Attack": {
@@ -21844,7 +21844,7 @@
       "model": "VIC_PitchBoctaverMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 6,
+      "occurrences": 12,
       "harnessParams": [
         "EvtIdx",
         "bypass",
@@ -21883,7 +21883,7 @@
       "model": "VIC_ReverbDynAmbienceMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -21971,7 +21971,7 @@
       "model": "VIC_ReverbDynAmbienceStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 7,
+      "occurrences": 14,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22059,7 +22059,7 @@
       "model": "VIC_ReverbDynBloomStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22163,7 +22163,7 @@
       "model": "VIC_ReverbDynRoomMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22275,7 +22275,7 @@
       "model": "VIC_ReverbDynRoomStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 5,
+      "occurrences": 10,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22387,7 +22387,7 @@
       "model": "VIC_ReverbRotatingMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 2,
+      "occurrences": 4,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22499,7 +22499,7 @@
       "model": "VIC_ReverbRotatingStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 14,
+      "occurrences": 28,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22611,7 +22611,7 @@
       "model": "VIC_ReverbShimmerMono",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22755,7 +22755,7 @@
       "model": "VIC_ReverbShimmerStereo",
       "type": "fx",
       "maxSlotsSeen": 1,
-      "occurrences": 1,
+      "occurrences": 2,
       "harnessParams": [
         "EvtIdx",
         "Trails",
@@ -22899,7 +22899,7 @@
       "model": "Agoura_AmpBritJujube",
       "displayName": "Agoura_AmpBritJujube",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -23327,7 +23327,7 @@
       "model": "Agoura_AmpCali2CPlus",
       "displayName": "Agoura_AmpCali2CPlus",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24045,7 +24045,7 @@
       "model": "Agoura_AmpUSSuperBlack",
       "displayName": "Agoura_AmpUSSuperBlack",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24239,7 +24239,7 @@
       "model": "Agoura_AmpUSTweedman",
       "displayName": "Agoura_AmpUSTweedman",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24441,7 +24441,7 @@
       "model": "BuzzWave",
       "displayName": "BuzzWave",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24491,7 +24491,7 @@
       "model": "DoubleBass",
       "displayName": "DoubleBass",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24533,7 +24533,7 @@
       "model": "EuclideanDelayMono_Victoria",
       "displayName": "EuclideanDelayMono_Victoria",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24631,7 +24631,7 @@
       "model": "EuclideanDelayStereo_Victoria",
       "displayName": "EuclideanDelayStereo_Victoria",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24729,7 +24729,7 @@
       "model": "HD2_AmpA30FawnBrt",
       "displayName": "HD2_AmpA30FawnBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24835,7 +24835,7 @@
       "model": "HD2_AmpA30FawnNrm",
       "displayName": "HD2_AmpA30FawnNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -24941,7 +24941,7 @@
       "model": "HD2_AmpANGLMeteor",
       "displayName": "HD2_AmpANGLMeteor",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25055,7 +25055,7 @@
       "model": "HD2_AmpAgua51",
       "displayName": "HD2_AmpAgua51",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25129,7 +25129,7 @@
       "model": "HD2_AmpAguaSledge",
       "displayName": "HD2_AmpAguaSledge",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25203,7 +25203,7 @@
       "model": "HD2_AmpArchetypeClean",
       "displayName": "HD2_AmpArchetypeClean",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25325,7 +25325,7 @@
       "model": "HD2_AmpArchetypeLead",
       "displayName": "HD2_AmpArchetypeLead",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25439,7 +25439,7 @@
       "model": "HD2_AmpBrit2203",
       "displayName": "HD2_AmpBrit2203",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25553,7 +25553,7 @@
       "model": "HD2_AmpBrit2204",
       "displayName": "HD2_AmpBrit2204",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25659,7 +25659,7 @@
       "model": "HD2_AmpBritJ45Brt",
       "displayName": "HD2_AmpBritJ45Brt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25765,7 +25765,7 @@
       "model": "HD2_AmpBritJ45Nrm",
       "displayName": "HD2_AmpBritJ45Nrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25871,7 +25871,7 @@
       "model": "HD2_AmpBritP75Brt",
       "displayName": "HD2_AmpBritP75Brt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -25977,7 +25977,7 @@
       "model": "HD2_AmpBritP75Nrm",
       "displayName": "HD2_AmpBritP75Nrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26083,7 +26083,7 @@
       "model": "HD2_AmpBritPlexiBrt",
       "displayName": "HD2_AmpBritPlexiBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26189,7 +26189,7 @@
       "model": "HD2_AmpBritPlexiJump",
       "displayName": "HD2_AmpBritPlexiJump",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26303,7 +26303,7 @@
       "model": "HD2_AmpBritPlexiNrm",
       "displayName": "HD2_AmpBritPlexiNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26409,7 +26409,7 @@
       "model": "HD2_AmpBritTremBrt",
       "displayName": "HD2_AmpBritTremBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26515,7 +26515,7 @@
       "model": "HD2_AmpBritTremJump",
       "displayName": "HD2_AmpBritTremJump",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26629,7 +26629,7 @@
       "model": "HD2_AmpBritTremNrm",
       "displayName": "HD2_AmpBritTremNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26735,7 +26735,7 @@
       "model": "HD2_AmpBusyOneCh1",
       "displayName": "HD2_AmpBusyOneCh1",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26833,7 +26833,7 @@
       "model": "HD2_AmpBusyOneCh2",
       "displayName": "HD2_AmpBusyOneCh2",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -26931,7 +26931,7 @@
       "model": "HD2_AmpCali400Ch1",
       "displayName": "HD2_AmpCali400Ch1",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27037,7 +27037,7 @@
       "model": "HD2_AmpCali400Ch2",
       "displayName": "HD2_AmpCali400Ch2",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27143,7 +27143,7 @@
       "model": "HD2_AmpCaliBass",
       "displayName": "HD2_AmpCaliBass",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27225,7 +27225,7 @@
       "model": "HD2_AmpCaliIVLead",
       "displayName": "HD2_AmpCaliIVLead",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27371,7 +27371,7 @@
       "model": "HD2_AmpCaliIVR1",
       "displayName": "HD2_AmpCaliIVR1",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27509,7 +27509,7 @@
       "model": "HD2_AmpCaliIVR2",
       "displayName": "HD2_AmpCaliIVR2",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27647,7 +27647,7 @@
       "model": "HD2_AmpCaliRectifire",
       "displayName": "HD2_AmpCaliRectifire",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27753,7 +27753,7 @@
       "model": "HD2_AmpCaliTexasCh1",
       "displayName": "HD2_AmpCaliTexasCh1",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27851,7 +27851,7 @@
       "model": "HD2_AmpCaliTexasCh2",
       "displayName": "HD2_AmpCaliTexasCh2",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -27965,7 +27965,7 @@
       "model": "HD2_AmpCartographer",
       "displayName": "HD2_AmpCartographer",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28103,7 +28103,7 @@
       "model": "HD2_AmpDasBenzinLead",
       "displayName": "HD2_AmpDasBenzinLead",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28209,7 +28209,7 @@
       "model": "HD2_AmpDasBenzinMega",
       "displayName": "HD2_AmpDasBenzinMega",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28315,7 +28315,7 @@
       "model": "HD2_AmpDelSol300",
       "displayName": "HD2_AmpDelSol300",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28421,7 +28421,7 @@
       "model": "HD2_AmpDividedDuo",
       "displayName": "HD2_AmpDividedDuo",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28527,7 +28527,7 @@
       "model": "HD2_AmpEVPanamaBlue",
       "displayName": "HD2_AmpEVPanamaBlue",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28633,7 +28633,7 @@
       "model": "HD2_AmpEVPanamaRed",
       "displayName": "HD2_AmpEVPanamaRed",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28739,7 +28739,7 @@
       "model": "HD2_AmpEssexA15",
       "displayName": "HD2_AmpEssexA15",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28845,7 +28845,7 @@
       "model": "HD2_AmpEssexA30",
       "displayName": "HD2_AmpEssexA30",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -28951,7 +28951,7 @@
       "model": "HD2_AmpFullertonBrt",
       "displayName": "HD2_AmpFullertonBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29057,7 +29057,7 @@
       "model": "HD2_AmpFullertonJump",
       "displayName": "HD2_AmpFullertonJump",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29163,7 +29163,7 @@
       "model": "HD2_AmpFullertonNrm",
       "displayName": "HD2_AmpFullertonNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29269,7 +29269,7 @@
       "model": "HD2_AmpGCougar800",
       "displayName": "HD2_AmpGCougar800",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29351,7 +29351,7 @@
       "model": "HD2_AmpGermanMahadeva",
       "displayName": "HD2_AmpGermanMahadeva",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29457,7 +29457,7 @@
       "model": "HD2_AmpGermanUbersonic",
       "displayName": "HD2_AmpGermanUbersonic",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29555,7 +29555,7 @@
       "model": "HD2_AmpGermanXtraBlue",
       "displayName": "HD2_AmpGermanXtraBlue",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29701,7 +29701,7 @@
       "model": "HD2_AmpGermanXtraRed",
       "displayName": "HD2_AmpGermanXtraRed",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29847,7 +29847,7 @@
       "model": "HD2_AmpGrammaticoBrt",
       "displayName": "HD2_AmpGrammaticoBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -29953,7 +29953,7 @@
       "model": "HD2_AmpGrammaticoJump",
       "displayName": "HD2_AmpGrammaticoJump",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30059,7 +30059,7 @@
       "model": "HD2_AmpGrammaticoNrm",
       "displayName": "HD2_AmpGrammaticoNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30165,7 +30165,7 @@
       "model": "HD2_AmpInterstateZed",
       "displayName": "HD2_AmpInterstateZed",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30271,7 +30271,7 @@
       "model": "HD2_AmpLine62204Mod",
       "displayName": "HD2_AmpLine62204Mod",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30377,7 +30377,7 @@
       "model": "HD2_AmpLine6Aristocrat",
       "displayName": "HD2_AmpLine6Aristocrat",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30475,7 +30475,7 @@
       "model": "HD2_AmpLine6Carillon",
       "displayName": "HD2_AmpLine6Carillon",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30573,7 +30573,7 @@
       "model": "HD2_AmpLine6Doom",
       "displayName": "HD2_AmpLine6Doom",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30679,7 +30679,7 @@
       "model": "HD2_AmpLine6Elektrik",
       "displayName": "HD2_AmpLine6Elektrik",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30777,7 +30777,7 @@
       "model": "HD2_AmpLine6Elmsley",
       "displayName": "HD2_AmpLine6Elmsley",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -30899,7 +30899,7 @@
       "model": "HD2_AmpLine6Epic",
       "displayName": "HD2_AmpLine6Epic",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31005,7 +31005,7 @@
       "model": "HD2_AmpLine6Fatality",
       "displayName": "HD2_AmpLine6Fatality",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31103,7 +31103,7 @@
       "model": "HD2_AmpLine6Kinetic",
       "displayName": "HD2_AmpLine6Kinetic",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31201,7 +31201,7 @@
       "model": "HD2_AmpLine6Litigator",
       "displayName": "HD2_AmpLine6Litigator",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31307,7 +31307,7 @@
       "model": "HD2_AmpLine6Oblivion",
       "displayName": "HD2_AmpLine6Oblivion",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31405,7 +31405,7 @@
       "model": "HD2_AmpLine6Ventoux",
       "displayName": "HD2_AmpLine6Ventoux",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31511,7 +31511,7 @@
       "model": "HD2_AmpLine6Voltage",
       "displayName": "HD2_AmpLine6Voltage",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31609,7 +31609,7 @@
       "model": "HD2_AmpMailOrderTwin",
       "displayName": "HD2_AmpMailOrderTwin",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31715,7 +31715,7 @@
       "model": "HD2_AmpMandarin80",
       "displayName": "HD2_AmpMandarin80",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31829,7 +31829,7 @@
       "model": "HD2_AmpMandarinBass200",
       "displayName": "HD2_AmpMandarinBass200",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -31927,7 +31927,7 @@
       "model": "HD2_AmpMandarinRocker",
       "displayName": "HD2_AmpMandarinRocker",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32025,7 +32025,7 @@
       "model": "HD2_AmpMatchstickCh2",
       "displayName": "HD2_AmpMatchstickCh2",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32123,7 +32123,7 @@
       "model": "HD2_AmpMatchstickJump",
       "displayName": "HD2_AmpMatchstickJump",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32245,7 +32245,7 @@
       "model": "HD2_AmpMoonBrt",
       "displayName": "HD2_AmpMoonBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32359,7 +32359,7 @@
       "model": "HD2_AmpMoonJump",
       "displayName": "HD2_AmpMoonJump",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32473,7 +32473,7 @@
       "model": "HD2_AmpMoonNrm",
       "displayName": "HD2_AmpMoonNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32587,7 +32587,7 @@
       "model": "HD2_AmpPVPanama",
       "displayName": "HD2_AmpPVPanama",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32701,7 +32701,7 @@
       "model": "HD2_AmpPVVitriolClean",
       "displayName": "HD2_AmpPVVitriolClean",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32823,7 +32823,7 @@
       "model": "HD2_AmpPVVitriolCrunch",
       "displayName": "HD2_AmpPVVitriolCrunch",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -32945,7 +32945,7 @@
       "model": "HD2_AmpPVVitriolLead",
       "displayName": "HD2_AmpPVVitriolLead",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33067,7 +33067,7 @@
       "model": "HD2_AmpPlacaterClean",
       "displayName": "HD2_AmpPlacaterClean",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33165,7 +33165,7 @@
       "model": "HD2_AmpPlacaterDirty",
       "displayName": "HD2_AmpPlacaterDirty",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33311,7 +33311,7 @@
       "model": "HD2_AmpRevvGenPurple",
       "displayName": "HD2_AmpRevvGenPurple",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33433,7 +33433,7 @@
       "model": "HD2_AmpRevvGenRed",
       "displayName": "HD2_AmpRevvGenRed",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33555,7 +33555,7 @@
       "model": "HD2_AmpSVBeastBrt",
       "displayName": "HD2_AmpSVBeastBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33661,7 +33661,7 @@
       "model": "HD2_AmpSVBeastNrm",
       "displayName": "HD2_AmpSVBeastNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33767,7 +33767,7 @@
       "model": "HD2_AmpSoupPro",
       "displayName": "HD2_AmpSoupPro",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33873,7 +33873,7 @@
       "model": "HD2_AmpStoneAge185",
       "displayName": "HD2_AmpStoneAge185",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -33979,7 +33979,7 @@
       "model": "HD2_AmpTucknGo",
       "displayName": "HD2_AmpTucknGo",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34085,7 +34085,7 @@
       "model": "HD2_AmpTweedBluesBrt",
       "displayName": "HD2_AmpTweedBluesBrt",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34191,7 +34191,7 @@
       "model": "HD2_AmpTweedBluesNrm",
       "displayName": "HD2_AmpTweedBluesNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34297,7 +34297,7 @@
       "model": "HD2_AmpUSDeluxeNrm",
       "displayName": "HD2_AmpUSDeluxeNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34403,7 +34403,7 @@
       "model": "HD2_AmpUSDeluxeVib",
       "displayName": "HD2_AmpUSDeluxeVib",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34509,7 +34509,7 @@
       "model": "HD2_AmpUSDoubleNrm",
       "displayName": "HD2_AmpUSDoubleNrm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34615,7 +34615,7 @@
       "model": "HD2_AmpUSDoubleVib",
       "displayName": "HD2_AmpUSDoubleVib",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34721,7 +34721,7 @@
       "model": "HD2_AmpUSDripmanNorm",
       "displayName": "HD2_AmpUSDripmanNorm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34827,7 +34827,7 @@
       "model": "HD2_AmpUSPrincess",
       "displayName": "HD2_AmpUSPrincess",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -34933,7 +34933,7 @@
       "model": "HD2_AmpUSSmallTweed",
       "displayName": "HD2_AmpUSSmallTweed",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35039,7 +35039,7 @@
       "model": "HD2_AmpUSSuperNorm",
       "displayName": "HD2_AmpUSSuperNorm",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35153,7 +35153,7 @@
       "model": "HD2_AmpVoltageQueen",
       "displayName": "HD2_AmpVoltageQueen",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35259,7 +35259,7 @@
       "model": "HD2_AmpWhoWatt100",
       "displayName": "HD2_AmpWhoWatt100",
       "type": "amp",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35365,7 +35365,7 @@
       "model": "HD2_AppNullModelMono",
       "displayName": "HD2_AppNullModelMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {}
@@ -35374,7 +35374,7 @@
       "model": "HD2_AppNullModelStereo",
       "displayName": "HD2_AppNullModelStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {}
@@ -35383,7 +35383,7 @@
       "model": "HD2_CabMicIr_1x12BlueBellWithPan",
       "displayName": "HD2_CabMicIr_1x12BlueBellWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35473,7 +35473,7 @@
       "model": "HD2_CabMicIr_1x12CaliEXTWithPan",
       "displayName": "HD2_CabMicIr_1x12CaliEXTWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35563,7 +35563,7 @@
       "model": "HD2_CabMicIr_1x12CaliIVWithPan",
       "displayName": "HD2_CabMicIr_1x12CaliIVWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35653,7 +35653,7 @@
       "model": "HD2_CabMicIr_1x12FullertonWithPan",
       "displayName": "HD2_CabMicIr_1x12FullertonWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35743,7 +35743,7 @@
       "model": "HD2_CabMicIr_1x12GrammaticoWithPan",
       "displayName": "HD2_CabMicIr_1x12GrammaticoWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35833,7 +35833,7 @@
       "model": "HD2_CabMicIr_2x12InterstateWithPan",
       "displayName": "HD2_CabMicIr_2x12InterstateWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -35923,7 +35923,7 @@
       "model": "HD2_CabMicIr_2x12JazzRivetWithPan",
       "displayName": "HD2_CabMicIr_2x12JazzRivetWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36013,7 +36013,7 @@
       "model": "HD2_CabMicIr_2x12MailC12QWithPan",
       "displayName": "HD2_CabMicIr_2x12MailC12QWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36103,7 +36103,7 @@
       "model": "HD2_CabMicIr_4x10TweedP10RWithPan",
       "displayName": "HD2_CabMicIr_4x10TweedP10RWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36193,7 +36193,7 @@
       "model": "HD2_CabMicIr_4x12CartogC90WithPan",
       "displayName": "HD2_CabMicIr_4x12CartogC90WithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36283,7 +36283,7 @@
       "model": "HD2_CabMicIr_4x12MOONT75WithPan",
       "displayName": "HD2_CabMicIr_4x12MOONT75WithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36373,7 +36373,7 @@
       "model": "HD2_CabMicIr_4x12MandarinWithPan",
       "displayName": "HD2_CabMicIr_4x12MandarinWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36463,7 +36463,7 @@
       "model": "HD2_CabMicIr_4x12WhoWatt100WithPan",
       "displayName": "HD2_CabMicIr_4x12WhoWatt100WithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36553,7 +36553,7 @@
       "model": "HD2_CabMicIr_4x12XXLV30WithPan",
       "displayName": "HD2_CabMicIr_4x12XXLV30WithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36643,7 +36643,7 @@
       "model": "HD2_CabMicIr_6x10CaliPowerWithPan",
       "displayName": "HD2_CabMicIr_6x10CaliPowerWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36733,7 +36733,7 @@
       "model": "HD2_CabMicIr_SoupProEllipseWithPan",
       "displayName": "HD2_CabMicIr_SoupProEllipseWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36823,7 +36823,7 @@
       "model": "HD2_Chorus4VoiceMono",
       "displayName": "HD2_Chorus4VoiceMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -36989,7 +36989,7 @@
       "model": "HD2_ChorusPlastiChorusStereo",
       "displayName": "HD2_ChorusPlastiChorusStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37079,7 +37079,7 @@
       "model": "HD2_DL4DigDelay",
       "displayName": "HD2_DL4DigDelay",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37153,7 +37153,7 @@
       "model": "HD2_DL4DigDelayWithMod",
       "displayName": "HD2_DL4DigDelayWithMod",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37227,7 +37227,7 @@
       "model": "HD2_DL4DynamicDelayStereo",
       "displayName": "HD2_DL4DynamicDelayStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37301,7 +37301,7 @@
       "model": "HD2_DL4EchoPlatterStereo",
       "displayName": "HD2_DL4EchoPlatterStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37383,7 +37383,7 @@
       "model": "HD2_DL4MultiheadStereo",
       "displayName": "HD2_DL4MultiheadStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37497,7 +37497,7 @@
       "model": "HD2_DL4PingPong",
       "displayName": "HD2_DL4PingPong",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37571,7 +37571,7 @@
       "model": "HD2_DL4Reverse",
       "displayName": "HD2_DL4Reverse",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37645,7 +37645,7 @@
       "model": "HD2_DL4StereoDelay",
       "displayName": "HD2_DL4StereoDelay",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37735,7 +37735,7 @@
       "model": "HD2_DL4TubeEchoStereo",
       "displayName": "HD2_DL4TubeEchoStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37817,7 +37817,7 @@
       "model": "HD2_DM4BuzzSaw",
       "displayName": "HD2_DM4BuzzSaw",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37867,7 +37867,7 @@
       "model": "HD2_DM4ClassicDistortion",
       "displayName": "HD2_DM4ClassicDistortion",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37917,7 +37917,7 @@
       "model": "HD2_DM4ColorDrive",
       "displayName": "HD2_DM4ColorDrive",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -37967,7 +37967,7 @@
       "model": "HD2_DM4FacialFuzz",
       "displayName": "HD2_DM4FacialFuzz",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38017,7 +38017,7 @@
       "model": "HD2_DM4FuzzPi",
       "displayName": "HD2_DM4FuzzPi",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38067,7 +38067,7 @@
       "model": "HD2_DM4HeavyDistortion",
       "displayName": "HD2_DM4HeavyDistortion",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38117,7 +38117,7 @@
       "model": "HD2_DM4JetFuzz",
       "displayName": "HD2_DM4JetFuzz",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38167,7 +38167,7 @@
       "model": "HD2_DM4JumboFuzz",
       "displayName": "HD2_DM4JumboFuzz",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38217,7 +38217,7 @@
       "model": "HD2_DM4Line6Distortion",
       "displayName": "HD2_DM4Line6Distortion",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38267,7 +38267,7 @@
       "model": "HD2_DM4Line6Drive",
       "displayName": "HD2_DM4Line6Drive",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38317,7 +38317,7 @@
       "model": "HD2_DM4OctaveFuzz",
       "displayName": "HD2_DM4OctaveFuzz",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38367,7 +38367,7 @@
       "model": "HD2_DM4Overdrive",
       "displayName": "HD2_DM4Overdrive",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38417,7 +38417,7 @@
       "model": "HD2_DM4Screamer",
       "displayName": "HD2_DM4Screamer",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38467,7 +38467,7 @@
       "model": "HD2_DM4SubOctFuzz",
       "displayName": "HD2_DM4SubOctFuzz",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38517,7 +38517,7 @@
       "model": "HD2_DM4TubeDrive",
       "displayName": "HD2_DM4TubeDrive",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38567,7 +38567,7 @@
       "model": "HD2_DelayADTMono",
       "displayName": "HD2_DelayADTMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38713,7 +38713,7 @@
       "model": "HD2_DelayADTStereo",
       "displayName": "HD2_DelayADTStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -38875,7 +38875,7 @@
       "model": "HD2_DelayCrissCrossMono",
       "displayName": "HD2_DelayCrissCrossMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39045,7 +39045,7 @@
       "model": "HD2_DelayDoubleDoubleStereo",
       "displayName": "HD2_DelayDoubleDoubleStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39103,7 +39103,7 @@
       "model": "HD2_DelayHarmonyDelayStereo",
       "displayName": "HD2_DelayHarmonyDelayStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39273,7 +39273,7 @@
       "model": "HD2_DelayHeliosphereMono",
       "displayName": "HD2_DelayHeliosphereMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39371,7 +39371,7 @@
       "model": "HD2_DelayHeliosphereStereo",
       "displayName": "HD2_DelayHeliosphereStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39477,7 +39477,7 @@
       "model": "HD2_DelayModChorusEchoMono",
       "displayName": "HD2_DelayModChorusEchoMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39575,7 +39575,7 @@
       "model": "HD2_DelayMultiPassMono",
       "displayName": "HD2_DelayMultiPassMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39649,7 +39649,7 @@
       "model": "HD2_DelayMultiPassStereo",
       "displayName": "HD2_DelayMultiPassStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39771,7 +39771,7 @@
       "model": "HD2_DelayMultitap4Stereo",
       "displayName": "HD2_DelayMultitap4Stereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -39981,7 +39981,7 @@
       "model": "HD2_DelayPitchMono",
       "displayName": "HD2_DelayPitchMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40071,7 +40071,7 @@
       "model": "HD2_DelayPitchStereo",
       "displayName": "HD2_DelayPitchStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40169,7 +40169,7 @@
       "model": "HD2_DelaySweepEchoMono",
       "displayName": "HD2_DelaySweepEchoMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40307,7 +40307,7 @@
       "model": "HD2_DelaySweepEchoStereo",
       "displayName": "HD2_DelaySweepEchoStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40461,7 +40461,7 @@
       "model": "HD2_DelaySwellAdriaticMono",
       "displayName": "HD2_DelaySwellAdriaticMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40575,7 +40575,7 @@
       "model": "HD2_DelaySwellAdriaticStereo",
       "displayName": "HD2_DelaySwellAdriaticStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40705,7 +40705,7 @@
       "model": "HD2_DelaySwellVintageDigitalMono",
       "displayName": "HD2_DelaySwellVintageDigitalMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40819,7 +40819,7 @@
       "model": "HD2_DelaySwellVintageDigitalStereo",
       "displayName": "HD2_DelaySwellVintageDigitalStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40941,7 +40941,7 @@
       "model": "HD2_DistAlpacaRougeStereo",
       "displayName": "HD2_DistAlpacaRougeStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -40975,7 +40975,7 @@
       "model": "HD2_DistAmpegScramblerODStereo",
       "displayName": "HD2_DistAmpegScramblerODStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41017,7 +41017,7 @@
       "model": "HD2_DistArbitratorFuzzMono",
       "displayName": "HD2_DistArbitratorFuzzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41043,7 +41043,7 @@
       "model": "HD2_DistArbitratorFuzzStereo",
       "displayName": "HD2_DistArbitratorFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41069,7 +41069,7 @@
       "model": "HD2_DistBallisticFuzzStereo",
       "displayName": "HD2_DistBallisticFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41103,7 +41103,7 @@
       "model": "HD2_DistBitcrusherMono",
       "displayName": "HD2_DistBitcrusherMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41201,7 +41201,7 @@
       "model": "HD2_DistBitcrusherStereo",
       "displayName": "HD2_DistBitcrusherStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41299,7 +41299,7 @@
       "model": "HD2_DistClawthornDriveStereo",
       "displayName": "HD2_DistClawthornDriveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41381,7 +41381,7 @@
       "model": "HD2_DistCompulsiveDriveStereo",
       "displayName": "HD2_DistCompulsiveDriveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41431,7 +41431,7 @@
       "model": "HD2_DistDarkDoveFuzzMono",
       "displayName": "HD2_DistDarkDoveFuzzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41465,7 +41465,7 @@
       "model": "HD2_DistDeezOneModStereo",
       "displayName": "HD2_DistDeezOneModStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41507,7 +41507,7 @@
       "model": "HD2_DistDeezOneVintageMono",
       "displayName": "HD2_DistDeezOneVintageMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41541,7 +41541,7 @@
       "model": "HD2_DistDeezOneVintageStereo",
       "displayName": "HD2_DistDeezOneVintageStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41575,7 +41575,7 @@
       "model": "HD2_DistDerangedMasterStereo",
       "displayName": "HD2_DistDerangedMasterStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41617,7 +41617,7 @@
       "model": "HD2_DistDhyanaDriveStereo",
       "displayName": "HD2_DistDhyanaDriveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41659,7 +41659,7 @@
       "model": "HD2_DistHedgehogD9Stereo",
       "displayName": "HD2_DistHedgehogD9Stereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41693,7 +41693,7 @@
       "model": "HD2_DistHeirApparentStereo",
       "displayName": "HD2_DistHeirApparentStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41759,7 +41759,7 @@
       "model": "HD2_DistHorizonDriveStereo",
       "displayName": "HD2_DistHorizonDriveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41817,7 +41817,7 @@
       "model": "HD2_DistIndustrialFuzzStereo",
       "displayName": "HD2_DistIndustrialFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41875,7 +41875,7 @@
       "model": "HD2_DistKWBStereo",
       "displayName": "HD2_DistKWBStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41941,7 +41941,7 @@
       "model": "HD2_DistKinkyBoostStereo",
       "displayName": "HD2_DistKinkyBoostStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -41975,7 +41975,7 @@
       "model": "HD2_DistLegendaryDriveMono",
       "displayName": "HD2_DistLegendaryDriveMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42033,7 +42033,7 @@
       "model": "HD2_DistLegendaryDriveStereo",
       "displayName": "HD2_DistLegendaryDriveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42091,7 +42091,7 @@
       "model": "HD2_DistMegaphoneStereo",
       "displayName": "HD2_DistMegaphoneStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42297,7 +42297,7 @@
       "model": "HD2_DistObsidian7000Stereo",
       "displayName": "HD2_DistObsidian7000Stereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42411,7 +42411,7 @@
       "model": "HD2_DistPillarsMono",
       "displayName": "HD2_DistPillarsMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42453,7 +42453,7 @@
       "model": "HD2_DistPillarsStereo",
       "displayName": "HD2_DistPillarsStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42495,7 +42495,7 @@
       "model": "HD2_DistPocketFuzzStereo",
       "displayName": "HD2_DistPocketFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42621,7 +42621,7 @@
       "model": "HD2_DistPrizeDriveStereo",
       "displayName": "HD2_DistPrizeDriveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42671,7 +42671,7 @@
       "model": "HD2_DistRamsHeadMono",
       "displayName": "HD2_DistRamsHeadMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42705,7 +42705,7 @@
       "model": "HD2_DistRamsHeadStereo",
       "displayName": "HD2_DistRamsHeadStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42739,7 +42739,7 @@
       "model": "HD2_DistRatatouilleDistStereo",
       "displayName": "HD2_DistRatatouilleDistStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42773,7 +42773,7 @@
       "model": "HD2_DistRegalBassDIStereo",
       "displayName": "HD2_DistRegalBassDIStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42935,7 +42935,7 @@
       "model": "HD2_DistScream808Stereo",
       "displayName": "HD2_DistScream808Stereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -42969,7 +42969,7 @@
       "model": "HD2_DistStuporODMono",
       "displayName": "HD2_DistStuporODMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43003,7 +43003,7 @@
       "model": "HD2_DistStuporODStereo",
       "displayName": "HD2_DistStuporODStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43037,7 +43037,7 @@
       "model": "HD2_DistSwedishChainsawStereo",
       "displayName": "HD2_DistSwedishChainsawStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43079,7 +43079,7 @@
       "model": "HD2_DistTeemahStereo",
       "displayName": "HD2_DistTeemahStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43129,7 +43129,7 @@
       "model": "HD2_DistThrifterFuzzMono",
       "displayName": "HD2_DistThrifterFuzzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43187,7 +43187,7 @@
       "model": "HD2_DistThrifterFuzzStereo",
       "displayName": "HD2_DistThrifterFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43245,7 +43245,7 @@
       "model": "HD2_DistToneSovereignMono",
       "displayName": "HD2_DistToneSovereignMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43359,7 +43359,7 @@
       "model": "HD2_DistToneSovereignStereo",
       "displayName": "HD2_DistToneSovereignStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43473,7 +43473,7 @@
       "model": "HD2_DistTopSecretODMono",
       "displayName": "HD2_DistTopSecretODMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43499,7 +43499,7 @@
       "model": "HD2_DistTopSecretODStereo",
       "displayName": "HD2_DistTopSecretODStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43525,7 +43525,7 @@
       "model": "HD2_DistTriangleFuzzMono",
       "displayName": "HD2_DistTriangleFuzzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43559,7 +43559,7 @@
       "model": "HD2_DistTriangleFuzzStereo",
       "displayName": "HD2_DistTriangleFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43593,7 +43593,7 @@
       "model": "HD2_DistTycoctaviaFuzzStereo",
       "displayName": "HD2_DistTycoctaviaFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43619,7 +43619,7 @@
       "model": "HD2_DistValveDriverMono",
       "displayName": "HD2_DistValveDriverMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43661,7 +43661,7 @@
       "model": "HD2_DistValveDriverStereo",
       "displayName": "HD2_DistValveDriverStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43703,7 +43703,7 @@
       "model": "HD2_DistVerminDistStereo",
       "displayName": "HD2_DistVerminDistStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43737,7 +43737,7 @@
       "model": "HD2_DistVitalBoostMono",
       "displayName": "HD2_DistVitalBoostMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43755,7 +43755,7 @@
       "model": "HD2_DistVitalBoostStereo",
       "displayName": "HD2_DistVitalBoostStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43773,7 +43773,7 @@
       "model": "HD2_DistVitalDistStereo",
       "displayName": "HD2_DistVitalDistStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43823,7 +43823,7 @@
       "model": "HD2_DistWringerFuzzMono",
       "displayName": "HD2_DistWringerFuzzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43873,7 +43873,7 @@
       "model": "HD2_DistWringerFuzzStereo",
       "displayName": "HD2_DistWringerFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -43923,7 +43923,7 @@
       "model": "HD2_DistXenomorphFuzzMono",
       "displayName": "HD2_DistXenomorphFuzzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44013,7 +44013,7 @@
       "model": "HD2_DistXenomorphFuzzStereo",
       "displayName": "HD2_DistXenomorphFuzzStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44103,7 +44103,7 @@
       "model": "HD2_DistZeroAmpBassDIStereo",
       "displayName": "HD2_DistZeroAmpBassDIStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44161,7 +44161,7 @@
       "model": "HD2_EQGraphic10BandStereo",
       "displayName": "HD2_EQGraphic10BandStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44259,7 +44259,7 @@
       "model": "HD2_EQSimpleTiltMono",
       "displayName": "HD2_EQSimpleTiltMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44293,7 +44293,7 @@
       "model": "HD2_EQSimpleTiltStereo",
       "displayName": "HD2_EQSimpleTiltStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44327,7 +44327,7 @@
       "model": "HD2_FM4AttackSynth",
       "displayName": "HD2_FM4AttackSynth",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44385,7 +44385,7 @@
       "model": "HD2_FM4CometTrails",
       "displayName": "HD2_FM4CometTrails",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44459,7 +44459,7 @@
       "model": "HD2_FM4OctiSynth",
       "displayName": "HD2_FM4OctiSynth",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44533,7 +44533,7 @@
       "model": "HD2_FM4QFilter",
       "displayName": "HD2_FM4QFilter",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44591,7 +44591,7 @@
       "model": "HD2_FM4Seeker",
       "displayName": "HD2_FM4Seeker",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44665,7 +44665,7 @@
       "model": "HD2_FM4SlowFilter",
       "displayName": "HD2_FM4SlowFilter",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44723,7 +44723,7 @@
       "model": "HD2_FM4SpinCycle",
       "displayName": "HD2_FM4SpinCycle",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44797,7 +44797,7 @@
       "model": "HD2_FM4SynthString",
       "displayName": "HD2_FM4SynthString",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44871,7 +44871,7 @@
       "model": "HD2_FM4Throbber",
       "displayName": "HD2_FM4Throbber",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -44945,7 +44945,7 @@
       "model": "HD2_FM4TronDown",
       "displayName": "HD2_FM4TronDown",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45003,7 +45003,7 @@
       "model": "HD2_FM4TronUp",
       "displayName": "HD2_FM4TronUp",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45061,7 +45061,7 @@
       "model": "HD2_FM4VTron",
       "displayName": "HD2_FM4VTron",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45119,7 +45119,7 @@
       "model": "HD2_FM4VoiceBox",
       "displayName": "HD2_FM4VoiceBox",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45193,7 +45193,7 @@
       "model": "HD2_FilterAshevillePattrnMono",
       "displayName": "HD2_FilterAshevillePattrnMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45371,7 +45371,7 @@
       "model": "HD2_FilterAshevillePattrnStereo",
       "displayName": "HD2_FilterAshevillePattrnStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45557,7 +45557,7 @@
       "model": "HD2_FlangerCourtesanFlangeMono",
       "displayName": "HD2_FlangerCourtesanFlangeMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45639,7 +45639,7 @@
       "model": "HD2_FlangerCourtesanFlangeStereo",
       "displayName": "HD2_FlangerCourtesanFlangeStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45729,7 +45729,7 @@
       "model": "HD2_FlangerDynamixFlangerMono",
       "displayName": "HD2_FlangerDynamixFlangerMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45859,7 +45859,7 @@
       "model": "HD2_FlangerDynamixFlangerStereo",
       "displayName": "HD2_FlangerDynamixFlangerStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -45989,7 +45989,7 @@
       "model": "HD2_FlangerGrayFlangerMono",
       "displayName": "HD2_FlangerGrayFlangerMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46071,7 +46071,7 @@
       "model": "HD2_FlangerGrayFlangerStereo",
       "displayName": "HD2_FlangerGrayFlangerStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46161,7 +46161,7 @@
       "model": "HD2_FlangerHarmonicFlangerMono",
       "displayName": "HD2_FlangerHarmonicFlangerMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46251,7 +46251,7 @@
       "model": "HD2_FlangerHarmonicFlangerStereo",
       "displayName": "HD2_FlangerHarmonicFlangerStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46349,7 +46349,7 @@
       "model": "HD2_M1380AFlanger",
       "displayName": "HD2_M1380AFlanger",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46423,7 +46423,7 @@
       "model": "HD2_M13ACFlanger",
       "displayName": "HD2_M13ACFlanger",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46489,7 +46489,7 @@
       "model": "HD2_M13TwoVoiceHarmony",
       "displayName": "HD2_M13TwoVoiceHarmony",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46539,7 +46539,7 @@
       "model": "HD2_MM4AnalogChorus",
       "displayName": "HD2_MM4AnalogChorus",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46613,7 +46613,7 @@
       "model": "HD2_MM4AnalogFlanger",
       "displayName": "HD2_MM4AnalogFlanger",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46687,7 +46687,7 @@
       "model": "HD2_MM4BarberpolePhaser",
       "displayName": "HD2_MM4BarberpolePhaser",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46753,7 +46753,7 @@
       "model": "HD2_MM4BiasTremolo",
       "displayName": "HD2_MM4BiasTremolo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46827,7 +46827,7 @@
       "model": "HD2_MM4DualPhaser",
       "displayName": "HD2_MM4DualPhaser",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46901,7 +46901,7 @@
       "model": "HD2_MM4FrequencyShifter",
       "displayName": "HD2_MM4FrequencyShifter",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -46943,7 +46943,7 @@
       "model": "HD2_MM4JetFlanger",
       "displayName": "HD2_MM4JetFlanger",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47017,7 +47017,7 @@
       "model": "HD2_MM4OptoTremolo",
       "displayName": "HD2_MM4OptoTremolo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47091,7 +47091,7 @@
       "model": "HD2_MM4PannedPhaser",
       "displayName": "HD2_MM4PannedPhaser",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47165,7 +47165,7 @@
       "model": "HD2_MM4Panner",
       "displayName": "HD2_MM4Panner",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47239,7 +47239,7 @@
       "model": "HD2_MM4Phaser",
       "displayName": "HD2_MM4Phaser",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47313,7 +47313,7 @@
       "model": "HD2_MM4PitchVibrato",
       "displayName": "HD2_MM4PitchVibrato",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47395,7 +47395,7 @@
       "model": "HD2_MM4RingModulator",
       "displayName": "HD2_MM4RingModulator",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47469,7 +47469,7 @@
       "model": "HD2_MM4RotaryDrum",
       "displayName": "HD2_MM4RotaryDrum",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47527,7 +47527,7 @@
       "model": "HD2_MM4RotaryDrumHorn",
       "displayName": "HD2_MM4RotaryDrumHorn",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47585,7 +47585,7 @@
       "model": "HD2_MM4ScriptPhase",
       "displayName": "HD2_MM4ScriptPhase",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47627,7 +47627,7 @@
       "model": "HD2_MM4TriChorus",
       "displayName": "HD2_MM4TriChorus",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47701,7 +47701,7 @@
       "model": "HD2_MM4UVibe",
       "displayName": "HD2_MM4UVibe",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47775,7 +47775,7 @@
       "model": "HD2_PhaserDeluxePhaserStereo",
       "displayName": "HD2_PhaserDeluxePhaserStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47873,7 +47873,7 @@
       "model": "HD2_PhaserPebblePhaserMono",
       "displayName": "HD2_PhaserPebblePhaserMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47923,7 +47923,7 @@
       "model": "HD2_PhaserPebblePhaserStereo",
       "displayName": "HD2_PhaserPebblePhaserStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -47981,7 +47981,7 @@
       "model": "HD2_PhaserUbiquitousVibeStereo",
       "displayName": "HD2_PhaserUbiquitousVibeStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48063,7 +48063,7 @@
       "model": "HD2_PitchDualPitchMono",
       "displayName": "HD2_PitchDualPitchMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48153,7 +48153,7 @@
       "model": "HD2_PitchPitchWhamStereo",
       "displayName": "HD2_PitchPitchWhamStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48203,7 +48203,7 @@
       "model": "HD2_PitchSimplePitchStereo",
       "displayName": "HD2_PitchSimplePitchStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48277,7 +48277,7 @@
       "model": "HD2_PitchTwinHarmonyStereo",
       "displayName": "HD2_PitchTwinHarmonyStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48383,7 +48383,7 @@
       "model": "HD2_PreampA30FawnBrt",
       "displayName": "HD2_PreampA30FawnBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48449,7 +48449,7 @@
       "model": "HD2_PreampA30FawnNrm",
       "displayName": "HD2_PreampA30FawnNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48515,7 +48515,7 @@
       "model": "HD2_PreampANGLMeteor",
       "displayName": "HD2_PreampANGLMeteor",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48597,7 +48597,7 @@
       "model": "HD2_PreampAgua51",
       "displayName": "HD2_PreampAgua51",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48671,7 +48671,7 @@
       "model": "HD2_PreampArchetypeClean",
       "displayName": "HD2_PreampArchetypeClean",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48753,7 +48753,7 @@
       "model": "HD2_PreampArchetypeLead",
       "displayName": "HD2_PreampArchetypeLead",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48827,7 +48827,7 @@
       "model": "HD2_PreampBrit2203",
       "displayName": "HD2_PreampBrit2203",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48909,7 +48909,7 @@
       "model": "HD2_PreampBrit2204",
       "displayName": "HD2_PreampBrit2204",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -48983,7 +48983,7 @@
       "model": "HD2_PreampBritJ45Brt",
       "displayName": "HD2_PreampBritJ45Brt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49057,7 +49057,7 @@
       "model": "HD2_PreampBritJ45Nrm",
       "displayName": "HD2_PreampBritJ45Nrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49131,7 +49131,7 @@
       "model": "HD2_PreampBritP75Brt",
       "displayName": "HD2_PreampBritP75Brt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49205,7 +49205,7 @@
       "model": "HD2_PreampBritP75Nrm",
       "displayName": "HD2_PreampBritP75Nrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49279,7 +49279,7 @@
       "model": "HD2_PreampBritPlexiBrt",
       "displayName": "HD2_PreampBritPlexiBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49353,7 +49353,7 @@
       "model": "HD2_PreampBritPlexiJump",
       "displayName": "HD2_PreampBritPlexiJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49435,7 +49435,7 @@
       "model": "HD2_PreampBritPlexiNrm",
       "displayName": "HD2_PreampBritPlexiNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49509,7 +49509,7 @@
       "model": "HD2_PreampBritTremBrt",
       "displayName": "HD2_PreampBritTremBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49583,7 +49583,7 @@
       "model": "HD2_PreampBritTremJump",
       "displayName": "HD2_PreampBritTremJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49665,7 +49665,7 @@
       "model": "HD2_PreampBritTremNrm",
       "displayName": "HD2_PreampBritTremNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49739,7 +49739,7 @@
       "model": "HD2_PreampBusyOneCh1",
       "displayName": "HD2_PreampBusyOneCh1",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49837,7 +49837,7 @@
       "model": "HD2_PreampBusyOneCh2",
       "displayName": "HD2_PreampBusyOneCh2",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -49935,7 +49935,7 @@
       "model": "HD2_PreampBusyOneJump",
       "displayName": "HD2_PreampBusyOneJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50089,7 +50089,7 @@
       "model": "HD2_PreampCali400Ch1",
       "displayName": "HD2_PreampCali400Ch1",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50171,7 +50171,7 @@
       "model": "HD2_PreampCali400Ch2",
       "displayName": "HD2_PreampCali400Ch2",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50253,7 +50253,7 @@
       "model": "HD2_PreampCaliBass",
       "displayName": "HD2_PreampCaliBass",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50335,7 +50335,7 @@
       "model": "HD2_PreampCaliIVLead",
       "displayName": "HD2_PreampCaliIVLead",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50457,7 +50457,7 @@
       "model": "HD2_PreampCaliIVR1",
       "displayName": "HD2_PreampCaliIVR1",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50571,7 +50571,7 @@
       "model": "HD2_PreampCaliIVR2",
       "displayName": "HD2_PreampCaliIVR2",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50685,7 +50685,7 @@
       "model": "HD2_PreampCaliRectifire",
       "displayName": "HD2_PreampCaliRectifire",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50767,7 +50767,7 @@
       "model": "HD2_PreampCaliTexasCh1",
       "displayName": "HD2_PreampCaliTexasCh1",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50833,7 +50833,7 @@
       "model": "HD2_PreampCaliTexasCh2",
       "displayName": "HD2_PreampCaliTexasCh2",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -50915,7 +50915,7 @@
       "model": "HD2_PreampCartographer",
       "displayName": "HD2_PreampCartographer",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51013,7 +51013,7 @@
       "model": "HD2_PreampDasBenzinLead",
       "displayName": "HD2_PreampDasBenzinLead",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51079,7 +51079,7 @@
       "model": "HD2_PreampDasBenzinMega",
       "displayName": "HD2_PreampDasBenzinMega",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51145,7 +51145,7 @@
       "model": "HD2_PreampDelSol300",
       "displayName": "HD2_PreampDelSol300",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51251,7 +51251,7 @@
       "model": "HD2_PreampDerailedIngrid",
       "displayName": "HD2_PreampDerailedIngrid",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51333,7 +51333,7 @@
       "model": "HD2_PreampDividedDuo",
       "displayName": "HD2_PreampDividedDuo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51399,7 +51399,7 @@
       "model": "HD2_PreampEVPanamaBlue",
       "displayName": "HD2_PreampEVPanamaBlue",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51473,7 +51473,7 @@
       "model": "HD2_PreampEVPanamaRed",
       "displayName": "HD2_PreampEVPanamaRed",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51547,7 +51547,7 @@
       "model": "HD2_PreampEssexA15",
       "displayName": "HD2_PreampEssexA15",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51621,7 +51621,7 @@
       "model": "HD2_PreampEssexA30",
       "displayName": "HD2_PreampEssexA30",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51687,7 +51687,7 @@
       "model": "HD2_PreampFullertonBrt",
       "displayName": "HD2_PreampFullertonBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51769,7 +51769,7 @@
       "model": "HD2_PreampFullertonJump",
       "displayName": "HD2_PreampFullertonJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51851,7 +51851,7 @@
       "model": "HD2_PreampFullertonNrm",
       "displayName": "HD2_PreampFullertonNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -51933,7 +51933,7 @@
       "model": "HD2_PreampGCougar800",
       "displayName": "HD2_PreampGCougar800",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52015,7 +52015,7 @@
       "model": "HD2_PreampGSG100",
       "displayName": "HD2_PreampGSG100",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52153,7 +52153,7 @@
       "model": "HD2_PreampGermanMahadeva",
       "displayName": "HD2_PreampGermanMahadeva",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52227,7 +52227,7 @@
       "model": "HD2_PreampGermanUbersonic",
       "displayName": "HD2_PreampGermanUbersonic",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52293,7 +52293,7 @@
       "model": "HD2_PreampGermanXtraBlue",
       "displayName": "HD2_PreampGermanXtraBlue",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52375,7 +52375,7 @@
       "model": "HD2_PreampGermanXtraRed",
       "displayName": "HD2_PreampGermanXtraRed",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52457,7 +52457,7 @@
       "model": "HD2_PreampGrammaticoBrt",
       "displayName": "HD2_PreampGrammaticoBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52539,7 +52539,7 @@
       "model": "HD2_PreampGrammaticoJump",
       "displayName": "HD2_PreampGrammaticoJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52621,7 +52621,7 @@
       "model": "HD2_PreampGrammaticoNrm",
       "displayName": "HD2_PreampGrammaticoNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52703,7 +52703,7 @@
       "model": "HD2_PreampInterstateZed",
       "displayName": "HD2_PreampInterstateZed",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52777,7 +52777,7 @@
       "model": "HD2_PreampJazzRivet120",
       "displayName": "HD2_PreampJazzRivet120",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52843,7 +52843,7 @@
       "model": "HD2_PreampLine62204ModV2",
       "displayName": "HD2_PreampLine62204ModV2",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52925,7 +52925,7 @@
       "model": "HD2_PreampLine6Aristocrat",
       "displayName": "HD2_PreampLine6Aristocrat",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -52999,7 +52999,7 @@
       "model": "HD2_PreampLine6Badonk",
       "displayName": "HD2_PreampLine6Badonk",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53065,7 +53065,7 @@
       "model": "HD2_PreampLine6Carillon",
       "displayName": "HD2_PreampLine6Carillon",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53139,7 +53139,7 @@
       "model": "HD2_PreampLine6Clarity",
       "displayName": "HD2_PreampLine6Clarity",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53221,7 +53221,7 @@
       "model": "HD2_PreampLine6Doom",
       "displayName": "HD2_PreampLine6Doom",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53295,7 +53295,7 @@
       "model": "HD2_PreampLine6Elektrik",
       "displayName": "HD2_PreampLine6Elektrik",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53361,7 +53361,7 @@
       "model": "HD2_PreampLine6Elmsley",
       "displayName": "HD2_PreampLine6Elmsley",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53435,7 +53435,7 @@
       "model": "HD2_PreampLine6Epic",
       "displayName": "HD2_PreampLine6Epic",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53509,7 +53509,7 @@
       "model": "HD2_PreampLine6Fatality",
       "displayName": "HD2_PreampLine6Fatality",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53591,7 +53591,7 @@
       "model": "HD2_PreampLine6Kinetic",
       "displayName": "HD2_PreampLine6Kinetic",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53665,7 +53665,7 @@
       "model": "HD2_PreampLine6Litigator",
       "displayName": "HD2_PreampLine6Litigator",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53739,7 +53739,7 @@
       "model": "HD2_PreampLine6Oblivion",
       "displayName": "HD2_PreampLine6Oblivion",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53813,7 +53813,7 @@
       "model": "HD2_PreampLine6Ventoux",
       "displayName": "HD2_PreampLine6Ventoux",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53895,7 +53895,7 @@
       "model": "HD2_PreampLine6Voltage",
       "displayName": "HD2_PreampLine6Voltage",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -53969,7 +53969,7 @@
       "model": "HD2_PreampMailOrderTwin",
       "displayName": "HD2_PreampMailOrderTwin",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54043,7 +54043,7 @@
       "model": "HD2_PreampMandarin80",
       "displayName": "HD2_PreampMandarin80",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54125,7 +54125,7 @@
       "model": "HD2_PreampMandarinBass200",
       "displayName": "HD2_PreampMandarinBass200",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54199,7 +54199,7 @@
       "model": "HD2_PreampMandarinRocker",
       "displayName": "HD2_PreampMandarinRocker",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54273,7 +54273,7 @@
       "model": "HD2_PreampMatchstickCh1",
       "displayName": "HD2_PreampMatchstickCh1",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54339,7 +54339,7 @@
       "model": "HD2_PreampMatchstickCh2",
       "displayName": "HD2_PreampMatchstickCh2",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54397,7 +54397,7 @@
       "model": "HD2_PreampMatchstickJump",
       "displayName": "HD2_PreampMatchstickJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54479,7 +54479,7 @@
       "model": "HD2_PreampMoonBrt",
       "displayName": "HD2_PreampMoonBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54569,7 +54569,7 @@
       "model": "HD2_PreampMoonJump",
       "displayName": "HD2_PreampMoonJump",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54659,7 +54659,7 @@
       "model": "HD2_PreampMoonNrm",
       "displayName": "HD2_PreampMoonNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54749,7 +54749,7 @@
       "model": "HD2_PreampPVPanama",
       "displayName": "HD2_PreampPVPanama",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54823,7 +54823,7 @@
       "model": "HD2_PreampPVVitriolClean",
       "displayName": "HD2_PreampPVVitriolClean",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54905,7 +54905,7 @@
       "model": "HD2_PreampPVVitriolCrunch",
       "displayName": "HD2_PreampPVVitriolCrunch",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -54987,7 +54987,7 @@
       "model": "HD2_PreampPVVitriolLead",
       "displayName": "HD2_PreampPVVitriolLead",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55069,7 +55069,7 @@
       "model": "HD2_PreampPlacaterClean",
       "displayName": "HD2_PreampPlacaterClean",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55135,7 +55135,7 @@
       "model": "HD2_PreampPlacaterDirty",
       "displayName": "HD2_PreampPlacaterDirty",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55249,7 +55249,7 @@
       "model": "HD2_PreampRevvGenPurple",
       "displayName": "HD2_PreampRevvGenPurple",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55331,7 +55331,7 @@
       "model": "HD2_PreampRevvGenRed",
       "displayName": "HD2_PreampRevvGenRed",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55413,7 +55413,7 @@
       "model": "HD2_PreampSVBeastBrt",
       "displayName": "HD2_PreampSVBeastBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55495,7 +55495,7 @@
       "model": "HD2_PreampSVBeastNrm",
       "displayName": "HD2_PreampSVBeastNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55577,7 +55577,7 @@
       "model": "HD2_PreampSVT4Pro",
       "displayName": "HD2_PreampSVT4Pro",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55755,7 +55755,7 @@
       "model": "HD2_PreampSoloLeadClean",
       "displayName": "HD2_PreampSoloLeadClean",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55829,7 +55829,7 @@
       "model": "HD2_PreampSoloLeadCrunch",
       "displayName": "HD2_PreampSoloLeadCrunch",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55903,7 +55903,7 @@
       "model": "HD2_PreampSoloLeadOD",
       "displayName": "HD2_PreampSoloLeadOD",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -55977,7 +55977,7 @@
       "model": "HD2_PreampSoupPro",
       "displayName": "HD2_PreampSoupPro",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56051,7 +56051,7 @@
       "model": "HD2_PreampStoneAge185",
       "displayName": "HD2_PreampStoneAge185",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56125,7 +56125,7 @@
       "model": "HD2_PreampTucknGo",
       "displayName": "HD2_PreampTucknGo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56207,7 +56207,7 @@
       "model": "HD2_PreampTweedBluesBrt",
       "displayName": "HD2_PreampTweedBluesBrt",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56281,7 +56281,7 @@
       "model": "HD2_PreampTweedBluesNrm",
       "displayName": "HD2_PreampTweedBluesNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56355,7 +56355,7 @@
       "model": "HD2_PreampUSDeluxeNrm",
       "displayName": "HD2_PreampUSDeluxeNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56429,7 +56429,7 @@
       "model": "HD2_PreampUSDeluxeVib",
       "displayName": "HD2_PreampUSDeluxeVib",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56503,7 +56503,7 @@
       "model": "HD2_PreampUSDoubleNrm",
       "displayName": "HD2_PreampUSDoubleNrm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56577,7 +56577,7 @@
       "model": "HD2_PreampUSDoubleVib",
       "displayName": "HD2_PreampUSDoubleVib",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56651,7 +56651,7 @@
       "model": "HD2_PreampUSDripmanNorm",
       "displayName": "HD2_PreampUSDripmanNorm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56733,7 +56733,7 @@
       "model": "HD2_PreampUSPrincess",
       "displayName": "HD2_PreampUSPrincess",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56807,7 +56807,7 @@
       "model": "HD2_PreampUSSmallTweed",
       "displayName": "HD2_PreampUSSmallTweed",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56881,7 +56881,7 @@
       "model": "HD2_PreampUSSuperNorm",
       "displayName": "HD2_PreampUSSuperNorm",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -56963,7 +56963,7 @@
       "model": "HD2_PreampUSSuperVib",
       "displayName": "HD2_PreampUSSuperVib",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57045,7 +57045,7 @@
       "model": "HD2_PreampVoltageQueen",
       "displayName": "HD2_PreampVoltageQueen",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57127,7 +57127,7 @@
       "model": "HD2_PreampWhoWatt100",
       "displayName": "HD2_PreampWhoWatt100",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57209,7 +57209,7 @@
       "model": "HD2_Reverb63SpringStereo",
       "displayName": "HD2_Reverb63SpringStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57267,7 +57267,7 @@
       "model": "HD2_ReverbCaveStereo",
       "displayName": "HD2_ReverbCaveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57325,7 +57325,7 @@
       "model": "HD2_ReverbChamberStereo",
       "displayName": "HD2_ReverbChamberStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57383,7 +57383,7 @@
       "model": "HD2_ReverbDoubleTankMono",
       "displayName": "HD2_ReverbDoubleTankMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57457,7 +57457,7 @@
       "model": "HD2_ReverbDoubleTankStereo",
       "displayName": "HD2_ReverbDoubleTankStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57531,7 +57531,7 @@
       "model": "HD2_ReverbDuckingStereo",
       "displayName": "HD2_ReverbDuckingStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57589,7 +57589,7 @@
       "model": "HD2_ReverbEchoStereo",
       "displayName": "HD2_ReverbEchoStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57647,7 +57647,7 @@
       "model": "HD2_ReverbGanymedeMono",
       "displayName": "HD2_ReverbGanymedeMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57705,7 +57705,7 @@
       "model": "HD2_ReverbGlitzMono",
       "displayName": "HD2_ReverbGlitzMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57819,7 +57819,7 @@
       "model": "HD2_ReverbNonLinearMono",
       "displayName": "HD2_ReverbNonLinearMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -57973,7 +57973,7 @@
       "model": "HD2_ReverbNonLinearStereo",
       "displayName": "HD2_ReverbNonLinearStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58135,7 +58135,7 @@
       "model": "HD2_ReverbOctoStereo",
       "displayName": "HD2_ReverbOctoStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58193,7 +58193,7 @@
       "model": "HD2_ReverbPlateauxMono",
       "displayName": "HD2_ReverbPlateauxMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58291,7 +58291,7 @@
       "model": "HD2_ReverbRoomStereo",
       "displayName": "HD2_ReverbRoomStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58349,7 +58349,7 @@
       "model": "HD2_ReverbSearchlightsMono",
       "displayName": "HD2_ReverbSearchlightsMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58431,7 +58431,7 @@
       "model": "HD2_ReverbSpringStereo",
       "displayName": "HD2_ReverbSpringStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58489,7 +58489,7 @@
       "model": "HD2_ReverbTileStereo",
       "displayName": "HD2_ReverbTileStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58547,7 +58547,7 @@
       "model": "HD2_RingModulatorAMRingModMono",
       "displayName": "HD2_RingModulatorAMRingModMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58637,7 +58637,7 @@
       "model": "HD2_RingModulatorAMRingModStereo",
       "displayName": "HD2_RingModulatorAMRingModStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58727,7 +58727,7 @@
       "model": "HD2_Rotary3RotorStereo",
       "displayName": "HD2_Rotary3RotorStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -58889,7 +58889,7 @@
       "model": "HD2_RotaryVibeRotaryStereo",
       "displayName": "HD2_RotaryVibeRotaryStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -59003,7 +59003,7 @@
       "model": "HD2_Synth3NoteGeneratorMono",
       "displayName": "HD2_Synth3NoteGeneratorMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -59173,7 +59173,7 @@
       "model": "HD2_Synth4OSCGeneratorMono",
       "displayName": "HD2_Synth4OSCGeneratorMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -59319,7 +59319,7 @@
       "model": "HD2_Synth4OSCGeneratorStereo",
       "displayName": "HD2_Synth4OSCGeneratorStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -59505,7 +59505,7 @@
       "model": "HD2_SynthSubtractiveStereo",
       "displayName": "HD2_SynthSubtractiveStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -59859,7 +59859,7 @@
       "model": "HD2_TremoloPatternMono",
       "displayName": "HD2_TremoloPatternMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60089,7 +60089,7 @@
       "model": "HD2_VolPanPanStereo",
       "displayName": "HD2_VolPanPanStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60107,7 +60107,7 @@
       "model": "HD2_VolPanStereoImagerStereo",
       "displayName": "HD2_VolPanStereoImagerStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60149,7 +60149,7 @@
       "model": "HD2_VolPanStereoWidthStereo",
       "displayName": "HD2_VolPanStereoWidthStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60199,7 +60199,7 @@
       "model": "HD2_WahChromeCustomStereo",
       "displayName": "HD2_WahChromeCustomStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60249,7 +60249,7 @@
       "model": "HD2_WahChromeMono",
       "displayName": "HD2_WahChromeMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60299,7 +60299,7 @@
       "model": "HD2_WahChromeStereo",
       "displayName": "HD2_WahChromeStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60349,7 +60349,7 @@
       "model": "HD2_WahColorfulMono",
       "displayName": "HD2_WahColorfulMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60399,7 +60399,7 @@
       "model": "HD2_WahColorfulStereo",
       "displayName": "HD2_WahColorfulStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60449,7 +60449,7 @@
       "model": "HD2_WahConductorMono",
       "displayName": "HD2_WahConductorMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60499,7 +60499,7 @@
       "model": "HD2_WahConductorStereo",
       "displayName": "HD2_WahConductorStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60549,7 +60549,7 @@
       "model": "HD2_WahFasselStereo",
       "displayName": "HD2_WahFasselStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60599,7 +60599,7 @@
       "model": "HD2_WahTeardrop310Stereo",
       "displayName": "HD2_WahTeardrop310Stereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60633,7 +60633,7 @@
       "model": "HD2_WahTeardropBassQMono",
       "displayName": "HD2_WahTeardropBassQMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60683,7 +60683,7 @@
       "model": "HD2_WahTeardropBassQStereo",
       "displayName": "HD2_WahTeardropBassQStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60733,7 +60733,7 @@
       "model": "HD2_WahThroatyStereo",
       "displayName": "HD2_WahThroatyStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60783,7 +60783,7 @@
       "model": "HD2_WahUKWah846Stereo",
       "displayName": "HD2_WahUKWah846Stereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60817,7 +60817,7 @@
       "model": "HD2_WahVettaWahMono",
       "displayName": "HD2_WahVettaWahMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60867,7 +60867,7 @@
       "model": "HD2_WahVettaWahStereo",
       "displayName": "HD2_WahVettaWahStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60917,7 +60917,7 @@
       "model": "HD2_WahWeeperStereo",
       "displayName": "HD2_WahWeeperStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -60967,7 +60967,7 @@
       "model": "HX2_Compressor3BandCompMono",
       "displayName": "HX2_Compressor3BandCompMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61073,7 +61073,7 @@
       "model": "HX2_Compressor3BandCompStereo",
       "displayName": "HX2_Compressor3BandCompStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61187,7 +61187,7 @@
       "model": "HX2_CompressorAutoSwellMono",
       "displayName": "HX2_CompressorAutoSwellMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61245,7 +61245,7 @@
       "model": "HX2_CompressorAutoSwellStereo",
       "displayName": "HX2_CompressorAutoSwellStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61303,7 +61303,7 @@
       "model": "HX2_CompressorKinkyCompStereo",
       "displayName": "HX2_CompressorKinkyCompStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61353,7 +61353,7 @@
       "model": "HX2_CompressorRochesterCompStereo",
       "displayName": "HX2_CompressorRochesterCompStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61427,7 +61427,7 @@
       "model": "HX2_DM4BlueComp",
       "displayName": "HX2_DM4BlueComp",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61453,7 +61453,7 @@
       "model": "HX2_DM4BlueCompTreb",
       "displayName": "HX2_DM4BlueCompTreb",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61479,7 +61479,7 @@
       "model": "HX2_DM4BoostComp",
       "displayName": "HX2_DM4BoostComp",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61537,7 +61537,7 @@
       "model": "HX2_DM4RedComp",
       "displayName": "HX2_DM4RedComp",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61563,7 +61563,7 @@
       "model": "HX2_DM4VettaComp",
       "displayName": "HX2_DM4VettaComp",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61589,7 +61589,7 @@
       "model": "HX2_DM4VettaJuice",
       "displayName": "HX2_DM4VettaJuice",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61615,7 +61615,7 @@
       "model": "HX2_FilterAutoFilterStereo",
       "displayName": "HX2_FilterAutoFilterStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61713,7 +61713,7 @@
       "model": "HX2_FilterMutantFilterMono",
       "displayName": "HX2_FilterMutantFilterMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61779,7 +61779,7 @@
       "model": "HX2_FilterMutantFilterStereo",
       "displayName": "HX2_FilterMutantFilterStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61845,7 +61845,7 @@
       "model": "HX2_FilterMysterFilterMono",
       "displayName": "HX2_FilterMysterFilterMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61911,7 +61911,7 @@
       "model": "HX2_FilterMysterFilterStereo",
       "displayName": "HX2_FilterMysterFilterStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -61977,7 +61977,7 @@
       "model": "HX2_GateHardGateStereo",
       "displayName": "HX2_GateHardGateStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62027,7 +62027,7 @@
       "model": "HX2_GateHorizonGateMono",
       "displayName": "HX2_GateHorizonGateMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62069,7 +62069,7 @@
       "model": "HX2_GateHorizonGateStereo",
       "displayName": "HX2_GateHorizonGateStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62111,7 +62111,7 @@
       "model": "HX2_GateNoiseGateStereo",
       "displayName": "HX2_GateNoiseGateStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62145,7 +62145,7 @@
       "model": "HX2_ImpulseResponseWithPan",
       "displayName": "HX2_ImpulseResponseWithPan",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62219,7 +62219,7 @@
       "model": "KillerZ",
       "displayName": "KillerZ",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62277,7 +62277,7 @@
       "model": "L6BubbleEcho",
       "displayName": "L6BubbleEcho",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62351,7 +62351,7 @@
       "model": "L6PhazeEko",
       "displayName": "L6PhazeEko",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62425,7 +62425,7 @@
       "model": "L6SPB_PolyChorus",
       "displayName": "L6SPB_PolyChorus",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62475,7 +62475,7 @@
       "model": "Line6BronzeMaster",
       "displayName": "Line6BronzeMaster",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62525,7 +62525,7 @@
       "model": "P35_AppAmpHarness",
       "displayName": "P35_AppAmpHarness",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62567,7 +62567,7 @@
       "model": "P35_AppCabIRHarnessDual",
       "displayName": "P35_AppCabIRHarnessDual",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62617,7 +62617,7 @@
       "model": "P35_AppCloneHarness",
       "displayName": "P35_AppCloneHarness",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62659,7 +62659,7 @@
       "model": "P35_AppFXHarnessLooper",
       "displayName": "P35_AppFXHarnessLooper",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62701,7 +62701,7 @@
       "model": "P35_AppFxHarness8xInternalBypassMono",
       "displayName": "P35_AppFxHarness8xInternalBypassMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62743,7 +62743,7 @@
       "model": "P35_AppFxHarness8xMono",
       "displayName": "P35_AppFxHarness8xMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62785,7 +62785,7 @@
       "model": "P35_AppFxHarness8xStereo",
       "displayName": "P35_AppFxHarness8xStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62827,7 +62827,7 @@
       "model": "P35_AppFxHarness8xTrailsMono",
       "displayName": "P35_AppFxHarness8xTrailsMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62877,7 +62877,7 @@
       "model": "P35_AppFxHarness8xTrailsStereo",
       "displayName": "P35_AppFxHarness8xTrailsStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62927,7 +62927,7 @@
       "model": "P35_AppFxHarnessDynamics3BandMono",
       "displayName": "P35_AppFxHarnessDynamics3BandMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -62977,7 +62977,7 @@
       "model": "P35_AppFxHarnessDynamics3BandStereo",
       "displayName": "P35_AppFxHarnessDynamics3BandStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63027,7 +63027,7 @@
       "model": "P35_AppFxHarnessDynamicsMono",
       "displayName": "P35_AppFxHarnessDynamicsMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63077,7 +63077,7 @@
       "model": "P35_AppFxHarnessDynamicsStereo",
       "displayName": "P35_AppFxHarnessDynamicsStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63127,7 +63127,7 @@
       "model": "P35_AppFxHarnessInternalBypassMono",
       "displayName": "P35_AppFxHarnessInternalBypassMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63169,7 +63169,7 @@
       "model": "P35_AppFxHarnessInternalBypassStereo",
       "displayName": "P35_AppFxHarnessInternalBypassStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63211,7 +63211,7 @@
       "model": "P35_AppFxHarnessMono",
       "displayName": "P35_AppFxHarnessMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63253,7 +63253,7 @@
       "model": "P35_AppFxHarnessSideChainMono",
       "displayName": "P35_AppFxHarnessSideChainMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63303,7 +63303,7 @@
       "model": "P35_AppFxHarnessSideChainStereo",
       "displayName": "P35_AppFxHarnessSideChainStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63353,7 +63353,7 @@
       "model": "P35_AppFxHarnessStereo",
       "displayName": "P35_AppFxHarnessStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63395,7 +63395,7 @@
       "model": "P35_AppFxHarnessTrailsMono",
       "displayName": "P35_AppFxHarnessTrailsMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63445,7 +63445,7 @@
       "model": "P35_AppFxHarnessTrailsStereo",
       "displayName": "P35_AppFxHarnessTrailsStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63513,7 +63513,7 @@
       "model": "P35_AppSplitJoinHarness",
       "displayName": "P35_AppSplitJoinHarness",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63531,7 +63531,7 @@
       "model": "RezSynth",
       "displayName": "RezSynth",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63581,7 +63581,7 @@
       "model": "SampleAndHold",
       "displayName": "SampleAndHold",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63647,7 +63647,7 @@
       "model": "Saturn5RingMod",
       "displayName": "Saturn5RingMod",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63681,7 +63681,7 @@
       "model": "SeismicSynth",
       "displayName": "SeismicSynth",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63715,7 +63715,7 @@
       "model": "Sweeper",
       "displayName": "Sweeper",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63789,7 +63789,7 @@
       "model": "SynthAnalog",
       "displayName": "SynthAnalog",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63839,7 +63839,7 @@
       "model": "SynthFX",
       "displayName": "SynthFX",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63889,7 +63889,7 @@
       "model": "SynthHarmony",
       "displayName": "SynthHarmony",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63939,7 +63939,7 @@
       "model": "SynthLead",
       "displayName": "SynthLead",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -63989,7 +63989,7 @@
       "model": "SynthString",
       "displayName": "SynthString",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64039,7 +64039,7 @@
       "model": "VIC_DelayRatchetMono",
       "displayName": "VIC_DelayRatchetMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64105,7 +64105,7 @@
       "model": "VIC_DelayRatchetStereo",
       "displayName": "VIC_DelayRatchetStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64171,7 +64171,7 @@
       "model": "VIC_DelayStutterEditMono",
       "displayName": "VIC_DelayStutterEditMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64325,7 +64325,7 @@
       "model": "VIC_FlexoVibeMono",
       "displayName": "VIC_FlexoVibeMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64391,7 +64391,7 @@
       "model": "VIC_FlexoVibeStereo",
       "displayName": "VIC_FlexoVibeStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64465,7 +64465,7 @@
       "model": "VIC_PitchBoctaverStereo",
       "displayName": "VIC_PitchBoctaverStereo",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64499,7 +64499,7 @@
       "model": "VIC_PitchTwelveStringMono",
       "displayName": "VIC_PitchTwelveStringMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64549,7 +64549,7 @@
       "model": "VIC_ReverbDynBloomMono",
       "displayName": "VIC_ReverbDynBloomMono",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {
@@ -64647,7 +64647,7 @@
       "model": "Warble_Matic",
       "displayName": "Warble_Matic",
       "type": "fx",
-      "minVersion": "1.4.0",
+      "minVersion": "1.3.3.1",
       "maxSlotsSeen": 1,
       "occurrences": 0,
       "params": {

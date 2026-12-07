@@ -47,18 +47,20 @@ function writeAndVerifyPreset(
 }
 
 function main() {
-  // 1. Assert 240+ parameter-verified models and version counts
+  // 1. Assert 700+ native v1.3.3.1 models and strictly higher v1.4.0 count
   const stats = getCatalogStats()
   const countsByVersion = getCountsByVersion()
   console.log('Catalog stats:', stats)
   console.log('Counts by version:', countsByVersion)
+  const v1331Count = countsByVersion['1.3.3.1'] ?? 0
+  const v140Count = countsByVersion['1.4.0'] ?? 0
   assert(
-    (countsByVersion['1.3.3.1'] ?? 0) === 240,
-    `Expected 240 models for 1.3.3.1, got ${countsByVersion['1.3.3.1']}`
+    v1331Count >= 700,
+    `Expected at least 700 models for 1.3.3.1, got ${v1331Count}`
   )
   assert(
-    (countsByVersion['1.4.0'] ?? 0) > 240,
-    `Expected >240 models for 1.4.0, got ${countsByVersion['1.4.0']}`
+    v140Count > v1331Count,
+    `Expected more models for 1.4.0 than 1.3.3.1 (${v1331Count}), got ${v140Count}`
   )
 
   // Version gating check: v1.4.0-only model rejected on 1.3.3.1, allowed on 1.4.0
