@@ -6,7 +6,6 @@ import remarkGfm from 'remark-gfm'
 import { v4 as uuidv4 } from 'uuid'
 import { sendChat } from '@/lib/api'
 import {
-  autoTitle,
   clearAllConversations,
   clearLibrary,
   DEFAULT_AI_SETTINGS,
@@ -58,6 +57,127 @@ const THEMES: { id: AppTheme; label: string }[] = [
   { id: 'tweed', label: 'Tweed' },
 ]
 
+function isPlaceholderTitle(title?: string | null): boolean {
+  if (!title || !title.trim()) return true
+  const trimmed = title.trim()
+  return trimmed.toLowerCase() === 'new preset' || /^Import:\s/i.test(trimmed)
+}
+
+function summarizePromptForTitle(rawPrompt: string, modeTag = ''): string {
+  let text = rawPrompt.split('[Active Helix Stadium Native Preset Context]')[0].trim()
+  text = text.replace(/\s+/g, ' ')
+  if (!text) return 'Untitled Preset'
+
+  text = text
+    .replace(
+      /^(?:please\s+|hey\s+|hi\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|i\s+want(?:\s+you)?\s+to\s+|help\s+me\s+)+/i,
+      ''
+    )
+    .trim()
+
+  const transitions: Array<[RegExp, string]> = [
+    [
+      /,?\s*(?:and\s+)?(?:tweak|modify|adjust|update|tune|dial(?:\s+in)?)\s+(?:the|this|my)\s+preset\s+(?:so\s+that\s+it\s+|so\s+it\s+|to\s+)?(?:sounds?\s+like(?:\s+in)?|match(?:es)?|emulates?|replicates?|for)\s+(?:the\s+)?/gi,
+      ' — ',
+    ],
+    [
+      /^(?:tweak|modify|adjust|update|tune|dial(?:\s+in)?)\s+(?:the|this|my)\s+preset\s+(?:so\s+that\s+it\s+|so\s+it\s+|to\s+)?(?:sounds?\s+like(?:\s+in)?|match(?:es)?|emulates?|replicates?|for)\s+(?:the\s+)?/i,
+      '',
+    ],
+    [
+      /^(?:provide|build|create|design|generate|make|give\s+me)\s+(?:a|an|the)\s+(?:preset|patch|rig|tone)\s+(?:that\s+sounds?\s+like|for|inspired\s+by|based\s+on)\s+(?:the\s+)?/i,
+      '',
+    ],
+    [/^(?:provide|build|create|design|generate|make|give\s+me)\s+(?:a|an|the)\s+/i, ''],
+  ]
+
+  for (const [pattern, replacement] of transitions) {
+    text = text.replace(pattern, replacement)
+  }
+
+  text = text
+    .replace(/\b(?:for|on|in|from)\s+the\s+song\s+/gi, ' — ')
+    .replace(/\bthe\s+song\s+/gi, '')
+    .replace(/(["'])\s+song\b/gi, '$1')
+    .replace(/\s*—\s*—\s*/g, ' — ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;-—]+|[\s,;-—]+$/g, '')
+
+  if (!text) return 'Untitled Preset'
+  text = text[0].toUpperCase() + text.slice(1)
+
+  const maxBase = modeTag ? 44 : 52
+  if (text.length > maxBase) {
+    const quoteMatch = /["']([^"']{2,28})["']/.exec(text)
+    if (quoteMatch && quoteMatch.index + quoteMatch[0].length > maxBase) {
+      const quoted = quoteMatch[1].trim()
+      let prefixPart = text.slice(0, quoteMatch.index).replace(/^[\s,;-—]+|[\s,;-—]+$/g, '')
+      const prefixBudget = Math.max(12, maxBase - quoted.length - 5)
+      if (prefixPart.length > prefixBudget) {
+        let cutPrefix = prefixPart.slice(0, prefixBudget)
+        const lastSpace = cutPrefix.lastIndexOf(' ')
+        if (lastSpace >= 8) cutPrefix = cutPrefix.slice(0, lastSpace)
+        prefixPart = `${cutPrefix.replace(/[\s,;-—]+$/g, '')}…`
+      }
+      text = prefixPart ? `${prefixPart} — "${quoted}"` : `"${quoted}"`
+    } else {
+      let cut = text.slice(0, maxBase)
+      const lastSpace = cut.lastIndexOf(' ')
+      if (lastSpace >= 16) cut = cut.slice(0, lastSpace)
+      text = `${cut.replace(/[\s,;-—]+$/g, '')}…`
+    }
+  }
+
+  return modeTag ? `${text} ${modeTag}`.trim() : text
+}
+
+function ensureUniqueTitle(
+  candidate: string,
+  convId: string,
+  allConvs: Conversation[]
+): string {
+  const taken = new Set(
+    allConvs
+      .filter((c) => c.id !== convId && c.title)
+      .map((c) => c.title.trim().toLowerCase())
+  )
+  if (!taken.has(candidate.trim().toLowerCase())) {
+    return candidate
+  }
+  let suffix = 2
+  while (taken.has(`${candidate} #${suffix}`.trim().toLowerCase())) {
+    suffix++
+  }
+  return `${candidate} #${suffix}`
+}
+
+function deriveConversationTitle(opts: {
+  existingTitle?: string
+  messages: ChatMessage[]
+  preset: HspPresetResult | null
+  convId: string
+  allConvs: Conversation[]
+  modeTag?: string
+}): string {
+  if (opts.existingTitle && !isPlaceholderTitle(opts.existingTitle)) {
+    return opts.existingTitle
+  }
+
+  const firstUserMsg = opts.messages.find((m) => m.role === 'user')
+  if (firstUserMsg) {
+    const base = summarizePromptForTitle(firstUserMsg.content, opts.modeTag ?? '')
+    return ensureUniqueTitle(base, opts.convId, opts.allConvs)
+  }
+
+  if (opts.preset) {
+    const presetLabel =
+      opts.preset.summary.name?.trim() || opts.preset.filename.replace(/\.hsp$/i, '')
+    return ensureUniqueTitle(`Import: ${presetLabel}`, opts.convId, opts.allConvs)
+  }
+
+  return 'New preset'
+}
+
 export default function Home() {
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [activeConvId, setActiveConvId] = useState<string | null>(null)
@@ -67,7 +187,7 @@ export default function Home() {
   const [savedFilenames, setSavedFilenames] = useState<Set<string>>(new Set())
 
   const [input, setInput] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [inFlightIds, setInFlightIds] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [theme, setThemeState] = useState<AppTheme>('dark')
@@ -75,12 +195,47 @@ export default function Home() {
   const [showSettings, setShowSettings] = useState(false)
   const [lockStructure, setLockStructure] = useState(false)
 
-  const abortRef = useRef<AbortController | null>(null)
+  const activeConvIdRef = useRef<string | null>(null)
+  const inFlightControllersRef = useRef<Map<string, AbortController>>(new Map())
+  const deletedConvIdsRef = useRef<Set<string>>(new Set())
   const chatEndRef = useRef<HTMLDivElement>(null)
 
+  const isCurrentChatLoading = Boolean(activeConvId && inFlightIds.has(activeConvId))
+
+  const updateActiveConvId = (id: string | null) => {
+    activeConvIdRef.current = id
+    setActiveConvId(id)
+  }
+
   useEffect(() => {
-    const convs = loadConversations()
+    let convs = loadConversations()
+    // Retroactively upgrade any existing placeholder "New preset" chats in localStorage
+    const working: Conversation[] = []
+    let migrated = false
+    for (const conv of [...convs].reverse()) {
+      if (isPlaceholderTitle(conv.title) && (conv.messages.length > 0 || conv.lastHsp)) {
+        const nextTitle = deriveConversationTitle({
+          existingTitle: undefined,
+          messages: conv.messages,
+          preset: conv.lastHsp,
+          convId: conv.id,
+          allConvs: working,
+        })
+        if (nextTitle !== conv.title) {
+          const updatedConv = { ...conv, title: nextTitle }
+          upsertConversation(updatedConv)
+          working.push(updatedConv)
+          migrated = true
+          continue
+        }
+      }
+      working.push(conv)
+    }
+    if (migrated) {
+      convs = loadConversations()
+    }
     setConversations(convs)
+
     const lib = loadLibrary()
     setLibrary(lib)
     setSavedFilenames(new Set(lib.map((i) => i.filename)))
@@ -92,18 +247,28 @@ export default function Home() {
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, loading])
+  }, [messages, isCurrentChatLoading])
 
   const persistConversation = (
     nextMsgs: ChatMessage[],
     nextPreset: HspPresetResult | null,
-    convId: string | null
+    convId: string | null,
+    opts?: { modeTag?: string; activate?: boolean }
   ): string => {
     const id = convId ?? uuidv4()
-    const existing = conversations.find((c) => c.id === id)
+    const allStored = loadConversations()
+    const existing = allStored.find((c) => c.id === id)
+    const title = deriveConversationTitle({
+      existingTitle: existing?.title,
+      messages: nextMsgs,
+      preset: nextPreset,
+      convId: id,
+      allConvs: allStored,
+      modeTag: opts?.modeTag,
+    })
     const conv: Conversation = {
       id,
-      title: existing?.title ?? autoTitle(nextMsgs),
+      title,
       messages: nextMsgs,
       lastHsp: nextPreset,
       createdAt: existing?.createdAt ?? Date.now(),
@@ -111,13 +276,15 @@ export default function Home() {
     }
     upsertConversation(conv)
     setConversations(loadConversations())
-    setActiveConvId(id)
+    if (opts?.activate !== false) {
+      updateActiveConvId(id)
+    }
     return id
   }
 
   const startNewChat = () => {
-    abortRef.current?.abort()
-    setActiveConvId(null)
+    // Do NOT abort background generations in other chats when opening a fresh chat
+    updateActiveConvId(null)
     setMessages([])
     setActivePreset(null)
     setError(null)
@@ -125,12 +292,23 @@ export default function Home() {
   }
 
   const selectConversation = (conv: Conversation) => {
-    abortRef.current?.abort()
-    setActiveConvId(conv.id)
-    setMessages(conv.messages)
-    setActivePreset(conv.lastHsp)
+    // Clicking the already-active conversation is a safe no-op (never aborts in-flight work)
+    if (conv.id === activeConvIdRef.current) {
+      setSidebarOpen(false)
+      return
+    }
+    const fresh = loadConversations().find((c) => c.id === conv.id) ?? conv
+    updateActiveConvId(fresh.id)
+    setMessages(fresh.messages)
+    setActivePreset(fresh.lastHsp)
     setError(null)
     setSidebarOpen(false)
+  }
+
+  const handleStopCurrentChat = () => {
+    const id = activeConvIdRef.current
+    if (!id) return
+    inFlightControllersRef.current.get(id)?.abort()
   }
 
   const handleSaveToLibrary = (preset: HspPresetResult) => {
@@ -141,6 +319,7 @@ export default function Home() {
   }
 
   const handleImportedPreset = (preset: HspPresetResult) => {
+    if (isCurrentChatLoading) return
     const importMsg: ChatMessage = {
       id: uuidv4(),
       role: 'assistant',
@@ -150,36 +329,50 @@ export default function Home() {
     const nextMsgs = [...messages, importMsg]
     setMessages(nextMsgs)
     setActivePreset(preset)
-    persistConversation(nextMsgs, preset, activeConvId)
+    persistConversation(nextMsgs, preset, activeConvIdRef.current)
   }
 
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim()
-    if (!text || loading) return
+    if (!text || isCurrentChatLoading) return
 
     setError(null)
     if (!overrideText) setInput('')
 
+    const requestPreset = activePreset
+    const requestLockStructure = lockStructure
+    const modeTag = requestPreset ? (requestLockStructure ? '(Locked)' : '(Unlocked)') : ''
+
     const userMsg: ChatMessage = { id: uuidv4(), role: 'user', content: text }
     const nextMsgs = [...messages, userMsg]
     setMessages(nextMsgs)
-    const convId = persistConversation(nextMsgs, activePreset, activeConvId)
+    const convId = persistConversation(nextMsgs, requestPreset, activeConvIdRef.current, {
+      modeTag,
+      activate: true,
+    })
+    deletedConvIdsRef.current.delete(convId)
 
     const controller = new AbortController()
-    abortRef.current = controller
-    setLoading(true)
+    inFlightControllersRef.current.set(convId, controller)
+    setInFlightIds((prev) => {
+      const next = new Set(prev)
+      next.add(convId)
+      return next
+    })
 
     try {
       const apiMessages = nextMsgs.map(({ role, content }) => ({ role, content }))
       const res = await sendChat(
         apiMessages,
         controller.signal,
-        activePreset?.summary ?? null,
-        activePreset?.document ?? null,
-        lockStructure
+        requestPreset?.summary ?? null,
+        requestPreset?.document ?? null,
+        requestLockStructure
       )
 
-      const nextPreset = res.hsp ?? activePreset
+      if (deletedConvIdsRef.current.has(convId)) return
+
+      const nextPreset = res.hsp ?? requestPreset
       const assistantMsg: ChatMessage = {
         id: uuidv4(),
         role: 'assistant',
@@ -188,17 +381,35 @@ export default function Home() {
         ...(res.sources ? { sources: res.sources } : {}),
       }
 
-      const finalMsgs = [...nextMsgs, assistantMsg]
-      setMessages(finalMsgs)
-      if (res.hsp) setActivePreset(res.hsp)
-      persistConversation(finalMsgs, nextPreset, convId)
+      const latestStored = loadConversations().find((c) => c.id === convId)
+      const baseMsgs = latestStored?.messages ?? nextMsgs
+      const finalMsgs = [...baseMsgs, assistantMsg]
+
+      persistConversation(finalMsgs, nextPreset, convId, {
+        modeTag,
+        activate: false,
+      })
+
+      if (activeConvIdRef.current === convId) {
+        setMessages(finalMsgs)
+        if (res.hsp) setActivePreset(res.hsp)
+      }
     } catch (err) {
-      if ((err as Error)?.name !== 'AbortError') {
+      if (deletedConvIdsRef.current.has(convId)) return
+      if ((err as Error)?.name === 'AbortError') {
+        if (activeConvIdRef.current === convId) {
+          setError('Generation stopped.')
+        }
+      } else if (activeConvIdRef.current === convId) {
         setError(err instanceof Error ? err.message : 'Request failed')
       }
     } finally {
-      setLoading(false)
-      abortRef.current = null
+      inFlightControllersRef.current.delete(convId)
+      setInFlightIds((prev) => {
+        const next = new Set(prev)
+        next.delete(convId)
+        return next
+      })
     }
   }
 
@@ -264,7 +475,9 @@ export default function Home() {
                     onClick={() => handleImportedPreset(item.hsp)}
                   >
                     <div className="min-w-0">
-                      <div className="font-medium text-fg truncate">{item.presetName}</div>
+                      <div className="font-medium text-fg truncate" title={item.presetName}>
+                        {item.presetName}
+                      </div>
                       <div className="text-[10px] text-fg-4">{relativeTime(item.timestamp)}</div>
                     </div>
                     <button
@@ -297,6 +510,10 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => {
+                    for (const [id, ctrl] of inFlightControllersRef.current.entries()) {
+                      deletedConvIdsRef.current.add(id)
+                      ctrl.abort()
+                    }
                     clearAllConversations()
                     setConversations([])
                     startNewChat()
@@ -311,33 +528,50 @@ export default function Home() {
               <div className="px-1 text-xs text-fg-4">No conversations yet.</div>
             ) : (
               <div className="space-y-1">
-                {conversations.map((conv) => (
-                  <div
-                    key={conv.id}
-                    onClick={() => selectConversation(conv)}
-                    className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-xs cursor-pointer ${
-                      conv.id === activeConvId ? 'bg-white/10 text-fg' : 'text-fg-2 hover:bg-white/5'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{conv.title}</div>
-                      <div className="text-[10px] text-fg-4">{relativeTime(conv.updatedAt)}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        deleteConversation(conv.id)
-                        setConversations(loadConversations())
-                        if (conv.id === activeConvId) startNewChat()
-                      }}
-                      className="opacity-0 group-hover:opacity-100 text-fg-4 hover:text-red-400 px-1"
-                      title="Delete chat"
+                {conversations.map((conv) => {
+                  const isConvGenerating = inFlightIds.has(conv.id)
+                  return (
+                    <div
+                      key={conv.id}
+                      onClick={() => selectConversation(conv)}
+                      className={`group flex items-center justify-between rounded-xl px-2.5 py-2 text-xs cursor-pointer ${
+                        conv.id === activeConvId
+                          ? 'bg-white/10 text-fg'
+                          : 'text-fg-2 hover:bg-white/5'
+                      }`}
                     >
-                      ×
-                    </button>
-                  </div>
-                ))}
+                      <div className="min-w-0 pr-1">
+                        <div className="truncate font-medium" title={conv.title}>
+                          {conv.title}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-fg-4">
+                          <span>{relativeTime(conv.updatedAt)}</span>
+                          {isConvGenerating && (
+                            <span className="inline-flex items-center gap-1 text-accent font-medium">
+                              <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+                              Generating…
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          deletedConvIdsRef.current.add(conv.id)
+                          inFlightControllersRef.current.get(conv.id)?.abort()
+                          deleteConversation(conv.id)
+                          setConversations(loadConversations())
+                          if (conv.id === activeConvIdRef.current) startNewChat()
+                        }}
+                        className="opacity-0 group-hover:opacity-100 text-fg-4 hover:text-red-400 px-1 shrink-0"
+                        title="Delete chat"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>
@@ -507,7 +741,7 @@ export default function Home() {
               ))
             )}
 
-            {loading && (
+            {isCurrentChatLoading && (
               <div className="flex justify-start">
                 <div className="rounded-2xl border border-white/10 bg-surface-2 px-4 py-3 text-xs text-fg-3">
                   Designing Helix Stadium Native preset…
@@ -576,10 +810,10 @@ export default function Home() {
               rows={2}
               className="flex-1 resize-none rounded-2xl border border-white/10 bg-surface-2 px-4 py-3 text-sm text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
             />
-            {loading ? (
+            {isCurrentChatLoading ? (
               <button
                 type="button"
-                onClick={() => abortRef.current?.abort()}
+                onClick={handleStopCurrentChat}
                 className="rounded-2xl border border-white/15 bg-surface-2 px-4 py-3 text-xs font-semibold text-fg-2 hover:text-fg"
               >
                 Stop

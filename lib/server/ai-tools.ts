@@ -337,6 +337,29 @@ export function buildCompactLocalParams(
   return compactParams
 }
 
+/**
+ * Formats a compact Turn-0 preset topology summary for local LLMs (~300 tokens vs ~2,400 tokens),
+ * preserving flowIndex, blockKey, type, path, position, ON/OFF state, and slot modelIds while
+ * omitting raw untouched float maps (local models inspect target schemas via get_helix_model_params).
+ */
+export function formatCompactPresetContextForLocal(
+  summary: DecodedPresetSummary
+): Record<string, unknown> {
+  return {
+    name: summary.name,
+    tempo: summary.tempo,
+    activeSnapshot: summary.activeSnapshot,
+    blocks: summary.flows.flatMap((f) =>
+      f.blocks.map(
+        (b) =>
+          `${f.flowIndex}:${b.blockKey}(${b.type},p${b.path}@${b.position}):${b.slots
+            .map((s) => s.modelId)
+            .join('+')} [${b.enabled ? 'ON' : 'OFF'}]`
+      )
+    ),
+  }
+}
+
 const VENDOR_PREFIX_RE = /^(?:Agoura|HD2|HX2|VIC|L6SPB|P35|C63)_/i
 
 /**
@@ -778,6 +801,7 @@ export function applyModifyHelixTemplate(
   const rawUpdates = Array.isArray(input.updates) ? input.updates : []
   const blockedUpdateIndices = new Set<number>()
   const stripParamsUpdateIndices = new Set<number>()
+  const allExplicitDisableKeys = new Set<string>()
 
   const strippedLatestUserMsg =
     opts.messages && opts.messages.length > 0
@@ -844,6 +868,9 @@ export function applyModifyHelixTemplate(
       } else if (intent.status === 'explicit') {
         const matchedSet = new Set(intent.matchedBlockKeys)
         const disableSet = new Set(intent.explicitDisableKeys)
+        for (const dk of intent.explicitDisableKeys) {
+          allExplicitDisableKeys.add(dk)
+        }
         const targetLabels =
           intent.matchedBlockKeys.length > 0
             ? intent.matchedBlockKeys
@@ -1134,6 +1161,41 @@ export function applyModifyHelixTemplate(
         }
         targetSlot.params[k] = nextParam
       }
+
+      // One-line backend cure: auto-enable bypassed processing blocks when actively swapping models
+      // or tuning parameters without an explicit `enabled: false` on this or any later batch entry.
+      const blockCompositeKey = `${flowIdx}:${blockKey}`
+      const hasLaterExplicitDisable = rawUpdates.slice(updIdx + 1).some((laterUpd, offset) => {
+        const laterIdx = updIdx + 1 + offset
+        if (blockedUpdateIndices.has(laterIdx) || !laterUpd || typeof laterUpd !== 'object') {
+          return false
+        }
+        const lu = laterUpd as { flowIndex?: number; blockKey?: string; enabled?: boolean }
+        const lFlow = typeof lu.flowIndex === 'number' ? lu.flowIndex : 0
+        return `${lFlow}:${String(lu.blockKey ?? '')}` === blockCompositeKey && lu.enabled === false
+      })
+      const appliedMeaningfulEdit = modelChanged || Object.keys(filteredParams).length > 0
+      if (
+        !isRoutingBlock &&
+        appliedMeaningfulEdit &&
+        typeof u.enabled !== 'boolean' &&
+        !hasLaterExplicitDisable &&
+        !allExplicitDisableKeys.has(blockCompositeKey) &&
+        block['@enabled']?.value === false
+      ) {
+        const prevEnabled = block['@enabled'] ?? { value: true }
+        const nextEnabled: HspBlock['@enabled'] = { ...prevEnabled, value: true }
+        if (
+          Array.isArray(prevEnabled.snapshots) &&
+          activeSnap >= 0 &&
+          activeSnap < prevEnabled.snapshots.length
+        ) {
+          const nextSnaps = [...prevEnabled.snapshots]
+          nextSnaps[activeSnap] = true
+          nextEnabled.snapshots = nextSnaps
+        }
+        block['@enabled'] = nextEnabled
+      }
     }
   }
 
@@ -1177,6 +1239,22 @@ export function applyModifyHelixTemplate(
 
   if (isLocal) {
     const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+    const compactFinalBlocks = decoded.summary.flows.flatMap((f) =>
+      f.blocks
+        .filter(
+          (b) =>
+            b.type !== 'input' &&
+            b.type !== 'output' &&
+            b.type !== 'split' &&
+            b.type !== 'join'
+        )
+        .map(
+          (b) =>
+            `${f.flowIndex}:${b.blockKey} (${b.type}): ${b.slots
+              .map((s) => s.modelId)
+              .join(' + ')} [${b.enabled ? 'ON' : 'OFF'}]`
+        )
+    )
     return {
       ok: true,
       filename,
@@ -1188,7 +1266,8 @@ export function applyModifyHelixTemplate(
       ...(skippedUnrequestedSiblings.length > 0 ? { skippedUnrequestedSiblings } : {}),
       ...(droppedParams.length > 0 ? { droppedParams } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
-      finalBlocks,
+      finalBlocks: compactFinalBlocks,
+      note: 'Preset saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
     }
   }
 
@@ -1404,6 +1483,7 @@ async function executeHelixTool(
         name: decoded.summary.name,
         tempo: decoded.summary.tempo,
         blockCount,
+        note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now.',
       }
     }
 
@@ -1814,6 +1894,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const maxTurns = opts.provider === 'local' ? 16 : 12
   let localWebSearchCalls = 0
   let localDiscoveryTurns = 0
+  let localModifySaves = 0
+  let lastLocalSaveSignature = ''
+  let stopLocalToolLoop = false
   let clarificationRequested = false
   let localTruncationRetried = false
 
@@ -1828,7 +1911,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         model: opts.model,
         ...(clarificationRequested
           ? opts.provider === 'local'
-            ? {}
+            ? { tools, stop: ['<tool_call>'] }
             : { tools, tool_choice: 'none' }
           : { tools }),
         ...(opts.provider === 'local' ? { max_tokens: 2048 } : {}),
@@ -2001,21 +2084,54 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           models: [],
         }
       } else {
-        output = await executeHelixTool(
-          tc.function.name,
-          args,
-          { ...opts, currentPresetDocument: activePresetDoc, latestUserMessage, messages: opts.messages },
-          collectedSources,
-          (hsp) => {
-            generatedHsp = hsp
-            if (hsp.document) activePresetDoc = hsp.document
-          }
-        )
-        if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryTurns >= 3) {
+        const isSaveTool =
+          tc.function.name === 'modify_helix_template' ||
+          tc.function.name === 'generate_helix_preset'
+        const saveSignature =
+          opts.provider === 'local' && isSaveTool
+            ? `${tc.function.name}:${JSON.stringify(args)}`
+            : ''
+
+        if (opts.provider === 'local' && isSaveTool && saveSignature === lastLocalSaveSignature) {
           output = {
-            ...output,
-            budgetNotice:
-              'Discovery budget nearly full—stop searching and proceed immediately to get_helix_model_params and modify_helix_template / generate_helix_preset.',
+            ok: true,
+            alreadySaved: true,
+            note: 'Identical preset edit already saved. STOP calling tools and write your final summary now.',
+          }
+          stopLocalToolLoop = true
+        } else {
+          output = await executeHelixTool(
+            tc.function.name,
+            args,
+            {
+              ...opts,
+              currentPresetDocument: activePresetDoc,
+              latestUserMessage,
+              messages: opts.messages,
+            },
+            collectedSources,
+            (hsp) => {
+              generatedHsp = hsp
+              if (hsp.document) activePresetDoc = hsp.document
+            }
+          )
+          if (opts.provider === 'local' && isSaveTool && output && output.ok === true) {
+            lastLocalSaveSignature = saveSignature
+            if (tc.function.name === 'generate_helix_preset') {
+              stopLocalToolLoop = true
+            } else {
+              localModifySaves++
+              if (localModifySaves >= 2) {
+                stopLocalToolLoop = true
+              }
+            }
+          }
+          if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryTurns >= 3) {
+            output = {
+              ...output,
+              budgetNotice:
+                'Discovery budget nearly full—stop searching and proceed immediately to get_helix_model_params and modify_helix_template / generate_helix_preset.',
+            }
           }
         }
       }
@@ -2027,6 +2143,10 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         tool_call_id: tc.id,
         content: JSON.stringify(output),
       })
+    }
+
+    if (stopLocalToolLoop) {
+      break
     }
   }
 
@@ -2056,6 +2176,15 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       ? `Provide a concise summary of the actual saved preset "${generatedHsp.summary.name}" (${generatedHsp.summary.tempo} BPM). CRITICAL: Describe ONLY the exact models and ENABLED/BYPASSED states listed below—do NOT claim any model was added or swapped unless it appears in this list:\n${savedBlocksGroundTruth}`
       : 'Summarize what you found so far and note clearly that preset generation did not complete within the turn limit.'
 
+    // For local Qwen/LM Studio: keep `tools` in the request body and wrap the prompt in
+    // `<tool_response>...</tool_response>` so Qwen's Jinja template preserves `ns.last_query_index`
+    // and keeps 100% of the multi-turn KV prefix cache warm (~3s prefill instead of ~80s), while
+    // `stop: ['<tool_call>']` prevents emitting another tool call.
+    const summaryUserContent =
+      opts.provider === 'local'
+        ? `<tool_response>\n[FINAL SUMMARY TASK — DO NOT CALL TOOLS]: ${summaryPrompt}\n</tool_response>`
+        : summaryPrompt
+
     try {
       const summaryRes = await fetch(endpoint, {
         method: 'POST',
@@ -2065,12 +2194,14 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         },
         body: JSON.stringify({
           model: opts.model,
-          ...(opts.provider === 'local' ? { max_tokens: 1024 } : {}),
+          ...(opts.provider === 'local'
+            ? { tools, stop: ['<tool_call>'], max_tokens: 700 }
+            : { tools, tool_choice: 'none' }),
           messages: [
             ...conversation,
             {
               role: 'user',
-              content: summaryPrompt,
+              content: summaryUserContent,
             },
           ],
         }),
@@ -2085,6 +2216,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       }
     } catch {
       // Fall through to deterministic fallback below
+    }
+
+    if (!finalText.trim() && generatedHsp && savedBlocksGroundTruth) {
+      finalText = `Updated preset **${generatedHsp.summary.name}** (${generatedHsp.summary.tempo} BPM):\n\n${savedBlocksGroundTruth
+        .split('\n')
+        .map((line) => `- ${line}`)
+        .join('\n')}`
     }
   }
 

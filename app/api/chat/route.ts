@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { findDuplicateCategoryGroups, runChat, SYSTEM_PROMPT_FULL } from '@/lib/server/ai-tools'
+import {
+  findDuplicateCategoryGroups,
+  formatCompactPresetContextForLocal,
+  runChat,
+  SYSTEM_PROMPT_FULL,
+} from '@/lib/server/ai-tools'
 import { getAvailableVersions, getDefaultVersion } from '@/lib/server/helix-catalog'
 import type { AiProvider, WebSearchMode } from '@/lib/types'
 
@@ -85,6 +90,8 @@ export async function POST(request: NextRequest) {
     })
   )
 
+  const provider = resolveProvider(aiConfig?.provider)
+
   if (currentPresetSummary && cleanMessages.length > 0) {
     const lastIdx = cleanMessages.length - 1
     if (cleanMessages[lastIdx].role === 'user') {
@@ -103,14 +110,16 @@ export async function POST(request: NextRequest) {
               )
               .join(' | ')}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono), enable/tweak ONLY that block and leave sibling variations untouched. If the user asks to enable/disable/tweak an effect family listed under [Duplicate FX Families in Active Preset] WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask the user which specific block from the preset they mean.`
           : ''
+      const serializedPresetContext =
+        provider === 'local'
+          ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
+          : JSON.stringify(currentPresetSummary)
       cleanMessages[lastIdx] = {
         ...cleanMessages[lastIdx],
-        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${JSON.stringify(currentPresetSummary)}${lockNote}${duplicateNote}`,
+        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}`,
       }
     }
   }
-
-  const provider = resolveProvider(aiConfig?.provider)
   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
   const model = resolveModel(provider, aiConfig?.model)
   const tavilyApiKey = (
@@ -142,7 +151,7 @@ export async function POST(request: NextRequest) {
   }
 
   console.log(
-    `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} msgs=${cleanMessages.length}`
+    `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
   )
 
   try {
