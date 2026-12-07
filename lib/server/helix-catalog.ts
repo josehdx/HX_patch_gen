@@ -240,6 +240,75 @@ export function getModel(modelId: string): HelixCatalogModel | undefined {
   return catalogState.models.get(modelId)
 }
 
+const MONO_TOKEN_RE = /Mono(?=$|_|V\d)/
+const STEREO_TOKEN_RE = /Stereo(?=$|_|V\d)/
+
+/**
+ * Returns true if `modelId` is a stereo-output FX processor (excluding mono amps, cabs, and routing).
+ */
+export function isStereoEffectModel(modelId: string): boolean {
+  const entry = catalogState.models.get(modelId)
+  if (
+    entry &&
+    (entry.type === 'amp' ||
+      entry.category === 'amp' ||
+      entry.type === 'cab' ||
+      entry.category === 'cab' ||
+      entry.category === 'routing')
+  ) {
+    return false
+  }
+  const lower = modelId.toLowerCase()
+  if (lower.includes('amp') || lower.includes('cabmicir') || lower.includes('impulseresponse')) {
+    return false
+  }
+  return lower.includes('stereo') || modelId === 'HD2_DL4PingPong'
+}
+
+/**
+ * Returns true if `modelId` is a mono-only FX processor that will sum/collapse an upstream
+ * stereo or Haas dual-cab signal to mono when placed downstream.
+ */
+export function isKnownMonoCollapseFxModel(modelId: string): boolean {
+  if (isStereoEffectModel(modelId)) return false
+  if (MONO_TOKEN_RE.test(modelId)) return true
+  return (
+    modelId.startsWith('HD2_DM4') ||
+    modelId.startsWith('HX2_DM4') ||
+    modelId.startsWith('HD2_FM4') ||
+    modelId.startsWith('HD2_Wah') ||
+    modelId === 'L6SPB_PolyWham' ||
+    modelId === 'L6SPB_PolyPitch' ||
+    modelId === 'L6SPB_PolyDowntune' ||
+    modelId === 'VIC_FeedbackSim' ||
+    modelId === 'DoubleBass' ||
+    modelId === 'BuzzWave' ||
+    modelId === 'KillerZ' ||
+    modelId === 'Line6BronzeMaster'
+  )
+}
+
+/**
+ * Resolves the verified `*Mono` or `*Stereo` sibling of an FX model when available for `targetVersion`.
+ */
+export function resolveChannelSiblingModel(
+  modelId: string,
+  desired: 'mono' | 'stereo',
+  targetVersion?: string
+): HelixCatalogModel | undefined {
+  let candidateId: string | null = null
+  if (desired === 'stereo' && MONO_TOKEN_RE.test(modelId)) {
+    candidateId = modelId.replace(MONO_TOKEN_RE, 'Stereo')
+  } else if (desired === 'mono' && STEREO_TOKEN_RE.test(modelId)) {
+    candidateId = modelId.replace(STEREO_TOKEN_RE, 'Mono')
+  }
+  if (!candidateId || candidateId === modelId) return undefined
+  const entry = catalogState.models.get(candidateId)
+  if (!entry || !entry.verifiedParams) return undefined
+  if (targetVersion && !isModelAllowedForVersion(entry, targetVersion)) return undefined
+  return entry
+}
+
 function compareCatalogModels(a: HelixCatalogModel, b: HelixCatalogModel): number {
   const aPreferred =
     ((a.type === 'amp' || a.category === 'amp') && a.model.startsWith('Agoura_')) ||
@@ -328,6 +397,7 @@ const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'time',
   'delay',
   'pan',
+  'position',
   'mix',
   'drive',
   'master',
@@ -377,20 +447,38 @@ export function isContinuousNumericParam(
   return CONTINUOUS_NUMERIC_PARAM_NAMES.has(paramName.toLowerCase())
 }
 
-function resolveNumericBounds(
+export function resolveNumericBounds(
   paramName: string,
-  schema: HelixParamSchema
+  schema: HelixParamSchema,
+  model?: HelixCatalogModel
 ): { minBound: number | null; maxBound: number | null } {
   let minBound: number | null =
     typeof schema.min === 'number' && Number.isFinite(schema.min) ? schema.min : null
   let maxBound: number | null =
     typeof schema.max === 'number' && Number.isFinite(schema.max) ? schema.max : null
 
+  const isCab = Boolean(model && (model.type === 'cab' || model.category === 'cab'))
+
   if (minBound === null && maxBound === null) {
     const lowerName = paramName.toLowerCase()
     if (lowerName === 'pan' || lowerName.endsWith('pan')) {
       minBound = 0
       maxBound = 1
+    } else if (isCab && lowerName === 'delay') {
+      minBound = 0
+      maxBound = 0.05
+    } else if (isCab && lowerName === 'position') {
+      minBound = 0
+      maxBound = 1
+    } else if (isCab && lowerName === 'angle') {
+      minBound = 0
+      maxBound = 45
+    } else if (isCab && lowerName === 'lowcut') {
+      minBound = 19.8
+      maxBound = 500
+    } else if (isCab && lowerName === 'highcut') {
+      minBound = 500
+      maxBound = 20100
     } else if (lowerName === 'lowcut' || lowerName === 'highcut') {
       minBound = 20
       maxBound = 20100
@@ -417,7 +505,7 @@ export function getSafeDefaultParamValue(
     return schema.sampleValue
   }
 
-  const { minBound, maxBound } = resolveNumericBounds(paramName, schema)
+  const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
   let num: number | undefined =
     typeof schema.sampleValue === 'number' && Number.isFinite(schema.sampleValue)
       ? schema.sampleValue
@@ -432,6 +520,8 @@ export function getSafeDefaultParamValue(
     num = 0.7
   } else if (isCab && paramName === 'Pan') {
     num = 0.5
+  } else if (isCab && paramName === 'Delay' && (num === undefined || num < 0)) {
+    num = 0
   } else if (isZeroOcc && (num === undefined || num === 0)) {
     if (isAmp && paramName === 'Master') {
       num = 0.7
@@ -523,6 +613,8 @@ export function validateAndClampParams(
     return out
   }
 
+  const isCab = model.type === 'cab' || model.category === 'cab'
+
   for (const [paramName, schema] of Object.entries(model.params)) {
     const rawVal = rawParams[paramName]
     if (rawVal === undefined) {
@@ -549,7 +641,17 @@ export function validateAndClampParams(
       num = typeof schema.sampleValue === 'number' ? schema.sampleValue : 0
     }
 
-    const { minBound, maxBound } = resolveNumericBounds(paramName, schema)
+    // Haas cab Delay normalization: Helix cab Delay is stored in seconds (0..0.05s = 0..50ms).
+    // Automatically convert millisecond inputs (0.5..50ms, e.g. 18 -> 0.018s) before clamping.
+    if (isCab && paramName.toLowerCase() === 'delay') {
+      if (num < 0) {
+        num = 0
+      } else if (num >= 0.5) {
+        num = Number((num / 1000).toFixed(6))
+      }
+    }
+
+    const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
 
     if (typeof minBound === 'number' && Number.isFinite(minBound) && num < minBound) {
       num = minBound

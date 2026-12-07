@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796681147,
+    "date": 1796685455,
     "name": "02 DualCab Ambient Stereo"
   },
   "preset": {
@@ -188,12 +188,29 @@ rpshnosj{
             "@enabled": {
               "value": true
             },
-            "dual": true
+            "params": {
+              "CpuMonitor": {
+                "value": false
+              },
+              "EvtIdx": {
+                "value": -1
+              },
+              "bypass": {
+                "value": false
+              },
+              "dual": {
+                "value": true
+              },
+              "upper": {
+                "value": true
+              }
+            }
           },
           "path": 0,
           "position": 3,
           "slot": [
             {
+              "@enabled": true,
               "model": "HD2_CabMicIr_4x12BritV30WithPan",
               "params": {
                 "Angle": {
@@ -229,6 +246,7 @@ rpshnosj{
               }
             },
             {
+              "@enabled": true,
               "model": "HD2_CabMicIr_1x12OpenCastWithPan",
               "params": {
                 "Angle": {

@@ -13,8 +13,12 @@ import {
   type HelixCatalogModel,
   HelixModelCategory,
   isContinuousNumericParam,
+  isKnownMonoCollapseFxModel,
   isModelAllowedForVersion,
+  isStereoEffectModel,
   listModelsByCategory,
+  resolveChannelSiblingModel,
+  resolveNumericBounds,
   searchModels,
   validateAndClampParams,
 } from './helix-catalog'
@@ -287,10 +291,14 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 4. **Generate Preset**: Call \`generate_helix_preset\` with the structured \`flows\` and parameters.
 
 ## Signal-Chain Best Practices
-- **Pre-amp (mono)**: Wah / Pitch / Compressor / Overdrive or Fuzz
-- **Amp**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`
-- **Cab**: Single or Dual \`HD2_CabMicIr_*WithPan\` with sensible \`Mic\`, \`Distance\` (e.g. 1.5–4.0"), \`LowCut\` (~80 Hz), and \`HighCut\` (~8000–10000 Hz)
-- **Post-amp**: EQ / Modulation / Delay / Reverb
+- **Pre-amp (strictly \`*Mono\`)**: Wah / Pitch / Compressor / Overdrive or Fuzz. All Helix amp heads are mono, so never waste \`*Stereo\` FX before an amp. For \`HD2_PitchPitchWhamMono\` or \`L6SPB_PolyWham\` octave-up pitch sweeps (e.g. Tom Morello solos), set \`Heel: 0\` (dry unison) and \`Toe: 12\` (+1 oct) or \`Toe: 24\` (+2 oct) with \`Pedal: 1\` (toe active) and \`Mix: 1.0\`.
+- **Amp (always mono)**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`.
+- **Cab & Haas Stereo Width**:
+  - Single cab: \`HD2_CabMicIr_*WithPan\` with \`Pan: 0.5\` (center), sensible \`Mic\`, \`Distance\` (1.5–4.0"), \`LowCut\` (~80 Hz), and \`HighCut\` (~8000–10000 Hz).
+  - Dual cab (\`dualCabSlot\` in \`generate_helix_preset\`, or \`slotIndex: 0 | 1\` in \`modify_helix_template\`): Pan \`slot[0]\` Left (\`Pan: 0.0\`–\`0.25\`) and \`slot[1]\` Right (\`Pan: 0.75\`–\`1.0\`). For psychoacoustic Haas stereo width, keep \`slot[0]\` \`Delay: 0\` and apply a subtle \`8–22 ms\` Haas delay on \`slot[1]\` (\`Delay: 0.008\`–\`0.022\` seconds).
+- **Stereo FX Placement (Never Collapse Dual-Cab / Stereo Width)**:
+  - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Dual Cab (or between the mono Amp and a L/R-panned Dual Cab; with a Single Cab, place \`*Stereo\` FX **after** the cab).
+  - **Never** place a \`*Mono\` block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
 
 After \`generate_helix_preset\` succeeds, summarize the signal chain, key settings, and tone character concisely for the user.`
 
@@ -320,17 +328,32 @@ export function buildCompactLocalParams(
     }
 
     const entry: Record<string, unknown> = { type }
-    const rawMin = pDef.min ?? pDef.observedMin
+    const { minBound, maxBound } = resolveNumericBounds(pName, pDef, model)
+    const rawMin = minBound ?? pDef.observedMin
     if (typeof rawMin === 'number' && Number.isFinite(rawMin)) {
       entry.min = formatCompactValue(rawMin)
     }
-    const rawMax = pDef.max ?? pDef.observedMax
+    const rawMax = maxBound ?? pDef.observedMax
     if (typeof rawMax === 'number' && Number.isFinite(rawMax)) {
       entry.max = formatCompactValue(rawMax)
     }
     const safeDefault = getSafeDefaultParamValue(model, pName, pDef)
     if (safeDefault !== undefined) {
       entry.default = formatCompactValue(safeDefault)
+    }
+    const isCab = model.type === 'cab' || model.category === 'cab'
+    const isPitch = model.category === 'pitch'
+    const lowerParam = pName.toLowerCase()
+    if (isCab && lowerParam === 'delay') {
+      entry.hint = 'seconds (0..0.05s = 0..50ms Haas stereo offset; ms auto-converted)'
+    } else if (isCab && lowerParam === 'pan') {
+      entry.hint = '0=Left, 0.5=Center, 1=Right'
+    } else if (isPitch && (pName === 'Heel' || pName === 'HeelShift')) {
+      entry.hint = 'semitones at heel (use 0 for dry/unison start of pitch sweep)'
+    } else if (isPitch && (pName === 'Toe' || pName === 'ToeShift')) {
+      entry.hint = 'semitones at toe (+12=+1oct, +24=+2oct)'
+    } else if (isPitch && (pName === 'Pedal' || pName === 'Position')) {
+      entry.hint = '0=Heel pitch active, 1=Toe pitch active'
     }
     compactParams[pName] = entry
   }
@@ -350,12 +373,12 @@ export function formatCompactPresetContextForLocal(
     tempo: summary.tempo,
     activeSnapshot: summary.activeSnapshot,
     blocks: summary.flows.flatMap((f) =>
-      f.blocks.map(
-        (b) =>
-          `${f.flowIndex}:${b.blockKey}(${b.type},p${b.path}@${b.position}):${b.slots
-            .map((s) => s.modelId)
-            .join('+')} [${b.enabled ? 'ON' : 'OFF'}]`
-      )
+      f.blocks.map((b) => {
+        const typeLabel = b.type === 'cab' && b.slots.length > 1 ? 'cab,dual' : b.type
+        return `${f.flowIndex}:${b.blockKey}(${typeLabel},p${b.path}@${b.position}):${b.slots
+          .map((s) => s.modelId)
+          .join(' + ')} [${b.enabled ? 'ON' : 'OFF'}]`
+      })
     ),
   }
 }
@@ -1039,7 +1062,17 @@ export function applyModifyHelixTemplate(
     const targetSlot = block.slot[slotIdx]
     if (!targetSlot) continue
 
-    // Scenario 1: Clean parameter reset on unlocked model swap
+    // Scenario 1: Clean parameter reset on unlocked model swap (+ Dual-Cab Pan/Haas preservation & Stereo routing)
+    const isDualCabBlock = block.type === 'cab' && slotCount >= 2
+    const preservedDualCabPan =
+      isDualCabBlock && typeof targetSlot.params?.Pan?.value === 'number'
+        ? targetSlot.params.Pan.value
+        : undefined
+    const preservedDualCabDelay =
+      isDualCabBlock && typeof targetSlot.params?.Delay?.value === 'number'
+        ? targetSlot.params.Delay.value
+        : undefined
+
     let modelChanged = false
     if (typeof u.model === 'string' && u.model.trim() && u.model.trim() !== targetSlot.model) {
       const nextModelId = u.model.trim()
@@ -1075,21 +1108,68 @@ export function applyModifyHelixTemplate(
           )
           continue
         }
-        const isMonoNew = !resolvedNextModelId.toLowerCase().includes('stereo')
-        const hasUpstreamStereo = Object.values(flow).some(
-          (b) =>
-            b.path === block.path &&
-            b.position < block.position &&
-            b.slot?.[0]?.model?.toLowerCase().includes('stereo')
-        )
-        if (isMonoNew && hasUpstreamStereo) {
-          warnings.push(
-            `Warning: "${resolvedNextModelId}" at ${flowIdx}:${blockKey} may collapse an upstream stereo signal to mono.`
+
+        if (block.type === 'fx') {
+          const hasDownstreamAmp = Object.values(flow).some(
+            (b) => b.path === block.path && b.position > block.position && b.type === 'amp'
           )
+          let upstreamStereoActive = false
+          const upstreamOnPath = Object.values(flow)
+            .filter((b) => b.path === block.path && b.position < block.position)
+            .sort((a, b) => a.position - b.position)
+          for (const ub of upstreamOnPath) {
+            if (ub.type === 'amp') {
+              upstreamStereoActive = false
+            } else if (ub.type === 'join') {
+              upstreamStereoActive = true
+            } else if (ub.type === 'cab') {
+              upstreamStereoActive = Array.isArray(ub.slot) && ub.slot.length >= 2
+            } else if (ub.type === 'fx') {
+              if ((ub.slot ?? []).some((s) => isStereoEffectModel(s.model))) {
+                upstreamStereoActive = true
+              } else if (
+                upstreamStereoActive &&
+                (ub.slot ?? []).some((s) => isKnownMonoCollapseFxModel(s.model))
+              ) {
+                upstreamStereoActive = false
+              }
+            }
+          }
+
+          if (hasDownstreamAmp && isStereoEffectModel(resolvedNextModelId)) {
+            const monoSib = resolveChannelSiblingModel(resolvedNextModelId, 'mono', targetVersion)
+            if (monoSib) {
+              warnings.push(
+                `Auto-normalized "${resolvedNextModelId}" to "${monoSib.model}" on ${flowIdx}:${blockKey} (placed before mono amp).`
+              )
+              resolvedNextModelId = monoSib.model
+              newModelEntry = monoSib
+            }
+          } else if (upstreamStereoActive && !isStereoEffectModel(resolvedNextModelId)) {
+            const stereoSib = resolveChannelSiblingModel(
+              resolvedNextModelId,
+              'stereo',
+              targetVersion
+            )
+            if (stereoSib) {
+              warnings.push(
+                `Auto-upgraded "${resolvedNextModelId}" to "${stereoSib.model}" on ${flowIdx}:${blockKey} to preserve upstream dual-cab/stereo width.`
+              )
+              resolvedNextModelId = stereoSib.model
+              newModelEntry = stereoSib
+            } else if (isKnownMonoCollapseFxModel(resolvedNextModelId)) {
+              warnings.push(
+                `Warning: mono-only model "${resolvedNextModelId}" at ${flowIdx}:${blockKey} will collapse upstream dual-cab/stereo width (and any Haas cab delay) to mono.`
+              )
+            }
+          }
         }
-        targetSlot.model = resolvedNextModelId
-        targetSlot.params = {}
-        modelChanged = true
+
+        if (resolvedNextModelId !== targetSlot.model) {
+          targetSlot.model = resolvedNextModelId
+          targetSlot.params = {}
+          modelChanged = true
+        }
       }
     }
 
@@ -1125,6 +1205,13 @@ export function applyModifyHelixTemplate(
             existingFlat[k] = v.value
           }
         }
+      } else if (isDualCabBlock) {
+        if (filteredParams.Pan === undefined) {
+          existingFlat.Pan = preservedDualCabPan ?? (slotIdx === 0 ? 0.0 : 1.0)
+        }
+        if (filteredParams.Delay === undefined && preservedDualCabDelay !== undefined) {
+          existingFlat.Delay = preservedDualCabDelay
+        }
       }
 
       const modelEntry = getModel(targetSlot.model)
@@ -1141,7 +1228,6 @@ export function applyModifyHelixTemplate(
       const merged = { ...existingFlat, ...filteredParams }
       const clamped = validateAndClampParams(targetSlot.model, merged)
       if (!targetSlot.params) targetSlot.params = {}
-
       // Scenario 3b: Update param.value and sync param.snapshots[activeSnap] when present
       for (const [k, v] of Object.entries(clamped)) {
         const prevParam = targetSlot.params[k]
@@ -1307,6 +1393,18 @@ async function executeHelixTool(
   const isLocal = opts.provider === 'local'
   const targetVersion = opts.targetVersion || getDefaultVersion()
   if (name === 'search_rig_tone') {
+    if (
+      opts.lockStructure &&
+      opts.currentPresetDocument &&
+      !/\b(from\s+scratch|brand[-\s]?new|new\s+preset|new\s+rig|unrelated)\b/i.test(
+        opts.latestUserMessage ?? ''
+      )
+    ) {
+      return {
+        text: 'lockStructure=true: Active preset models and routing are locked. Skip web search—call get_helix_model_params ONLY for existing preset models you will tune, then call modify_helix_template.',
+        sources: [],
+      }
+    }
     const query = String(input.query ?? '')
     const res = await searchRigTone(query, {
       mode: opts.webSearchMode,
@@ -1395,7 +1493,17 @@ async function executeHelixTool(
   }
 
   if (name === 'get_helix_model_params') {
-    const modelIds = Array.isArray(input.modelIds) ? input.modelIds.map(String) : []
+    const rawModelIds = Array.isArray(input.modelIds) ? input.modelIds.map(String) : []
+    const modelIds = Array.from(
+      new Set(
+        rawModelIds.flatMap((raw) =>
+          raw
+            .split('+')
+            .map((part) => part.trim())
+            .filter(Boolean)
+        )
+      )
+    )
     const result: Record<string, unknown> = {}
     for (const id of modelIds) {
       const m = getModel(id)
@@ -1458,6 +1566,7 @@ async function executeHelixTool(
       return {
         ok: false,
         errors: encoded.errors,
+        ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
       }
     }
     const decoded = decodeHspString(encoded.hspString)
@@ -1477,13 +1586,31 @@ async function executeHelixTool(
 
     if (isLocal) {
       const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+      const compactFinalBlocks = decoded.summary.flows.flatMap((f) =>
+        f.blocks
+          .filter(
+            (b) =>
+              b.type !== 'input' &&
+              b.type !== 'output' &&
+              b.type !== 'split' &&
+              b.type !== 'join'
+          )
+          .map(
+            (b) =>
+              `${f.flowIndex}:${b.blockKey} (${b.type}): ${b.slots
+                .map((s) => s.modelId)
+                .join(' + ')} [${b.enabled ? 'ON' : 'OFF'}]`
+          )
+      )
       return {
         ok: true,
         filename: encoded.filename,
         name: decoded.summary.name,
         tempo: decoded.summary.tempo,
         blockCount,
-        note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now.',
+        ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+        finalBlocks: compactFinalBlocks,
+        note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
       }
     }
 
@@ -1492,6 +1619,7 @@ async function executeHelixTool(
       filename: encoded.filename,
       summary: decoded.summary,
       validation: { valid: true, errors: [] },
+      ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
     }
   }
 
@@ -1866,8 +1994,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
-      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_helix_models\` or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\` (Exception: if the user explicitly asks to build a brand-new unrelated preset from scratch rather than editing the active preset, call \`generate_helix_preset\` instead).\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Pitch/Whammy, Drive, Delay, or Reverb block), because omitting \`enabled\` leaves it OFF.\n4. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it.\n5. When modifying an existing preset, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call. Report EVERY enabled block and setting honestly from \`finalBlocks\`.\n6. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing. NEVER list unchanged blocks or routing blocks (\`b00\`, \`input\`, \`output\`, \`split\`, \`join\`), and NEVER invent \`blockKey\` values not present in the active preset.`
-      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false):\n1. Do NOT call \`modify_helix_template\` prematurely on Turn 1 just to toggle bypass states before researching or picking replacement models.\n2. Follow this exact 4-step edit sequence: (a) optionally call \`search_rig_tone\` in 1 turn if matching a real artist/song rig, (b) batch ALL \`search_helix_models\` calls for any replacement amps/cabs/FX into ONE single turn, (c) call \`get_helix_model_params\` ONCE for all exact verified \`modelId\`s you plan to swap in or tune (never guess \`VIC_\` prefixes—use exact IDs from search results or \`resolvedModelId\` / \`closestVerifiedModels\`), and (d) call \`modify_helix_template\` ONCE combining \`enabled\`, \`model\` swaps (e.g. replacing \`b08\` amp or \`b09\` cab \`model\`), and \`params\` for ONLY the 1–6 blocks you are changing.\n3. Report ONLY the actual saved blocks and models confirmed in \`modify_helix_template\`'s returned \`finalBlocks\`—never claim a model was swapped unless \`finalBlocks\` shows it.`
+      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_rig_tone\`, \`search_helix_models\`, or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\` (Exception: if the user explicitly asks to build a brand-new unrelated preset from scratch rather than editing the active preset, call \`generate_helix_preset\` instead).\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Pitch/Whammy, Drive, Delay, or Reverb block), because omitting \`enabled\` leaves it OFF.\n4. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it.\n5. When modifying an existing preset, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call. Report EVERY enabled block and setting honestly from \`finalBlocks\`.\n6. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing. NEVER list unchanged blocks or routing blocks (\`b00\`, \`input\`, \`output\`, \`split\`, \`join\`), and NEVER invent \`blockKey\` values not present in the active preset.`
+      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false):\n1. Do NOT call \`modify_helix_template\` prematurely on Turn 1 just to toggle bypass states before researching or picking replacement models.\n2. Follow this exact 4-step edit sequence: (a) optionally call \`search_rig_tone\` in 1 turn if matching a real artist/song rig, (b) batch ALL \`search_helix_models\` calls for any replacement amps/cabs/FX into ONE single turn, (c) call \`get_helix_model_params\` ONCE for all exact verified \`modelId\`s you plan to swap in or tune (never guess \`VIC_\` prefixes—use exact IDs from search results or \`resolvedModelId\` / \`closestVerifiedModels\`), and (d) call \`modify_helix_template\` ONCE combining \`enabled\`, \`model\` swaps (e.g. replacing \`b08\` amp or \`b09\` cab \`model\`), and \`params\` for ONLY the 1–6 blocks you are changing.\n3. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\` so dual-cab Haas/stereo width never collapses to mono. Report ONLY the actual saved blocks and models confirmed in \`modify_helix_template\`'s returned \`finalBlocks\`—never claim a model was swapped unless \`finalBlocks\` shows it.`
     : ''
 
   const systemContent =
