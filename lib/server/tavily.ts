@@ -145,11 +145,14 @@ export async function searchRigTone(
     return { text: 'Web search is disabled in Settings.', sources: [] }
   }
 
-  const cacheKey = `${mode}:${query}`
+  const tavilyKey = (options?.tavilyApiKey || process.env.TAVILY_API_KEY || '').trim()
+  const effectiveEngine =
+    mode === 'auto' ? (tavilyKey ? 'tavily' : 'duckduckgo') : mode
+
+  const cacheKey = `${effectiveEngine}:${query}`
   const cached = searchCache.get(cacheKey)
   if (cached) return cached
 
-  const tavilyKey = (options?.tavilyApiKey || process.env.TAVILY_API_KEY || '').trim()
   let result: SearchResult
 
   if (mode === 'tavily') {
@@ -167,6 +170,7 @@ export async function searchRigTone(
     result = tavilyKey ? await searchTavily(query, tavilyKey) : await searchDuckDuckGo(query)
   }
 
+  console.log(`[search_rig_tone] engine=${effectiveEngine} query="${query}" sources=${result.sources.length}`)
   searchCache.set(cacheKey, result)
   return result
 }

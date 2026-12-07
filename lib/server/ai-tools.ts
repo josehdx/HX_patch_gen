@@ -253,7 +253,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 ## Platform Rules (Helix Stadium Native)
 - **No DSP limits**: Helix Stadium Native runs on host CPU, so there are no DSP percentage limits.
 - **Block & Topology limits**: Up to 2 flows (\`flow[0]\`, \`flow[1]\`), positions \`1..12\` per path (\`path: 0\` or \`path: 1\`), and a maximum of **32 processing blocks** total across all flows.
-- **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the 240 parameter-verified models. Never invent model IDs.
+- **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the parameter-verified catalog. Never invent model IDs.
 
 ## Required Workflow
 1. **Research (optional)**: If the user asks for a specific artist, song, or album tone, optionally call \`search_rig_tone\` to verify their real-world amp, cab, and pedal chain.
@@ -283,10 +283,12 @@ async function executeHelixTool(
     | 'currentPresetDocument'
     | 'lockStructure'
     | 'targetVersion'
+    | 'provider'
   >,
   collectedSources: { title: string; url: string }[],
   onHspGenerated: (hsp: HspResult) => void
 ): Promise<Record<string, unknown>> {
+  const isLocal = opts.provider === 'local'
   const targetVersion = opts.targetVersion || getDefaultVersion()
   if (name === 'search_rig_tone') {
     const query = String(input.query ?? '')
@@ -298,12 +300,29 @@ async function executeHelixTool(
     if (res.sources.length > 0) {
       collectedSources.push(...res.sources)
     }
+    if (isLocal && res.text.length > 1800) {
+      return { ...res, text: res.text.slice(0, 1800) } as unknown as Record<string, unknown>
+    }
     return res as unknown as Record<string, unknown>
   }
 
   if (name === 'list_helix_models') {
     const category = String(input.category ?? 'other') as HelixModelCategory
     const models = listModelsByCategory(category, true, targetVersion)
+    if (isLocal) {
+      const prioritized = [...models].sort((a, b) => {
+        const aScore = a.model.startsWith('Agoura_') || a.model.endsWith('WithPan') ? 0 : 1
+        const bScore = b.model.startsWith('Agoura_') || b.model.endsWith('WithPan') ? 0 : 1
+        return aScore - bScore
+      })
+      return {
+        category,
+        targetVersion,
+        count: models.length,
+        models: prioritized.slice(0, 25).map((m) => `${m.model} (${m.displayName ?? m.model})`),
+        note: 'Use search_helix_models with a keyword to narrow down the remaining models.',
+      }
+    }
     return {
       category,
       targetVersion,
@@ -321,6 +340,16 @@ async function executeHelixTool(
     const query = String(input.query ?? '')
     const category = input.category ? (String(input.category) as HelixModelCategory) : undefined
     const models = searchModels(query, category, true, targetVersion)
+    if (isLocal) {
+      return {
+        query,
+        targetVersion,
+        count: models.length,
+        models: models
+          .slice(0, 15)
+          .map((m) => `${m.model} (${m.displayName ?? m.model}) [${m.category}]`),
+      }
+    }
     return {
       query,
       targetVersion,
@@ -345,6 +374,21 @@ async function executeHelixTool(
       } else if (!isModelAllowedForVersion(m, targetVersion)) {
         result[id] = {
           error: `Model "${id}" requires Helix Stadium Native v${m.minVersion} and is not available in targetVersion v${targetVersion}. Pick a model supported in v${targetVersion}.`,
+        }
+      } else if (isLocal) {
+        const compactParams: Record<string, Record<string, unknown>> = {}
+        for (const [pName, pDef] of Object.entries(m.params)) {
+          const raw = pDef as unknown as Record<string, unknown>
+          const entry: Record<string, unknown> = {}
+          for (const key of ['type', 'min', 'max', 'default'] as const) {
+            if (raw[key] !== undefined) entry[key] = raw[key]
+          }
+          compactParams[pName] = entry
+        }
+        result[id] = {
+          displayName: m.displayName ?? m.model,
+          category: m.category,
+          params: compactParams,
         }
       } else {
         result[id] = {
@@ -382,6 +426,17 @@ async function executeHelixTool(
       summary: decoded.summary,
       document: encoded.document,
     })
+
+    if (isLocal) {
+      const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+      return {
+        ok: true,
+        filename: encoded.filename,
+        name: decoded.summary.name,
+        tempo: decoded.summary.tempo,
+        blockCount,
+      }
+    }
 
     return {
       ok: true,
@@ -545,6 +600,17 @@ async function executeHelixTool(
       document: doc,
     })
 
+    if (isLocal) {
+      const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+      return {
+        ok: true,
+        filename,
+        name: decoded.summary.name,
+        tempo: decoded.summary.tempo,
+        blockCount,
+      }
+    }
+
     return {
       ok: true,
       filename,
@@ -706,6 +772,177 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 }
 
+const REGISTERED_TOOL_NAMES = new Set(HELIX_FUNCTION_DECLARATIONS.map((fn) => fn.name))
+
+export interface ExtractedLocalToolCall {
+  name: string
+  arguments: Record<string, unknown>
+}
+
+function normalizeLocalToolCallEntry(raw: unknown): ExtractedLocalToolCall | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = raw as Record<string, unknown>
+
+  let name: unknown
+  let rawArgs: unknown
+
+  if (obj.function && typeof obj.function === 'object' && !Array.isArray(obj.function)) {
+    const fn = obj.function as Record<string, unknown>
+    name = fn.name
+    rawArgs = fn.arguments
+  } else if (typeof obj.name === 'string') {
+    name = obj.name
+    rawArgs = obj.arguments ?? obj.parameters
+  } else if (typeof obj.tool === 'string') {
+    name = obj.tool
+    rawArgs = obj.parameters ?? obj.arguments
+  }
+
+  if (typeof name !== 'string' || !REGISTERED_TOOL_NAMES.has(name)) {
+    return null
+  }
+
+  let args: Record<string, unknown> = {}
+  if (typeof rawArgs === 'string') {
+    try {
+      const parsed = JSON.parse(rawArgs)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        args = parsed as Record<string, unknown>
+      }
+    } catch {
+      args = {}
+    }
+  } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    args = rawArgs as Record<string, unknown>
+  }
+
+  return { name, arguments: args }
+}
+
+function parseLocalToolCallJson(jsonText: string): ExtractedLocalToolCall[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(jsonText.trim())
+  } catch {
+    return []
+  }
+  const items = Array.isArray(parsed) ? parsed : [parsed]
+  const calls: ExtractedLocalToolCall[] = []
+  for (const item of items) {
+    const normalized = normalizeLocalToolCallEntry(item)
+    if (normalized) calls.push(normalized)
+  }
+  return calls
+}
+
+/**
+ * Extracts tool calls from local-LLM text output when the model emits JSON
+ * inside `<tool_call>` tags, Markdown code fences, or as a standalone JSON payload.
+ */
+export function extractFallbackLocalToolCalls(content: string): {
+  calls: ExtractedLocalToolCall[]
+  cleanedProse: string
+} {
+  if (!content) return { calls: [], cleanedProse: '' }
+
+  const calls: ExtractedLocalToolCall[] = []
+  let prose = content
+
+  // a) <tool_call>...</tool_call> blocks
+  prose = prose.replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi, (match, inner: string) => {
+    const extracted = parseLocalToolCallJson(inner)
+    if (extracted.length > 0) {
+      calls.push(...extracted)
+      return ''
+    }
+    return match
+  })
+
+  // b) ```json ... ``` or ``` ... ``` fenced blocks
+  prose = prose.replace(/```(?:json)?\s*\n?([\s\S]*?)\n?\s*```/gi, (match, inner: string) => {
+    const extracted = parseLocalToolCallJson(inner)
+    if (extracted.length > 0) {
+      calls.push(...extracted)
+      return ''
+    }
+    return match
+  })
+
+  // c) Standalone JSON object/array when the entire trimmed message is JSON
+  const trimmed = prose.trim()
+  if (
+    calls.length === 0 &&
+    ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']')))
+  ) {
+    const extracted = parseLocalToolCallJson(trimmed)
+    if (extracted.length > 0) {
+      calls.push(...extracted)
+      prose = ''
+    }
+  }
+
+  return {
+    calls,
+    cleanedProse: prose.trim(),
+  }
+}
+
+/**
+ * Stage-gates local-LLM tool calls so speculative multi-stage dumps in a single
+ * turn are executed one stage at a time:
+ * 1) search_rig_tone
+ * 2) list_helix_models / search_helix_models (deduplicated, max 4)
+ * 3) get_helix_model_params
+ * 4) generate_helix_preset / modify_helix_template
+ */
+export function filterLocalStageToolCalls(calls: ExtractedLocalToolCall[]): {
+  kept: ExtractedLocalToolCall[]
+  skipped: ExtractedLocalToolCall[]
+} {
+  if (calls.length <= 1) return { kept: calls, skipped: [] }
+
+  const hasResearch = calls.some((c) => c.name === 'search_rig_tone')
+  if (hasResearch) {
+    return {
+      kept: calls.filter((c) => c.name === 'search_rig_tone'),
+      skipped: calls.filter((c) => c.name !== 'search_rig_tone'),
+    }
+  }
+
+  const isDiscovery = (c: ExtractedLocalToolCall) =>
+    c.name === 'list_helix_models' || c.name === 'search_helix_models'
+  if (calls.some(isDiscovery)) {
+    const kept: ExtractedLocalToolCall[] = []
+    const skipped: ExtractedLocalToolCall[] = []
+    const seen = new Set<string>()
+    for (const c of calls) {
+      if (!isDiscovery(c)) {
+        skipped.push(c)
+        continue
+      }
+      const key = `${c.name}:${JSON.stringify(c.arguments)}`
+      if (seen.has(key) || kept.length >= 4) {
+        skipped.push(c)
+        continue
+      }
+      seen.add(key)
+      kept.push(c)
+    }
+    return { kept, skipped }
+  }
+
+  const hasParams = calls.some((c) => c.name === 'get_helix_model_params')
+  if (hasParams) {
+    return {
+      kept: calls.filter((c) => c.name === 'get_helix_model_params'),
+      skipped: calls.filter((c) => c.name !== 'get_helix_model_params'),
+    }
+  }
+
+  return { kept: calls, skipped: [] }
+}
+
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const tools = HELIX_FUNCTION_DECLARATIONS.map((fn) => ({
     type: 'function' as const,
@@ -716,8 +953,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     },
   }))
 
+  const systemContent =
+    opts.provider === 'local'
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n- Invoke tools one stage at a time and wait for tool results before calling the next stage (never call \`generate_helix_preset\` in the same turn as \`search_rig_tone\` or model search).\n- Prefer \`search_helix_models\` with specific keywords (e.g. "Fender", "Dumble", "Scream", "Delay", "Reverb", "2x12") instead of calling \`list_helix_models\` on entire categories.`
+      : opts.systemInstruction
+
   const conversation: Array<Record<string, unknown>> = [
-    { role: 'system', content: opts.systemInstruction },
+    { role: 'system', content: systemContent },
     ...opts.messages.map((m) => ({ role: m.role, content: m.content })),
   ]
 
@@ -730,7 +972,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       ? `${opts.localBaseUrl.replace(/\/+$/, '')}/chat/completions`
       : 'https://api.openai.com/v1/chat/completions'
 
-  for (let turn = 0; turn < 8; turn++) {
+  for (let turn = 0; turn < 12; turn++) {
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -778,12 +1020,43 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     const msg = data.choices?.[0]?.message
     if (!msg) break
 
-    if (msg.content) finalText = msg.content
+    let toolCalls = msg.tool_calls ?? []
+    let assistantMsgForHistory: Record<string, unknown> = msg as unknown as Record<string, unknown>
 
-    const toolCalls = msg.tool_calls ?? []
+    if (opts.provider === 'local' && toolCalls.length === 0 && msg.content) {
+      const { calls, cleanedProse } = extractFallbackLocalToolCalls(msg.content)
+      if (calls.length > 0) {
+        const { kept, skipped } = filterLocalStageToolCalls(calls)
+        console.log(`[local-tool-fallback] turn=${turn} tools=${kept.map((c) => c.name).join(',')}`)
+        if (skipped.length > 0) {
+          console.log(
+            `[local-tool-stage] kept=${kept.map((c) => c.name).join(',')} skipped=${skipped.map((c) => c.name).join(',')}`
+          )
+        }
+        if (cleanedProse) finalText = cleanedProse
+        toolCalls = kept.map((c, idx) => ({
+          id: `call_local_${turn}_${idx}`,
+          type: 'function' as const,
+          function: {
+            name: c.name,
+            arguments: JSON.stringify(c.arguments),
+          },
+        }))
+        assistantMsgForHistory = {
+          role: 'assistant',
+          content: cleanedProse || null,
+          tool_calls: toolCalls,
+        }
+      } else if (msg.content) {
+        finalText = msg.content
+      }
+    } else if (msg.content) {
+      finalText = msg.content
+    }
+
     if (toolCalls.length === 0) break
 
-    conversation.push(msg as unknown as Record<string, unknown>)
+    conversation.push(assistantMsgForHistory)
 
     for (const tc of toolCalls) {
       let args: Record<string, unknown> = {}
@@ -792,6 +1065,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       } catch {
         args = {}
       }
+      console.log(`[tool] ${tc.function.name}`)
       const output = await executeHelixTool(
         tc.function.name,
         args,
@@ -807,6 +1081,11 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         content: JSON.stringify(output),
       })
     }
+  }
+
+  if (generatedHsp && !finalText.trim()) {
+    const blockCount = generatedHsp.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+    finalText = `Generated preset **${generatedHsp.summary.name}** with ${blockCount} blocks.`
   }
 
   return {

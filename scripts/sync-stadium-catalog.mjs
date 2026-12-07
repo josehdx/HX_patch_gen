@@ -186,9 +186,9 @@ function main() {
           const decoded = decodeMsgPack(buf, magicIdx + 8)
           if (decoded && typeof decoded === 'object') {
             for (const id of Object.keys(decoded)) {
-              if (models[id]) {
+            if (models[id] && compareSemver(installedVersion, models[id].minVersion || installedVersion) < 0) {
                 models[id].minVersion = installedVersion
-              }
+              }       
             }
           }
         }

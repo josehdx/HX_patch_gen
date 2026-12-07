@@ -8,6 +8,7 @@ import {
   getCountsByVersion,
   searchModels,
 } from '../lib/server/helix-catalog'
+import { extractFallbackLocalToolCalls, filterLocalStageToolCalls } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -202,6 +203,48 @@ function main() {
   })
   assert(splitPreset.ok && !!splitPreset.hspString, `Split preset encode failed: ${splitPreset.errors.join('; ')}`)
   writeAndVerifyPreset(outDir, '03_Parallel_Split_Rig.hsp', splitPreset.hspString!)
+
+  // 4. Local LLM fenced-JSON fallback tool-call extraction
+  const qwenFenced = 'Let me check that rig.\n```json\n{\n  "name": "search_rig_tone",\n  "arguments": {\n    "query": "John Mayer 2023-2024 Solo Tour guitar rig amp pedals"\n  }\n}\n```\nOne moment.'
+  const extracted = extractFallbackLocalToolCalls(qwenFenced)
+  assert(extracted.calls.length === 1, `Expected 1 extracted local tool call, got ${extracted.calls.length}`)
+  assert(extracted.calls[0].name === 'search_rig_tone', `Expected search_rig_tone, got ${extracted.calls[0].name}`)
+  assert(
+    extracted.calls[0].arguments.query === 'John Mayer 2023-2024 Solo Tour guitar rig amp pedals',
+    `Unexpected query arg: ${String(extracted.calls[0].arguments.query)}`
+  )
+  assert(
+    extracted.cleanedProse === 'Let me check that rig.\n\nOne moment.',
+    `Unexpected cleanedProse: ${JSON.stringify(extracted.cleanedProse)}`
+  )
+
+  const nonToolProse = 'Here is a normal response with no tool calls.'
+  const untouched = extractFallbackLocalToolCalls(nonToolProse)
+  assert(untouched.calls.length === 0, 'Expected 0 calls for non-tool prose')
+  assert(untouched.cleanedProse === nonToolProse, 'Non-tool prose should remain untouched')
+
+  // 5. Local LLM stage-gating for speculative multi-stage tool dumps
+  const stage1 = filterLocalStageToolCalls([
+    { name: 'search_rig_tone', arguments: { query: 'John Mayer' } },
+    { name: 'list_helix_models', arguments: { category: 'amp' } },
+    { name: 'get_helix_model_params', arguments: { modelIds: ['Agoura_AmpUSDouble'] } },
+    { name: 'generate_helix_preset', arguments: { name: 'Test' } },
+  ])
+  assert(
+    stage1.kept.length === 1 && stage1.kept[0].name === 'search_rig_tone',
+    `Expected only search_rig_tone, got ${stage1.kept.map((c) => c.name).join(',')}`
+  )
+  assert(stage1.skipped.length === 3, `Expected 3 skipped calls, got ${stage1.skipped.length}`)
+
+  const stage2 = filterLocalStageToolCalls([
+    { name: 'search_helix_models', arguments: { query: 'Fender' } },
+    { name: 'generate_helix_preset', arguments: { name: 'Test' } },
+  ])
+  assert(
+    stage2.kept.length === 1 && stage2.kept[0].name === 'search_helix_models',
+    `Expected only search_helix_models, got ${stage2.kept.map((c) => c.name).join(',')}`
+  )
+  assert(stage2.skipped.length === 1, `Expected 1 skipped call, got ${stage2.skipped.length}`)
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
