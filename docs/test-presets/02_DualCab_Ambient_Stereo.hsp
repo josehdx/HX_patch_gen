@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796685455,
+    "date": 1796686798,
     "name": "02 DualCab Ambient Stereo"
   },
   "preset": {
@@ -451,7 +451,7 @@ rpshnosj{
                   "value": 0.18000000715255737
                 },
                 "Mix": {
-                  "value": 0.41999998688697815
+                  "value": 0.42
                 },
                 "PreDelay": {
                   "value": 0.019999999552965164

@@ -391,6 +391,76 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['la-2a', 'dynacomp'], ['lastudio', 'redsqueeze', 'rochester']],
 ]
 
+const NORMALIZED_AMP_KNOB_NAMES = new Set([
+  'bass',
+  'mid',
+  'middle',
+  'treble',
+  'presence',
+  'drive',
+  'drive 1',
+  'drive 2',
+  'drive1',
+  'drive2',
+  'brightdrv',
+  'normdrv',
+  'brtdrv',
+  'nrmdrv',
+  'brightdrive',
+  'normaldrive',
+  'brtdrive',
+  'nrmdrive',
+  'drivebright',
+  'drivenorm',
+  'leaddrive',
+  'leadgain',
+  'leadmaster',
+  'oddrive',
+  'odlevel',
+  'chvol',
+  'ch vol',
+  'master',
+  'mastervol',
+  'gain',
+  'volume',
+  'volume1',
+  'cut',
+  'bias',
+  'biasx',
+  'hum',
+  'hype',
+  'pregain',
+  'postgain',
+])
+
+const DISCRETE_BINARY_SELECTOR_NAMES = new Set([
+  '1ultrahi',
+  '2ultrahi',
+  'am/fm',
+  'ampcabzfir',
+  'ampcabziir',
+  'ampcabzupdate',
+  'asym',
+  'boost',
+  'bright',
+  'channel',
+  'clipping',
+  'deck2pol',
+  'fuzztype',
+  'irdata',
+  'jack',
+  'leadbright',
+  'mode',
+  'pedal',
+  'prepost',
+  'retrigger',
+  'shapevoice1',
+  'shapevoice2',
+  'shapevoice3',
+  'smart',
+  'zprepost',
+])
+
 const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'distance',
   'level',
@@ -457,11 +527,56 @@ export function resolveNumericBounds(
   let maxBound: number | null =
     typeof schema.max === 'number' && Number.isFinite(schema.max) ? schema.max : null
 
+  const lowerName = paramName.toLowerCase()
   const isCab = Boolean(model && (model.type === 'cab' || model.category === 'cab'))
+  const isAmp = Boolean(model && (model.type === 'amp' || model.category === 'amp'))
+
+  if (minBound !== null && maxBound !== null) {
+    if (minBound > maxBound) {
+      const tmp = minBound
+      minBound = maxBound
+      maxBound = tmp
+    }
+    // Widen narrow snapshot/controller sub-ranges inside [0, 1] (e.g. Agoura_AmpBritPlexi.BrightDrv 0.4..0.6)
+    const obsMin =
+      typeof schema.observedMin === 'number' && Number.isFinite(schema.observedMin)
+        ? schema.observedMin
+        : minBound
+    const obsMax =
+      typeof schema.observedMax === 'number' && Number.isFinite(schema.observedMax)
+        ? schema.observedMax
+        : maxBound
+    if (
+      (lowerName === 'mix' || (isAmp && NORMALIZED_AMP_KNOB_NAMES.has(lowerName))) &&
+      minBound >= 0 &&
+      maxBound <= 1 &&
+      obsMin >= 0 &&
+      obsMax <= 1 &&
+      (minBound > 0 || maxBound < 1)
+    ) {
+      minBound = 0
+      maxBound = 1
+    }
+    return { minBound, maxBound }
+  }
 
   if (minBound === null && maxBound === null) {
-    const lowerName = paramName.toLowerCase()
+    const obsMin =
+      typeof schema.observedMin === 'number' && Number.isFinite(schema.observedMin)
+        ? schema.observedMin
+        : 0
+    const obsMax =
+      typeof schema.observedMax === 'number' && Number.isFinite(schema.observedMax)
+        ? schema.observedMax
+        : 1
+
     if (lowerName === 'pan' || lowerName.endsWith('pan')) {
+      minBound = 0
+      maxBound = 1
+    } else if (
+      (isAmp && NORMALIZED_AMP_KNOB_NAMES.has(lowerName) && obsMin >= 0 && obsMax <= 1) ||
+      ((lowerName === 'mix' || lowerName === 'blend') && obsMin >= 0 && obsMax <= 1)
+    ) {
       minBound = 0
       maxBound = 1
     } else if (isCab && lowerName === 'delay') {
@@ -641,9 +756,11 @@ export function validateAndClampParams(
       num = typeof schema.sampleValue === 'number' ? schema.sampleValue : 0
     }
 
+    const lowerParam = paramName.toLowerCase()
+
     // Haas cab Delay normalization: Helix cab Delay is stored in seconds (0..0.05s = 0..50ms).
     // Automatically convert millisecond inputs (0.5..50ms, e.g. 18 -> 0.018s) before clamping.
-    if (isCab && paramName.toLowerCase() === 'delay') {
+    if (isCab && lowerParam === 'delay') {
       if (num < 0) {
         num = 0
       } else if (num >= 0.5) {
@@ -652,6 +769,23 @@ export function validateAndClampParams(
     }
 
     const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
+
+    // Normalized [0..1] continuous knob scale-healing:
+    // LLMs often pass physical 0-10 amp/pedal dial readings (e.g. Bass: 6, Drive: 8) or 0-100% values
+    // instead of normalized 0.0-1.0 floats. Rescale (1..10] -> /10 and (10..100] -> /100 on continuous
+    // [0..1] knobs while excluding discrete binary selector switches (Channel, Bright, Mode, Pedal, etc.).
+    if (
+      minBound === 0 &&
+      maxBound === 1 &&
+      isContinuousNumericParam(paramName, schema) &&
+      !DISCRETE_BINARY_SELECTOR_NAMES.has(lowerParam)
+    ) {
+      if (num > 1 && num <= 10) {
+        num = Number((num / 10).toFixed(4))
+      } else if (num > 10 && num <= 100) {
+        num = Number((num / 100).toFixed(4))
+      }
+    }
 
     if (typeof minBound === 'number' && Number.isFinite(minBound) && num < minBound) {
       num = minBound

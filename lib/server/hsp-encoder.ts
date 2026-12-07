@@ -357,6 +357,40 @@ export function encodeHspPreset(
             true
           )
         )
+
+        // Ensure fresh Dual-Cab blocks maintain L/R stereo separation and a 0ms Haas anchor cab
+        const slot0Params = slots[0].params
+        const slot1Params = slots[1].params
+        const pan0 = typeof slot0Params.Pan?.value === 'number' ? slot0Params.Pan.value : 0.0
+        const pan1 = typeof slot1Params.Pan?.value === 'number' ? slot1Params.Pan.value : 1.0
+        if (Math.abs(pan0 - pan1) < 0.1) {
+          slot0Params.Pan = { ...(slot0Params.Pan ?? {}), value: 0.0 }
+          slot1Params.Pan = { ...(slot1Params.Pan ?? {}), value: 1.0 }
+          warnings.push(
+            `Auto-panned dual cab at flow ${flowIdx} pos ${position} to Left (0.0) / Right (1.0) to preserve stereo width.`
+          )
+        }
+
+        const d0 = typeof slot0Params.Delay?.value === 'number' ? slot0Params.Delay.value : 0
+        const d1 = typeof slot1Params.Delay?.value === 'number' ? slot1Params.Delay.value : 0
+        if (d0 > 0 && d1 > 0) {
+          if (Math.abs(d0 - d1) < 1e-6) {
+            slot0Params.Delay = { ...(slot0Params.Delay ?? {}), value: 0 }
+          } else {
+            const minD = Math.min(d0, d1)
+            slot0Params.Delay = {
+              ...(slot0Params.Delay ?? {}),
+              value: Number((d0 - minD).toFixed(6)),
+            }
+            slot1Params.Delay = {
+              ...(slot1Params.Delay ?? {}),
+              value: Number((d1 - minD).toFixed(6)),
+            }
+          }
+          warnings.push(
+            `Anchored one dual-cab slot to 0ms at flow ${flowIdx} pos ${position} so Haas stereo offset has zero pick-attack latency.`
+          )
+        }
       }
 
       const key = nextKey()

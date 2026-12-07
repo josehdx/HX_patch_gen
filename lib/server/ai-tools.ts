@@ -365,6 +365,30 @@ export function buildCompactLocalParams(
  * preserving flowIndex, blockKey, type, path, position, ON/OFF state, and slot modelIds while
  * omitting raw untouched float maps (local models inspect target schemas via get_helix_model_params).
  */
+function formatBlockSlotsForLocal(
+  block: DecodedPresetSummary['flows'][number]['blocks'][number],
+  includeDualCabStereoMeta = false
+): string {
+  if (block.slots.length <= 1) {
+    return block.slots.map((s) => s.modelId).join(' + ')
+  }
+  return block.slots
+    .map((s, idx) => {
+      if (!includeDualCabStereoMeta || block.type !== 'cab') {
+        return `slot${idx}=${s.modelId}`
+      }
+      const pan = typeof s.params?.Pan === 'number' ? Number(s.params.Pan.toFixed(2)) : undefined
+      const delaySec = typeof s.params?.Delay === 'number' ? s.params.Delay : 0
+      const delayMs = Number((delaySec * 1000).toFixed(1))
+      const metaParts: string[] = []
+      if (pan !== undefined) metaParts.push(`Pan:${pan}`)
+      if (delayMs > 0) metaParts.push(`Haas:${delayMs}ms`)
+      else metaParts.push('Delay:0ms')
+      return `slot${idx}=${s.modelId}(${metaParts.join(',')})`
+    })
+    .join(' + ')
+}
+
 export function formatCompactPresetContextForLocal(
   summary: DecodedPresetSummary
 ): Record<string, unknown> {
@@ -375,9 +399,10 @@ export function formatCompactPresetContextForLocal(
     blocks: summary.flows.flatMap((f) =>
       f.blocks.map((b) => {
         const typeLabel = b.type === 'cab' && b.slots.length > 1 ? 'cab,dual' : b.type
-        return `${f.flowIndex}:${b.blockKey}(${typeLabel},p${b.path}@${b.position}):${b.slots
-          .map((s) => s.modelId)
-          .join(' + ')} [${b.enabled ? 'ON' : 'OFF'}]`
+        return `${f.flowIndex}:${b.blockKey}(${typeLabel},p${b.path}@${b.position}):${formatBlockSlotsForLocal(
+          b,
+          b.type === 'cab' && b.slots.length > 1
+        )} [${b.enabled ? 'ON' : 'OFF'}]`
       })
     ),
   }
@@ -972,6 +997,14 @@ export function applyModifyHelixTemplate(
       ? doc.preset.params.activesnapshot
       : 0
 
+  const userExplicitlyMentionsCabPan = /\b(pan|panned|panning|center|mono\s+cab)\b/i.test(
+    strippedLatestUserMsg
+  )
+  const touchedDualCabBlocks = new Map<
+    string,
+    { flowIdx: number; blockKey: string; explicitPositiveDelaySlots: Set<number> }
+  >()
+
   for (let updIdx = 0; updIdx < rawUpdates.length; updIdx++) {
     if (blockedUpdateIndices.has(updIdx)) continue
     const upd = rawUpdates[updIdx]
@@ -1180,11 +1213,23 @@ export function applyModifyHelixTemplate(
       const rawParamEntries = hasInputParams
         ? Object.entries(u.params as Record<string, unknown>)
         : []
+      if (isDualCabBlock) {
+        const dcKey = `${flowIdx}:${blockKey}`
+        if (!touchedDualCabBlocks.has(dcKey)) {
+          touchedDualCabBlocks.set(dcKey, {
+            flowIdx,
+            blockKey,
+            explicitPositiveDelaySlots: new Set<number>(),
+          })
+        }
+      }
+
       const filteredParams: Record<string, unknown> = {}
       for (const [pKey, pVal] of rawParamEntries) {
+        const lowerKey = pKey.toLowerCase()
         if (
           lockStructure &&
-          (pKey.toLowerCase() === 'pan' || pKey.toLowerCase().endsWith('pan')) &&
+          (lowerKey === 'pan' || lowerKey.endsWith('pan')) &&
           (block.type === 'cab' ||
             block.type === 'split' ||
             block.type === 'join' ||
@@ -1195,6 +1240,43 @@ export function applyModifyHelixTemplate(
           )
           continue
         }
+
+        // Prevent accidental Dual-Cab stereo collapse to center (Pan: 0.5 / 50%) when unlocked
+        if (
+          !lockStructure &&
+          isDualCabBlock &&
+          lowerKey === 'pan' &&
+          !userExplicitlyMentionsCabPan
+        ) {
+          const rawPanNum = typeof pVal === 'number' ? pVal : Number(pVal)
+          const normalizedPanCandidate =
+            Number.isFinite(rawPanNum) && rawPanNum > 10 && rawPanNum <= 100
+              ? rawPanNum / 100
+              : Number.isFinite(rawPanNum) && rawPanNum > 1 && rawPanNum <= 10
+                ? rawPanNum / 10
+                : rawPanNum
+          const existingOffCenter =
+            preservedDualCabPan !== undefined && Math.abs(preservedDualCabPan - 0.5) >= 0.15
+          if (
+            Number.isFinite(normalizedPanCandidate) &&
+            Math.abs(normalizedPanCandidate - 0.5) < 0.05 &&
+            (existingOffCenter || preservedDualCabPan === undefined)
+          ) {
+            const keptPan = preservedDualCabPan ?? (slotIdx === 0 ? 0.0 : 1.0)
+            warnings.push(
+              `Preserved dual-cab stereo Pan (${keptPan}) on ${flowIdx}:${blockKey} slot ${slotIdx} instead of collapsing to center (0.5).`
+            )
+            continue
+          }
+        }
+
+        if (isDualCabBlock && lowerKey === 'delay') {
+          const rawDelayNum = typeof pVal === 'number' ? pVal : Number(pVal)
+          if (Number.isFinite(rawDelayNum) && rawDelayNum > 0) {
+            touchedDualCabBlocks.get(`${flowIdx}:${blockKey}`)?.explicitPositiveDelaySlots.add(slotIdx)
+          }
+        }
+
         filteredParams[pKey] = pVal
       }
 
@@ -1285,6 +1367,68 @@ export function applyModifyHelixTemplate(
     }
   }
 
+  // Reconcile touched Dual-Cab blocks: maintain L/R stereo separation and a single 0ms Haas anchor slot
+  for (const { flowIdx, blockKey, explicitPositiveDelaySlots } of touchedDualCabBlocks.values()) {
+    const cabBlock = doc.preset.flow[flowIdx]?.[blockKey]
+    if (!cabBlock || cabBlock.type !== 'cab' || !Array.isArray(cabBlock.slot) || cabBlock.slot.length < 2) {
+      continue
+    }
+    const s0 = cabBlock.slot[0]
+    const s1 = cabBlock.slot[1]
+    if (!s0?.params || !s1?.params) continue
+
+    const setSlotNumericParam = (slot: typeof s0, key: string, val: number) => {
+      const prev = slot.params[key]
+      const next: HspParamValue = { ...(prev ?? {}), value: val }
+      if (prev && Array.isArray(prev.snapshots) && activeSnap >= 0 && activeSnap < prev.snapshots.length) {
+        const snaps = [...prev.snapshots]
+        snaps[activeSnap] = val
+        next.snapshots = snaps
+      }
+      slot.params[key] = next
+    }
+
+    if (!lockStructure && !userExplicitlyMentionsCabPan) {
+      const p0 = typeof s0.params.Pan?.value === 'number' ? s0.params.Pan.value : 0.0
+      const p1 = typeof s1.params.Pan?.value === 'number' ? s1.params.Pan.value : 1.0
+      if (Math.abs(p0 - p1) < 0.1) {
+        setSlotNumericParam(s0, 'Pan', 0.0)
+        setSlotNumericParam(s1, 'Pan', 1.0)
+        warnings.push(
+          `Restored Left (0.0) / Right (1.0) stereo Pan across dual-cab slots on ${flowIdx}:${blockKey}.`
+        )
+      }
+    }
+
+    const d0 = typeof s0.params.Delay?.value === 'number' ? s0.params.Delay.value : 0
+    const d1 = typeof s1.params.Delay?.value === 'number' ? s1.params.Delay.value : 0
+    if (d0 > 0 && d1 > 0) {
+      if (explicitPositiveDelaySlots.size === 1) {
+        // AI set a new Haas offset on one slot while the opposite slot had a leftover Haas delay:
+        // zero the untouched opposite slot so the new Haas offset is exact and pick attack stays at 0ms.
+        const activeHaasSlot = [...explicitPositiveDelaySlots][0]
+        const anchorSlot = activeHaasSlot === 0 ? s1 : s0
+        const anchorIdx = activeHaasSlot === 0 ? 1 : 0
+        setSlotNumericParam(anchorSlot, 'Delay', 0)
+        warnings.push(
+          `Anchored ${flowIdx}:${blockKey} slot ${anchorIdx} Delay to 0ms so slot ${activeHaasSlot} provides the exact Haas stereo offset without dual-cab latency.`
+        )
+      } else if (Math.abs(d0 - d1) < 1e-6) {
+        setSlotNumericParam(s0, 'Delay', 0)
+        warnings.push(
+          `Anchored ${flowIdx}:${blockKey} slot 0 Delay to 0ms so slot 1 provides the Haas stereo offset.`
+        )
+      } else {
+        const minD = Math.min(d0, d1)
+        setSlotNumericParam(s0, 'Delay', Number((d0 - minD).toFixed(6)))
+        setSlotNumericParam(s1, 'Delay', Number((d1 - minD).toFixed(6)))
+        warnings.push(
+          `Normalized dual-cab Haas delays on ${flowIdx}:${blockKey} so the leading cab anchors at 0ms.`
+        )
+      }
+    }
+  }
+
   const validation = validateHspDocument(doc)
   if (!validation.valid) {
     return {
@@ -1336,9 +1480,10 @@ export function applyModifyHelixTemplate(
         )
         .map(
           (b) =>
-            `${f.flowIndex}:${b.blockKey} (${b.type}): ${b.slots
-              .map((s) => s.modelId)
-              .join(' + ')} [${b.enabled ? 'ON' : 'OFF'}]`
+            `${f.flowIndex}:${b.blockKey} (${b.type}): ${formatBlockSlotsForLocal(
+              b,
+              b.type === 'cab' && b.slots.length > 1
+            )} [${b.enabled ? 'ON' : 'OFF'}]`
         )
     )
     return {
@@ -1499,7 +1644,13 @@ async function executeHelixTool(
         rawModelIds.flatMap((raw) =>
           raw
             .split('+')
-            .map((part) => part.trim())
+            .map((part) =>
+              part
+                .trim()
+                .replace(/^slot\d+\s*=\s*/i, '')
+                .replace(/\([^)]*\)\s*$/, '')
+                .trim()
+            )
             .filter(Boolean)
         )
       )
@@ -1597,9 +1748,10 @@ async function executeHelixTool(
           )
           .map(
             (b) =>
-              `${f.flowIndex}:${b.blockKey} (${b.type}): ${b.slots
-                .map((s) => s.modelId)
-                .join(' + ')} [${b.enabled ? 'ON' : 'OFF'}]`
+              `${f.flowIndex}:${b.blockKey} (${b.type}): ${formatBlockSlotsForLocal(
+                b,
+                b.type === 'cab' && b.slots.length > 1
+              )} [${b.enabled ? 'ON' : 'OFF'}]`
           )
       )
       return {
@@ -2000,7 +2152,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. When searching for cabs, pass \`category: 'cab'\` (e.g. \`search_helix_models({ query: '2x12', category: 'cab' })\`) and pick a cab in 1 turn. On fresh generation, prefer top-ranked \`Agoura_Amp*\` / factory-verified models, set audible \`ChVol\` (~0.65–0.85) on \`HD2_Amp*\` models, and keep single-cab \`Pan\` at \`0.5\`.\n3. Call \`get_helix_model_params\` ONCE with all chosen \`modelIds\`.\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).\n5. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing—NEVER list unchanged blocks or invent \`blockKey\` values. Keep intermediate tool-calling turns concise or empty—do NOT write draft summaries before preset generation succeeds.${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. When searching for cabs, pass \`category: 'cab'\` (e.g. \`search_helix_models({ query: '2x12', category: 'cab' })\`) and pick a cab in 1 turn. On fresh generation, prefer top-ranked \`Agoura_Amp*\` / factory-verified models and set audible \`ChVol\` (~0.65–0.85) on \`HD2_Amp*\` models. All \`0..1\` amp/FX knobs use normalized \`0.0–1.0\` decimals (e.g. \`0.65\`, NEVER \`0–10\` dial numbers like \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` panned Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` panned Right (\`1.0\`, optional \`0.008–0.022\` s Haas \`Delay\`).\n3. Call \`get_helix_model_params\` ONCE with all chosen \`modelIds\`.\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).\n5. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing—NEVER list unchanged blocks or invent \`blockKey\` values. Keep intermediate tool-calling turns concise or empty—do NOT write draft summaries before preset generation succeeds.${lockStructureRules}`
       : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
@@ -2292,9 +2444,10 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
               )
               .map(
                 (b) =>
-                  `Flow ${f.flowIndex} ${b.blockKey} (${b.type}): ${b.slots
-                    .map((s) => s.modelId)
-                    .join(' + ')} [${b.enabled ? 'ENABLED' : 'BYPASSED'}]`
+                  `Flow ${f.flowIndex} ${b.blockKey} (${b.type}): ${formatBlockSlotsForLocal(
+                    b,
+                    b.type === 'cab' && b.slots.length > 1
+                  )} [${b.enabled ? 'ENABLED' : 'BYPASSED'}]`
               )
           )
           .join('\n')

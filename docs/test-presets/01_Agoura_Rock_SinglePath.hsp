@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796685455,
+    "date": 1796686798,
     "name": "01 Agoura Rock SinglePath"
   },
   "preset": {
@@ -421,7 +421,7 @@ rpshnosj{
                   "value": 0.18000000715255737
                 },
                 "Mix": {
-                  "value": 0.36000001430511475
+                  "value": 0.25
                 },
                 "PreDelay": {
                   "value": 0.019999999552965164
