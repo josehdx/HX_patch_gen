@@ -5,6 +5,7 @@ import {
   getModel,
   HelixModelCategory,
   isModelAllowedForVersion,
+  isNormalizedContinuousParam,
   listModelsByCategory,
   searchModels,
   validateAndClampParams,
@@ -319,7 +320,7 @@ async function executeHelixTool(
         category,
         targetVersion,
         count: models.length,
-        models: prioritized.slice(0, 25).map((m) => `${m.model} (${m.displayName ?? m.model})`),
+        models: prioritized.slice(0, 60).map((m) => `${m.model} (${m.displayName ?? m.model})`),
         note: 'Use search_helix_models with a keyword to narrow down the remaining models.',
       }
     }
@@ -340,6 +341,18 @@ async function executeHelixTool(
     const query = String(input.query ?? '')
     const category = input.category ? (String(input.category) as HelixModelCategory) : undefined
     const models = searchModels(query, category, true, targetVersion)
+    let fallbackModels: string[] | undefined
+    if (models.length === 0 && category) {
+      const catModels = listModelsByCategory(category, true, targetVersion)
+      const prioritized = [...catModels].sort((a, b) => {
+        const aScore = a.model.startsWith('Agoura_') || a.model.endsWith('WithPan') ? 0 : 1
+        const bScore = b.model.startsWith('Agoura_') || b.model.endsWith('WithPan') ? 0 : 1
+        return aScore - bScore
+      })
+      fallbackModels = prioritized
+        .slice(0, 20)
+        .map((m) => `${m.model} (${m.displayName ?? m.model}) [${m.category}]`)
+    }
     if (isLocal) {
       return {
         query,
@@ -348,6 +361,7 @@ async function executeHelixTool(
         models: models
           .slice(0, 15)
           .map((m) => `${m.model} (${m.displayName ?? m.model}) [${m.category}]`),
+        ...(fallbackModels ? { fallbackModels } : {}),
       }
     }
     return {
@@ -361,6 +375,7 @@ async function executeHelixTool(
         type: m.type,
         paramCount: Object.keys(m.params).length,
       })),
+      ...(fallbackModels ? { fallbackModels } : {}),
     }
   }
 
@@ -376,12 +391,20 @@ async function executeHelixTool(
           error: `Model "${id}" requires Helix Stadium Native v${m.minVersion} and is not available in targetVersion v${targetVersion}. Pick a model supported in v${targetVersion}.`,
         }
       } else if (isLocal) {
+        const roundIfFloat = (v: number) => (Number.isInteger(v) ? v : Number(v.toFixed(4)))
         const compactParams: Record<string, Record<string, unknown>> = {}
         for (const [pName, pDef] of Object.entries(m.params)) {
-          const raw = pDef as unknown as Record<string, unknown>
           const entry: Record<string, unknown> = {}
-          for (const key of ['type', 'min', 'max', 'default'] as const) {
-            if (raw[key] !== undefined) entry[key] = raw[key]
+          entry.type = isNormalizedContinuousParam(pName, pDef) ? 'float' : pDef.valueType
+          const minVal = pDef.min ?? pDef.observedMin
+          if (minVal !== null && minVal !== undefined) entry.min = roundIfFloat(minVal)
+          const maxVal = pDef.max ?? pDef.observedMax
+          if (maxVal !== null && maxVal !== undefined) entry.max = roundIfFloat(maxVal)
+          if (pDef.sampleValue !== undefined) {
+            entry.default =
+              typeof pDef.sampleValue === 'number'
+                ? roundIfFloat(pDef.sampleValue)
+                : pDef.sampleValue
           }
           compactParams[pName] = entry
         }
@@ -922,7 +945,7 @@ export function filterLocalStageToolCalls(calls: ExtractedLocalToolCall[]): {
         continue
       }
       const key = `${c.name}:${JSON.stringify(c.arguments)}`
-      if (seen.has(key) || kept.length >= 4) {
+      if (seen.has(key) || kept.length >= 7) {
         skipped.push(c)
         continue
       }
@@ -955,7 +978,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n- Invoke tools one stage at a time and wait for tool results before calling the next stage (never call \`generate_helix_preset\` in the same turn as \`search_rig_tone\` or model search).\n- Prefer \`search_helix_models\` with specific keywords (e.g. "Fender", "Dumble", "Scream", "Delay", "Reverb", "2x12") instead of calling \`list_helix_models\` on entire categories.`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`.\n3. Call \`get_helix_model_params\` ONCE with all chosen \`modelIds\`.\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).`
       : opts.systemInstruction
 
   const conversation: Array<Record<string, unknown>> = [
@@ -972,7 +995,10 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       ? `${opts.localBaseUrl.replace(/\/+$/, '')}/chat/completions`
       : 'https://api.openai.com/v1/chat/completions'
 
-  for (let turn = 0; turn < 12; turn++) {
+  const maxTurns = opts.provider === 'local' ? 16 : 12
+  let localWebSearchCalls = 0
+
+  for (let turn = 0; turn < maxTurns; turn++) {
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -1033,7 +1059,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             `[local-tool-stage] kept=${kept.map((c) => c.name).join(',')} skipped=${skipped.map((c) => c.name).join(',')}`
           )
         }
-        if (cleanedProse) finalText = cleanedProse
+        if (cleanedProse.trim()) finalText = cleanedProse.trim()
         toolCalls = kept.map((c, idx) => ({
           id: `call_local_${turn}_${idx}`,
           type: 'function' as const,
@@ -1047,11 +1073,42 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           content: cleanedProse || null,
           tool_calls: toolCalls,
         }
-      } else if (msg.content) {
-        finalText = msg.content
+      } else if (msg.content.trim()) {
+        finalText = msg.content.trim()
       }
-    } else if (msg.content) {
-      finalText = msg.content
+    } else {
+      if (opts.provider === 'local' && toolCalls.length > 0) {
+        const parsedNative: ExtractedLocalToolCall[] = toolCalls.map((tc) => {
+          let args: Record<string, unknown> = {}
+          try {
+            args = JSON.parse(tc.function.arguments || '{}')
+          } catch {
+            args = {}
+          }
+          return { name: tc.function.name, arguments: args }
+        })
+        const { kept, skipped } = filterLocalStageToolCalls(parsedNative)
+        if (skipped.length > 0) {
+          console.log(
+            `[local-tool-stage] kept=${kept.map((c) => c.name).join(',')} skipped=${skipped.map((c) => c.name).join(',')}`
+          )
+          const keptNames = new Set(kept.map((c) => c.name))
+          const filteredToolCalls: typeof toolCalls = []
+          for (const tc of toolCalls) {
+            if (keptNames.has(tc.function.name) && filteredToolCalls.length < kept.length) {
+              filteredToolCalls.push(tc)
+            }
+          }
+          toolCalls = filteredToolCalls
+          assistantMsgForHistory = {
+            ...(msg as unknown as Record<string, unknown>),
+            tool_calls: toolCalls,
+          }
+        }
+      }
+      if (msg.content && msg.content.trim().length > 0) {
+        finalText = msg.content.trim()
+      }
     }
 
     if (toolCalls.length === 0) break
@@ -1066,15 +1123,36 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         args = {}
       }
       console.log(`[tool] ${tc.function.name}`)
-      const output = await executeHelixTool(
-        tc.function.name,
-        args,
-        opts,
-        collectedSources,
-        (hsp) => {
-          generatedHsp = hsp
+      let output: Record<string, unknown>
+      if (opts.provider === 'local' && tc.function.name === 'search_rig_tone') {
+        if (localWebSearchCalls >= 2) {
+          output = {
+            text: 'Web search limit reached (2 queries). Proceed immediately to search_helix_models and preset generation using the rig findings already gathered.',
+            sources: [],
+          }
+        } else {
+          localWebSearchCalls++
+          output = await executeHelixTool(
+            tc.function.name,
+            args,
+            opts,
+            collectedSources,
+            (hsp) => {
+              generatedHsp = hsp
+            }
+          )
         }
-      )
+      } else {
+        output = await executeHelixTool(
+          tc.function.name,
+          args,
+          opts,
+          collectedSources,
+          (hsp) => {
+            generatedHsp = hsp
+          }
+        )
+      }
       conversation.push({
         role: 'tool',
         tool_call_id: tc.id,
@@ -1083,9 +1161,47 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     }
   }
 
-  if (generatedHsp && !finalText.trim()) {
-    const blockCount = generatedHsp.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
-    finalText = `Generated preset **${generatedHsp.summary.name}** with ${blockCount} blocks.`
+  if (!finalText.trim()) {
+    try {
+      const summaryRes = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${opts.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: opts.model,
+          messages: [
+            ...conversation,
+            {
+              role: 'user',
+              content:
+                'Please provide a concise summary of the rig and preset based on our conversation so far.',
+            },
+          ],
+        }),
+        signal: opts.provider === 'local' ? AbortSignal.timeout(60_000) : undefined,
+      })
+      if (summaryRes.ok) {
+        const summaryData = (await summaryRes.json()) as {
+          choices?: Array<{ message?: { content?: string | null } }>
+        }
+        const summaryContent = summaryData.choices?.[0]?.message?.content?.trim()
+        if (summaryContent) finalText = summaryContent
+      }
+    } catch {
+      // Fall through to deterministic fallback below
+    }
+  }
+
+  if (!finalText.trim()) {
+    if (generatedHsp) {
+      const blockCount = generatedHsp.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+      finalText = `Generated preset **${generatedHsp.summary.name}** with ${blockCount} blocks.`
+    } else {
+      finalText =
+        'Unable to complete preset generation within the turn limit. Try a more specific prompt or check the selected model.'
+    }
   }
 
   return {

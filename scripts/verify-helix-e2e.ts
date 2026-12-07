@@ -7,6 +7,7 @@ import {
   getCatalogStats,
   getCountsByVersion,
   searchModels,
+  validateAndClampParams,
 } from '../lib/server/helix-catalog'
 import { extractFallbackLocalToolCalls, filterLocalStageToolCalls } from '../lib/server/ai-tools'
 
@@ -245,6 +246,65 @@ function main() {
     `Expected only search_helix_models, got ${stage2.kept.map((c) => c.name).join(',')}`
   )
   assert(stage2.skipped.length === 1, `Expected 1 skipped call, got ${stage2.skipped.length}`)
+
+  // 6. Regression: category block types & unsplit path: 1 normalization
+  const qwenTurn10Preset = encodeHspPreset({
+    name: 'Qwen Turn10 Regression',
+    tempo: 110,
+    flows: [
+      {
+        blocks: [
+          { modelId: 'HD2_WahChrome', type: 'wah' as never, path: 0, position: 1, enabled: true },
+          { modelId: 'HD2_DM4Screamer', type: 'distortion' as never, path: 0, position: 2, enabled: true },
+          { modelId: 'HD2_AmpTweedBluesBrt', type: 'amp', path: 0, position: 3, enabled: true },
+          { modelId: 'HD2_CabMicIr_2x12JazzRivetWithPan', type: 'cab', path: 0, position: 4, enabled: true },
+          { modelId: 'HD2_DelaySimpleDelay', type: 'delay' as never, path: 1, position: 1, enabled: true },
+          { modelId: 'VIC_ReverbDynAmbience', type: 'reverb' as never, path: 1, position: 2, enabled: true },
+        ],
+      },
+    ],
+  })
+  assert(
+    qwenTurn10Preset.ok && !!qwenTurn10Preset.hspString,
+    `Qwen Turn10 regression preset failed: ${qwenTurn10Preset.errors.join('; ')}`
+  )
+  const decodedTurn10 = decodeHspString(qwenTurn10Preset.hspString!)
+  assert(decodedTurn10.ok && !!decodedTurn10.summary, 'Decoded Turn10 regression preset failed')
+  const turn10Blocks = decodedTurn10.summary!.flows[0].blocks
+  assert(
+    turn10Blocks.every((b) => b.path === 0),
+    'Expected all unsplit blocks to normalize to path 0'
+  )
+  assert(
+    new Set(turn10Blocks.map((b) => b.position)).size === turn10Blocks.length,
+    'Expected non-overlapping positions on normalized path 0'
+  )
+  const fxModels = new Set([
+    'HD2_WahChrome',
+    'HD2_DM4Screamer',
+    'HD2_DelaySimpleDelay',
+    'VIC_ReverbDynAmbience',
+  ])
+  for (const b of turn10Blocks) {
+    if (fxModels.has(b.model)) {
+      assert(b.type === 'fx', `Expected ${b.model} to resolve to type 'fx', got '${b.type}'`)
+    }
+  }
+
+  // 7. Regression: [0..1] continuous float params on integer-tagged knobs
+  const clampedAmp = validateAndClampParams('HD2_AmpTweedBluesBrt', { Drive: 0.6, Master: 0.85 })
+  assert(clampedAmp.Drive === 0.6, `Expected Drive=0.6, got ${clampedAmp.Drive}`)
+  assert(clampedAmp.Master === 0.85, `Expected Master=0.85, got ${clampedAmp.Master}`)
+
+  // 8. Regression: real-world gear synonyms
+  assert(
+    searchModels('Mesa', 'amp', true, '1.3.3.1').length > 0,
+    'Expected Mesa synonym search to return verified amps'
+  )
+  assert(
+    searchModels('Tube Screamer', 'distortion', true, '1.3.3.1').length > 0,
+    'Expected Tube Screamer synonym search to return verified drives'
+  )
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

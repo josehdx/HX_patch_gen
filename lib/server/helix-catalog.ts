@@ -255,6 +255,57 @@ export function listModelsByCategory(
   return results
 }
 
+const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
+  [['dumble', 'overdrive special', 'ods', 'two-rock', 'two rock'], ['litigator', 'grammatico', 'gsg']],
+  [['mesa', 'boogie', 'mark iv', 'mark', 'rectifier', 'flux'], ['cali', 'rectifire', 'caliiv', 'calitexas']],
+  [
+    ['fender', 'vibroverb', 'vibra', 'twin', 'deluxe', 'princeton', 'super reverb', 'bassman', 'blues'],
+    ['usdouble', 'usluxe', 'usdeluxe', 'usprincess', 'ussuper', 'tweed', 'drip', 'fullerton', 'souppro'],
+  ],
+  [['marshall', 'jcm', 'jmp', 'plexi'], ['britplexi', 'brit2203', 'britp75', 'britj45', 'britsl']],
+  [['vox', 'ac30', 'ac15'], ['essex', 'a30', 'fawn']],
+  [['tube screamer', 'tubescreamer', 'ts10', 'ts9', 'ts808', 'ibanez'], ['scream', 'pillars']],
+  [['klon', 'centaur'], ['minotaur']],
+  [['bluesbreaker', 'king of tone', 'prince of tone'], ['heir', 'sovereign']],
+  [['timmy'], ['teemah']],
+  [['katana', 'clean boost', 'keeley'], ['kinky', 'minotaur', 'teemah']],
+  [['rat'], ['vermin']],
+  [['big muff', 'muff'], ['triangle', 'ramshead']],
+  [['fuzz face'], ['arbitrator']],
+  [['ocd'], ['compulsive']],
+  [['cry baby', 'crybaby', 'dunlop'], ['wah']],
+  [
+    [
+      'aqua puss',
+      'aqua-puss',
+      'aquapuss',
+      'way huge',
+      'dm-2',
+      'providence',
+      'analogman',
+      'ardx20',
+      'chrono',
+      'analog delay',
+      'dual delay',
+    ],
+    ['adriatic', 'elephant', 'bucket', 'dualdelay'],
+  ],
+  [['memory man'], ['elephant']],
+  [['space echo', 'tape delay', 'echoplex', 'cornish'], ['transistor', 'cosmos', 'adt']],
+  [['ce-1', 'ce-2', 'boss ce'], ['70schorus', 'trinity', 'plasti']],
+  [['phase 90'], ['script']],
+  [['uni-vibe', 'univibe'], ['ubiquitous']],
+  [['spring', 'flint'], ['spring']],
+  [['la-2a', 'dynacomp'], ['lastudio', 'redsqueeze', 'rochester']],
+]
+
+export function isNormalizedContinuousParam(
+  _paramName: string,
+  schema: HelixParamSchema
+): boolean {
+  return schema.valueType === 'integer' && schema.min === 0 && schema.max === 1
+}
+
 export function searchModels(
   query: string,
   category?: HelixModelCategory,
@@ -262,15 +313,27 @@ export function searchModels(
   targetVersion?: string
 ): HelixCatalogModel[] {
   const q = query.trim().toLowerCase()
+  const extraTerms: string[] = []
+  if (q) {
+    for (const [triggers, targets] of GEAR_SYNONYM_MAP) {
+      if (triggers.some((t) => q.includes(t))) {
+        extraTerms.push(...targets)
+      }
+    }
+  }
+
   const results: HelixCatalogModel[] = []
   for (const m of catalogState.models.values()) {
     if (category && m.category !== category) continue
     if (verifiedOnly && !m.verifiedParams) continue
     if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
+    const modelLower = m.model.toLowerCase()
+    const nameLower = m.displayName ? m.displayName.toLowerCase() : ''
     if (
       !q ||
-      m.model.toLowerCase().includes(q) ||
-      (m.displayName && m.displayName.toLowerCase().includes(q))
+      modelLower.includes(q) ||
+      nameLower.includes(q) ||
+      extraTerms.some((term) => modelLower.includes(term) || nameLower.includes(term))
     ) {
       results.push(m)
     }
@@ -345,7 +408,7 @@ export function validateAndClampParams(
     if (minBound !== null && num < minBound) num = minBound
     if (maxBound !== null && num > maxBound) num = maxBound
 
-    if (schema.valueType === 'integer') {
+    if (schema.valueType === 'integer' && !isNormalizedContinuousParam(paramName, schema)) {
       num = Math.round(num)
     }
 

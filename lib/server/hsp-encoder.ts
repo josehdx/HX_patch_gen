@@ -70,8 +70,20 @@ function toParamMap(
   return out
 }
 
+const VALID_EXPLICIT_BLOCK_TYPES = new Set<HspBlockType>([
+  'amp',
+  'cab',
+  'fx',
+  'split',
+  'join',
+  'send',
+  'return',
+  'looper',
+  'ir',
+])
+
 function inferBlockType(modelId: string, explicit?: HspBlockType): HspBlockType {
-  if (explicit) return explicit
+  if (explicit && VALID_EXPLICIT_BLOCK_TYPES.has(explicit)) return explicit
   const entry = getModel(modelId)
   if (entry) {
     if (entry.type === 'amp' || entry.category === 'amp') return 'amp'
@@ -163,17 +175,32 @@ export function encodeHspPreset(
       type: 'output',
     }
 
-    let nextPosPath0 = 1
-    let nextPosPath1 = 1
+    const flowHasSplit = (flowSpec.blocks ?? []).some(
+      (b) => inferBlockType(b.modelId, b.type) === 'split'
+    )
+    const usedPositions0 = new Set<number>()
+    const usedPositions1 = new Set<number>()
 
     for (const blk of flowSpec.blocks ?? []) {
-      const path: 0 | 1 = blk.path === 1 ? 1 : 0
-      const position =
-        typeof blk.position === 'number'
-          ? blk.position
-          : path === 0
-            ? nextPosPath0++
-            : nextPosPath1++
+      const path: 0 | 1 = flowHasSplit && blk.path === 1 ? 1 : 0
+      const usedPositions = path === 0 ? usedPositions0 : usedPositions1
+
+      let position: number
+      if (
+        typeof blk.position === 'number' &&
+        Number.isInteger(blk.position) &&
+        blk.position >= 1 &&
+        blk.position <= 12 &&
+        !usedPositions.has(blk.position)
+      ) {
+        position = blk.position
+      } else {
+        position = 1
+        while (usedPositions.has(position) && position < 12) {
+          position++
+        }
+      }
+      usedPositions.add(position)
 
       const type = inferBlockType(blk.modelId, blk.type)
       const slots: HspSlot[] = [
