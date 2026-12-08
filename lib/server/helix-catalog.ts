@@ -24,11 +24,19 @@ export interface HelixParamSchema {
   observedMin?: number | null
   observedMax?: number | null
   sampleValue?: number | boolean | string
+  label?: string
+  options?: string[]
+  displayMin?: number
+  displayMax?: number
+  unit?: string
+  rawDefault?: number | boolean | string
+  note?: string
 }
 
 export interface HelixCatalogModel {
   model: string
   displayName?: string
+  basedOn?: string
   type: string
   category: HelixModelCategory
   verifiedParams: boolean
@@ -37,6 +45,35 @@ export interface HelixCatalogModel {
   occurrences?: number
   harnessParams?: string[]
   params: Record<string, HelixParamSchema>
+}
+
+interface RawParamSemanticsEntry {
+  label?: string
+  options?: string[]
+  displayMin?: number
+  displayMax?: number
+  unit?: string
+  rawMin?: number
+  rawMax?: number
+  rawDefault?: number | boolean | string
+  note?: string
+  harness?: boolean
+}
+
+interface RawParamSemanticsFile {
+  schemaVersion?: number
+  sourceDesktopAppVersion?: string
+  sourceFirmwareVerified?: string
+  generatedOn?: string
+  modelCount?: number
+  models?: Record<
+    string,
+    {
+      name?: string
+      basedOn?: string
+      params?: Record<string, RawParamSemanticsEntry>
+    }
+  >
 }
 
 interface RawStadiumCatalog {
@@ -159,6 +196,109 @@ function loadCatalog(): {
         params: entry.params ?? {},
       })
       verifiedCount++
+    }
+  }
+
+  const semanticsPath = path.join(DATA_DIR, 'stadium-param-semantics.json')
+  if (fs.existsSync(semanticsPath)) {
+    try {
+      const semRaw = JSON.parse(fs.readFileSync(semanticsPath, 'utf8')) as RawParamSemanticsFile
+      const semModels = semRaw.models ?? {}
+      const normKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+
+      for (const [id, semEntry] of Object.entries(semModels)) {
+        const existing = models.get(id)
+        if (!existing) {
+          // Version safety: do NOT inject new 1.4.0-only FX/amp models into the verified catalog.
+          // Only ensure core Split/Join routing models have parameter semantics when absent.
+          if (id.startsWith('P35_AppDSPSplit') || id === 'P35_AppDSPJoin') {
+            const routingParams: Record<string, HelixParamSchema> = {}
+            for (const [pk, sp] of Object.entries(semEntry.params ?? {})) {
+              const isBool = typeof sp.rawDefault === 'boolean' || (Array.isArray(sp.options) && sp.options.length === 2 && sp.rawMin === undefined && sp.rawMax === undefined)
+              routingParams[pk] = {
+                valueType: isBool ? 'boolean' : 'float',
+                min: typeof sp.rawMin === 'number' ? sp.rawMin : null,
+                max: typeof sp.rawMax === 'number' ? sp.rawMax : null,
+                ...(sp.rawDefault !== undefined ? { sampleValue: sp.rawDefault, rawDefault: sp.rawDefault } : {}),
+                ...(sp.label ? { label: sp.label } : {}),
+                ...(Array.isArray(sp.options) && sp.options.length >= 2 ? { options: sp.options } : {}),
+                ...(typeof sp.displayMin === 'number' ? { displayMin: sp.displayMin } : {}),
+                ...(typeof sp.displayMax === 'number' ? { displayMax: sp.displayMax } : {}),
+                ...(sp.unit ? { unit: sp.unit } : {}),
+                ...(sp.note ? { note: sp.note } : {}),
+              }
+            }
+            const rType = id === 'P35_AppDSPJoin' ? 'join' : 'split'
+            models.set(id, {
+              model: id,
+              displayName: semEntry.name || id,
+              ...(semEntry.basedOn ? { basedOn: semEntry.basedOn } : {}),
+              type: rType,
+              category: 'routing',
+              verifiedParams: true,
+              minVersion: defaultVersion,
+              params: routingParams,
+            })
+            verifiedCount++
+          }
+          continue
+        }
+
+        if (
+          semEntry.basedOn &&
+          semEntry.basedOn !== 'Unknown' &&
+          semEntry.basedOn !== 'N/A' &&
+          !existing.basedOn
+        ) {
+          existing.basedOn = semEntry.basedOn
+        }
+        if (semEntry.name && (!existing.displayName || existing.displayName === existing.model)) {
+          existing.displayName = semEntry.name
+        }
+
+        const semParams = semEntry.params ?? {}
+        const semByNorm = new Map<string, RawParamSemanticsEntry>()
+        for (const [sk, sv] of Object.entries(semParams)) {
+          semByNorm.set(normKey(sk), sv)
+          if (sv.label) semByNorm.set(normKey(sv.label), sv)
+        }
+
+        // Propagate harness Trails flag onto model.harnessParams when documented in semantics
+        if ('Trails' in semParams && !('Trails' in existing.params)) {
+          const curHarness = Array.isArray(existing.harnessParams) ? [...existing.harnessParams] : []
+          if (!curHarness.includes('Trails')) {
+            curHarness.push('Trails')
+            existing.harnessParams = curHarness
+          }
+        }
+
+        for (const [pKey, pDef] of Object.entries(existing.params)) {
+          const sp = semParams[pKey] ?? semByNorm.get(normKey(pKey))
+          if (!sp) continue
+          if (sp.label && sp.label !== pKey) pDef.label = sp.label
+          if (Array.isArray(sp.options) && sp.options.length >= 2) {
+            pDef.options = sp.options
+          }
+          if (typeof sp.displayMin === 'number') pDef.displayMin = sp.displayMin
+          if (typeof sp.displayMax === 'number') pDef.displayMax = sp.displayMax
+          if (sp.unit) pDef.unit = sp.unit
+          if (sp.rawDefault !== undefined) pDef.rawDefault = sp.rawDefault
+          if (sp.note) pDef.note = sp.note
+
+          // Backfill missing raw bounds/defaults without overwriting verified catalog bounds
+          if (pDef.min === null && typeof sp.rawMin === 'number' && Number.isFinite(sp.rawMin)) {
+            pDef.min = sp.rawMin
+          }
+          if (pDef.max === null && typeof sp.rawMax === 'number' && Number.isFinite(sp.rawMax)) {
+            pDef.max = sp.rawMax
+          }
+          if (pDef.sampleValue === undefined && sp.rawDefault !== undefined) {
+            pDef.sampleValue = sp.rawDefault
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed optional semantics file and fall back to core stadium-catalog.json
     }
   }
 
@@ -505,6 +645,7 @@ export function isContinuousNumericParam(
   paramName: string,
   schema: HelixParamSchema
 ): boolean {
+  if (Array.isArray(schema.options) && schema.options.length >= 2) return false
   if (schema.valueType === 'float') return true
   if (schema.valueType !== 'integer') return false
   if (schema.min === 0 && schema.max === 1) return true
@@ -575,6 +716,12 @@ export function resolveNumericBounds(
       maxBound = 1
     } else if (
       (isAmp && NORMALIZED_AMP_KNOB_NAMES.has(lowerName) && obsMin >= 0 && obsMax <= 1) ||
+      (isAmp &&
+        (lowerName === 'highcut' || lowerName === 'lowcut') &&
+        obsMin >= 0 &&
+        typeof schema.observedMax === 'number' &&
+        schema.observedMax > 0 &&
+        schema.observedMax <= 1) ||
       ((lowerName === 'mix' || lowerName === 'blend') && obsMin >= 0 && obsMax <= 1)
     ) {
       minBound = 0
@@ -609,6 +756,43 @@ export function resolveNumericBounds(
     }
   }
   return { minBound, maxBound }
+}
+
+const HZ_FREQUENCY_PARAM_RE = /(?:cut|freq|frq|fc|hpf|lpf|pass|xover|damping)/i
+
+/**
+ * Returns true when a parameter represents an audio frequency in Hz (e.g. 20..20000 Hz)
+ * rather than a normalized [0..1] knob or discrete selector switch.
+ */
+export function isHzFrequencyParam(
+  paramName: string,
+  schema: HelixParamSchema,
+  model?: HelixCatalogModel
+): boolean {
+  if (schema.valueType === 'boolean' || schema.valueType === 'string') return false
+  if (Array.isArray(schema.options) && schema.options.length >= 2) return false
+  const hasHzUnit = schema.unit?.toLowerCase() === 'hz'
+  if (!hasHzUnit && !HZ_FREQUENCY_PARAM_RE.test(paramName)) return false
+  const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
+  return (
+    typeof minBound === 'number' &&
+    typeof maxBound === 'number' &&
+    minBound >= 10 &&
+    maxBound >= 200
+  )
+}
+
+/**
+ * Returns true when `num` is a normalized [0..1] float mistakenly passed to a Hz frequency
+ * parameter (`LowCut: 0` is permitted so 0 maps cleanly to minBound ~20 Hz "off").
+ */
+export function isNormalizedHzUnitMistake(paramName: string, num: number): boolean {
+  if (!Number.isFinite(num) || num < 0 || num > 1) return false
+  const lower = paramName.toLowerCase()
+  if (num === 0 && (lower === 'lowcut' || lower === 'locut')) {
+    return false
+  }
+  return true
 }
 
 export function getSafeDefaultParamValue(
@@ -700,16 +884,319 @@ export function searchModels(
     if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
     const modelLower = m.model.toLowerCase()
     const nameLower = m.displayName ? m.displayName.toLowerCase() : ''
+    const basedOnLower = m.basedOn ? m.basedOn.toLowerCase() : ''
     if (
       !q ||
       modelLower.includes(q) ||
       nameLower.includes(q) ||
-      extraTerms.some((term) => modelLower.includes(term) || nameLower.includes(term))
+      basedOnLower.includes(q) ||
+      extraTerms.some(
+        (term) =>
+          modelLower.includes(term) || nameLower.includes(term) || basedOnLower.includes(term)
+      )
     ) {
       results.push(m)
     }
   }
   return results.sort(compareCatalogModels)
+}
+
+export const HELIX_NOTE_SYNC_HINT =
+  '1=1/1, 2=1/2D, 3=1/2, 4=1/2T, 5=1/4D, 6=1/4, 7=1/4T, 8=1/8D(dotted-8th), 9=1/8, 10=1/8T, 11=1/16D, 12=1/16, 13=1/16T, 14=1/32D, 15=1/32, 16=1/32T, 17=1/64D, 18=1/64, 19=1/64T'
+
+const HELIX_NOTE_SYNC_STRING_MAP: Record<string, number> = {
+  '1/1': 1,
+  whole: 1,
+  '1/2d': 2,
+  'dotted1/2': 2,
+  dottedhalf: 2,
+  '1/2': 3,
+  half: 3,
+  '1/2t': 4,
+  '1/2triplet': 4,
+  halftriplet: 4,
+  '1/4d': 5,
+  'dotted1/4': 5,
+  dottedquarter: 5,
+  '1/4': 6,
+  quarter: 6,
+  '1/4t': 7,
+  '1/4triplet': 7,
+  quartertriplet: 7,
+  '1/8d': 8,
+  'dotted1/8': 8,
+  dotted8th: 8,
+  dottedeighth: 8,
+  '1/8': 9,
+  '8th': 9,
+  eighth: 9,
+  '1/8t': 10,
+  '1/8triplet': 10,
+  '8thtriplet': 10,
+  eighthtriplet: 10,
+  '1/16d': 11,
+  'dotted1/16': 11,
+  dotted16th: 11,
+  '1/16': 12,
+  '16th': 12,
+  sixteenth: 12,
+  '1/16t': 13,
+  '1/16triplet': 13,
+  '16thtriplet': 13,
+  '1/32d': 14,
+  'dotted1/32': 14,
+  '1/32': 15,
+  '32nd': 15,
+  '1/32t': 16,
+  '1/32triplet': 16,
+  '1/64d': 17,
+  'dotted1/64': 17,
+  '1/64': 18,
+  '64th': 18,
+  '1/64t': 19,
+  '1/64triplet': 19,
+}
+
+export function parseHelixNoteSyncValue(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return Math.min(19, Math.max(1, Math.round(raw)))
+  }
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const asNum = Number(trimmed)
+  if (Number.isFinite(asNum)) {
+    return Math.min(19, Math.max(1, Math.round(asNum)))
+  }
+  const key = trimmed
+    .toLowerCase()
+    .replace(/\bnote(s)?\b/g, '')
+    .replace(/[\s_-]+/g, '')
+    .replace(/\.$/, 'd')
+  return HELIX_NOTE_SYNC_STRING_MAP[key]
+}
+
+export const DELAY_TIME_PARAM_NAMES = new Set([
+  'time',
+  'timea',
+  'timeb',
+  'time 1',
+  'time 2',
+  'time1',
+  'time2',
+  'left time',
+  'right time',
+  'delaydeck1',
+  'delaydeck2',
+  'delay time',
+  'delaytime',
+])
+
+/**
+ * Normalizes common delay/reverb parameter aliases (e.g. Delay -> Time/TimeA+TimeB,
+ * LowFreq/LowGain -> BassFreq/BassBoost) and auto-toggles TempoSync1/TempoSync2 when the caller
+ * explicitly sets raw Time seconds vs. SyncSelect note subdivisions without specifying TempoSync.
+ */
+/**
+ * Resolves a human-readable UI parameter label from `stadium-param-semantics.json`
+ * (e.g. "Speaker Blend" -> "Blend", "Dry Kill" -> "DryCtrl", "Low Gain" -> "BassBoost",
+ * "Route To" -> "RouteTo") back to the model's exact `.hsp` parameter key.
+ */
+export function resolveParamLabelAlias(
+  model: HelixCatalogModel,
+  rawKey: string
+): string | undefined {
+  if (rawKey in model.params) return rawKey
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const target = norm(rawKey)
+  if (!target) return undefined
+
+  for (const [pKey, pDef] of Object.entries(model.params)) {
+    if (norm(pKey) === target) return pKey
+    if (pDef.label && norm(pDef.label) === target) return pKey
+  }
+  return undefined
+}
+
+/**
+ * Maps a discrete option label string (e.g. "Jumbo", "20 m", "121 Ribbon", "X Stable",
+ * "Dry Kill", "Rock", "Invert") to its exact raw integer index (offset by `minBound`) or boolean.
+ */
+export function resolveSemanticOptionValue(
+  paramName: string,
+  schema: HelixParamSchema,
+  rawVal: unknown,
+  model?: HelixCatalogModel
+): number | boolean | undefined {
+  if (typeof rawVal !== 'string') return undefined
+  if (!Array.isArray(schema.options) || schema.options.length < 2) return undefined
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9+-]/g, '')
+  const target = norm(rawVal)
+  if (!target) return undefined
+
+  let matchedIdx = -1
+  for (let idx = 0; idx < schema.options.length; idx++) {
+    if (norm(schema.options[idx]) === target) {
+      matchedIdx = idx
+      break
+    }
+  }
+  if (matchedIdx < 0) {
+    // Allow unambiguous substring match for multi-word option names (e.g. "121" -> "121 Ribbon")
+    const partialHits: number[] = []
+    for (let idx = 0; idx < schema.options.length; idx++) {
+      if (target.length >= 2 && norm(schema.options[idx]).includes(target)) {
+        partialHits.push(idx)
+      }
+    }
+    if (partialHits.length === 1) {
+      matchedIdx = partialHits[0]
+    }
+  }
+  if (matchedIdx < 0) return undefined
+
+  if (schema.valueType === 'boolean') {
+    return matchedIdx > 0
+  }
+  const { minBound } = resolveNumericBounds(paramName, schema, model)
+  const base = typeof minBound === 'number' && Number.isFinite(minBound) ? minBound : 0
+  return base + matchedIdx
+}
+
+/**
+ * Returns true when a parameter's UI display unit is milliseconds (`ms`) while its raw `.hsp`
+ * storage unit is seconds (`displayMax >= rawMax * 100`, covering all 191 ms-as-seconds params).
+ */
+export function isMsStoredAsSecondsParam(
+  paramName: string,
+  schema: HelixParamSchema,
+  model?: HelixCatalogModel
+): boolean {
+  if (schema.unit?.toLowerCase() !== 'ms') return false
+  if (typeof schema.displayMax !== 'number' || !Number.isFinite(schema.displayMax)) return false
+  const { maxBound } = resolveNumericBounds(paramName, schema, model)
+  return typeof maxBound === 'number' && maxBound > 0 && schema.displayMax >= maxBound * 100
+}
+
+export function reconcileTimeEffectParams(
+  model: HelixCatalogModel,
+  inputParams: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...inputParams }
+  const paramsSchema = model.params
+
+  // Universal UI-label alias resolution across all 636 models in stadium-param-semantics.json
+  for (const key of Object.keys(out)) {
+    if (key in paramsSchema) continue
+    if (key.toLowerCase() === 'trails') continue
+    const resolvedKey = resolveParamLabelAlias(model, key)
+    if (resolvedKey && !(resolvedKey in out)) {
+      out[resolvedKey] = out[key]
+      delete out[key]
+    }
+  }
+
+  if (model.category === 'reverb') {
+    const reverbAliases: Array<[string, string]> = [
+      ['LowFreq', 'BassFreq'],
+      ['Low Freq', 'BassFreq'],
+      ['LowGain', 'BassBoost'],
+      ['Low Gain', 'BassBoost'],
+      ['PreDelay', 'Predelay'],
+      ['Pre-Delay', 'Predelay'],
+      ['Pre Delay', 'Predelay'],
+      ['Room Size', 'RoomSize'],
+    ]
+    for (const [fromKey, toKey] of reverbAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+  }
+
+  if (model.category === 'delay') {
+    for (const alias of ['Delay', 'DelayTime', 'Delay Time']) {
+      if (alias in out && !(alias in paramsSchema)) {
+        const val = out[alias]
+        if ('Time' in paramsSchema && !('Time' in out)) {
+          out.Time = val
+        } else if ('TimeA' in paramsSchema) {
+          if (!('TimeA' in out)) out.TimeA = val
+          if ('TimeB' in paramsSchema && !('TimeB' in out)) out.TimeB = val
+        }
+        delete out[alias]
+      }
+    }
+    if ('Time' in out && !('Time' in paramsSchema) && 'TimeA' in paramsSchema) {
+      if (!('TimeA' in out)) out.TimeA = out.Time
+      if ('TimeB' in paramsSchema && !('TimeB' in out)) out.TimeB = out.Time
+      delete out.Time
+    } else if ('TimeA' in out && !('TimeA' in paramsSchema) && 'Time' in paramsSchema && !('Time' in out)) {
+      out.Time = out.TimeA
+      delete out.TimeA
+    }
+    for (const fbAlias of ['Feedback', 'Feedbk']) {
+      if (fbAlias in out && !(fbAlias in paramsSchema) && 'FeedbackA' in paramsSchema) {
+        if (!('FeedbackA' in out)) out.FeedbackA = out[fbAlias]
+        if ('FeedbackB' in paramsSchema && !('FeedbackB' in out)) out.FeedbackB = out[fbAlias]
+        delete out[fbAlias]
+      }
+    }
+    const singleAliases: Array<[string, string]> = [
+      ['Feedbk A', 'FeedbackA'],
+      ['FeedbkA', 'FeedbackA'],
+      ['Feedbk B', 'FeedbackB'],
+      ['FeedbkB', 'FeedbackB'],
+      ['Time A', 'TimeA'],
+      ['Time B', 'TimeB'],
+      ['Pan A', 'PanA'],
+      ['Pan B', 'PanB'],
+      ['Mod Rate', 'ModRate'],
+      ['Mod Depth', 'ModDepth'],
+      ['Low Cut', 'LowCut'],
+      ['High Cut', 'HighCut'],
+    ]
+    for (const [fromKey, toKey] of singleAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+  }
+
+  const ch1TimeKeys = ['Time', 'TimeA', 'Left Time', 'Time 1', 'Time1', 'DelayDeck1']
+  const ch2TimeKeys = ['TimeB', 'Right Time', 'Time 2', 'Time2', 'DelayDeck2']
+
+  if ('TempoSync1' in paramsSchema && out.TempoSync1 === undefined) {
+    if (out.SyncSelect1 !== undefined) {
+      out.TempoSync1 = true
+    } else if (
+      ch1TimeKeys.some((k) => {
+        if (!(k in paramsSchema) || out[k] === undefined) return false
+        const n = typeof out[k] === 'number' ? (out[k] as number) : Number(out[k])
+        return Number.isFinite(n) && n > 0
+      })
+    ) {
+      out.TempoSync1 = false
+    }
+  }
+
+  if ('TempoSync2' in paramsSchema && out.TempoSync2 === undefined) {
+    if (out.SyncSelect2 !== undefined) {
+      out.TempoSync2 = true
+    } else if (
+      ch2TimeKeys.some((k) => {
+        if (!(k in paramsSchema) || out[k] === undefined) return false
+        const n = typeof out[k] === 'number' ? (out[k] as number) : Number(out[k])
+        return Number.isFinite(n) && n > 0
+      })
+    ) {
+      out.TempoSync2 = false
+    }
+  }
+
+  return out
 }
 
 export function validateAndClampParams(
@@ -728,10 +1215,12 @@ export function validateAndClampParams(
     return out
   }
 
+  const normalizedRawParams = reconcileTimeEffectParams(model, rawParams)
   const isCab = model.type === 'cab' || model.category === 'cab'
+  const isDelay = model.type === 'delay' || model.category === 'delay'
 
   for (const [paramName, schema] of Object.entries(model.params)) {
-    const rawVal = rawParams[paramName]
+    const rawVal = normalizedRawParams[paramName]
     if (rawVal === undefined) {
       const safeDefault = getSafeDefaultParamValue(model, paramName, schema)
       if (safeDefault !== undefined) {
@@ -741,7 +1230,21 @@ export function validateAndClampParams(
     }
 
     if (schema.valueType === 'boolean') {
-      out[paramName] = Boolean(rawVal)
+      const optBool = resolveSemanticOptionValue(paramName, schema, rawVal, model)
+      if (typeof optBool === 'boolean') {
+        out[paramName] = optBool
+      } else if (typeof rawVal === 'string') {
+        const l = rawVal.trim().toLowerCase()
+        if (l === 'false' || l === 'off' || l === '0' || l === 'no' || l === 'normal') {
+          out[paramName] = false
+        } else if (l === 'true' || l === 'on' || l === '1' || l === 'yes' || l === 'invert' || l === 'inverted') {
+          out[paramName] = true
+        } else {
+          out[paramName] = Boolean(rawVal)
+        }
+      } else {
+        out[paramName] = Boolean(rawVal)
+      }
       continue
     }
 
@@ -750,13 +1253,29 @@ export function validateAndClampParams(
       continue
     }
 
+    const lowerParam = paramName.toLowerCase()
+
+    // Support note-subdivision strings (e.g. "1/8D", "1/4", "1/16") on SyncSelect1/SyncSelect2
+    if (lowerParam.startsWith('syncselect')) {
+      const parsedSync = parseHelixNoteSyncValue(rawVal)
+      if (parsedSync !== undefined) {
+        out[paramName] = parsedSync
+        continue
+      }
+    }
+
+    // Support discrete option strings (e.g. "Jumbo", "20 m", "121 Ribbon", "X Stable", "Dry Kill")
+    const optNum = resolveSemanticOptionValue(paramName, schema, rawVal, model)
+    if (typeof optNum === 'number' && Number.isFinite(optNum)) {
+      out[paramName] = Math.round(optNum)
+      continue
+    }
+
     // integer or float
     let num = typeof rawVal === 'number' ? rawVal : Number(rawVal)
     if (!Number.isFinite(num)) {
       num = typeof schema.sampleValue === 'number' ? schema.sampleValue : 0
     }
-
-    const lowerParam = paramName.toLowerCase()
 
     // Haas cab Delay normalization: Helix cab Delay is stored in seconds (0..0.05s = 0..50ms).
     // Automatically convert millisecond inputs (0.5..50ms, e.g. 18 -> 0.018s) before clamping.
@@ -770,6 +1289,69 @@ export function validateAndClampParams(
 
     const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
 
+    // Universal millisecond-to-second auto-conversion across all 191 ms-as-seconds parameters
+    // (Delay Time/TimeA/TimeB, Reverb Predelay, Compressor/Gate Attack/Release/Hold/Decay,
+    // Feedbacker Attack/Release, PolySustain Attack/Decay, Pitch ShiftTime, Dynamic Split, etc.).
+    if (isMsStoredAsSecondsParam(paramName, schema, model) && typeof maxBound === 'number' && maxBound > 0) {
+      if (num > maxBound && (maxBound <= 1 ? num >= 1 : num >= Math.max(maxBound, 10))) {
+        num = Number((num / 1000).toFixed(6))
+      }
+    } else if (
+      (lowerParam === 'predelay' || lowerParam === 'pre-delay' || lowerParam === 'pre delay') &&
+      typeof maxBound === 'number' &&
+      maxBound > 0 &&
+      maxBound <= 1 &&
+      num >= 1
+    ) {
+      num = Number((num / 1000).toFixed(6))
+    } else if (
+      isDelay &&
+      DELAY_TIME_PARAM_NAMES.has(lowerParam) &&
+      typeof maxBound === 'number' &&
+      maxBound > 0
+    ) {
+      if (maxBound <= 1 && num >= 1) {
+        num = Number((num / 1000).toFixed(6))
+      } else if (maxBound > 1 && maxBound <= 20 && num >= 20) {
+        num = Number((num / 1000).toFixed(6))
+      }
+    }
+
+    // Bipolar display (-100..100 Left/Right or Dark/Bright) -> raw [0..1] normalization for negative inputs
+    if (
+      schema.displayMin === -100 &&
+      schema.displayMax === 100 &&
+      minBound === 0 &&
+      maxBound === 1 &&
+      num < 0 &&
+      num >= -100
+    ) {
+      num = Number(((num + 100) / 200).toFixed(4))
+    }
+
+    // Hz frequency parameter [0..1] unit-mismatch guard:
+    // Prevent normalized float guesses (e.g. HighCut: 0.7 or MidFreq: 0.5 on 20..20000 Hz EQ bands)
+    // from clamping down to 20 Hz and low-pass muffling the entire signal chain.
+    if (isHzFrequencyParam(paramName, schema, model) && isNormalizedHzUnitMistake(paramName, num)) {
+      const safeDefault = getSafeDefaultParamValue(model, paramName, schema)
+      if (
+        typeof safeDefault === 'number' &&
+        Number.isFinite(safeDefault) &&
+        !(
+          (lowerParam.includes('highcut') || lowerParam.includes('hicut')) &&
+          safeDefault < 1000
+        )
+      ) {
+        num = safeDefault
+      } else if (lowerParam.includes('highcut') || lowerParam.includes('hicut')) {
+        num = 8000
+      } else if (lowerParam.includes('lowcut') || lowerParam.includes('locut')) {
+        num = 80
+      } else {
+        num = 1000
+      }
+    }
+
     // Normalized [0..1] continuous knob scale-healing:
     // LLMs often pass physical 0-10 amp/pedal dial readings (e.g. Bass: 6, Drive: 8) or 0-100% values
     // instead of normalized 0.0-1.0 floats. Rescale (1..10] -> /10 and (10..100] -> /100 on continuous
@@ -778,6 +1360,7 @@ export function validateAndClampParams(
       minBound === 0 &&
       maxBound === 1 &&
       isContinuousNumericParam(paramName, schema) &&
+      !(Array.isArray(schema.options) && schema.options.length >= 2) &&
       !DISCRETE_BINARY_SELECTOR_NAMES.has(lowerParam)
     ) {
       if (num > 1 && num <= 10) {

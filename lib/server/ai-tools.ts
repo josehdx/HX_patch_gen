@@ -7,16 +7,22 @@ import {
 } from '@google/genai'
 import type { AiProvider, WebSearchMode } from '../types'
 import {
+  DELAY_TIME_PARAM_NAMES,
   getDefaultVersion,
   getModel,
   getSafeDefaultParamValue,
+  HELIX_NOTE_SYNC_HINT,
   type HelixCatalogModel,
   HelixModelCategory,
   isContinuousNumericParam,
+  isHzFrequencyParam,
   isKnownMonoCollapseFxModel,
+  isMsStoredAsSecondsParam,
+  isNormalizedHzUnitMistake,
   isModelAllowedForVersion,
   isStereoEffectModel,
   listModelsByCategory,
+  reconcileTimeEffectParams,
   resolveChannelSiblingModel,
   resolveNumericBounds,
   searchModels,
@@ -300,7 +306,23 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Dual Cab (or between the mono Amp and a L/R-panned Dual Cab; with a Single Cab, place \`*Stereo\` FX **after** the cab).
   - **Never** place a \`*Mono\` block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
 
-After \`generate_helix_preset\` succeeds, summarize the signal chain, key settings, and tone character concisely for the user.`
+## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
+- **Set Preset \`tempo\` (BPM)**: When building or modifying a preset for a song, pass the song's recorded BPM in \`tempo\` (syncs global + snapshot tempos).
+- **Tempo-Synced Delays & Modulation**: Prefer note sync (\`TempoSync1: true\` + \`SyncSelect1\`: \`6\`=1/4, \`8\`=1/8D dotted-eighth, \`9\`=1/8, \`12\`=1/16) so delays, tremolos, and rotary speeds lock to song BPM. On dual delays (\`HD2_DelayCrissCrossStereo\`), pan \`PanA: 0.0\` / \`PanB: 1.0\` with complementary subdivisions (e.g. \`SyncSelect1: 6\` + \`SyncSelect2: 8\`), or set \`TempoSync1: false\` when passing exact \`TimeA\`/\`TimeB\` in seconds (e.g. \`0.425\` for 425 ms). Filter repeats with \`LowCut\` (~80–150 Hz) and \`HighCut\` (~3500–5500 Hz).
+- **Reverb BPM Scaling (e.g. Dynamic Hall \`VIC_ReverbRotatingStereo\`)**: Reverbs have no \`TempoSync\` switch—scale \`Predelay\` and \`Decay\` in seconds from the song's quarter-note time (\`60 / BPM\`): use \`Predelay: 0.020–0.055\` s (20–55 ms) to separate dry pick attack from hall wash, shorter \`Decay\` (\`1.0–2.2\` s) on fast/tight rhythm tracks, and longer \`Decay\` (\`2.8–4.5\` s) on slow/ambient solos. Keep \`RoomSize\` static (\`0\`=10m, \`1\`=20m, \`2\`=30m; never automate), cut low mud via \`LowCut\` (~150–280 Hz) and negative \`BassBoost\` below \`BassFreq\`, and keep \`Trails: true\` for natural spillover.
+
+## Parallel Split & Join Routing Parameters
+- **Split A/B (\`P35_AppDSPSplitAB\`)**: \`RouteTo\` (\`0.0\`..\`1.0\`) balances signal between Path A (\`0.0\`=100% Path A), Even (\`0.5\`=50/50), and Path B (\`1.0\`=100% Path B). On dual-flow presets where Path B feeds Flow 1 (e.g., Flow 1 tremolo/rotary/reverb), setting \`RouteTo: 1.0\` sends 100% of signal through Flow 1 for full-depth tremolo/rotary without dry Path A bleed, while \`0.5\` blends dry + wet in parallel.
+- **Split Y (\`P35_AppDSPSplitY\`) / Crossover (\`P35_AppDSPSplitXOver\`) / Dynamic (\`P35_AppDSPSplitDyn\`)**: Tune \`Frequency\` (Hz) on Crossover or \`Threshold\`/\`Attack\`/\`Decay\` on Dynamic Split as needed, while preserving stereo \`BalanceA\`/\`BalanceB\` and keeping \`enable: true\`.
+- **Join / Mixer (\`P35_AppDSPJoin\`)**: Adjust \`A Level\`, \`B Level\`, and \`Level\` (dB) to balance parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase.
+
+## Song Tuning, Pitch Shifters & Locked-Template Limitations
+- **Report Song Tuning**: When adapting a preset to a specific song or artist, always state the song's recorded guitar tuning (e.g., E Standard, Eb Standard, Drop D) in your final summary.
+- **Pitch-Shifter Physics Boundary**: A pitch block processes one summed 6-string signal—it can shift the whole guitar uniformly (e.g., E Standard to Eb/D Standard or capo up) using a polyphonic block (\`L6SPB_PolyWham\`) for chords or a mono block (\`HD2_PitchPitchWhamMono\`) for single-note solos/whammy sweeps, **but it cannot drop only the 6th string** (e.g., E Standard to Drop D or Open G requires physical re-tuning).
+- **Strict Pitch Selection (Option B)**: Never silently engage a pitch shifter just because a song uses a non-standard tuning—if the user did not ask to detune, leave pitch blocks untouched, note the song's tuning in your summary, and offer which pitch block to enable. If the preset has multiple pitch blocks (e.g., \`L6SPB_PolyWham\` and \`HD2_PitchPitchWhamMono\`) and the user requests detuning/pitch shifting without naming which variant, ask them to choose Mono vs. Poly before modifying the preset.
+- **Honest Amp/FX Headroom Reporting**: When \`lockStructure=true\` and the requested style exceeds the locked amp's natural gain or voicing ceiling (for example, modern high-gain metal on a clean/mid-gain amp like \`HD2_AmpGSG100\`), push the locked drive/boost/EQ stages as close as musically possible and add a brief note explaining the locked amp limitation and suggesting unchecking **Lock Structure** to swap the amp model.
+
+After \`generate_helix_preset\` or \`modify_helix_template\` succeeds, summarize the signal chain, key settings, song tuning (if applicable), any locked-rig limitations, and tone character concisely for the user.`
 
 /**
  * Builds a compact, type-safe parameter schema map for local LLMs.
@@ -316,18 +338,50 @@ export function buildCompactLocalParams(
         : Number(v.toFixed(4))
       : v
 
+  const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+  const isUsefulNote = (note?: string): boolean => {
+    if (!note) return false
+    const l = note.toLowerCase()
+    if (l.startsWith('controls the low frequency eq') || l.startsWith('controls the midrange frequency eq') || l.startsWith('controls the high frequency eq')) {
+      return l.includes('note:') || l.includes('switch')
+    }
+    if (l.startsWith('selects the mic pointed at the cabinet')) return false
+    if (l.startsWith('adjusts the length of time before the first repeat')) return false
+    return true
+  }
+
   const compactParams: Record<string, Record<string, unknown>> = {}
   for (const [pName, pDef] of Object.entries(model.params)) {
     const type = isContinuousNumericParam(pName, pDef) ? 'float' : pDef.valueType
+    const lowerParam = pName.toLowerCase()
+    const distinctLabel =
+      pDef.label && normLabel(pDef.label) !== normLabel(pName) ? pDef.label : undefined
+
     if (type === 'boolean') {
-      compactParams[pName] = {
+      const boolEntry: Record<string, unknown> = {
         type: 'boolean',
+        ...(distinctLabel ? { label: distinctLabel } : {}),
         ...(pDef.sampleValue !== undefined ? { default: Boolean(pDef.sampleValue) } : {}),
       }
+      if (
+        Array.isArray(pDef.options) &&
+        pDef.options.length === 2 &&
+        !(pDef.options[0].toLowerCase() === 'off' && pDef.options[1].toLowerCase() === 'on')
+      ) {
+        boolEntry.hint = `false=${pDef.options[0]}, true=${pDef.options[1]}`
+      } else if (lowerParam.startsWith('temposync')) {
+        boolEntry.hint = 'true=SyncSelect note division locked to BPM; false=raw Time seconds'
+      } else if (isUsefulNote(pDef.note)) {
+        boolEntry.hint = pDef.note
+      }
+      compactParams[pName] = boolEntry
       continue
     }
 
-    const entry: Record<string, unknown> = { type }
+    const entry: Record<string, unknown> = {
+      type,
+      ...(distinctLabel ? { label: distinctLabel } : {}),
+    }
     const { minBound, maxBound } = resolveNumericBounds(pName, pDef, model)
     const rawMin = minBound ?? pDef.observedMin
     if (typeof rawMin === 'number' && Number.isFinite(rawMin)) {
@@ -341,21 +395,70 @@ export function buildCompactLocalParams(
     if (safeDefault !== undefined) {
       entry.default = formatCompactValue(safeDefault)
     }
+
     const isCab = model.type === 'cab' || model.category === 'cab'
+    const isDelay = model.type === 'delay' || model.category === 'delay'
+    const isReverb = model.type === 'reverb' || model.category === 'reverb'
     const isPitch = model.category === 'pitch'
-    const lowerParam = pName.toLowerCase()
+
+    if (Array.isArray(pDef.options) && pDef.options.length >= 2) {
+      const base = typeof minBound === 'number' && Number.isFinite(minBound) ? Math.round(minBound) : 0
+      const maxShown = 14
+      const mapped = pDef.options
+        .slice(0, maxShown)
+        .map((opt, idx) => `${base + idx}=${opt}`)
+        .join(', ')
+      entry.options =
+        pDef.options.length > maxShown
+          ? `${mapped}, … (${pDef.options.length} total)`
+          : mapped
+    }
+
     if (isCab && lowerParam === 'delay') {
+      entry.unit = 's'
       entry.hint = 'seconds (0..0.05s = 0..50ms Haas stereo offset; ms auto-converted)'
     } else if (isCab && lowerParam === 'pan') {
       entry.hint = '0=Left, 0.5=Center, 1=Right'
+    } else if (lowerParam.startsWith('syncselect')) {
+      entry.hint = HELIX_NOTE_SYNC_HINT
+    } else if (isDelay && DELAY_TIME_PARAM_NAMES.has(lowerParam)) {
+      entry.unit = 's'
+      entry.hint = 'seconds (e.g. 0.425 = 425ms; ms auto-converted; auto-sets TempoSync=false)'
+    } else if (isReverb && lowerParam === 'predelay') {
+      entry.unit = 's'
+      entry.hint = 'seconds (0..0.2s = 0..200ms; ms auto-converted)'
+    } else if (isReverb && lowerParam === 'roomsize') {
+      entry.hint = 'static algorithm selector (do not automate)'
     } else if (isPitch && (pName === 'Heel' || pName === 'HeelShift')) {
-      entry.hint = 'semitones at heel (use 0 for dry/unison start of pitch sweep)'
+      entry.hint = 'semitones at heel (use 0 for dry/unison sweep, or target offset when Mix=1)'
     } else if (isPitch && (pName === 'Toe' || pName === 'ToeShift')) {
-      entry.hint = 'semitones at toe (+12=+1oct, +24=+2oct)'
+      entry.hint = 'semitones at toe (-1=Eb, -2=D Std, +12=+1oct, +24=+2oct)'
     } else if (isPitch && (pName === 'Pedal' || pName === 'Position')) {
       entry.hint = '0=Heel pitch active, 1=Toe pitch active'
+    } else if (isMsStoredAsSecondsParam(pName, pDef, model)) {
+      entry.unit = 's'
+      entry.hint = 'seconds (ms auto-converted)'
+    } else if (isHzFrequencyParam(pName, pDef, model)) {
+      entry.unit = 'Hz'
+    } else if (
+      pDef.unit &&
+      ['db', 's', 'degrees', 'oct', 'pan'].includes(pDef.unit.toLowerCase())
+    ) {
+      entry.unit = pDef.unit
     }
+
+    if (!entry.hint && isUsefulNote(pDef.note)) {
+      entry.hint = pDef.note
+    }
+
     compactParams[pName] = entry
+  }
+  if (model.harnessParams?.includes('Trails') && !('Trails' in compactParams)) {
+    compactParams.Trails = {
+      type: 'boolean',
+      default: true,
+      hint: 'keep delay/reverb decay ringing when block is bypassed',
+    }
   }
   return compactParams
 }
@@ -365,16 +468,65 @@ export function buildCompactLocalParams(
  * preserving flowIndex, blockKey, type, path, position, ON/OFF state, and slot modelIds while
  * omitting raw untouched float maps (local models inspect target schemas via get_helix_model_params).
  */
+function formatSingleSlotStateMeta(
+  blockType: string,
+  slot: DecodedPresetSummary['flows'][number]['blocks'][number]['slots'][number]
+): string {
+  const p = slot.params ?? {}
+  const round2 = (n: number) => Number(n.toFixed(2))
+  const parts: string[] = []
+
+  if (blockType === 'split') {
+    if (typeof p.RouteTo === 'number') parts.push(`RouteTo:${round2(p.RouteTo)}`)
+    if (typeof p.BalanceA === 'number') parts.push(`BalA:${round2(p.BalanceA)}`)
+    if (typeof p.BalanceB === 'number') parts.push(`BalB:${round2(p.BalanceB)}`)
+    if (typeof p.Frequency === 'number') parts.push(`Freq:${Math.round(p.Frequency)}Hz`)
+    if (typeof p.Threshold === 'number') parts.push(`Thresh:${round2(p.Threshold)}dB`)
+    if (typeof p.Reverse === 'boolean' && p.Reverse) parts.push('Rev:true')
+  } else if (blockType === 'join') {
+    if (typeof p['A Level'] === 'number' && p['A Level'] !== 0) parts.push(`ALvl:${round2(p['A Level'])}dB`)
+    if (typeof p['B Level'] === 'number' && p['B Level'] !== 0) parts.push(`BLvl:${round2(p['B Level'])}dB`)
+    if (typeof p['A Pan'] === 'number') parts.push(`APan:${round2(p['A Pan'])}`)
+    if (typeof p['B Pan'] === 'number') parts.push(`BPan:${round2(p['B Pan'])}`)
+    if (p['B Polarity'] === true) parts.push('BPol:Invert')
+  } else if (slot.category === 'pitch') {
+    const heel = typeof p.HeelShift === 'number' ? p.HeelShift : typeof p.Heel === 'number' ? p.Heel : undefined
+    const toe = typeof p.ToeShift === 'number' ? p.ToeShift : typeof p.Toe === 'number' ? p.Toe : undefined
+    const pedal = typeof p.Position === 'number' ? p.Position : typeof p.Pedal === 'number' ? p.Pedal : undefined
+    if (heel !== undefined) parts.push(`Heel:${Math.round(heel)}`)
+    if (toe !== undefined) parts.push(`Toe:${Math.round(toe)}`)
+    if (pedal !== undefined) parts.push(`Pedal:${round2(pedal)}`)
+    if (typeof p.Interval === 'number') parts.push(`Int:${Math.round(p.Interval)}`)
+    if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
+  } else if (slot.category === 'wah') {
+    const mix = typeof p.Mix === 'number' ? p.Mix : undefined
+    const lvl = typeof p.Level === 'number' ? p.Level : undefined
+    const fcHigh = typeof p.FcHigh === 'number' ? p.FcHigh : undefined
+    if ((mix !== undefined && mix < 0.8) || (lvl !== undefined && lvl < -3) || (fcHigh !== undefined && fcHigh <= 800)) {
+      if (typeof p.Pedal === 'number') parts.push(`Pedal:${round2(p.Pedal)}`)
+      if (mix !== undefined) parts.push(`Mix:${round2(mix)}`)
+      if (lvl !== undefined) parts.push(`Lvl:${round2(lvl)}dB`)
+      if (fcHigh !== undefined) parts.push(`FcHigh:${Math.round(fcHigh)}Hz`)
+    }
+  } else if (slot.modelId === 'VIC_FeedbackSim' && p.Enable === false) {
+    parts.push('Enable:false')
+  }
+
+  return parts.length > 0 ? `(${parts.join(',')})` : ''
+}
+
 function formatBlockSlotsForLocal(
   block: DecodedPresetSummary['flows'][number]['blocks'][number],
-  includeDualCabStereoMeta = false
+  includeStateMeta = false
 ): string {
   if (block.slots.length <= 1) {
-    return block.slots.map((s) => s.modelId).join(' + ')
+    return block.slots
+      .map((s) => `${s.modelId}${includeStateMeta ? formatSingleSlotStateMeta(block.type, s) : ''}`)
+      .join(' + ')
   }
   return block.slots
     .map((s, idx) => {
-      if (!includeDualCabStereoMeta || block.type !== 'cab') {
+      if (!includeStateMeta || block.type !== 'cab') {
         return `slot${idx}=${s.modelId}`
       }
       const pan = typeof s.params?.Pan === 'number' ? Number(s.params.Pan.toFixed(2)) : undefined
@@ -401,7 +553,7 @@ export function formatCompactPresetContextForLocal(
         const typeLabel = b.type === 'cab' && b.slots.length > 1 ? 'cab,dual' : b.type
         return `${f.flowIndex}:${b.blockKey}(${typeLabel},p${b.path}@${b.position}):${formatBlockSlotsForLocal(
           b,
-          b.type === 'cab' && b.slots.length > 1
+          true
         )} [${b.enabled ? 'ON' : 'OFF'}]`
       })
     ),
@@ -474,7 +626,28 @@ export interface DuplicateCategoryGroup {
 }
 
 const DUPLICATE_CATEGORY_KEYWORDS: Partial<Record<HelixModelCategory, string[]>> = {
-  pitch: ['whammy', 'wham', 'pitch', 'octav', 'shifter', 'harmon'],
+  pitch: [
+    'whammy',
+    'wham',
+    'pitch',
+    'octav',
+    'shifter',
+    'harmon',
+    'detun',
+    'downtun',
+    'drop d',
+    'drop c',
+    'drop b',
+    'drop a',
+    'drop tuning',
+    'tuning',
+    'tune down',
+    'tune up',
+    'half step',
+    'whole step',
+    'semitone',
+    'capo',
+  ],
   delay: ['delay', 'echo', 'slapback'],
   reverb: ['reverb', 'verb', 'spring', 'hall', 'plate'],
   distortion: ['distortion', 'overdrive', 'drive', 'fuzz', 'boost', 'screamer', 'od'],
@@ -490,6 +663,23 @@ const DUPLICATE_CATEGORY_KEYWORDS: Partial<Record<HelixModelCategory, string[]>>
  * Scans processing blocks across all flows and returns FX/amp/cab categories
  * that appear 2 or more times in the active preset.
  */
+const DUPLICATE_CATEGORY_PRIORITY: Record<HelixModelCategory, number> = {
+  pitch: 0,
+  amp: 1,
+  cab: 2,
+  distortion: 3,
+  wah: 4,
+  dynamics: 5,
+  eq: 6,
+  filter: 7,
+  synth: 8,
+  modulation: 9,
+  delay: 10,
+  reverb: 11,
+  routing: 12,
+  other: 13,
+}
+
 export function findDuplicateCategoryGroups(
   summary: DecodedPresetSummary
 ): DuplicateCategoryGroup[] {
@@ -524,6 +714,11 @@ export function findDuplicateCategoryGroups(
       groups.push({ category, blocks })
     }
   }
+  groups.sort(
+    (a, b) =>
+      (DUPLICATE_CATEGORY_PRIORITY[a.category] ?? 99) -
+      (DUPLICATE_CATEGORY_PRIORITY[b.category] ?? 99)
+  )
   return groups
 }
 
@@ -718,7 +913,8 @@ export function analyzeDuplicateTargetIntent(
     }
   }
 
-  // Multi-turn follow-up resolution (e.g. "the second one", "option 1", "2")
+  // Multi-turn follow-up resolution ("Option A", "Option B", "Option 1", "2", "for chords", etc.)
+  let priorTurnClarifiedThisGroup = false
   if (isMsgArray && userOrMessages.length >= 2) {
     let lastUserIdx = -1
     for (let i = userOrMessages.length - 1; i >= 0; i--) {
@@ -727,10 +923,19 @@ export function analyzeDuplicateTargetIntent(
         break
       }
     }
+    let prevAssistantIdx = -1
     let prevAssistantText = ''
     for (let i = lastUserIdx - 1; i >= 0; i--) {
       if (userOrMessages[i].role === 'assistant') {
+        prevAssistantIdx = i
         prevAssistantText = userOrMessages[i].content.toLowerCase()
+        break
+      }
+    }
+    let prevUserText = ''
+    for (let i = prevAssistantIdx - 1; i >= 0; i--) {
+      if (userOrMessages[i].role === 'user') {
+        prevUserText = stripPresetContext(userOrMessages[i].content).toLowerCase()
         break
       }
     }
@@ -767,6 +972,10 @@ export function analyzeDuplicateTargetIntent(
       mentionedInAssistant.sort((a, b) => a.pos - b.pos)
 
       if (mentionedInAssistant.length >= 2) {
+        if (prevUserText && keywords.some((kw) => prevUserText.includes(kw))) {
+          priorTurnClarifiedThisGroup = true
+        }
+
         if (/\b(both|all)\b/.test(lower)) {
           return {
             status: 'all',
@@ -775,42 +984,98 @@ export function analyzeDuplicateTargetIntent(
           }
         }
 
-        const ordinalChecks: Array<{ idx: number; match: boolean }> = [
+        const optionSelectors: Array<{ idx: number; letter: string; num: number; match: boolean }> = [
           {
             idx: 0,
+            letter: 'a',
+            num: 1,
             match:
-              /\b(first|1st|former|option\s*1|choice\s*1|number\s*1|item\s*1)\b/.test(lower) ||
-              /^\s*#?1(?:\s*[.):-]|\s*$)/.test(lower),
+              /\b(first|1st|former|(?:option|choice|number|item)\s*(?:1|a))\b/.test(lower) ||
+              /^\s*#?(?:1|a)(?:\s*[.):-]|\s*$)/.test(lower),
           },
           {
             idx: 1,
+            letter: 'b',
+            num: 2,
             match:
-              /\b(second|2nd|latter|option\s*2|choice\s*2|number\s*2|item\s*2)\b/.test(lower) ||
-              /^\s*#?2(?:\s*[.):-]|\s*$)/.test(lower),
+              /\b(second|2nd|latter|(?:option|choice|number|item)\s*(?:2|b))\b/.test(lower) ||
+              /^\s*#?(?:2|b)(?:\s*[.):-]|\s*$)/.test(lower),
           },
           {
             idx: 2,
+            letter: 'c',
+            num: 3,
             match:
-              /\b(third|3rd|option\s*3|choice\s*3|number\s*3|item\s*3)\b/.test(lower) ||
-              /^\s*#?3(?:\s*[.):-]|\s*$)/.test(lower),
+              /\b(third|3rd|(?:option|choice|number|item)\s*(?:3|c))\b/.test(lower) ||
+              /^\s*#?(?:3|c)(?:\s*[.):-]|\s*$)/.test(lower),
           },
         ]
 
-        const matchedOrdinals = ordinalChecks.filter(
+        const matchedOrdinals = optionSelectors.filter(
           (o) => o.match && o.idx < mentionedInAssistant.length
         )
         if (matchedOrdinals.length === 1) {
+          const sel = matchedOrdinals[0]
+          // First check if an explicit `Option A:` / `1.` line in prevAssistantText binds directly to a block
+          const labelRe = new RegExp(
+            `^\\s*(?:[-*•]\\s*)?(?:\\*\\*)?(?:(?:option|choice|item)\\s*(?:${sel.letter}|${sel.num})\\b|(?:${sel.letter}|${sel.num})[.):])`,
+            'i'
+          )
+          for (const rawLine of prevAssistantText.split('\n')) {
+            if (!labelRe.test(rawLine)) continue
+            const lineCompact = rawLine.replace(/[^a-z0-9]/g, '')
+            const lineTokens = rawLine.split(/[^a-z0-9]+/).filter(Boolean)
+            const lineHits = blockTokens.filter(
+              (bt) => findBlockMatchPosition(rawLine, lineCompact, lineTokens, bt) >= 0
+            )
+            if (lineHits.length === 1) {
+              return {
+                status: 'explicit',
+                matchedBlockKeys: [lineHits[0].key],
+                explicitDisableKeys: [],
+              }
+            }
+          }
           return {
             status: 'explicit',
-            matchedBlockKeys: [mentionedInAssistant[matchedOrdinals[0].idx].key],
+            matchedBlockKeys: [mentionedInAssistant[sel.idx].key],
             explicitDisableKeys: [],
+          }
+        }
+
+        // Semantic pitch-role disambiguation ("for chords" / "whole guitar" vs "single notes" / "solo")
+        if (group.category === 'pitch') {
+          const wantsPoly =
+            /\b(chords?|whole[-\s]?guitar|all\s+strings|rhythm|main\s+riff)\b/.test(lower) &&
+            !/\b(solo|single[-\s]?notes?|monophonic)\b/.test(lower)
+          const wantsMono =
+            /\b(single[-\s]?notes?|whammy\s+bar|for\s+the\s+solo|solo\s+only)\b/.test(lower) &&
+            !/\b(chords?|whole[-\s]?guitar|all\s+strings)\b/.test(lower)
+          if (wantsPoly) {
+            const polyCandidates = group.blocks.filter((b) => /poly/i.test(b.modelId))
+            if (polyCandidates.length === 1) {
+              return {
+                status: 'explicit',
+                matchedBlockKeys: [`${polyCandidates[0].flowIndex}:${polyCandidates[0].blockKey}`],
+                explicitDisableKeys: [],
+              }
+            }
+          } else if (wantsMono) {
+            const monoCandidates = group.blocks.filter((b) => /mono/i.test(b.modelId))
+            if (monoCandidates.length === 1) {
+              return {
+                status: 'explicit',
+                matchedBlockKeys: [`${monoCandidates[0].flowIndex}:${monoCandidates[0].blockKey}`],
+                explicitDisableKeys: [],
+              }
+            }
           }
         }
       }
     }
   }
 
-  if (mentionsCategory) {
+  if (mentionsCategory || priorTurnClarifiedThisGroup) {
     return { status: 'ambiguous', matchedBlockKeys: [], explicitDisableKeys: [] }
   }
 
@@ -846,7 +1111,69 @@ export function applyModifyHelixTemplate(
   const droppedParams: string[] = []
   const warnings: string[] = []
 
-  const rawUpdates = Array.isArray(input.updates) ? input.updates : []
+  const rawUpdates: Array<Record<string, unknown> | unknown> = []
+  if (Array.isArray(input.updates)) {
+    for (const upd of input.updates) {
+      if (!upd || typeof upd !== 'object' || Array.isArray(upd)) {
+        rawUpdates.push(upd)
+        continue
+      }
+      const clone = { ...(upd as Record<string, unknown>) }
+      const flowIdx = typeof clone.flowIndex === 'number' ? clone.flowIndex : 0
+      const blockKey = String(clone.blockKey ?? '')
+      const targetBlock = doc.preset.flow[flowIdx]?.[blockKey]
+      const isDualCab =
+        targetBlock?.type === 'cab' &&
+        Array.isArray(targetBlock.slot) &&
+        targetBlock.slot.length >= 2
+      const pObj =
+        clone.params && typeof clone.params === 'object' && !Array.isArray(clone.params)
+          ? (clone.params as Record<string, unknown>)
+          : undefined
+      if (
+        isDualCab &&
+        clone.slotIndex === undefined &&
+        pObj &&
+        ((pObj.slot0 && typeof pObj.slot0 === 'object' && !Array.isArray(pObj.slot0)) ||
+          (pObj.slot1 && typeof pObj.slot1 === 'object' && !Array.isArray(pObj.slot1)))
+      ) {
+        const sharedParams: Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(pObj)) {
+          if (k !== 'slot0' && k !== 'slot1') sharedParams[k] = v
+        }
+        for (const [slotKey, sIdx] of [
+          ['slot0', 0],
+          ['slot1', 1],
+        ] as const) {
+          const rawSlot = pObj[slotKey]
+          if (!rawSlot || typeof rawSlot !== 'object' || Array.isArray(rawSlot)) continue
+          const slotRec = rawSlot as Record<string, unknown>
+          const slotModel =
+            typeof slotRec.model === 'string'
+              ? slotRec.model
+              : typeof slotRec.modelId === 'string'
+                ? slotRec.modelId
+                : typeof clone.model === 'string'
+                  ? clone.model
+                  : undefined
+          const nestedParams =
+            slotRec.params && typeof slotRec.params === 'object' && !Array.isArray(slotRec.params)
+              ? (slotRec.params as Record<string, unknown>)
+              : Object.fromEntries(
+                  Object.entries(slotRec).filter(([k]) => k !== 'model' && k !== 'modelId')
+                )
+          rawUpdates.push({
+            ...clone,
+            slotIndex: sIdx,
+            ...(slotModel !== undefined ? { model: slotModel } : {}),
+            params: { ...sharedParams, ...nestedParams },
+          })
+        }
+        continue
+      }
+      rawUpdates.push(clone)
+    }
+  }
   const blockedUpdateIndices = new Set<number>()
   const stripParamsUpdateIndices = new Set<number>()
   const allExplicitDisableKeys = new Set<string>()
@@ -859,66 +1186,142 @@ export function applyModifyHelixTemplate(
   const intentInput: string | Array<{ role: 'user' | 'assistant'; content: string }> =
     opts.messages && opts.messages.length > 0 ? opts.messages : strippedLatestUserMsg
 
-  // Duplicate-FX targeting & clarification guardrails (Scenario 4)
+  // Duplicate-FX targeting, wrong-blockKey sibling redirect & pitch-first clarification (Scenario 4)
   const currentDecoded = decodeHspString(serializeHspDocument(doc))
   if (currentDecoded.ok && currentDecoded.summary) {
     const duplicateGroups = findDuplicateCategoryGroups(currentDecoded.summary)
 
-    for (const group of duplicateGroups) {
-      const groupKeyMap = new Map(
-        group.blocks.map((b) => [`${b.flowIndex}:${b.blockKey}`, b])
-      )
-      const referencedEntries: Array<{
-        idx: number
-        u: { flowIndex?: number; blockKey?: string; enabled?: boolean; params?: unknown }
-        key: string
-      }> = []
+    type ReferencedDuplicateEntry = {
+      idx: number
+      u: {
+        flowIndex?: number
+        blockKey?: string
+        enabled?: boolean
+        model?: string
+        params?: unknown
+      }
+      key: string
+    }
 
-      rawUpdates.forEach((upd, idx) => {
-        if (!upd || typeof upd !== 'object') return
-        const u = upd as {
-          flowIndex?: number
-          blockKey?: string
-          enabled?: boolean
-          params?: unknown
-        }
-        const key = `${typeof u.flowIndex === 'number' ? u.flowIndex : 0}:${String(u.blockKey ?? '')}`
-        if (
-          groupKeyMap.has(key) &&
-          (typeof u.enabled === 'boolean' || (u.params && typeof u.params === 'object'))
-        ) {
-          referencedEntries.push({ idx, u, key })
-        }
-      })
+    const evaluatedGroups = duplicateGroups
+      .map((group) => {
+        const groupKeyMap = new Map(
+          group.blocks.map((b) => [`${b.flowIndex}:${b.blockKey}`, b])
+        )
+        const referencedEntries: ReferencedDuplicateEntry[] = []
 
-      if (referencedEntries.length === 0) continue
-
-      const intent = analyzeDuplicateTargetIntent(intentInput, group)
-
-      if (intent.status === 'ambiguous') {
-        const disabledCount = group.blocks.filter((b) => !b.enabled).length
-        const triesToEnable = referencedEntries.some(({ u }) => u.enabled === true)
-        if (group.blocks.length >= 2 && (!triesToEnable || disabledCount >= 2)) {
-          return {
-            ok: false,
-            needsClarification: true,
-            category: group.category,
-            candidates: group.blocks.map((b) => ({
-              flowIndex: b.flowIndex,
-              blockKey: b.blockKey,
-              modelId: b.modelId,
-              currentlyEnabled: b.enabled,
-            })),
-            instruction:
-              'STOP calling tools. Ask the user which specific block from the active preset they want to enable/disable/tweak, listing each candidate modelId, blockKey, and current ON/OFF state.',
+        rawUpdates.forEach((upd, idx) => {
+          if (!upd || typeof upd !== 'object') return
+          const u = upd as ReferencedDuplicateEntry['u']
+          const key = `${typeof u.flowIndex === 'number' ? u.flowIndex : 0}:${String(u.blockKey ?? '')}`
+          if (
+            groupKeyMap.has(key) &&
+            (typeof u.enabled === 'boolean' ||
+              typeof u.model === 'string' ||
+              (u.params && typeof u.params === 'object'))
+          ) {
+            referencedEntries.push({ idx, u, key })
           }
-        }
-      } else if (intent.status === 'explicit') {
+        })
+
+        if (referencedEntries.length === 0) return null
+        const intent = analyzeDuplicateTargetIntent(intentInput, group)
+        return { group, groupKeyMap, referencedEntries, intent }
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== null)
+
+    const buildClarificationResponse = (group: DuplicateCategoryGroup) => ({
+      ok: false,
+      needsClarification: true,
+      category: group.category,
+      candidates: group.blocks.map((b) => ({
+        flowIndex: b.flowIndex,
+        blockKey: b.blockKey,
+        modelId: b.modelId,
+        currentlyEnabled: b.enabled,
+      })),
+      instruction:
+        group.category === 'pitch'
+          ? 'STOP calling tools. Ask the user which specific pitch block from the active preset they want to use (e.g., Poly for full-chord/whole-guitar detuning vs. Mono for single-note solos/whammy sweeps), listing each candidate modelId, blockKey, and current ON/OFF state.'
+          : 'STOP calling tools. Ask the user which specific block from the active preset they want to enable/disable/tweak, listing each candidate modelId, blockKey, and current ON/OFF state.',
+    })
+
+    // Pass 1: Explicitly ambiguous user requests first (with `pitch` prioritized ahead of `delay`, etc.)
+    for (const { group, referencedEntries, intent } of evaluatedGroups) {
+      if (intent.status !== 'ambiguous') continue
+      const disabledCount = group.blocks.filter((b) => !b.enabled).length
+      const triesToEnable = referencedEntries.some(({ u }) => u.enabled === true)
+      if (
+        group.blocks.length >= 2 &&
+        (group.category === 'pitch' || !triesToEnable || disabledCount >= 2)
+      ) {
+        return buildClarificationResponse(group)
+      }
+    }
+
+    // Pass 2: Handle `explicit` targets (including wrong-blockKey sibling redirect) and `none` groups
+    for (const { group, groupKeyMap, referencedEntries, intent } of evaluatedGroups) {
+      if (intent.status === 'explicit') {
         const matchedSet = new Set(intent.matchedBlockKeys)
         const disableSet = new Set(intent.explicitDisableKeys)
         for (const dk of intent.explicitDisableKeys) {
           allExplicitDisableKeys.add(dk)
         }
+
+        // Wrong-blockKey sibling redirect:
+        // When the user unambiguously named 1 target block (e.g. `0:b14` WhamMono), no active update
+        // targets `0:b14`, and 1 active update mistakenly targeted an unrequested sibling (`0:b04`),
+        // redirect that update onto the requested target block instead of leaving both blocks OFF.
+        if (intent.matchedBlockKeys.length === 1) {
+          const targetCompKey = intent.matchedBlockKeys[0]
+          const targetOrigBlock = groupKeyMap.get(targetCompKey)
+          const hasActiveTargetEntry = referencedEntries.some(
+            (e) =>
+              e.key === targetCompKey &&
+              (e.u.enabled === true ||
+                (e.u.enabled !== false &&
+                  (Boolean(e.u.params && typeof e.u.params === 'object') ||
+                    typeof e.u.model === 'string')))
+          )
+          const misaddressedCandidates = referencedEntries.filter((e) => {
+            if (matchedSet.has(e.key)) return false
+            const origSibling = groupKeyMap.get(e.key)
+            if (!origSibling) return false
+            return e.u.enabled === true || (!origSibling.enabled && e.u.enabled !== false)
+          })
+
+          if (targetOrigBlock && !hasActiveTargetEntry && misaddressedCandidates.length === 1) {
+            const misEntry = misaddressedCandidates[0]
+            const misOrigBlock = groupKeyMap.get(misEntry.key)
+            const targetUpdateObj = rawUpdates[misEntry.idx]
+            if (targetUpdateObj && typeof targetUpdateObj === 'object') {
+              ;(targetUpdateObj as Record<string, unknown>).flowIndex = targetOrigBlock.flowIndex
+              ;(targetUpdateObj as Record<string, unknown>).blockKey = targetOrigBlock.blockKey
+              // If the LLM also sent a swapped `enabled: false` on the requested target block, move that
+              // explicit disable onto the unrequested sibling so the requested block stays ON.
+              if (!disableSet.has(targetCompKey) && misOrigBlock) {
+                for (const other of referencedEntries) {
+                  if (other.idx !== misEntry.idx && other.key === targetCompKey && other.u.enabled === false) {
+                    const otherObj = rawUpdates[other.idx]
+                    if (otherObj && typeof otherObj === 'object') {
+                      ;(otherObj as Record<string, unknown>).flowIndex = misOrigBlock.flowIndex
+                      ;(otherObj as Record<string, unknown>).blockKey = misOrigBlock.blockKey
+                      other.key = `${misOrigBlock.flowIndex}:${misOrigBlock.blockKey}`
+                    }
+                  }
+                }
+              }
+              const fromLabel = misOrigBlock
+                ? `${misOrigBlock.flowIndex}:${misOrigBlock.blockKey} (${misOrigBlock.modelId})`
+                : misEntry.key
+              misEntry.key = targetCompKey
+              warnings.push(
+                `Redirected ${group.category} update from unrequested sibling ${fromLabel} to requested ${targetCompKey} (${targetOrigBlock.modelId}).`
+              )
+            }
+          }
+        }
+
         const targetLabels =
           intent.matchedBlockKeys.length > 0
             ? intent.matchedBlockKeys
@@ -957,6 +1360,25 @@ export function applyModifyHelixTemplate(
           }
         }
       } else if (intent.status === 'none') {
+        if (group.category === 'pitch') {
+          // Option B non-destructive pitch guard: when the user did NOT ask for pitch/detuning,
+          // keep bypassed pitch blocks OFF without aborting the rest of the preset save.
+          for (const { idx, u, key } of referencedEntries) {
+            const origBlock = groupKeyMap.get(key)
+            if (!origBlock) continue
+            if (u.enabled === true || (!origBlock.enabled && u.enabled !== false)) {
+              blockedUpdateIndices.add(idx)
+              skippedUnrequestedSiblings.push(
+                `Kept pitch block ${key} (${origBlock.modelId}) OFF: user did not request pitch shifting/detuning`
+              )
+              warnings.push(
+                `Kept pitch block ${key} (${origBlock.modelId}) OFF because the user did not ask to detune; report the song's tuning and offer PolyWham/WhamMono in your summary.`
+              )
+            }
+          }
+          continue
+        }
+
         const enablingDisabledKeys = new Set<string>()
         for (const { u, key } of referencedEntries) {
           if (u.enabled !== true) continue
@@ -966,19 +1388,7 @@ export function applyModifyHelixTemplate(
           }
         }
         if (enablingDisabledKeys.size >= 2) {
-          return {
-            ok: false,
-            needsClarification: true,
-            category: group.category,
-            candidates: group.blocks.map((b) => ({
-              flowIndex: b.flowIndex,
-              blockKey: b.blockKey,
-              modelId: b.modelId,
-              currentlyEnabled: b.enabled,
-            })),
-            instruction:
-              'STOP calling tools. Ask the user which specific block from the active preset they want to enable/disable/tweak, listing each candidate modelId, blockKey, and current ON/OFF state.',
-          }
+          return buildClarificationResponse(group)
         }
       }
     }
@@ -988,7 +1398,15 @@ export function applyModifyHelixTemplate(
     doc.meta.name = input.name.trim()
   }
   if (typeof input.tempo === 'number' && Number.isFinite(input.tempo)) {
-    doc.preset.params.tempo = input.tempo
+    const clampedTempo = Number(Math.min(300, Math.max(20, input.tempo)).toFixed(2))
+    doc.preset.params.tempo = clampedTempo
+    if (Array.isArray(doc.preset.snapshots)) {
+      for (const snap of doc.preset.snapshots) {
+        if (snap && typeof snap === 'object') {
+          snap.tempo = clampedTempo
+        }
+      }
+    }
   }
 
   const activeSnap =
@@ -1000,10 +1418,14 @@ export function applyModifyHelixTemplate(
   const userExplicitlyMentionsCabPan = /\b(pan|panned|panning|center|mono\s+cab)\b/i.test(
     strippedLatestUserMsg
   )
+  const userExplicitlyMentionsPolarity = /\b(polarity|phase|invert|inverted|out\s+of\s+phase)\b/i.test(
+    strippedLatestUserMsg
+  )
   const touchedDualCabBlocks = new Map<
     string,
     { flowIdx: number; blockKey: string; explicitPositiveDelaySlots: Set<number> }
   >()
+  const touchedSplitJoinKeys = new Set<string>()
 
   for (let updIdx = 0; updIdx < rawUpdates.length; updIdx++) {
     if (blockedUpdateIndices.has(updIdx)) continue
@@ -1027,17 +1449,29 @@ export function applyModifyHelixTemplate(
       continue
     }
 
-    const isRoutingBlock =
-      block.type === 'input' ||
-      block.type === 'output' ||
-      block.type === 'split' ||
-      block.type === 'join'
+    const isInputOrOutputBlock = block.type === 'input' || block.type === 'output'
+    const isSplitOrJoinBlock = block.type === 'split' || block.type === 'join'
+    const isRoutingBlock = isInputOrOutputBlock || isSplitOrJoinBlock
 
-    if (lockStructure && isRoutingBlock) {
+    if (lockStructure && isInputOrOutputBlock) {
       skippedStructuralEdits.push(
         `Skipped routing block ${flowIdx}:${blockKey} (${block.type}) while lockStructure=true`
       )
       continue
+    }
+
+    // When lockStructure=true on split/join blocks, allow safe non-structural parameter tuning
+    // (RouteTo, Frequency, Threshold, Attack, Decay, Reverse, A Level, B Level, Level), while
+    // strictly blocking bypass toggles, model swaps, and stereo Pan/Balance changes.
+    let skipEnabledChangeOnLockedSplitJoin = false
+    if (lockStructure && isSplitOrJoinBlock && typeof u.enabled === 'boolean') {
+      const curEnabledVal = block['@enabled']?.value ?? true
+      if (u.enabled !== curEnabledVal) {
+        skippedStructuralEdits.push(
+          `Skipped bypass change on ${flowIdx}:${blockKey} (${block.type}) while lockStructure=true`
+        )
+        skipEnabledChangeOnLockedSplitJoin = true
+      }
     }
 
     // Scenario 6: Protect routing blocks from accidental bypass even when lockStructure=false
@@ -1059,7 +1493,7 @@ export function applyModifyHelixTemplate(
     }
 
     // Scenario 3a: Update @enabled.value and sync @enabled.snapshots[activeSnap] when present
-    if (typeof u.enabled === 'boolean') {
+    if (typeof u.enabled === 'boolean' && !skipEnabledChangeOnLockedSplitJoin) {
       const prevEnabled = block['@enabled'] ?? { value: u.enabled }
       const nextEnabled: HspBlock['@enabled'] = {
         ...prevEnabled,
@@ -1075,6 +1509,33 @@ export function applyModifyHelixTemplate(
         nextEnabled.snapshots = nextSnaps
       }
       block['@enabled'] = nextEnabled
+
+      // Double-switch safeguard for VIC_FeedbackSim: enabling the block also enables its internal `Enable` parameter unless explicitly set false
+      const primarySlot = Array.isArray(block.slot) ? block.slot[0] : undefined
+      const explicitInternalEnableFalse =
+        u.params &&
+        typeof u.params === 'object' &&
+        !Array.isArray(u.params) &&
+        (u.params as Record<string, unknown>).Enable === false
+      if (
+        u.enabled === true &&
+        primarySlot?.model === 'VIC_FeedbackSim' &&
+        primarySlot.params?.Enable?.value === false &&
+        !explicitInternalEnableFalse
+      ) {
+        const prevInternal = primarySlot.params.Enable
+        const nextInternal: HspParamValue = { ...prevInternal, value: true }
+        if (
+          Array.isArray(prevInternal.snapshots) &&
+          activeSnap >= 0 &&
+          activeSnap < prevInternal.snapshots.length
+        ) {
+          const snaps = [...prevInternal.snapshots]
+          snaps[activeSnap] = true
+          nextInternal.snapshots = snaps
+        }
+        primarySlot.params.Enable = nextInternal
+      }
     }
 
     if (stripParamsUpdateIndices.has(updIdx)) {
@@ -1147,9 +1608,23 @@ export function applyModifyHelixTemplate(
             (b) => b.path === block.path && b.position > block.position && b.type === 'amp'
           )
           let upstreamStereoActive = false
-          const upstreamOnPath = Object.values(flow)
-            .filter((b) => b.path === block.path && b.position < block.position)
-            .sort((a, b) => a.position - b.position)
+          const splitOnPath0 =
+            block.path === 1
+              ? Object.values(flow)
+                  .filter((b) => b.path === 0 && b.type === 'split' && b.position <= block.position)
+                  .sort((a, b) => b.position - a.position)[0]
+              : undefined
+          const preSplitPath0Blocks = splitOnPath0
+            ? Object.values(flow)
+                .filter((b) => b.path === 0 && b.position < splitOnPath0.position)
+                .sort((a, b) => a.position - b.position)
+            : []
+          const upstreamOnPath = [
+            ...preSplitPath0Blocks,
+            ...Object.values(flow)
+              .filter((b) => b.path === block.path && b.position < block.position)
+              .sort((a, b) => a.position - b.position),
+          ]
           for (const ub of upstreamOnPath) {
             if (ub.type === 'amp') {
               upstreamStereoActive = false
@@ -1229,14 +1704,36 @@ export function applyModifyHelixTemplate(
         const lowerKey = pKey.toLowerCase()
         if (
           lockStructure &&
-          (lowerKey === 'pan' || lowerKey.endsWith('pan')) &&
+          (lowerKey === 'pan' ||
+            lowerKey.endsWith('pan') ||
+            lowerKey === 'balancea' ||
+            lowerKey === 'balanceb') &&
           (block.type === 'cab' ||
             block.type === 'split' ||
             block.type === 'join' ||
             block.type === 'output')
         ) {
           skippedStructuralEdits.push(
-            `Skipped Pan edit (${pKey}) on ${flowIdx}:${blockKey} while lockStructure=true`
+            `Skipped Pan/Balance edit (${pKey}) on ${flowIdx}:${blockKey} while lockStructure=true`
+          )
+          continue
+        }
+
+        if (isSplitOrJoinBlock && lowerKey === 'enable' && (pVal === false || pVal === 0 || String(pVal).toLowerCase() === 'false')) {
+          skippedStructuralEdits.push(
+            `Skipped internal enable=false on ${flowIdx}:${blockKey} (${block.type}) to preserve parallel routing`
+          )
+          continue
+        }
+
+        if (
+          block.type === 'join' &&
+          lowerKey.replace(/[^a-z0-9]/g, '') === 'bpolarity' &&
+          !userExplicitlyMentionsPolarity &&
+          (pVal === true || pVal === 1 || String(pVal).trim().toLowerCase() === 'invert' || String(pVal).trim().toLowerCase() === 'inverted')
+        ) {
+          warnings.push(
+            `Kept B Polarity Normal (false) on ${flowIdx}:${blockKey} to prevent parallel phase cancellation.`
           )
           continue
         }
@@ -1296,14 +1793,153 @@ export function applyModifyHelixTemplate(
         }
       }
 
+      let harnessParamChanged = false
       const modelEntry = getModel(targetSlot.model)
       if (modelEntry && modelEntry.verifiedParams) {
+        const reconciled = reconcileTimeEffectParams(modelEntry, filteredParams)
+        for (const k of Object.keys(filteredParams)) delete filteredParams[k]
+        Object.assign(filteredParams, reconciled)
+
+        // Route block-harness `Trails` (used by delays/reverbs) onto `block.harness.params.Trails`
+        for (const tKey of Object.keys(filteredParams)) {
+          if (tKey.toLowerCase() !== 'trails' || tKey in modelEntry.params) continue
+          const supportsHarnessTrails =
+            Boolean(modelEntry.harnessParams?.includes('Trails')) ||
+            modelEntry.category === 'delay' ||
+            modelEntry.category === 'reverb' ||
+            Boolean(
+              (block.harness as { params?: Record<string, unknown> } | undefined)?.params &&
+                'Trails' in
+                  ((block.harness as { params?: Record<string, unknown> }).params ?? {})
+            )
+          if (supportsHarnessTrails) {
+            const prevHarness = (block.harness ?? {}) as {
+              params?: Record<string, HspParamValue>
+              [key: string]: unknown
+            }
+            const prevHarnessParams = prevHarness.params ?? {}
+            const prevTrails = prevHarnessParams.Trails
+            const nextTrailsVal = Boolean(filteredParams[tKey])
+            const nextTrailsParam: HspParamValue = {
+              ...(prevTrails ?? {}),
+              value: nextTrailsVal,
+            }
+            if (
+              prevTrails &&
+              Array.isArray(prevTrails.snapshots) &&
+              activeSnap >= 0 &&
+              activeSnap < prevTrails.snapshots.length
+            ) {
+              const nextSnaps = [...prevTrails.snapshots]
+              nextSnaps[activeSnap] = nextTrailsVal
+              nextTrailsParam.snapshots = nextSnaps
+            }
+            ;(block as unknown as { harness: Record<string, unknown> }).harness = {
+              ...prevHarness,
+              params: {
+                ...prevHarnessParams,
+                Trails: nextTrailsParam,
+              },
+            }
+            delete filteredParams[tKey]
+            harnessParamChanged = true
+          }
+        }
+
+        if (modelEntry.category === 'pitch') {
+          const pitchAliases: Array<[string, string]> = [
+            ['HeelShift', 'Heel'],
+            ['ToeShift', 'Toe'],
+            ['Position', 'Pedal'],
+            ['Heel', 'HeelShift'],
+            ['Toe', 'ToeShift'],
+            ['Pedal', 'Position'],
+          ]
+          for (const [fromKey, toKey] of pitchAliases) {
+            if (
+              fromKey in filteredParams &&
+              !(fromKey in modelEntry.params) &&
+              toKey in modelEntry.params &&
+              !(toKey in filteredParams)
+            ) {
+              filteredParams[toKey] = filteredParams[fromKey]
+              delete filteredParams[fromKey]
+            }
+          }
+        }
+
         for (const pKey of Object.keys(filteredParams)) {
-          if (!(pKey in modelEntry.params)) {
+          const pSchema = modelEntry.params[pKey]
+          if (!pSchema) {
+            delete filteredParams[pKey]
             droppedParams.push(
               `${flowIdx}:${blockKey} (${targetSlot.model}) ignored unknown param '${pKey}'`
             )
+            continue
           }
+          const rawNum =
+            typeof filteredParams[pKey] === 'number'
+              ? (filteredParams[pKey] as number)
+              : Number(filteredParams[pKey])
+          if (
+            isHzFrequencyParam(pKey, pSchema, modelEntry) &&
+            isNormalizedHzUnitMistake(pKey, rawNum)
+          ) {
+            delete filteredParams[pKey]
+            const keptNote =
+              existingFlat[pKey] !== undefined
+                ? `kept existing ${String(existingFlat[pKey])} Hz`
+                : 'used safe Hz default'
+            droppedParams.push(
+              `${flowIdx}:${blockKey} (${targetSlot.model}) ignored normalized 0..1 value (${String(rawNum)}) for Hz param '${pKey}' (${keptNote})`
+            )
+            warnings.push(
+              `Ignored normalized 0..1 value (${String(rawNum)}) for Hz parameter '${pKey}' on ${flowIdx}:${blockKey} (${targetSlot.model}); ${keptNote}.`
+            )
+          }
+        }
+
+        // Parametric EQ band enable coupling & parked -24dB shelf-cut safeguard (e.g. HX2_EQParametricStereo)
+        if (modelEntry.category === 'eq') {
+          const bandEnablePairs: Array<[string[], string, string?]> = [
+            [['LowFreq', 'LowGain', 'LowQ'], 'LowEnable'],
+            [['MidFreq', 'MidGain', 'MidQ'], 'MidEnable'],
+            [['HighFreq', 'HighGain', 'HighQ'], 'HighEnable'],
+            [['LowShelfFreq', 'LowShelfGain'], 'LowShelfEnable', 'LowShelfGain'],
+            [['HighShelfFreq', 'HighShelfGain'], 'HighShelfEnable', 'HighShelfGain'],
+            [['LowCut'], 'LowCutEnable'],
+            [['HighCut'], 'HighCutEnable'],
+          ]
+          for (const [paramKeys, enableKey, shelfGainKey] of bandEnablePairs) {
+            if (!(enableKey in modelEntry.params)) continue
+            const touchedValidBandParam = paramKeys.some((k) => k in filteredParams)
+            if (touchedValidBandParam && filteredParams[enableKey] === undefined) {
+              filteredParams[enableKey] = true
+            }
+            if (
+              shelfGainKey &&
+              shelfGainKey in modelEntry.params &&
+              filteredParams[enableKey] === true &&
+              existingFlat[enableKey] === false &&
+              filteredParams[shelfGainKey] === undefined &&
+              typeof existingFlat[shelfGainKey] === 'number' &&
+              (existingFlat[shelfGainKey] as number) <= -23.5
+            ) {
+              filteredParams[shelfGainKey] = 0
+            }
+          }
+        }
+
+        // Sync VIC_FeedbackSim internal `Enable` when tuning valid params without explicit `Enable: false`
+        if (
+          targetSlot.model === 'VIC_FeedbackSim' &&
+          'Enable' in modelEntry.params &&
+          u.enabled !== false &&
+          filteredParams.Enable === undefined &&
+          existingFlat.Enable === false &&
+          Object.keys(filteredParams).length > 0
+        ) {
+          filteredParams.Enable = true
         }
       }
 
@@ -1342,7 +1978,11 @@ export function applyModifyHelixTemplate(
         const lFlow = typeof lu.flowIndex === 'number' ? lu.flowIndex : 0
         return `${lFlow}:${String(lu.blockKey ?? '')}` === blockCompositeKey && lu.enabled === false
       })
-      const appliedMeaningfulEdit = modelChanged || Object.keys(filteredParams).length > 0
+      const appliedMeaningfulEdit =
+        modelChanged || harnessParamChanged || Object.keys(filteredParams).length > 0
+      if (isSplitOrJoinBlock && appliedMeaningfulEdit) {
+        touchedSplitJoinKeys.add(blockCompositeKey)
+      }
       if (
         !isRoutingBlock &&
         appliedMeaningfulEdit &&
@@ -1473,16 +2113,17 @@ export function applyModifyHelixTemplate(
       f.blocks
         .filter(
           (b) =>
-            b.type !== 'input' &&
-            b.type !== 'output' &&
-            b.type !== 'split' &&
-            b.type !== 'join'
+            (b.type !== 'input' &&
+              b.type !== 'output' &&
+              b.type !== 'split' &&
+              b.type !== 'join') ||
+            touchedSplitJoinKeys.has(`${f.flowIndex}:${b.blockKey}`)
         )
         .map(
           (b) =>
             `${f.flowIndex}:${b.blockKey} (${b.type}): ${formatBlockSlotsForLocal(
               b,
-              b.type === 'cab' && b.slots.length > 1
+              true
             )} [${b.enabled ? 'ON' : 'OFF'}]`
         )
     )
@@ -1538,18 +2179,6 @@ async function executeHelixTool(
   const isLocal = opts.provider === 'local'
   const targetVersion = opts.targetVersion || getDefaultVersion()
   if (name === 'search_rig_tone') {
-    if (
-      opts.lockStructure &&
-      opts.currentPresetDocument &&
-      !/\b(from\s+scratch|brand[-\s]?new|new\s+preset|new\s+rig|unrelated)\b/i.test(
-        opts.latestUserMessage ?? ''
-      )
-    ) {
-      return {
-        text: 'lockStructure=true: Active preset models and routing are locked. Skip web search—call get_helix_model_params ONLY for existing preset models you will tune, then call modify_helix_template.',
-        sources: [],
-      }
-    }
     const query = String(input.query ?? '')
     const res = await searchRigTone(query, {
       mode: opts.webSearchMode,
@@ -1578,7 +2207,13 @@ async function executeHelixTool(
         category,
         targetVersion,
         count: models.length,
-        models: prioritized.slice(0, 60).map((m) => `${m.model} (${m.displayName ?? m.model})`),
+        models: prioritized
+          .slice(0, 60)
+          .map((m) =>
+            m.basedOn && m.basedOn !== m.displayName && m.basedOn !== 'Line 6 Original'
+              ? `${m.model} (${m.displayName ?? m.model} — ${m.basedOn})`
+              : `${m.model} (${m.displayName ?? m.model})`
+          ),
         note: 'Use search_helix_models with a keyword to narrow down the remaining models.',
       }
     }
@@ -1589,6 +2224,7 @@ async function executeHelixTool(
       models: models.map((m) => ({
         modelId: m.model,
         displayName: m.displayName ?? m.model,
+        ...(m.basedOn ? { basedOn: m.basedOn } : {}),
         type: m.type,
         paramCount: Object.keys(m.params).length,
       })),
@@ -1618,7 +2254,11 @@ async function executeHelixTool(
         count: models.length,
         models: models
           .slice(0, 15)
-          .map((m) => `${m.model} (${m.displayName ?? m.model}) [${m.category}]`),
+          .map((m) =>
+            m.basedOn && m.basedOn !== m.displayName && m.basedOn !== 'Line 6 Original'
+              ? `${m.model} (${m.displayName ?? m.model} — ${m.basedOn}) [${m.category}]`
+              : `${m.model} (${m.displayName ?? m.model}) [${m.category}]`
+          ),
         ...(fallbackModels ? { fallbackModels } : {}),
       }
     }
@@ -1629,6 +2269,7 @@ async function executeHelixTool(
       models: models.slice(0, 40).map((m) => ({
         modelId: m.model,
         displayName: m.displayName ?? m.model,
+        ...(m.basedOn ? { basedOn: m.basedOn } : {}),
         category: m.category,
         type: m.type,
         paramCount: Object.keys(m.params).length,
@@ -1667,6 +2308,7 @@ async function executeHelixTool(
                 resolvedModelId: em.model,
                 note: `Model "${id}" does not exist; use exact verified modelId "${em.model}".`,
                 displayName: em.displayName ?? em.model,
+                ...(em.basedOn ? { basedOn: em.basedOn } : {}),
                 category: em.category,
                 params: buildCompactLocalParams(em),
               }
@@ -1674,6 +2316,7 @@ async function executeHelixTool(
                 resolvedModelId: em.model,
                 note: `Model "${id}" does not exist; use exact verified modelId "${em.model}".`,
                 displayName: em.displayName ?? em.model,
+                ...(em.basedOn ? { basedOn: em.basedOn } : {}),
                 category: em.category,
                 type: em.type,
                 minVersion: em.minVersion,
@@ -1694,12 +2337,14 @@ async function executeHelixTool(
       } else if (isLocal) {
         result[id] = {
           displayName: m.displayName ?? m.model,
+          ...(m.basedOn ? { basedOn: m.basedOn } : {}),
           category: m.category,
           params: buildCompactLocalParams(m),
         }
       } else {
         result[id] = {
           displayName: m.displayName ?? m.model,
+          ...(m.basedOn ? { basedOn: m.basedOn } : {}),
           category: m.category,
           type: m.type,
           minVersion: m.minVersion,
@@ -1782,6 +2427,36 @@ async function executeHelixTool(
   return { error: `Unknown tool: ${name}` }
 }
 
+function formatDeterministicClarificationMessage(
+  clarification: Record<string, unknown>
+): string {
+  const category = String(clarification.category ?? 'effect')
+  const candidates = Array.isArray(clarification.candidates)
+    ? (clarification.candidates as Array<{
+        flowIndex?: number
+        blockKey?: string
+        modelId?: string
+        currentlyEnabled?: boolean
+      }>)
+    : []
+  const lines = candidates.map((c, idx) => {
+    const state = c.currentlyEnabled ? 'ON' : 'OFF'
+    const modelId = String(c.modelId ?? '')
+    const roleHint =
+      category === 'pitch'
+        ? /poly/i.test(modelId)
+          ? ' — Polyphonic (best for full-chord / whole-guitar detuning)'
+          : ' — Monophonic (best for single-note solos / whammy sweeps)'
+        : ''
+    return `${idx + 1}. **\`${modelId}\`** (Flow ${c.flowIndex ?? 0}, block \`${c.blockKey ?? ''}\`, currently **${state}**)${roleHint}`
+  })
+  const header =
+    category === 'pitch'
+      ? 'This preset contains multiple **pitch** blocks. Which specific pitch block would you like me to enable and tune?'
+      : `This preset contains multiple **${category}** blocks. Which specific block would you like me to modify?`
+  return `${header}\n\n${lines.join('\n')}\n\nReply with the model name, block key, or option (e.g., **Option 1** / **Option A** or **Option 2** / **Option B**) so I can apply your changes.`
+}
+
 async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
   const ai = new GoogleGenAI({ apiKey: opts.apiKey })
   const contents: Content[] = opts.messages.map((m) => ({
@@ -1794,6 +2469,7 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
   let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
   const latestUserMessage = getLatestUserMessage(opts.messages)
   let clarificationRequested = false
+  let pendingClarification: Record<string, unknown> | undefined
   let finalText = ''
 
   for (let turn = 0; turn < 8; turn++) {
@@ -1843,6 +2519,7 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
       )
       if (output && output.needsClarification === true) {
         clarificationRequested = true
+        pendingClarification = output
       }
       responseParts.push({
         functionResponse: { name, response: output },
@@ -1850,6 +2527,10 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
     }
 
     contents.push({ role: 'user', parts: responseParts })
+  }
+
+  if (!finalText.trim() && pendingClarification) {
+    finalText = formatDeterministicClarificationMessage(pendingClarification)
   }
 
   return {
@@ -1874,6 +2555,7 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
   let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
   const latestUserMessage = getLatestUserMessage(opts.messages)
   let clarificationRequested = false
+  let pendingClarification: Record<string, unknown> | undefined
   let finalText = ''
 
   for (let turn = 0; turn < 8; turn++) {
@@ -1945,6 +2627,7 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
       )
       if (output && output.needsClarification === true) {
         clarificationRequested = true
+        pendingClarification = output
       }
       toolResults.push({
         type: 'tool_result',
@@ -1954,6 +2637,10 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
     }
 
     conversation.push({ role: 'user', content: toolResults })
+  }
+
+  if (!finalText.trim() && pendingClarification) {
+    finalText = formatDeterministicClarificationMessage(pendingClarification)
   }
 
   return {
@@ -2146,13 +2833,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
-      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_rig_tone\`, \`search_helix_models\`, or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\` (Exception: if the user explicitly asks to build a brand-new unrelated preset from scratch rather than editing the active preset, call \`generate_helix_preset\` instead).\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Pitch/Whammy, Drive, Delay, or Reverb block), because omitting \`enabled\` leaves it OFF.\n4. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it.\n5. When modifying an existing preset, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call. Report EVERY enabled block and setting honestly from \`finalBlocks\`.\n6. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing. NEVER list unchanged blocks or routing blocks (\`b00\`, \`input\`, \`output\`, \`split\`, \`join\`), and NEVER invent \`blockKey\` values not present in the active preset.`
+      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_helix_models\` or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\` (Exception: if the user explicitly asks to build a brand-new unrelated preset from scratch rather than editing the active preset, call \`generate_helix_preset\` instead). You MAY call \`search_rig_tone\` ONCE if needed to verify a specific song's tuning, tempo, gain character, and effects.\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Drive, Delay, Reverb, EQ, or explicitly requested Pitch/Whammy block), because omitting \`enabled\` leaves it OFF. Keep specialty blocks (Acoustic Guitar Sim, PolySustain/Freeze, FeedbackSim, Rotary) OFF unless specifically needed, and do NOT bypass an already-active overdrive/distortion on rock/lead tones.\n4. Pitch/Tuning strict confirmation (Option B): Do NOT silently enable a pitch shifter just because a song uses an alternate tuning; report the song's tuning in your summary, note when Drop/Open tunings require physical re-tuning vs. uniform pitch shifting, and ask the user whether they want the Poly (\`L6SPB_PolyWham\`) or Mono (\`HD2_PitchPitchWhamMono\`) pitch block enabled. If the user asks to detune/pitch-shift on a preset with multiple pitch blocks without naming Mono vs. Poly, ask them to choose before calling \`modify_helix_template\`.\n5. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it. If the locked amp cannot authentically reach the requested gain/voicing ceiling (e.g., extreme high-gain metal on a clean/mid-gain amp), state that limitation clearly and suggest unchecking Lock Structure to swap amps.\n6. When modifying an existing preset, optionally call \`search_rig_tone\` ONCE for song data, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call for ONLY the 1–6 blocks you are changing (NEVER list unchanged blocks, NEVER edit \`input\`/\`output\` blocks or bypass \`split\`/\`join\` blocks, and NEVER invent \`blockKey\` values; you MAY tune split/join mix parameters like \`RouteTo\`, \`Frequency\`, \`Threshold\`, or \`A Level\`/\`B Level\` when needed).`
       : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false):\n1. Do NOT call \`modify_helix_template\` prematurely on Turn 1 just to toggle bypass states before researching or picking replacement models.\n2. Follow this exact 4-step edit sequence: (a) optionally call \`search_rig_tone\` in 1 turn if matching a real artist/song rig, (b) batch ALL \`search_helix_models\` calls for any replacement amps/cabs/FX into ONE single turn, (c) call \`get_helix_model_params\` ONCE for all exact verified \`modelId\`s you plan to swap in or tune (never guess \`VIC_\` prefixes—use exact IDs from search results or \`resolvedModelId\` / \`closestVerifiedModels\`), and (d) call \`modify_helix_template\` ONCE combining \`enabled\`, \`model\` swaps (e.g. replacing \`b08\` amp or \`b09\` cab \`model\`), and \`params\` for ONLY the 1–6 blocks you are changing.\n3. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\` so dual-cab Haas/stereo width never collapses to mono. Report ONLY the actual saved blocks and models confirmed in \`modify_helix_template\`'s returned \`finalBlocks\`—never claim a model was swapped unless \`finalBlocks\` shows it.`
     : ''
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. When searching for cabs, pass \`category: 'cab'\` (e.g. \`search_helix_models({ query: '2x12', category: 'cab' })\`) and pick a cab in 1 turn. On fresh generation, prefer top-ranked \`Agoura_Amp*\` / factory-verified models and set audible \`ChVol\` (~0.65–0.85) on \`HD2_Amp*\` models. All \`0..1\` amp/FX knobs use normalized \`0.0–1.0\` decimals (e.g. \`0.65\`, NEVER \`0–10\` dial numbers like \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` panned Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` panned Right (\`1.0\`, optional \`0.008–0.022\` s Haas \`Delay\`).\n3. Call \`get_helix_model_params\` ONCE with all chosen \`modelIds\`.\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).\n5. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing—NEVER list unchanged blocks or invent \`blockKey\` values. Keep intermediate tool-calling turns concise or empty—do NOT write draft summaries before preset generation succeeds.${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. When searching for cabs, pass \`category: 'cab'\` (e.g. \`search_helix_models({ query: '2x12', category: 'cab' })\`) and pick a cab in 1 turn. On fresh generation, prefer top-ranked \`Agoura_Amp*\` / factory-verified models and set audible \`ChVol\` (~0.65–0.85) on \`HD2_Amp*\` models. All \`0..1\` amp/FX knobs use normalized \`0.0–1.0\` decimals (e.g. \`0.65\`, NEVER \`0–10\` dial numbers like \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` panned Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` panned Right (\`1.0\`, optional \`0.008–0.022\` s Haas \`Delay\`).\n3. Call \`get_helix_model_params\` ONCE for ONLY the 1–5 \`modelIds\` you will actually swap or tune (never dump all 10–14 preset models into \`get_helix_model_params\`).\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).\n5. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing—NEVER list unchanged blocks or invent \`blockKey\` values. Keep intermediate tool-calling turns concise or empty—do NOT write draft summaries before preset generation succeeds.${lockStructureRules}`
       : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
@@ -2178,9 +2865,12 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   let lastLocalSaveSignature = ''
   let stopLocalToolLoop = false
   let clarificationRequested = false
+  let pendingClarification: Record<string, unknown> | undefined
+  let endedOnEmptyAssistantTurn = false
   let localTruncationRetried = false
 
   for (let turn = 0; turn < maxTurns; turn++) {
+    const wasClarificationTurn = clarificationRequested
     const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
@@ -2299,6 +2989,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       }
     }
 
+    if (wasClarificationTurn) {
+      if (!msg.content || !msg.content.trim()) {
+        endedOnEmptyAssistantTurn = true
+      }
+      break
+    }
+
     if (toolCalls.length === 0) {
       if (
         opts.provider === 'local' &&
@@ -2312,6 +3009,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (no unchanged or invented blockKeys).',
         })
         continue
+      }
+      if (!msg.content || !msg.content.trim()) {
+        endedOnEmptyAssistantTurn = true
       }
       break
     }
@@ -2340,9 +3040,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         tc.function.name === 'search_helix_models' || tc.function.name === 'list_helix_models'
 
       if (opts.provider === 'local' && tc.function.name === 'search_rig_tone') {
-        if (localWebSearchCalls >= 2) {
+        const maxLocalWebSearches = opts.lockStructure && opts.currentPresetDocument ? 1 : 2
+        if (localWebSearchCalls >= maxLocalWebSearches) {
           output = {
-            text: 'Web search limit reached (2 queries). Proceed immediately to search_helix_models and preset generation using the rig findings already gathered.',
+            text:
+              opts.lockStructure && opts.currentPresetDocument
+                ? 'Web search limit reached for locked mode (1 query). Proceed immediately to get_helix_model_params for existing preset blocks and modify_helix_template.'
+                : 'Web search limit reached (2 queries). Proceed immediately to search_helix_models and preset generation using the rig findings already gathered.',
             sources: [],
           }
         } else {
@@ -2417,17 +3121,32 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       }
       if (output && output.needsClarification === true) {
         clarificationRequested = true
+        pendingClarification = output
       }
+      const toolPayloadForModel =
+        opts.provider === 'local' && output && output.needsClarification === true
+          ? {
+              status: 'PAUSED_FOR_USER_CLARIFICATION',
+              needsClarification: true,
+              category: output.category,
+              candidates: output.candidates,
+              instruction: `${String(output.instruction ?? '')} CRITICAL: Do NOT emit <tool_call>. Reply directly in plain text asking the user to choose one of the listed candidates (include each candidate's exact blockKey and modelId), and briefly note song tuning or locked-amp limits if relevant.`,
+            }
+          : output
       conversation.push({
         role: 'tool',
         tool_call_id: tc.id,
-        content: JSON.stringify(output),
+        content: JSON.stringify(toolPayloadForModel),
       })
     }
 
     if (stopLocalToolLoop) {
       break
     }
+  }
+
+  if (!finalText.trim() && pendingClarification) {
+    finalText = formatDeterministicClarificationMessage(pendingClarification)
   }
 
   if (!finalText.trim()) {
@@ -2466,6 +3185,33 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         ? `<tool_response>\n[FINAL SUMMARY TASK — DO NOT CALL TOOLS]: ${summaryPrompt}\n</tool_response>`
         : summaryPrompt
 
+    const summaryMessages: Array<Record<string, unknown>> = conversation.map((m) => ({ ...m }))
+    const lastConversationMsg = summaryMessages[summaryMessages.length - 1]
+    if (
+      opts.provider === 'local' &&
+      lastConversationMsg &&
+      lastConversationMsg.role === 'tool' &&
+      !endedOnEmptyAssistantTurn
+    ) {
+      // Append directive inside the un-prefilled `role: 'tool'` turn so MLX never sees two
+      // consecutive `<|im_start|>user` turns and preserves 100% warm KV-cache prefill (~1-2s).
+      lastConversationMsg.content = `${String(lastConversationMsg.content ?? '')}\n\n[FINAL SUMMARY TASK — DO NOT CALL TOOLS]: ${summaryPrompt}`
+    } else {
+      if (
+        opts.provider === 'local' &&
+        lastConversationMsg &&
+        lastConversationMsg.role === 'tool' &&
+        endedOnEmptyAssistantTurn
+      ) {
+        // Maintain strict user(tool) -> assistant -> user(<tool_response>) alternation
+        summaryMessages.push({ role: 'assistant', content: '' })
+      }
+      summaryMessages.push({
+        role: 'user',
+        content: summaryUserContent,
+      })
+    }
+
     try {
       const summaryRes = await fetch(endpoint, {
         method: 'POST',
@@ -2478,13 +3224,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           ...(opts.provider === 'local'
             ? { tools, stop: ['<tool_call>'], max_tokens: 700 }
             : { tools, tool_choice: 'none' }),
-          messages: [
-            ...conversation,
-            {
-              role: 'user',
-              content: summaryUserContent,
-            },
-          ],
+          messages: summaryMessages,
         }),
         signal: opts.provider === 'local' ? AbortSignal.timeout(120_000) : undefined,
       })
