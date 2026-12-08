@@ -273,7 +273,8 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
               },
               params: {
                 type: 'object',
-                description: 'Key-value map of parameter overrides to merge and clamp.',
+                description:
+                  'Key-value map of DSP parameter overrides to merge and clamp (place block bypass "enabled" at the update top level, NOT inside params).',
               },
             },
           },
@@ -1353,6 +1354,213 @@ export function applyModifyHelixTemplate(
   const intentInput: string | Array<{ role: 'user' | 'assistant'; content: string }> =
     opts.messages && opts.messages.length > 0 ? opts.messages : strippedLatestUserMsg
 
+  const scoreFxParamMatch = (
+    modelId: string | undefined,
+    rawParamObj: Record<string, unknown>
+  ): { total: number; matched: number } => {
+    const dspEntries = Object.entries(rawParamObj).filter(([k]) => {
+      const kl = k.toLowerCase()
+      return kl !== '@enabled' && kl !== 'enabled'
+    })
+    if (!modelId || dspEntries.length === 0) return { total: dspEntries.length, matched: 0 }
+    const mEntry = getModel(modelId)
+    if (!mEntry || !mEntry.verifiedParams) return { total: dspEntries.length, matched: 0 }
+    const filteredRaw = Object.fromEntries(dspEntries)
+    const rawLowerSet = new Set(dspEntries.map(([k]) => k.toLowerCase()))
+    const reconciled = reconcileTimeEffectParams(mEntry, filteredRaw)
+    const recKeys = Object.keys(reconciled).filter((rk) => {
+      const rl = rk.toLowerCase()
+      if ((rl === 'temposync1' || rl === 'temposync2') && !rawLowerSet.has(rl)) {
+        return false
+      }
+      return true
+    })
+    let matched = 0
+    for (const rk of recKeys) {
+      if (rk in mEntry.params) {
+        matched++
+      } else if (
+        rk.toLowerCase() === 'trails' &&
+        (Boolean(mEntry.harnessParams?.includes('Trails')) ||
+          mEntry.category === 'delay' ||
+          mEntry.category === 'reverb')
+      ) {
+        matched++
+      }
+    }
+    return { total: recKeys.length, matched }
+  }
+
+  // Pre-pass A (Quirk 2): Cross-flow same-blockKey typo redirect (e.g. Qwen sending Pitch params
+  // `{Heel: -1, Toe: 0, Pedal: 1, Mix: 1}` to `1:b04` Split Y instead of `0:b04` PolyWham, or Delay
+  // params to `0:b14` WhamMono instead of `1:b14` DelayCrissCross). Runs before duplicate-FX checks
+  // so redirected pitch updates properly trigger Turn-1 pitch clarification or sibling routing.
+  if (Array.isArray(doc.preset.flow) && doc.preset.flow.length === 2) {
+    for (let uIdx = 0; uIdx < rawUpdates.length; uIdx++) {
+      const rawUpd = rawUpdates[uIdx]
+      if (!rawUpd || typeof rawUpd !== 'object' || Array.isArray(rawUpd)) continue
+      const uRec = rawUpd as {
+        flowIndex?: number
+        blockKey?: string
+        slotIndex?: number
+        enabled?: boolean
+        model?: string
+        params?: Record<string, unknown>
+      }
+      if (typeof uRec.model === 'string' && uRec.model.trim()) continue
+      if (typeof uRec.slotIndex === 'number' && uRec.slotIndex > 0) continue
+      if (!uRec.params || typeof uRec.params !== 'object' || Array.isArray(uRec.params)) continue
+
+      const fIdx = typeof uRec.flowIndex === 'number' ? uRec.flowIndex : 0
+      if (fIdx !== 0 && fIdx !== 1) continue
+      const otherFlowIdx = 1 - fIdx
+      const bKey = String(uRec.blockKey ?? '')
+      if (!bKey) continue
+
+      const srcBlock = doc.preset.flow[fIdx]?.[bKey]
+      const otherBlock = doc.preset.flow[otherFlowIdx]?.[bKey]
+      if (!otherBlock) continue
+      if (
+        otherBlock.type === 'input' ||
+        otherBlock.type === 'output' ||
+        otherBlock.type === 'split' ||
+        otherBlock.type === 'join'
+      ) {
+        continue
+      }
+
+      const otherModelId = otherBlock.slot?.[0]?.model
+      if (!otherModelId) continue
+      const otherScore = scoreFxParamMatch(otherModelId, uRec.params)
+      if (otherScore.total === 0) continue
+
+      const srcModelId = srcBlock?.slot?.[0]?.model
+      const srcScore = srcBlock
+        ? scoreFxParamMatch(srcModelId, uRec.params)
+        : { total: otherScore.total, matched: 0 }
+
+      const srcIsRouting =
+        Boolean(srcBlock) &&
+        (srcBlock!.type === 'input' ||
+          srcBlock!.type === 'output' ||
+          srcBlock!.type === 'split' ||
+          srcBlock!.type === 'join')
+
+      let shouldRedirectCrossFlow = false
+      if (!srcBlock) {
+        shouldRedirectCrossFlow =
+          otherScore.matched >= 1 && otherScore.matched / otherScore.total >= 0.5
+      } else if (srcIsRouting) {
+        shouldRedirectCrossFlow =
+          srcScore.matched === 0 &&
+          otherScore.matched >= 2 &&
+          otherScore.matched / otherScore.total >= 0.5
+      } else if (srcBlock.type === 'fx' && otherBlock.type === 'fx') {
+        const hasExactSameFlowFxMatch = Object.entries(doc.preset.flow[fIdx] ?? {}).some(
+          ([candKey, candBlk]) => {
+            if (candKey === bKey || candBlk.type !== 'fx') return false
+            const cScore = scoreFxParamMatch(candBlk.slot?.[0]?.model, uRec.params!)
+            return cScore.total >= 3 && cScore.matched === cScore.total
+          }
+        )
+        shouldRedirectCrossFlow =
+          !hasExactSameFlowFxMatch &&
+          otherScore.total >= 3 &&
+          otherScore.matched === otherScore.total &&
+          srcScore.matched / srcScore.total <= 0.25 &&
+          otherScore.matched >= srcScore.matched + 3
+      }
+
+      if (!shouldRedirectCrossFlow) continue
+
+      const otherAlreadyHasValidUpdate = rawUpdates.some((other, otherIdx) => {
+        if (otherIdx === uIdx || !other || typeof other !== 'object' || Array.isArray(other)) {
+          return false
+        }
+        const oRec = other as {
+          flowIndex?: number
+          blockKey?: string
+          enabled?: boolean
+          model?: string
+          params?: Record<string, unknown>
+        }
+        const oFlow = typeof oRec.flowIndex === 'number' ? oRec.flowIndex : 0
+        if (oFlow !== otherFlowIdx || String(oRec.blockKey ?? '') !== bKey) return false
+        if (typeof oRec.model === 'string' && oRec.model.trim()) return true
+        if (oRec.enabled === false) return true
+        if (oRec.params && typeof oRec.params === 'object' && !Array.isArray(oRec.params)) {
+          const oScore = scoreFxParamMatch(otherModelId, oRec.params)
+          return oScore.total === 0 || oScore.matched / oScore.total >= 0.5
+        }
+        return oRec.enabled === true
+      })
+
+      if (!otherAlreadyHasValidUpdate) {
+        ;(rawUpd as Record<string, unknown>).flowIndex = otherFlowIdx
+        warnings.push(
+          `Redirected cross-flow update from ${fIdx}:${bKey} (${srcModelId ?? 'missing'}) to ${otherFlowIdx}:${bKey} (${otherModelId}) based on parameter signature match.`
+        )
+      }
+    }
+  }
+
+  // Pre-pass B (Quirk 1): Hoist nested `params.Enabled` / `params.enabled` / `params['@enabled']`
+  // (and non-schema `params.Enable` / `params.enable`) onto top-level `u.enabled` before duplicate-FX
+  // checks and DSP parameter validation run, preserving real DSP `enable`/`Enable` keys on Split/Join
+  // and `VIC_FeedbackSim`.
+  const parseNestedEnabledBool = (rawVal: unknown): boolean | undefined => {
+    if (typeof rawVal === 'boolean') return rawVal
+    if (rawVal === 1 || rawVal === 0) return rawVal === 1
+    if (typeof rawVal === 'string') {
+      const l = rawVal.trim().toLowerCase()
+      if (l === 'true' || l === 'on' || l === '1') return true
+      if (l === 'false' || l === 'off' || l === '0') return false
+    }
+    return undefined
+  }
+
+  for (const rawUpd of rawUpdates) {
+    if (!rawUpd || typeof rawUpd !== 'object' || Array.isArray(rawUpd)) continue
+    const uRec = rawUpd as Record<string, unknown>
+    if (!uRec.params || typeof uRec.params !== 'object' || Array.isArray(uRec.params)) continue
+    const pObj = uRec.params as Record<string, unknown>
+
+    const fIdx = typeof uRec.flowIndex === 'number' ? uRec.flowIndex : 0
+    const bKey = String(uRec.blockKey ?? '')
+    const sIdx = typeof uRec.slotIndex === 'number' ? uRec.slotIndex : 0
+    const blk = doc.preset.flow[fIdx]?.[bKey]
+    const effectiveModelId =
+      !lockStructure && typeof uRec.model === 'string' && uRec.model.trim()
+        ? uRec.model.trim()
+        : blk?.slot?.[sIdx]?.model
+    const mEntry = effectiveModelId ? getModel(effectiveModelId) : undefined
+
+    for (const k of Object.keys(pObj)) {
+      const kl = k.toLowerCase()
+      if (kl !== '@enabled' && kl !== 'enabled' && kl !== 'enable') continue
+      if (kl === 'enable') {
+        if (blk?.type === 'split' || blk?.type === 'join') continue
+        if (mEntry && Object.keys(mEntry.params).some((pk) => pk.toLowerCase() === 'enable')) {
+          continue
+        }
+      } else if (mEntry && k in mEntry.params) {
+        continue
+      }
+
+      const parsedBool = parseNestedEnabledBool(pObj[k])
+      if (parsedBool !== undefined) {
+        if (typeof uRec.enabled !== 'boolean') {
+          uRec.enabled = parsedBool
+        }
+        delete pObj[k]
+      }
+    }
+
+    if (Object.keys(pObj).length === 0) {
+      delete uRec.params
+    }
+  }
+
   // Duplicate-FX targeting, wrong-blockKey sibling redirect & pitch-first clarification (Scenario 4)
   const currentDecoded = decodeHspString(serializeHspDocument(doc))
   if (currentDecoded.ok && currentDecoded.summary) {
@@ -1584,39 +1792,6 @@ export function applyModifyHelixTemplate(
       }
     }
 
-    const scoreFxParamMatch = (
-      modelId: string | undefined,
-      rawParamObj: Record<string, unknown>
-    ): { total: number; matched: number } => {
-      const rawKeys = Object.keys(rawParamObj)
-      if (!modelId || rawKeys.length === 0) return { total: rawKeys.length, matched: 0 }
-      const mEntry = getModel(modelId)
-      if (!mEntry || !mEntry.verifiedParams) return { total: rawKeys.length, matched: 0 }
-      const rawLowerSet = new Set(rawKeys.map((k) => k.toLowerCase()))
-      const reconciled = reconcileTimeEffectParams(mEntry, rawParamObj)
-      const recKeys = Object.keys(reconciled).filter((rk) => {
-        const rl = rk.toLowerCase()
-        if ((rl === 'temposync1' || rl === 'temposync2') && !rawLowerSet.has(rl)) {
-          return false
-        }
-        return true
-      })
-      let matched = 0
-      for (const rk of recKeys) {
-        if (rk in mEntry.params) {
-          matched++
-        } else if (
-          rk.toLowerCase() === 'trails' &&
-          (Boolean(mEntry.harnessParams?.includes('Trails')) ||
-            mEntry.category === 'delay' ||
-            mEntry.category === 'reverb')
-        ) {
-          matched++
-        }
-      }
-      return { total: recKeys.length, matched }
-    }
-
     for (let uIdx = 0; uIdx < rawUpdates.length; uIdx++) {
       if (blockedUpdateIndices.has(uIdx) || stripParamsUpdateIndices.has(uIdx)) continue
       const rawUpd = rawUpdates[uIdx]
@@ -1630,7 +1805,7 @@ export function applyModifyHelixTemplate(
         params?: Record<string, unknown>
       }
       if (typeof uRec.model === 'string' && uRec.model.trim()) continue
-      if (uRec.slotIndex !== undefined) continue
+      if (typeof uRec.slotIndex === 'number' && uRec.slotIndex > 0) continue
       if (!uRec.params || typeof uRec.params !== 'object' || Array.isArray(uRec.params)) continue
 
       const fIdx = typeof uRec.flowIndex === 'number' ? uRec.flowIndex : 0
@@ -2713,6 +2888,18 @@ async function executeHelixTool(
         for (const blk of fl.blocks) {
           if (!blk || typeof blk.modelId !== 'string') continue
           const mEntry = getModel(blk.modelId)
+          if (blk.params && typeof blk.params === 'object' && !Array.isArray(blk.params)) {
+            const bp = blk.params as Record<string, unknown>
+            for (const k of Object.keys(bp)) {
+              const kl = k.toLowerCase()
+              if (kl !== '@enabled' && kl !== 'enabled') continue
+              if (mEntry && k in mEntry.params) continue
+              if (typeof bp[k] === 'boolean' && typeof blk.enabled !== 'boolean') {
+                blk.enabled = bp[k] as boolean
+              }
+              delete bp[k]
+            }
+          }
           if (mEntry && getWhammyPitchSpec(blk.modelId) && blk.params && typeof blk.params === 'object') {
             const normalized = reconcileTimeEffectParams(mEntry, blk.params)
             blk.params = reconcileWhammyPitchParams(blk.modelId, normalized, {

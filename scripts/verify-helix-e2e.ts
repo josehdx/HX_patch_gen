@@ -1025,6 +1025,183 @@ function main() {
   )
   console.log('[PASS] Chat 1 & Chat 4 fixes: Drive->Gain aliases, Flow-1 FX signature redirect, param dedup helpers, & unlocked summary guard')
 
+  // 17. Regression: Minor Qwen 9B Quirks — (1) hoisting nested `params.Enabled` / `params.enabled`
+  //     onto top-level `enabled` without colliding with Split/Join `enable` or `VIC_FeedbackSim.Enable`,
+  //     and (2) cross-flow same-blockKey typo redirect (e.g. `1:b04` Split Y -> `0:b04` PolyWham)
+  let quirk1Hsp: HspResult | undefined
+  const quirk1Res = applyModifyHelixTemplate(
+    {
+      name: 'Chop Suey! — Rhythm (SOAD)',
+      tempo: 141,
+      updates: [
+        {
+          flowIndex: 0,
+          blockKey: 'b13',
+          params: { Enabled: true, Fc1: 800, Level1: 0.95 },
+        },
+        {
+          flowIndex: 1,
+          blockKey: 'b06',
+          params: { Enabled: false },
+        },
+        {
+          flowIndex: 1,
+          blockKey: 'b13',
+          params: { Enabled: false },
+        },
+        {
+          flowIndex: 1,
+          blockKey: 'b14',
+          params: {
+            Enabled: true,
+            PanA: 0,
+            PanB: 1,
+            SyncSelect1: 8,
+            SyncSelect2: 9,
+            Feedback: 0.45,
+            LowCut: 120,
+            HighCut: 5000,
+          },
+        },
+        {
+          flowIndex: 0,
+          blockKey: 'b11',
+          params: { enable: false, RouteTo: 1 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Adapt preset for System of a Down Chop Suey rhythm guitar',
+    },
+    (hsp) => {
+      quirk1Hsp = hsp
+    }
+  )
+  assert(
+    quirk1Res.ok === true && !!quirk1Hsp?.document,
+    `Quirk 1 nested Enabled modify failed: ${JSON.stringify(quirk1Res)}`
+  )
+  const quirk1Dropped = (quirk1Res.droppedParams as string[] | undefined) ?? []
+  assert(
+    quirk1Hsp!.document!.preset.flow[0].b13['@enabled']?.value === true &&
+      quirk1Hsp!.document!.preset.flow[1].b06['@enabled']?.value === false &&
+      quirk1Hsp!.document!.preset.flow[1].b13['@enabled']?.value === false &&
+      quirk1Hsp!.document!.preset.flow[1].b14['@enabled']?.value === true &&
+      quirk1Hsp!.document!.preset.flow[0].b11['@enabled']?.value === true &&
+      !quirk1Dropped.some((msg) => /'Enabled'/i.test(msg)),
+    `Expected nested params.Enabled to hoist cleanly (0:b13 ON, 1:b06 OFF, 1:b13 OFF, 1:b14 ON, 0:b11 locked ON, no dropped 'Enabled'), got dropped=${JSON.stringify(quirk1Dropped)}`
+  )
+
+  // 17a. Nested `params: { Enabled: true }` alone on Whammy triggers zero-anchor reconciliation
+  let quirk1WhamHsp: HspResult | undefined
+  const quirk1WhamRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: 'b14', params: { Enabled: true } }],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Enable WhamMono for the Like a Stone solo',
+    },
+    (hsp) => {
+      quirk1WhamHsp = hsp
+    }
+  )
+  assert(
+    quirk1WhamRes.ok === true &&
+      !!quirk1WhamHsp?.document &&
+      quirk1WhamHsp!.document!.preset.flow[0].b14['@enabled']?.value === true &&
+      quirk1WhamHsp!.document!.preset.flow[0].b14.slot[0].params.Heel?.value === 0,
+    'Expected nested params.Enabled=true on 0:b14 WhamMono to enable block and zero-anchor stale Heel:5 -> 0'
+  )
+
+  // 17b. Quirk 2 (Chat 2 Turn 1 Call 7 replay): Cross-flow `1:b04` Split Y pitch update redirects to `0:b04` PolyWham
+  //      and triggers Turn-1 pitch clarification when user did not specify PolyWham vs. WhamMono
+  const quirk2ClarifyRes = applyModifyHelixTemplate(
+    {
+      name: "Sweet Child O' Mine — Guns N' Roses",
+      tempo: 122,
+      updates: [
+        {
+          flowIndex: 1,
+          blockKey: 'b04',
+          enabled: true,
+          params: { TempoSync1: true, SyncSelect1: 6, Heel: -1, Toe: 0, Pedal: 1, Mix: 1 },
+        },
+        {
+          flowIndex: 0,
+          blockKey: 'b05',
+          enabled: true,
+          params: { Pedal: 1, Mix: 0.8, Level: -6, FcHigh: 500 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: "Tweak for Sweet Child O' Mine and detune down half a step to Eb",
+    }
+  )
+  assert(
+    quirk2ClarifyRes.ok === false &&
+      quirk2ClarifyRes.needsClarification === true &&
+      quirk2ClarifyRes.category === 'pitch',
+    `Expected cross-flow 1:b04 pitch typo under ambiguous detune request to redirect to 0:b04 and pause for pitch clarification, got ${JSON.stringify(quirk2ClarifyRes)}`
+  )
+
+  // 17c. Quirk 2 + explicit WhamMono target: `1:b04` Split Y pitch typo chains `1:b04 -> 0:b04 -> 0:b14`
+  //      and parks `0:b14` (`HD2_PitchPitchWhamMono`) on `Heel: -1, Toe: 0, Pedal: 0` (active Eb)
+  let quirk2ExplicitHsp: HspResult | undefined
+  const quirk2ExplicitRes = applyModifyHelixTemplate(
+    {
+      name: "Sweet Child O' Mine — Guns N' Roses",
+      tempo: 122,
+      updates: [
+        {
+          flowIndex: 1,
+          blockKey: 'b04',
+          enabled: true,
+          params: { TempoSync1: true, SyncSelect1: 6, Heel: -1, Toe: 0, Pedal: 1, Mix: 1 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        "Tweak for Sweet Child O' Mine and detune down half a step to Eb using WhamMono",
+    },
+    (hsp) => {
+      quirk2ExplicitHsp = hsp
+    }
+  )
+  assert(
+    quirk2ExplicitRes.ok === true && !!quirk2ExplicitHsp?.document,
+    `Expected cross-flow 1:b04 pitch typo with explicit WhamMono intent to succeed, got ${JSON.stringify(quirk2ExplicitRes)}`
+  )
+  const q2MonoSlot = quirk2ExplicitHsp!.document!.preset.flow[0].b14.slot[0].params
+  assert(
+    quirk2ExplicitHsp!.document!.preset.flow[0].b14['@enabled']?.value === true &&
+      quirk2ExplicitHsp!.document!.preset.flow[0].b04['@enabled']?.value === false &&
+      quirk2ExplicitHsp!.document!.preset.flow[1].b04['@enabled']?.value === true &&
+      q2MonoSlot.Heel?.value === -1 &&
+      q2MonoSlot.Toe?.value === 0 &&
+      q2MonoSlot.Pedal?.value === 0 &&
+      q2MonoSlot.Mix?.value === 1,
+    `Expected chained 1:b04 -> 0:b04 -> 0:b14 redirect to activate Eb detune on 0:b14 WhamMono, got ${JSON.stringify(q2MonoSlot)}`
+  )
+  console.log('[PASS] Qwen 9B quirks: nested params.Enabled hoist & cross-flow 1:b04 -> 0:b04 pitch redirect')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 

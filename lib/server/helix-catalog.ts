@@ -1325,6 +1325,13 @@ export function reconcileWhammyPitchParams(
       options.warnings?.push(
         `Anchored stale ${modelId} ${heelKey} to 0 semitones (${heelKey}=0, ${toeKey}=${toe}, ${posKey}=${pos}).`
       )
+    } else if (explicit !== undefined && !explicitHeel && !explicitToe && !explicitPos) {
+      // Block enabled without explicit pitch or pedal parameters (e.g. template parked Heel:5, Toe:24, Pedal:0):
+      // anchor resting Heel to 0 semitones and preserve the template's Toe shift.
+      heel = 0
+      options.warnings?.push(
+        `Anchored stale ${modelId} ${heelKey} to 0 semitones (${heelKey}=0, ${toeKey}=${toe}).`
+      )
     } else if (pos < 0.5) {
       toe = 0
       options.warnings?.push(
