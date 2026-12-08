@@ -591,7 +591,6 @@ const DISCRETE_BINARY_SELECTOR_NAMES = new Set([
   'jack',
   'leadbright',
   'mode',
-  'pedal',
   'prepost',
   'retrigger',
   'shapevoice1',
@@ -607,6 +606,7 @@ const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'time',
   'delay',
   'pan',
+  'pedal',
   'position',
   'mix',
   'drive',
@@ -793,6 +793,38 @@ export function isNormalizedHzUnitMistake(paramName: string, num: number): boole
     return false
   }
   return true
+}
+
+const NORMALIZED_VOLUME_KNOB_NAMES = new Set([
+  'level',
+  'output',
+  'chvol',
+  'ch vol',
+  'master',
+  'mastervol',
+  'volume',
+  'volume1',
+])
+
+/**
+ * Returns true when a negative number (e.g. -3, -8.5 dB) is passed to a normalized [0..1]
+ * volume/level knob (such as HD2_DistScream808Mono.Level) rather than a signed dB parameter.
+ * Without this guard, clamping negative dB values to minBound=0 silently mutes the block.
+ */
+export function isNormalizedLevelNegativeDbMistake(
+  paramName: string,
+  schema: HelixParamSchema,
+  num: number,
+  model?: HelixCatalogModel
+): boolean {
+  if (!Number.isFinite(num) || num >= 0) return false
+  if (schema.valueType === 'boolean' || schema.valueType === 'string') return false
+  if (Array.isArray(schema.options) && schema.options.length >= 2) return false
+  if (schema.unit?.toLowerCase() === 'db') return false
+  if (schema.displayMin === -100 && schema.displayMax === 100) return false
+  if (!NORMALIZED_VOLUME_KNOB_NAMES.has(paramName.toLowerCase())) return false
+  const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
+  return minBound === 0 && maxBound === 1 && isContinuousNumericParam(paramName, schema)
 }
 
 export function getSafeDefaultParamValue(
@@ -1053,6 +1085,32 @@ export function resolveSemanticOptionValue(
       matchedIdx = partialHits[0]
     }
   }
+  if (
+    matchedIdx < 0 &&
+    paramName.toLowerCase() === 'mic' &&
+    model &&
+    (model.type === 'cab' || model.category === 'cab')
+  ) {
+    // Match real-world mic model strings (e.g. "SM57" -> "57 Dynamic", "MD421" -> "421 Dynamic",
+    // "SM7B" -> "7 Dynamic", "R121" -> "121 Ribbon", "E906" -> "906 Dynamic", "C414" -> "414 Cond",
+    // "U47" -> "47 Cond FET", "U67" -> "67 Cond") against each option's leading model code.
+    const strippedMicCode = target
+      .replace(/^(?:shure|sennheiser|royer|neumann|akg|beyerdynamic|audix|coles|electrovoice|ev)/, '')
+      .replace(/^(?:sm|md|km|re|at|beta|b|e|r|m|c|u)/, '')
+      .replace(/(?:b|ii|fet|xl|xls|buls)$/, '')
+    if (strippedMicCode) {
+      const codeHits: number[] = []
+      for (let idx = 0; idx < schema.options.length; idx++) {
+        const leadingToken = norm(schema.options[idx].split(/\s+/)[0] ?? '')
+        if (leadingToken && leadingToken === strippedMicCode) {
+          codeHits.push(idx)
+        }
+      }
+      if (codeHits.length === 1) {
+        matchedIdx = codeHits[0]
+      }
+    }
+  }
   if (matchedIdx < 0) return undefined
 
   if (schema.valueType === 'boolean') {
@@ -1078,6 +1136,232 @@ export function isMsStoredAsSecondsParam(
   return typeof maxBound === 'number' && maxBound > 0 && schema.displayMax >= maxBound * 100
 }
 
+export interface WhammyPitchModelSpec {
+  heelKey: string
+  toeKey: string
+  posKey: string
+  minSemitone: number
+  maxSemitone: number
+}
+
+const WHAMMY_PITCH_MODEL_SPECS: Record<string, WhammyPitchModelSpec> = {
+  L6SPB_PolyWham: {
+    heelKey: 'HeelShift',
+    toeKey: 'ToeShift',
+    posKey: 'Position',
+    minSemitone: -36,
+    maxSemitone: 24,
+  },
+  HD2_PitchPitchWhamMono: {
+    heelKey: 'Heel',
+    toeKey: 'Toe',
+    posKey: 'Pedal',
+    minSemitone: -24,
+    maxSemitone: 24,
+  },
+  HD2_PitchPitchWhamStereo: {
+    heelKey: 'Heel',
+    toeKey: 'Toe',
+    posKey: 'Pedal',
+    minSemitone: -24,
+    maxSemitone: 24,
+  },
+}
+
+export function getWhammyPitchSpec(modelId: string): WhammyPitchModelSpec | undefined {
+  return WHAMMY_PITCH_MODEL_SPECS[modelId]
+}
+
+/**
+ * Returns true ONLY when the user explicitly requests an equally distributed / symmetric
+ * floating whammy-bar setup centered at 0 semitones (e.g. "-12 to +12", "-6 to +6",
+ * "equally distributed", "floating whammy bar", "center position is original pitch").
+ */
+export function userRequestsSymmetricWhammyBar(text: string): boolean {
+  if (!text || !text.trim()) return false
+  const lower = text.toLowerCase()
+
+  if (
+    /\b(equally\s+distributed|symmetric(?:al)?\s*(?:whammy|pitch|heel|toe|bend|range|bar|sweep)|(?:whammy|pitch|heel|toe)\b.{0,30}\bsymmetric(?:al)?|floating\s+(?:whammy|tremolo|bridge|bar)|center\s*(?:position|point|pitch|zero)\b.{0,30}\b(?:original|dry|unison|0|zero)|like\s+a\s+(?:real\s+)?whammy\s+bar)\b/i.test(
+      lower
+    ) ||
+    /(?:50%|0\.5)(?!\d).{0,30}\b(?:original|dry|unison|center|zero|0\s*semitone)/i.test(lower)
+  ) {
+    return true
+  }
+
+  // Match explicit opposite equal semitone bounds such as "-12 to +12", "-12 to 12", "-6/+6", "Heel -12 and Toe +12"
+  const symRangeMatch =
+    /(?<!\d)-(\d{1,2})\s*(?:st|semitones?)?\s*(?:to|and|\/|~|through|thru)\s*\+?(\d{1,2})\b/i.exec(
+      lower
+    ) ??
+    /\bheel(?:\s*shift)?\s*[:=]?\s*-(\d{1,2})\b.{0,24}\btoe(?:\s*shift)?\s*[:=]?\s*\+?(\d{1,2})\b/i.exec(
+      lower
+    )
+  if (symRangeMatch) {
+    const neg = Number(symRangeMatch[1])
+    const pos = Number(symRangeMatch[2])
+    if (Number.isInteger(neg) && neg >= 1 && neg <= 24 && neg === pos) {
+      return true
+    }
+  }
+
+  return false
+}
+
+/**
+ * Returns true ONLY when the user explicitly asks to keep the Whammy pedal parked in its
+ * dry/unshifted position (0 semitones) until swept manually with an expression pedal.
+ */
+export function userRequestsWhammyDryStart(text: string): boolean {
+  if (!text || !text.trim()) return false
+  return /\b(start\s+(?:dry|unshifted|at\s+heel|at\s+0|bypassed)|park(?:ed)?\s+(?:dry|unshifted|at\s+heel|at\s+0)|keep\s+(?:the\s+)?(?:pedal|position)\s+(?:at\s+)?(?:0|heel|dry)|leave\s+(?:it\s+)?(?:dry|unshifted))\b/i.test(
+    text
+  )
+}
+
+export interface ReconcileWhammyOptions {
+  allowSymmetricCenter?: boolean
+  allowParkedDry?: boolean
+  explicitKeys?: ReadonlySet<string>
+  warnings?: string[]
+}
+
+/**
+ * Enforces whole-integer Whammy Heel/Toe pitch semantics:
+ * - Standard mode (default): ONE endpoint MUST always be `0` (original pitch) and the other holds
+ *   the integer target semitone shift (-36..+24 on PolyWham, -24..+24 on PitchWhamMono/Stereo).
+ * - Symmetric floating whammy-bar mode (`allowSymmetricCenter: true`, manual opt-in only):
+ *   Allows equal opposite integer offsets around `0` (`Heel = -N`, `Toe = +N`) centered at `0.5`
+ *   so 50% pedal position plays original guitar pitch.
+ */
+export function reconcileWhammyPitchParams(
+  modelId: string,
+  params: Record<string, unknown>,
+  options: ReconcileWhammyOptions = {}
+): Record<string, unknown> {
+  const spec = getWhammyPitchSpec(modelId)
+  if (!spec) return params
+
+  const out: Record<string, unknown> = { ...params }
+  const { heelKey, toeKey, posKey, minSemitone, maxSemitone } = spec
+  const clampSemi = (v: number) => Math.min(maxSemitone, Math.max(minSemitone, Math.round(v)))
+  const parsePos = (raw: unknown, fallback: number): number => {
+    const n = typeof raw === 'number' ? raw : Number(raw)
+    if (!Number.isFinite(n)) return fallback
+    if (n > 1 && n <= 10) return Number((n / 10).toFixed(4))
+    if (n > 10 && n <= 100) return Number((n / 100).toFixed(4))
+    return Math.min(1, Math.max(0, Number(n.toFixed(4))))
+  }
+
+  const rawHeel = typeof out[heelKey] === 'number' ? (out[heelKey] as number) : Number(out[heelKey])
+  const rawToe = typeof out[toeKey] === 'number' ? (out[toeKey] as number) : Number(out[toeKey])
+  let heel = Number.isFinite(rawHeel) ? clampSemi(rawHeel) : 0
+  let toe = Number.isFinite(rawToe) ? clampSemi(rawToe) : 0
+  let pos = parsePos(out[posKey], options.allowSymmetricCenter ? 0.5 : 1)
+
+  const explicit = options.explicitKeys
+  const explicitHeel = Boolean(explicit?.has(heelKey))
+  const explicitToe = Boolean(explicit?.has(toeKey))
+  const explicitPos = Boolean(explicit?.has(posKey))
+
+  if (options.allowSymmetricCenter) {
+    const symMax = Math.min(Math.abs(minSemitone), maxSemitone)
+    if (heel < 0 && toe > 0 && Math.abs(heel) === Math.abs(toe)) {
+      const n = Math.min(symMax, Math.abs(toe))
+      heel = -n
+      toe = n
+    } else {
+      let n = 12
+      if (explicitHeel && !explicitToe && heel !== 0) {
+        n = Math.min(symMax, Math.abs(heel))
+      } else if (explicitToe && !explicitHeel && toe !== 0) {
+        n = Math.min(symMax, Math.abs(toe))
+      } else if (heel !== 0 && toe !== 0) {
+        n = Math.min(symMax, Math.min(Math.abs(heel), Math.abs(toe)))
+      } else if (heel !== 0 || toe !== 0) {
+        n = Math.min(symMax, Math.abs(heel !== 0 ? heel : toe))
+      }
+      heel = -n
+      toe = n
+      options.warnings?.push(
+        `Configured ${modelId} in symmetric floating whammy-bar mode (${heelKey}=${heel}, ${toeKey}=${toe}, ${posKey}=0.5 center unison).`
+      )
+    }
+    if (!explicitPos) {
+      pos = 0.5
+    }
+    out[heelKey] = heel
+    out[toeKey] = toe
+    out[posKey] = pos
+    return out
+  }
+
+  // Standard mode (default): guarantee at least one endpoint is anchored at 0 (original pitch)
+  if (heel !== 0 && toe !== 0) {
+    if (heel === toe) {
+      const target = heel
+      if (pos <= 0.5) {
+        heel = target
+        toe = 0
+        pos = 0
+      } else {
+        heel = 0
+        toe = target
+        pos = 1
+      }
+      options.warnings?.push(
+        `Anchored inactive ${modelId} endpoint to 0 semitones (${heelKey}=${heel}, ${toeKey}=${toe}, ${posKey}=${pos}).`
+      )
+    } else if (explicitHeel && !explicitToe) {
+      toe = 0
+      if (!explicitPos) pos = 0
+      options.warnings?.push(
+        `Anchored stale ${modelId} ${toeKey} to 0 semitones (${heelKey}=${heel}, ${toeKey}=0, ${posKey}=${pos}).`
+      )
+    } else if (explicitToe && !explicitHeel) {
+      heel = 0
+      if (!explicitPos) pos = 1
+      options.warnings?.push(
+        `Anchored stale ${modelId} ${heelKey} to 0 semitones (${heelKey}=0, ${toeKey}=${toe}, ${posKey}=${pos}).`
+      )
+    } else if (pos < 0.5) {
+      toe = 0
+      options.warnings?.push(
+        `Enforced zero-anchored ${modelId} range (${heelKey}=${heel}, ${toeKey}=0, ${posKey}=${pos}); symmetric center-zero whammy requires explicit user request.`
+      )
+    } else {
+      heel = 0
+      if (pos === 0.5) pos = 1
+      options.warnings?.push(
+        `Enforced zero-anchored ${modelId} range (${heelKey}=0, ${toeKey}=${toe}, ${posKey}=${pos}); symmetric center-zero whammy requires explicit user request.`
+      )
+    }
+  }
+
+  // Standard mode auto-park: ensure Position/Pedal activates the shifted endpoint instead of
+  // parking on the 0-semitone dry endpoint (e.g. HeelShift=-1, ToeShift=0, Position=1 would leave
+  // Eb detuning inactive!) unless the user explicitly requested a dry start position.
+  if (!options.allowParkedDry) {
+    if (heel !== 0 && toe === 0 && pos >= 0.5) {
+      pos = 0
+      options.warnings?.push(
+        `Auto-parked ${modelId} ${posKey}=0 so shifted ${heelKey} (${heel} st) is active instead of dry ${toeKey} (0 st).`
+      )
+    } else if (heel === 0 && toe !== 0 && pos <= 0.5) {
+      pos = 1
+      options.warnings?.push(
+        `Auto-parked ${modelId} ${posKey}=1 so shifted ${toeKey} (${toe} st) is active instead of dry ${heelKey} (0 st).`
+      )
+    }
+  }
+
+  out[heelKey] = heel
+  out[toeKey] = toe
+  out[posKey] = pos
+  return out
+}
+
 export function reconcileTimeEffectParams(
   model: HelixCatalogModel,
   inputParams: Record<string, unknown>
@@ -1093,6 +1377,86 @@ export function reconcileTimeEffectParams(
     if (resolvedKey && !(resolvedKey in out)) {
       out[resolvedKey] = out[key]
       delete out[key]
+    }
+  }
+
+  // Common LLM shorthand aliases across all models (Lvl -> Level, LowCutFreq -> LowCut, HighCutFreq -> HighCut)
+  const commonAliases: Array<[string, string[]]> = [
+    ['Lvl', ['Level']],
+    ['LowCutFreq', ['LowCut', 'Low Cut', 'lowCut']],
+    ['Low Cut Freq', ['LowCut', 'Low Cut', 'lowCut']],
+    ['HPF', ['LowCut', 'Low Cut', 'lowCut']],
+    ['HighCutFreq', ['HighCut', 'High Cut', 'highCut']],
+    ['High Cut Freq', ['HighCut', 'High Cut', 'highCut']],
+    ['LPF', ['HighCut', 'High Cut', 'highCut']],
+  ]
+  for (const [fromKey, targetKeys] of commonAliases) {
+    if (!(fromKey in out) || fromKey in paramsSchema) continue
+    const dest = targetKeys.find((tk) => tk in paramsSchema && !(tk in out))
+    if (dest) {
+      out[dest] = out[fromKey]
+      delete out[fromKey]
+    }
+  }
+
+  if (model.type === 'cab' || model.category === 'cab') {
+    for (const cabAlias of ['HaasDelay', 'Haas Delay', 'Haas']) {
+      if (cabAlias in out && !(cabAlias in paramsSchema) && 'Delay' in paramsSchema && !('Delay' in out)) {
+        out.Delay = out[cabAlias]
+        delete out[cabAlias]
+      }
+    }
+  }
+
+  if (model.category === 'distortion') {
+    const distAliases: Array<[string, string]> = [
+      ['Drive', 'Gain'],
+      ['ODDrive', 'Gain'],
+      ['Overdrive', 'Gain'],
+      ['Gain', 'Drive'],
+      ['ODDrive', 'Drive'],
+      ['Overdrive', 'Drive'],
+      ['ODLevel', 'Level'],
+      ['Output', 'Level'],
+      ['Level', 'Output'],
+    ]
+    for (const [fromKey, toKey] of distAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+  }
+
+  if (model.type === 'amp' || model.category === 'amp') {
+    const ampAliases: Array<[string, string]> = [
+      ['Gain', 'Drive'],
+      ['MasterVol', 'Master'],
+      ['Master', 'MasterVol'],
+      ['ChannelVol', 'ChVol'],
+    ]
+    for (const [fromKey, toKey] of ampAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+  }
+
+  if (model.category === 'pitch') {
+    const pitchAliases: Array<[string, string]> = [
+      ['HeelShift', 'Heel'],
+      ['ToeShift', 'Toe'],
+      ['Position', 'Pedal'],
+      ['Heel', 'HeelShift'],
+      ['Toe', 'ToeShift'],
+      ['Pedal', 'Position'],
+    ]
+    for (const [fromKey, toKey] of pitchAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
     }
   }
 
@@ -1289,6 +1653,22 @@ export function validateAndClampParams(
 
     const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
 
+    // Smart Cab Mic model-number healing: if an LLM sends a real mic model number (e.g. 121 -> "121 Ribbon",
+    // 57 -> "57 Dynamic", 421 -> "421 Dynamic") above the 0..11 index ceiling, match it against schema.options.
+    if (
+      isCab &&
+      lowerParam === 'mic' &&
+      typeof maxBound === 'number' &&
+      num > maxBound &&
+      Array.isArray(schema.options) &&
+      schema.options.length >= 2
+    ) {
+      const micOpt = resolveSemanticOptionValue(paramName, schema, String(Math.round(num)), model)
+      if (typeof micOpt === 'number' && Number.isFinite(micOpt)) {
+        num = Math.round(micOpt)
+      }
+    }
+
     // Universal millisecond-to-second auto-conversion across all 191 ms-as-seconds parameters
     // (Delay Time/TimeA/TimeB, Reverb Predelay, Compressor/Gate Attack/Release/Hold/Decay,
     // Feedbacker Attack/Release, PolySustain Attack/Decay, Pitch ShiftTime, Dynamic Split, etc.).
@@ -1349,6 +1729,23 @@ export function validateAndClampParams(
         num = 80
       } else {
         num = 1000
+      }
+    }
+
+    // Normalized [0..1] Level negative-dB muting guard:
+    // Prevent negative dB guesses (e.g. Level: -8.5 on Scream 808) from clamping to 0 and muting the block.
+    if (isNormalizedLevelNegativeDbMistake(paramName, schema, num, model)) {
+      const safeDefault = getSafeDefaultParamValue(model, paramName, schema)
+      if (typeof safeDefault === 'number' && Number.isFinite(safeDefault) && safeDefault > 0) {
+        num = safeDefault
+      } else if (
+        typeof schema.rawDefault === 'number' &&
+        Number.isFinite(schema.rawDefault) &&
+        schema.rawDefault > 0
+      ) {
+        num = schema.rawDefault
+      } else {
+        num = 0.67
       }
     }
 

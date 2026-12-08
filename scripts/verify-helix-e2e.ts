@@ -7,15 +7,26 @@ import {
   getCatalogStats,
   getCountsByVersion,
   getModel,
+  isNormalizedLevelNegativeDbMistake,
+  reconcileWhammyPitchParams,
   searchModels,
+  userRequestsSymmetricWhammyBar,
+  userRequestsWhammyDryStart,
   validateAndClampParams,
 } from '../lib/server/helix-catalog'
 import {
   analyzeDuplicateTargetIntent,
+  applyModifyHelixTemplate,
   buildCompactLocalParams,
   extractFallbackLocalToolCalls,
   filterLocalStageToolCalls,
   findDuplicateCategoryGroups,
+  formatCompactPresetContextForLocal,
+  getActiveToolDeclarations,
+  type HspResult,
+  normalizeRequestedParamModelIds,
+  resolveClarificationFollowUp,
+  sanitizeUnlockedSummaryText,
 } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
@@ -433,6 +444,586 @@ function main() {
 
   const intentAll = analyzeDuplicateTargetIntent('Enable both whammy pedals', pitchGroup!)
   assert(intentAll.status === 'all', `Expected all for both whammy pedals, got ${JSON.stringify(intentAll)}`)
+
+  // 12. Regression: Two-mode Whammy pitch semantics (zero-anchored default vs. explicit symmetric floating bar)
+  assert(
+    !userRequestsSymmetricWhammyBar(
+      'Enable WhamMono, Tweak the preset so that it sounds like in the solo on "Like a stone" song'
+    ),
+    'Standard solo sweep must NOT trigger symmetric whammy-bar mode'
+  )
+  assert(
+    !userRequestsSymmetricWhammyBar("Tweak for Sweet Child O' Mine and detune half a step down to Eb"),
+    'Standard detune must NOT trigger symmetric whammy-bar mode'
+  )
+  assert(
+    !userRequestsSymmetricWhammyBar('Set Heel -12 and Toe +24 on WhamMono'),
+    'Asymmetric -12/+24 range must NOT trigger symmetric whammy-bar mode'
+  )
+  assert(
+    userRequestsSymmetricWhammyBar(
+      'Enable WhamMono with equally distributed heel and toe from -12 to +12 so center is original pitch'
+    ),
+    'Explicit equally distributed -12 to +12 request MUST trigger symmetric whammy-bar mode'
+  )
+  assert(
+    userRequestsSymmetricWhammyBar('Set PolyWham from -6 to 6 like a real whammy bar'),
+    'Explicit -6 to 6 floating whammy bar request MUST trigger symmetric whammy-bar mode'
+  )
+
+  // Standard zero-anchored mode: stale template ToeShift=24 anchored to 0 when detuning HeelShift=-1
+  const stdPolyDetune = reconcileWhammyPitchParams(
+    'L6SPB_PolyWham',
+    { HeelShift: -1, ToeShift: 24, Position: 0, Mix: 1 },
+    { allowSymmetricCenter: false, explicitKeys: new Set(['HeelShift', 'Position', 'Mix']) }
+  )
+  assert(
+    stdPolyDetune.HeelShift === -1 && stdPolyDetune.ToeShift === 0 && stdPolyDetune.Position === 0,
+    `Expected zero-anchored PolyWham detune (-1/0 @ 0), got ${JSON.stringify(stdPolyDetune)}`
+  )
+
+  // Standard zero-anchored mode: hallucinated Heel=-12 with Toe=24 @ Pedal=1 anchors Heel to 0
+  const stdMonoSweep = reconcileWhammyPitchParams(
+    'HD2_PitchPitchWhamMono',
+    { Heel: -12, Toe: 24, Pedal: 1, Mix: 1 },
+    { allowSymmetricCenter: false, explicitKeys: new Set(['Heel', 'Toe', 'Pedal', 'Mix']) }
+  )
+  assert(
+    stdMonoSweep.Heel === 0 && stdMonoSweep.Toe === 24 && stdMonoSweep.Pedal === 1,
+    `Expected zero-anchored WhamMono solo sweep (0/24 @ 1), got ${JSON.stringify(stdMonoSweep)}`
+  )
+
+  // Standard zero-anchored mode: both endpoints equal (-1/-1 @ 0) anchors inactive ToeShift to 0
+  const stdEqualEndpoints = reconcileWhammyPitchParams(
+    'L6SPB_PolyWham',
+    { HeelShift: -1, ToeShift: -1, Position: 0, Mix: 1 },
+    { allowSymmetricCenter: false, explicitKeys: new Set(['HeelShift', 'ToeShift', 'Position']) }
+  )
+  assert(
+    stdEqualEndpoints.HeelShift === -1 &&
+      stdEqualEndpoints.ToeShift === 0 &&
+      stdEqualEndpoints.Position === 0,
+    `Expected inactive ToeShift anchored to 0 for equal -1/-1, got ${JSON.stringify(stdEqualEndpoints)}`
+  )
+
+  // Model-specific semitone bounds: PolyWham supports -36..+24, PitchWhamMono clamps -36 -> -24
+  const polyMinBound = reconcileWhammyPitchParams('L6SPB_PolyWham', {
+    HeelShift: -36,
+    ToeShift: 0,
+    Position: 0,
+  })
+  const monoMinBound = reconcileWhammyPitchParams('HD2_PitchPitchWhamMono', {
+    Heel: -36,
+    Toe: 0,
+    Pedal: 0,
+  })
+  assert(polyMinBound.HeelShift === -36, `Expected PolyWham HeelShift === -36, got ${polyMinBound.HeelShift}`)
+  assert(monoMinBound.Heel === -24, `Expected PitchWhamMono Heel clamped to -24, got ${monoMinBound.Heel}`)
+
+  // Opt-in symmetric floating whammy-bar mode: -12/+12 and -6/+6 with 0.5 center unison
+  const symMonoBar = reconcileWhammyPitchParams(
+    'HD2_PitchPitchWhamMono',
+    { Heel: -12, Toe: 12, Mix: 1 },
+    { allowSymmetricCenter: true, explicitKeys: new Set(['Heel', 'Toe', 'Mix']) }
+  )
+  assert(
+    symMonoBar.Heel === -12 && symMonoBar.Toe === 12 && symMonoBar.Pedal === 0.5,
+    `Expected symmetric WhamMono (-12/+12 @ 0.5), got ${JSON.stringify(symMonoBar)}`
+  )
+  const symPolyBar = reconcileWhammyPitchParams(
+    'L6SPB_PolyWham',
+    { HeelShift: -6, ToeShift: 6, Mix: 1 },
+    { allowSymmetricCenter: true, explicitKeys: new Set(['HeelShift', 'ToeShift', 'Mix']) }
+  )
+  assert(
+    symPolyBar.HeelShift === -6 && symPolyBar.ToeShift === 6 && symPolyBar.Position === 0.5,
+    `Expected symmetric PolyWham (-6/+6 @ 0.5), got ${JSON.stringify(symPolyBar)}`
+  )
+
+  // End-to-end applyModifyHelixTemplate checks on docs/000_Like a Stone.hsp
+  assert(!!likeAStoneDec.document, 'Expected decoded document for 000_Like a Stone.hsp')
+
+  // 12a. Turn-2 "Option A" detune on 0:b04 (L6SPB_PolyWham) with lockStructure=true
+  let detunedHsp: HspResult | undefined
+  const detuneMsgs: Array<{ role: 'user' | 'assistant'; content: string }> = [
+    { role: 'user', content: "Tweak for Sweet Child O' Mine and detune down half a step to Eb" },
+    {
+      role: 'assistant',
+      content:
+        'Please choose:\n- **Option A**: Enable `0:b04` (`L6SPB_PolyWham`)\n- **Option B**: Enable `0:b14` (`HD2_PitchPitchWhamMono`)',
+    },
+    { role: 'user', content: 'Option A' },
+  ]
+  const resolvedOptA = resolveClarificationFollowUp(detuneMsgs, likeAStoneDec.summary!)
+  assert(
+    !!resolvedOptA &&
+      resolvedOptA.category === 'pitch' &&
+      resolvedOptA.selectedBlocks.length === 1 &&
+      resolvedOptA.selectedBlocks[0].blockKey === 'b04',
+    `Expected resolveClarificationFollowUp to resolve Option A -> 0:b04, got ${JSON.stringify(resolvedOptA)}`
+  )
+
+  const detuneRes = applyModifyHelixTemplate(
+    {
+      name: "Sweet Child O' Mine (Eb)",
+      tempo: 125,
+      updates: [
+        { flowIndex: 0, blockKey: 'b04', enabled: true, params: { HeelShift: -1, Position: 0, Mix: 1 } },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      messages: detuneMsgs,
+    },
+    (hsp) => {
+      detunedHsp = hsp
+    }
+  )
+  assert(detuneRes.ok === true && !!detunedHsp?.document, `Option A detune modify failed: ${JSON.stringify(detuneRes)}`)
+  const detunedPolySlot = detunedHsp!.document!.preset.flow[0].b04.slot[0]
+  assert(
+    detunedHsp!.document!.preset.flow[0].b04['@enabled']?.value === true &&
+      detunedHsp!.document!.preset.flow[0].b14['@enabled']?.value === false &&
+      detunedPolySlot.params.HeelShift?.value === -1 &&
+      detunedPolySlot.params.ToeShift?.value === 0 &&
+      detunedPolySlot.params.Position?.value === 0 &&
+      detunedHsp!.document!.preset.params.tempo === 125 &&
+      detunedHsp!.document!.preset.snapshots[0]?.tempo === 125,
+    `Unexpected Option A detuned PolyWham/tempo state: ${JSON.stringify(detunedPolySlot.params)}`
+  )
+
+  // 12b. Explicit symmetric floating whammy-bar request on 0:b14 preserves -12/+12 @ Pedal=0.5
+  let symBarHsp: HspResult | undefined
+  const symBarRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        {
+          flowIndex: 0,
+          blockKey: 'b14',
+          enabled: true,
+          params: { Heel: -12, Toe: 12, Pedal: 0.5, Mix: 1 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Enable WhamMono (b14) as a floating whammy bar with equally distributed Heel and Toe from -12 to +12 so 50% center is original pitch',
+    },
+    (hsp) => {
+      symBarHsp = hsp
+    }
+  )
+  assert(symBarRes.ok === true && !!symBarHsp?.document, `Symmetric whammy bar modify failed: ${JSON.stringify(symBarRes)}`)
+  const symMonoSlot = symBarHsp!.document!.preset.flow[0].b14.slot[0]
+  assert(
+    symBarHsp!.document!.preset.flow[0].b14['@enabled']?.value === true &&
+      symMonoSlot.params.Heel?.value === -12 &&
+      symMonoSlot.params.Toe?.value === 12 &&
+      symMonoSlot.params.Pedal?.value === 0.5 &&
+      symMonoSlot.params.Mix?.value === 1,
+    `Expected symmetric WhamMono (-12/+12 @ 0.5), got ${JSON.stringify(symMonoSlot.params)}`
+  )
+
+  // 12c. Enabling 0:b14 without params on standard solo request auto-anchors stale template Heel:5 -> 0
+  let noParamWhamHsp: HspResult | undefined
+  const noParamWhamRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: 'b14', enabled: true }],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Enable WhamMono for the Like a Stone solo',
+    },
+    (hsp) => {
+      noParamWhamHsp = hsp
+    }
+  )
+  assert(noParamWhamRes.ok === true && !!noParamWhamHsp?.document, 'Expected enabled-only WhamMono update to succeed')
+  const noParamMonoSlot = noParamWhamHsp!.document!.preset.flow[0].b14.slot[0]
+  assert(
+    (noParamMonoSlot.params.Heel?.value === 0 || noParamMonoSlot.params.Toe?.value === 0) &&
+      noParamWhamHsp!.document!.preset.flow[0].b14['@enabled']?.value === true,
+    `Expected enabled-only WhamMono to anchor one endpoint at 0, got ${JSON.stringify(noParamMonoSlot.params)}`
+  )
+  console.log('[PASS] Two-mode Whammy pitch semantics (zero-anchored default + opt-in symmetric floating bar)')
+
+  // 13. Regression: Shorthand aliases, continuous Pedal (0..100% -> 0..1), smart Cab Mic healing, & semantics
+  const cabAliasTest = validateAndClampParams('HD2_CabMicIr_1x12OpenCastWithPan', {
+    HaasDelay: 15,
+    Mic: 121,
+    Lvl: -1.5,
+    LowCutFreq: 85,
+    HighCutFreq: 8200,
+  })
+  assert(
+    cabAliasTest.Delay === 0.015 &&
+      cabAliasTest.Mic === 5 &&
+      cabAliasTest.Level === -1.5 &&
+      cabAliasTest.LowCut === 85 &&
+      cabAliasTest.HighCut === 8200,
+    `Unexpected Cab alias/Mic healing output: ${JSON.stringify(cabAliasTest)}`
+  )
+
+  const pedalPercentTest = validateAndClampParams('HD2_PitchPitchWhamMono', {
+    Pedal: 50,
+    Heel: -12,
+    Toe: 12,
+  })
+  assert(
+    pedalPercentTest.Pedal === 0.5,
+    `Expected PitchWhamMono Pedal: 50 -> 0.5 continuous, got ${pedalPercentTest.Pedal}`
+  )
+
+  const hallSemTest = validateAndClampParams('VIC_ReverbRotatingStereo', {
+    'Room Size': '20 m',
+    Predelay: 45,
+    'Low Freq': 150,
+    'Low Gain': -4,
+  })
+  assert(
+    hallSemTest.RoomSize === 1 &&
+      hallSemTest.Predelay === 0.045 &&
+      hallSemTest.BassFreq === 150 &&
+      hallSemTest.BassBoost === -4,
+    `Unexpected Dynamic Hall semantics output: ${JSON.stringify(hallSemTest)}`
+  )
+
+  const fbSemTest = validateAndClampParams('VIC_FeedbackSim', {
+    'Dry Kill': 'On',
+    Attack: 350,
+  })
+  assert(
+    fbSemTest.DryCtrl === 1 && fbSemTest.Attack === 0.35,
+    `Unexpected Feedbacker semantics output: ${JSON.stringify(fbSemTest)}`
+  )
+  console.log('[PASS] Parameter aliases (HaasDelay/Lvl/LowCutFreq), smart Cab Mic healing, continuous Pedal, & semantics')
+
+  // 14. Regression: Turn-0 hidden stale pitch hints, neutral Whammy compact default, & locked Split A/B RouteTo
+  assert(
+    buildCompactLocalParams(getModel('L6SPB_PolyWham')!).HeelShift.default === 0,
+    'Expected L6SPB_PolyWham.HeelShift compact default === 0 (neutral)'
+  )
+  const compactCtx = formatCompactPresetContextForLocal(likeAStoneDec.summary!)
+  const compactBlocks = compactCtx.blocks as string[]
+  const polyCtxLine = compactBlocks.find((line) => line.startsWith('0:b04(')) ?? ''
+  const splitCtxLine = compactBlocks.find((line) => line.startsWith('0:b11(')) ?? ''
+  assert(
+    !polyCtxLine.includes('Heel:5'),
+    `Expected bypassed 0:b04 pitch block to hide stale Heel:5 in Turn-0 context, got: ${polyCtxLine}`
+  )
+  assert(
+    splitCtxLine.includes('RouteTo:0.5'),
+    `Expected 0:b11 split block to expose RouteTo:0.5 in Turn-0 context, got: ${splitCtxLine}`
+  )
+
+  let splitModHsp: HspResult | undefined
+  const splitModRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: 'b11', enabled: false, params: { RouteTo: 1 } },
+        { flowIndex: 1, blockKey: 'b04', params: { BalanceA: 0 } },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Route 100% of signal through Flow 1 tremolo',
+    },
+    (hsp) => {
+      splitModHsp = hsp
+    }
+  )
+  assert(splitModRes.ok === true && !!splitModHsp?.document, `Locked split RouteTo modify failed: ${JSON.stringify(splitModRes)}`)
+  assert(
+    splitModHsp!.document!.preset.flow[0].b11['@enabled']?.value === true &&
+      splitModHsp!.document!.preset.flow[0].b11.slot[0].params.RouteTo?.value === 1 &&
+      splitModHsp!.document!.preset.flow[1].b04.slot[0].params.BalanceA?.value === 0.5,
+    'Expected locked Split A/B RouteTo=1 to succeed while bypass=false and BalanceA=0 remain blocked'
+  )
+  console.log('[PASS] Turn-0 compact context hygiene & locked Split A/B RouteTo safety')
+
+  // 15. Regression: Locked discovery tool stripping, Whammy shifted-endpoint auto-park,
+  //     negative-dB 0..1 Level muting guard, and real-world Cab Mic string matching ("SM57", "R121")
+  const lockedTools = getActiveToolDeclarations({
+    lockStructure: true,
+    currentPresetDocument: likeAStoneDec.document,
+  }).map((t) => t.name)
+  assert(
+    !lockedTools.includes('search_helix_models') &&
+      !lockedTools.includes('list_helix_models') &&
+      lockedTools.includes('modify_helix_template') &&
+      lockedTools.includes('get_helix_model_params'),
+    `Expected locked tool list to strip discovery tools, got ${JSON.stringify(lockedTools)}`
+  )
+  const unlockedTools = getActiveToolDeclarations({
+    lockStructure: false,
+    currentPresetDocument: likeAStoneDec.document,
+  }).map((t) => t.name)
+  assert(
+    unlockedTools.includes('search_helix_models') && unlockedTools.includes('list_helix_models'),
+    `Expected unlocked tool list to include discovery tools, got ${JSON.stringify(unlockedTools)}`
+  )
+
+  // Whammy auto-park on shifted endpoint (fixes Chat 2 HeelShift=-1, ToeShift=0, Pedal=1 leaving Eb dry!)
+  const autoParkHeelShift = reconcileWhammyPitchParams('L6SPB_PolyWham', {
+    HeelShift: -1,
+    ToeShift: 0,
+    Position: 1,
+    Mix: 1,
+  })
+  assert(
+    autoParkHeelShift.HeelShift === -1 &&
+      autoParkHeelShift.ToeShift === 0 &&
+      autoParkHeelShift.Position === 0,
+    `Expected PolyWham (-1/0 @ 1) to auto-park Position=0 on shifted Heel, got ${JSON.stringify(autoParkHeelShift)}`
+  )
+  const autoParkToeShift = reconcileWhammyPitchParams('HD2_PitchPitchWhamMono', {
+    Heel: 0,
+    Toe: 24,
+    Pedal: 0,
+    Mix: 1,
+  })
+  assert(
+    autoParkToeShift.Heel === 0 &&
+      autoParkToeShift.Toe === 24 &&
+      autoParkToeShift.Pedal === 1,
+    `Expected PitchWhamMono (0/+24 @ 0) to auto-park Pedal=1 on shifted Toe, got ${JSON.stringify(autoParkToeShift)}`
+  )
+  assert(
+    userRequestsWhammyDryStart('Enable WhamMono and start dry at heel until I sweep the pedal'),
+    'Expected explicit dry-start request to be detected'
+  )
+  const explicitDryStart = reconcileWhammyPitchParams(
+    'HD2_PitchPitchWhamMono',
+    { Heel: 0, Toe: 24, Pedal: 0, Mix: 1 },
+    { allowParkedDry: true }
+  )
+  assert(
+    explicitDryStart.Pedal === 0,
+    `Expected allowParkedDry=true to preserve Pedal=0, got ${explicitDryStart.Pedal}`
+  )
+
+  // Replay Chat 2's exact Turn-2 payload (Pedal: 1 with HeelShift: -1, ToeShift: 0 + Scream808 Level: -3)
+  let chat2ReplayHsp: HspResult | undefined
+  const chat2ReplayRes = applyModifyHelixTemplate(
+    {
+      name: "Sweet Child O' Mine (Eb)",
+      tempo: 125,
+      updates: [
+        { flowIndex: 0, blockKey: 'b04', enabled: true, params: { Mix: 1, HeelShift: -1, ToeShift: 0, Pedal: 1 } },
+        { flowIndex: 0, blockKey: 'b06', params: { Level: -8.5, Gain: 0.72 } },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      messages: detuneMsgs,
+    },
+    (hsp) => {
+      chat2ReplayHsp = hsp
+    }
+  )
+  assert(chat2ReplayRes.ok === true && !!chat2ReplayHsp?.document, `Chat 2 replay failed: ${JSON.stringify(chat2ReplayRes)}`)
+  const replayPoly = chat2ReplayHsp!.document!.preset.flow[0].b04.slot[0].params
+  const replayScream = chat2ReplayHsp!.document!.preset.flow[0].b06.slot[0].params
+  assert(
+    replayPoly.HeelShift?.value === -1 &&
+      replayPoly.ToeShift?.value === 0 &&
+      replayPoly.Position?.value === 0,
+    `Expected Chat 2 replay to auto-park PolyWham Position=0 (active Eb), got ${JSON.stringify(replayPoly)}`
+  )
+  assert(
+    typeof replayScream.Level?.value === 'number' &&
+      (replayScream.Level.value as number) > 0.1 &&
+      replayScream.Gain?.value === 0.72,
+    `Expected negative dB Level:-8.5 on 0..1 Scream808 to preserve non-zero Level (not mute to 0), got ${JSON.stringify(replayScream)}`
+  )
+
+  // Standalone validateAndClampParams guard on 0..1 Level vs. signed dB Level + real-world Cab Mic strings
+  const screamModel = getModel('HD2_DistScream808Mono')!
+  assert(
+    isNormalizedLevelNegativeDbMistake('Level', screamModel.params.Level, -8.5, screamModel),
+    'Expected Level=-8.5 on HD2_DistScream808Mono to flag as negative-dB mistake'
+  )
+  const clampedScreamNeg = validateAndClampParams('HD2_DistScream808Mono', { Level: -8.5, Gain: 0.7 })
+  assert(
+    typeof clampedScreamNeg.Level === 'number' && clampedScreamNeg.Level > 0.5 && clampedScreamNeg.Gain === 0.7,
+    `Expected Scream808 Level=-8.5 to fall back to audible default (~0.67), got ${JSON.stringify(clampedScreamNeg)}`
+  )
+  const clampedWahDb = validateAndClampParams('HD2_WahFasselMono', { Level: -6 })
+  assert(
+    clampedWahDb.Level === -6,
+    `Expected true dB Level=-6 on HD2_WahFasselMono to remain -6, got ${clampedWahDb.Level}`
+  )
+  const sm57Cab = validateAndClampParams('HD2_CabMicIr_1x12OpenCastWithPan', { Mic: 'SM57' })
+  const r121Cab = validateAndClampParams('HD2_CabMicIr_1x12OpenCastWithPan', { Mic: 'R121' })
+  const md421Cab = validateAndClampParams('HD2_CabMicIr_1x12OpenCastWithPan', { Mic: 'MD421' })
+  assert(
+    sm57Cab.Mic === 0 && r121Cab.Mic === 5 && md421Cab.Mic === 1,
+    `Expected SM57=0, R121=5, MD421=1; got SM57=${sm57Cab.Mic}, R121=${r121Cab.Mic}, MD421=${md421Cab.Mic}`
+  )
+  console.log('[PASS] Locked tool stripping, Whammy shifted-endpoint auto-park, 0..1 Level negative-dB guard, & Cab Mic prefixes')
+
+  // 16. Regression: Chat 1 & Chat 4 fixes — Distortion Drive/ODDrive -> Gain & Amp Gain/MasterVol aliases,
+  //     same-flow signature-based FX misaddressing redirect (Rotary <-> Tremolo, Tremolo <-> Reverb),
+  //     param-request modelId normalization, and unlocked false-lock summary sanitization
+  const screamDriveAlias = validateAndClampParams('HD2_DistScream808Mono', {
+    Drive: 0.95,
+    Level: 0.85,
+  })
+  assert(
+    screamDriveAlias.Gain === 0.95 && screamDriveAlias.Level === 0.85,
+    `Expected Scream808 Drive->Gain (0.95) & Level (0.85), got ${JSON.stringify(screamDriveAlias)}`
+  )
+  const screamOdAlias = validateAndClampParams('HD2_DistScream808Mono', {
+    ODDrive: 0.9,
+    ODLevel: 0.8,
+  })
+  assert(
+    screamOdAlias.Gain === 0.9 && screamOdAlias.Level === 0.8,
+    `Expected Scream808 ODDrive->Gain (0.9) & ODLevel->Level (0.8), got ${JSON.stringify(screamOdAlias)}`
+  )
+  const gsgAmpAlias = validateAndClampParams('HD2_AmpGSG100', {
+    Gain: 4.5,
+    MasterVol: 5.5,
+  })
+  assert(
+    gsgAmpAlias.Drive === 0.45 && gsgAmpAlias.Master === 0.55,
+    `Expected GSG100 Gain->Drive (0.45) & MasterVol->Master (0.55), got ${JSON.stringify(gsgAmpAlias)}`
+  )
+
+  // 16a. Chat 1 Flow-1 replay: Tremolo signature sent to 1:b06 (Rotary) redirects to 1:b13 (Tremolo), keeping 1:b06 OFF
+  let chat1Flow1Hsp: HspResult | undefined
+  const chat1Flow1Res = applyModifyHelixTemplate(
+    {
+      name: 'Chop Suey! — Rhythm (SOD)',
+      tempo: 141,
+      updates: [
+        {
+          flowIndex: 1,
+          blockKey: 'b13',
+          enabled: true,
+          params: { LowCut: 80, HighCut: 4500, PanA: 0.3, PanB: 0.7, BalanceA: 0.5, BalanceB: 0.5 },
+        },
+        {
+          flowIndex: 1,
+          blockKey: 'b06',
+          enabled: true,
+          params: { Intensity: 0.45, Level: -3.5, Speed: 0.28, Spread: 0.4 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Adapt preset for System of a Down Chop Suey rhythm guitar',
+    },
+    (hsp) => {
+      chat1Flow1Hsp = hsp
+    }
+  )
+  assert(
+    chat1Flow1Res.ok === true && !!chat1Flow1Hsp?.document,
+    `Chat 1 Flow-1 replay failed: ${JSON.stringify(chat1Flow1Res)}`
+  )
+  assert(
+    chat1Flow1Hsp!.document!.preset.flow[1].b06['@enabled']?.value === false &&
+      chat1Flow1Hsp!.document!.preset.flow[1].b13['@enabled']?.value === true &&
+      chat1Flow1Hsp!.document!.preset.flow[1].b13.slot[0].params.Intensity?.value === 0.45 &&
+      chat1Flow1Hsp!.document!.preset.flow[1].b13.slot[0].params.Spread?.value === 0.4,
+    `Expected Chat 1 misaddressed Tremolo update on 1:b06 to redirect to 1:b13 and leave 1:b06 Rotary OFF`
+  )
+
+  // 16b. Chat 4 Flow-1 + Scream808 replay: Reverb signature sent to 1:b13 redirects to 1:b07, and Scream808 Drive->Gain
+  let chat4ReplayHsp: HspResult | undefined
+  const chat4ReplayRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        {
+          flowIndex: 0,
+          blockKey: 'b08',
+          model: 'Agoura_AmpBrit2203MV',
+          params: { Drive: 0.85, Presence: 0.88, Treble: 0.78, Mid: 0.55, Bass: 0.3 },
+        },
+        {
+          flowIndex: 0,
+          blockKey: 'b06',
+          params: { Drive: 0.95, Level: 0.85 },
+        },
+        {
+          flowIndex: 1,
+          blockKey: 'b13',
+          params: { Predelay: 0.04, Decay: 2.8, RoomSize: 1, LowCut: 200, HighCut: 4500 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Enable WhamMono, Tweak the preset so that it sounds like in the solo on Like a Stone',
+    },
+    (hsp) => {
+      chat4ReplayHsp = hsp
+    }
+  )
+  assert(
+    chat4ReplayRes.ok === true && !!chat4ReplayHsp?.document,
+    `Chat 4 replay failed: ${JSON.stringify(chat4ReplayRes)}`
+  )
+  assert(
+    chat4ReplayRes.droppedParams === undefined &&
+      chat4ReplayHsp!.document!.preset.flow[0].b08.slot[0].model === 'Agoura_AmpBrit2203MV' &&
+      chat4ReplayHsp!.document!.preset.flow[0].b06.slot[0].params.Gain?.value === 0.95 &&
+      chat4ReplayHsp!.document!.preset.flow[1].b07.slot[0].params.Decay?.value === 2.8 &&
+      chat4ReplayHsp!.document!.preset.flow[1].b07.slot[0].params.Predelay?.value === 0.04 &&
+      chat4ReplayHsp!.document!.preset.flow[1].b07.slot[0].params.RoomSize?.value === 1,
+    `Expected zero droppedParams, swapped Agoura_AmpBrit2203MV, Scream808 Gain=0.95, and redirected Reverb 1:b07 Decay=2.8`
+  )
+
+  // 16c. Param modelId normalization & unlocked summary false-lock sanitizer
+  const normIds = normalizeRequestedParamModelIds([
+    'slot0=HD2_CabMicIr_1x12OpenCastWithPan(Pan:0,Delay:0ms) + slot1=HD2_CabMicIr_1x12OpenCastWithPan(Pan:1,Haas:18ms)',
+    'HD2_AmpGSG100',
+  ])
+  assert(
+    normIds.length === 2 &&
+      normIds[0] === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+      normIds[1] === 'HD2_AmpGSG100',
+    `Unexpected normalizeRequestedParamModelIds output: ${JSON.stringify(normIds)}`
+  )
+
+  const chat4RawSummary =
+    '### Preset Summary\n\n- **Pitch Wham Mono**: ON (+24 UP)\n\n**Limitations:**\n- Amp is locked to **HD2_AmpGSG100**. Swap to `Agoura_AmpBrit2203MV` (requires unchecking Lock Structure).\n\n**Tone Character:** High-gain solo.'
+  const sanitizedUnlocked = sanitizeUnlockedSummaryText(chat4RawSummary, false)
+  assert(
+    !sanitizedUnlocked.includes('unchecking Lock Structure') &&
+      !sanitizedUnlocked.includes('Limitations:') &&
+      sanitizedUnlocked.includes('High-gain solo.'),
+    `Expected unlocked summary sanitizer to remove false lock line & orphaned header, got: ${sanitizedUnlocked}`
+  )
+  assert(
+    sanitizeUnlockedSummaryText(chat4RawSummary, true) === chat4RawSummary,
+    'Expected locked summary to remain untouched when lockStructure=true'
+  )
+  console.log('[PASS] Chat 1 & Chat 4 fixes: Drive->Gain aliases, Flow-1 FX signature redirect, param dedup helpers, & unlocked summary guard')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

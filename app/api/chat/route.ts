@@ -2,10 +2,16 @@ import { NextRequest, NextResponse } from 'next/server'
 import {
   findDuplicateCategoryGroups,
   formatCompactPresetContextForLocal,
+  resolveClarificationFollowUp,
   runChat,
+  stripPresetContext,
   SYSTEM_PROMPT_FULL,
 } from '@/lib/server/ai-tools'
-import { getAvailableVersions, getDefaultVersion } from '@/lib/server/helix-catalog'
+import {
+  getAvailableVersions,
+  getDefaultVersion,
+  userRequestsSymmetricWhammyBar,
+} from '@/lib/server/helix-catalog'
 import type { AiProvider, WebSearchMode } from '@/lib/types'
 
 export const maxDuration = 300
@@ -95,28 +101,62 @@ export async function POST(request: NextRequest) {
   if (currentPresetSummary && cleanMessages.length > 0) {
     const lastIdx = cleanMessages.length - 1
     if (cleanMessages[lastIdx].role === 'user') {
+      const resolvedClarification = resolveClarificationFollowUp(
+        cleanMessages,
+        currentPresetSummary
+      )
+      const recentUserText = cleanMessages
+        .filter((m) => m.role === 'user')
+        .slice(-2)
+        .map((m) => stripPresetContext(m.content))
+        .join('\n')
+      const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
+
       const lockNote = lockStructure
-        ? '\n[lockStructure=true: Use modify_helix_template ONLY. You may optionally call search_rig_tone ONCE to verify a song\'s tuning, tempo (BPM), gain character, and effects, but do NOT call search_helix_models or list_helix_models, and do NOT pass model in modify_helix_template. Keep the existing signal chain structure, block order, block models, input/output routing, split/join bypass states, and stereo pan/balance settings intact; only change @enabled states on processing blocks (explicitly set enabled: true on any bypassed block you want active), tune parameters (including non-structural split/join mix parameters like RouteTo, Frequency, Threshold, A Level, or B Level when needed), and update name/tempo (always pass song BPM in tempo and sync delay/reverb timing to the song). Check parked Turn-0 state hints (e.g., Pitch Heel/Toe/Pedal, Wah Mix/Level/FcHigh, FeedbackSim Enable, Split RouteTo) before assuming factory defaults. Always report the song\'s recorded tuning (and note when Drop/Open tunings require physical re-tuning vs. uniform pitch shifting), never silently enable a pitch block unless asked, and honestly note if the locked amp hits its gain/voicing limit (suggesting unchecking Lock Structure to swap amps). Report only the actual saved state from finalBlocks. Exception: if the user explicitly asks to build a brand-new unrelated preset from scratch (not tweaking the active preset), call generate_helix_preset instead.]'
-        : '\n[lockStructure=false (Unlocked Preset Edit): You may swap amp/cab/FX models, tune dual-cab slots via slotIndex (0 or 1), tune split/join mix parameters (RouteTo, Frequency, Threshold, A Level/B Level — keep B Polarity Normal unless asked), change @enabled states, update name/tempo (pass song BPM in tempo and sync delay/reverb timing), and tune parameters in place via modify_helix_template (or rebuild from scratch via generate_helix_preset). Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo so stereo/Haas width never collapses to mono. Do NOT call modify_helix_template prematurely before researching/selecting replacement models. Workflow: (1) optionally call search_rig_tone once if matching a real artist/song rig, (2) batch all search_helix_models lookups for replacement models into ONE turn, (3) call get_helix_model_params once for the exact verified modelIds you will swap in or tune, and (4) call modify_helix_template ONCE combining enabled, model swaps, and params for ONLY the 1-6 changed blocks. Report ONLY the actual saved blocks from finalBlocks.]'
+        ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=4 models (never re-fetch models already inspected). Keep structure, models, input/output, split/join bypass, and stereo pan/balance intact; update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
+        : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). Search by real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) optional single search_rig_tone (rig+tuning+BPM), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for <=4 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
+
       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
-      const duplicateNote =
-        duplicateGroups.length > 0
-          ? `\n[Duplicate FX Families in Active Preset]: ${duplicateGroups
-              .map(
-                (g) =>
-                  `${g.category}: ${g.blocks
-                    .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
-                    .join(', ')}`
-              )
-              .join(' | ')}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling (set Mix: 1.0 for uniform guitar detuning), leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments from the user's previous request in the same modify_helix_template call. If the user asks to enable/disable/tweak an effect family listed under [Duplicate FX Families in Active Preset] WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask the user which specific block from the preset they mean.`
-          : ''
+      let duplicateNote = ''
+      if (duplicateGroups.length > 0) {
+        const famSummary = duplicateGroups
+          .map(
+            (g) =>
+              `${g.category}: ${g.blocks
+                .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
+                .join(', ')}`
+          )
+          .join(' | ')
+        if (resolvedClarification) {
+          const chosenDesc = resolvedClarification.selectedBlocks
+            .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
+            .join(', ')
+          const pitchGuidance =
+            resolvedClarification.category === 'pitch'
+              ? wantsSymmetricWhammy
+                ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
+                : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
+              : ''
+          const priorCue = resolvedClarification.priorUserRequest
+            ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
+            : ''
+          duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
+        } else {
+          duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
+        }
+      }
+
+      const symmetricWhammyNote = wantsSymmetricWhammy
+        ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
+        : ''
+
       const serializedPresetContext =
         provider === 'local'
           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
           : JSON.stringify(currentPresetSummary)
       cleanMessages[lastIdx] = {
         ...cleanMessages[lastIdx],
-        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}`,
+        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}`,
       }
     }
   }

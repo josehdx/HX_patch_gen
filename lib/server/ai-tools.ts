@@ -11,6 +11,7 @@ import {
   getDefaultVersion,
   getModel,
   getSafeDefaultParamValue,
+  getWhammyPitchSpec,
   HELIX_NOTE_SYNC_HINT,
   type HelixCatalogModel,
   HelixModelCategory,
@@ -19,13 +20,17 @@ import {
   isKnownMonoCollapseFxModel,
   isMsStoredAsSecondsParam,
   isNormalizedHzUnitMistake,
+  isNormalizedLevelNegativeDbMistake,
   isModelAllowedForVersion,
   isStereoEffectModel,
   listModelsByCategory,
   reconcileTimeEffectParams,
+  reconcileWhammyPitchParams,
   resolveChannelSiblingModel,
   resolveNumericBounds,
   searchModels,
+  userRequestsSymmetricWhammyBar,
+  userRequestsWhammyDryStart,
   validateAndClampParams,
 } from './helix-catalog'
 import {
@@ -254,7 +259,7 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
                 type: 'number',
                 enum: [0, 1],
                 description:
-                  'Optional slot index (0 = primary, 1 = second cab slot on dual-cab blocks; default 0).',
+                  'ONLY for dual-cab blocks (0 = primary cab, 1 = second cab). OMIT slotIndex on all single-slot amp/FX/split/join blocks.',
               },
               enabled: {
                 type: 'boolean',
@@ -278,6 +283,79 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   },
 ]
 
+const LOCKED_EXCLUDED_TOOL_NAMES = new Set(['search_helix_models', 'list_helix_models'])
+
+/**
+ * Returns the active tool declarations exposed to the LLM.
+ * When `lockStructure=true` and an active preset is loaded, physically strips model-discovery
+ * tools (`search_helix_models`, `list_helix_models`) so models cannot enter locked search loops.
+ */
+export function getActiveToolDeclarations(
+  opts: Pick<RunChatOptions, 'lockStructure' | 'currentPresetDocument'>
+): FunctionDeclaration[] {
+  if (opts.lockStructure && opts.currentPresetDocument) {
+    return HELIX_FUNCTION_DECLARATIONS.filter(
+      (fn) => !fn.name || !LOCKED_EXCLUDED_TOOL_NAMES.has(fn.name)
+    )
+  }
+  return HELIX_FUNCTION_DECLARATIONS
+}
+
+/**
+ * Normalizes raw `modelIds` arguments passed to `get_helix_model_params`, splitting `+`-joined
+ * dual-cab strings and stripping `slot0=` prefixes or trailing `(Pan:0,...)` metadata.
+ */
+export function normalizeRequestedParamModelIds(rawInput: unknown): string[] {
+  const rawModelIds = Array.isArray(rawInput) ? rawInput.map(String) : []
+  return Array.from(
+    new Set(
+      rawModelIds.flatMap((raw) =>
+        raw
+          .split('+')
+          .map((part) =>
+            part
+              .trim()
+              .replace(/^slot\d+\s*=\s*/i, '')
+              .replace(/\([^)]*\)\s*$/, '')
+              .trim()
+          )
+          .filter(Boolean)
+      )
+    )
+  )
+}
+
+/**
+ * Strips contradictory locked-mode disclaimers (e.g. "requires unchecking Lock Structure" or
+ * "Amp is locked to...") if a small local LLM reflexively emits them while `lockStructure=false`.
+ */
+export function sanitizeUnlockedSummaryText(text: string, lockStructure?: boolean): string {
+  if (lockStructure || !text || !text.trim()) return text
+  const falseLockLineRe =
+    /\b(?:requires?\s+unchecking\s+[*_"']*lock\s+structure|uncheck(?:ing)?\s+[*_"']*lock\s+structure|(?:amp|preset|structure|model)\s+is\s+locked\b)/i
+  if (!falseLockLineRe.test(text)) return text
+
+  const rawLines = text.split('\n')
+  const keptLines = rawLines.filter((line) => !falseLockLineRe.test(line))
+
+  // Remove orphaned "Limitations:" / "Locked Structure Notes:" section headers if all their bullets were removed
+  const cleaned: string[] = []
+  const headerRe = /^\s*(?:#{1,4}\s*)?(?:\*\*)?(?:locked[\s-]*structure\s+notes?|limitations?):?(?:\*\*)?\s*:?\s*$/i
+  for (let i = 0; i < keptLines.length; i++) {
+    if (headerRe.test(keptLines[i])) {
+      let j = i + 1
+      while (j < keptLines.length && !keptLines[j].trim()) j++
+      const nextLine = j < keptLines.length ? keptLines[j] : ''
+      if (!nextLine || /^\s*(?:#{1,4}\s|\*\*[A-Z])/.test(nextLine)) {
+        continue
+      }
+    }
+    cleaned.push(keptLines[i])
+  }
+
+  return cleaned.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
 
 Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\` presets using the provided tools.
@@ -297,7 +375,10 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 4. **Generate Preset**: Call \`generate_helix_preset\` with the structured \`flows\` and parameters.
 
 ## Signal-Chain Best Practices
-- **Pre-amp (strictly \`*Mono\`)**: Wah / Pitch / Compressor / Overdrive or Fuzz. All Helix amp heads are mono, so never waste \`*Stereo\` FX before an amp. For \`HD2_PitchPitchWhamMono\` or \`L6SPB_PolyWham\` octave-up pitch sweeps (e.g. Tom Morello solos), set \`Heel: 0\` (dry unison) and \`Toe: 12\` (+1 oct) or \`Toe: 24\` (+2 oct) with \`Pedal: 1\` (toe active) and \`Mix: 1.0\`.
+- **Pre-amp (strictly \`*Mono\`)**: Wah / Pitch / Compressor / Overdrive or Fuzz. All Helix amp heads are mono, so never waste \`*Stereo\` FX before an amp.
+- **Whammy Pitch Rules (\`L6SPB_PolyWham\` \`-36..+24\`, \`HD2_PitchPitchWhamMono\`/\`Stereo\` \`-24..+24\`, whole integers only, \`0\`=original pitch)**:
+  - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
+  - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
 - **Amp (always mono)**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`.
 - **Cab & Haas Stereo Width**:
   - Single cab: \`HD2_CabMicIr_*WithPan\` with \`Pan: 0.5\` (center), sensible \`Mic\`, \`Distance\` (1.5–4.0"), \`LowCut\` (~80 Hz), and \`HighCut\` (~8000–10000 Hz).
@@ -308,7 +389,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 
 ## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
 - **Set Preset \`tempo\` (BPM)**: When building or modifying a preset for a song, pass the song's recorded BPM in \`tempo\` (syncs global + snapshot tempos).
-- **Tempo-Synced Delays & Modulation**: Prefer note sync (\`TempoSync1: true\` + \`SyncSelect1\`: \`6\`=1/4, \`8\`=1/8D dotted-eighth, \`9\`=1/8, \`12\`=1/16) so delays, tremolos, and rotary speeds lock to song BPM. On dual delays (\`HD2_DelayCrissCrossStereo\`), pan \`PanA: 0.0\` / \`PanB: 1.0\` with complementary subdivisions (e.g. \`SyncSelect1: 6\` + \`SyncSelect2: 8\`), or set \`TempoSync1: false\` when passing exact \`TimeA\`/\`TimeB\` in seconds (e.g. \`0.425\` for 425 ms). Filter repeats with \`LowCut\` (~80–150 Hz) and \`HighCut\` (~3500–5500 Hz).
+- **Tempo-Synced Delays & Modulation**: Prefer note sync (\`TempoSync1: true\` + \`SyncSelect1\`: \`6\`=1/4, \`8\`=1/8D dotted-eighth, \`9\`=1/8, \`12\`=1/16) so delays, tremolos, and rotary speeds lock to song BPM. On dual delays (\`HD2_DelayCrissCrossStereo\`), pan \`PanA: 0.0\` / \`PanB: 1.0\` with complementary subdivisions (e.g. \`SyncSelect1: 6\` + \`SyncSelect2: 8\`), or set \`TempoSync1: false\` when passing exact \`TimeA\`/\`TimeB\` in seconds (e.g. \`0.425\` for 425 ms). Filter repeats with \`LowCut\` (~80–150 Hz) and \`HighCut\` (~3500–5500 Hz). Note: \`VIC_DelayPolySustain\` is a freeze/pad sustain pedal, NOT a rhythmic echo delay—use an actual delay model (e.g. \`HD2_DelayCrissCrossStereo\`) for echo repeats.
 - **Reverb BPM Scaling (e.g. Dynamic Hall \`VIC_ReverbRotatingStereo\`)**: Reverbs have no \`TempoSync\` switch—scale \`Predelay\` and \`Decay\` in seconds from the song's quarter-note time (\`60 / BPM\`): use \`Predelay: 0.020–0.055\` s (20–55 ms) to separate dry pick attack from hall wash, shorter \`Decay\` (\`1.0–2.2\` s) on fast/tight rhythm tracks, and longer \`Decay\` (\`2.8–4.5\` s) on slow/ambient solos. Keep \`RoomSize\` static (\`0\`=10m, \`1\`=20m, \`2\`=30m; never automate), cut low mud via \`LowCut\` (~150–280 Hz) and negative \`BassBoost\` below \`BassFreq\`, and keep \`Trails: true\` for natural spillover.
 
 ## Parallel Split & Join Routing Parameters
@@ -316,11 +397,13 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 - **Split Y (\`P35_AppDSPSplitY\`) / Crossover (\`P35_AppDSPSplitXOver\`) / Dynamic (\`P35_AppDSPSplitDyn\`)**: Tune \`Frequency\` (Hz) on Crossover or \`Threshold\`/\`Attack\`/\`Decay\` on Dynamic Split as needed, while preserving stereo \`BalanceA\`/\`BalanceB\` and keeping \`enable: true\`.
 - **Join / Mixer (\`P35_AppDSPJoin\`)**: Adjust \`A Level\`, \`B Level\`, and \`Level\` (dB) to balance parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase.
 
-## Song Tuning, Pitch Shifters & Locked-Template Limitations
+## Song Tuning, Pitch Shifters & Amp Matching
 - **Report Song Tuning**: When adapting a preset to a specific song or artist, always state the song's recorded guitar tuning (e.g., E Standard, Eb Standard, Drop D) in your final summary.
 - **Pitch-Shifter Physics Boundary**: A pitch block processes one summed 6-string signal—it can shift the whole guitar uniformly (e.g., E Standard to Eb/D Standard or capo up) using a polyphonic block (\`L6SPB_PolyWham\`) for chords or a mono block (\`HD2_PitchPitchWhamMono\`) for single-note solos/whammy sweeps, **but it cannot drop only the 6th string** (e.g., E Standard to Drop D or Open G requires physical re-tuning).
 - **Strict Pitch Selection (Option B)**: Never silently engage a pitch shifter just because a song uses a non-standard tuning—if the user did not ask to detune, leave pitch blocks untouched, note the song's tuning in your summary, and offer which pitch block to enable. If the preset has multiple pitch blocks (e.g., \`L6SPB_PolyWham\` and \`HD2_PitchPitchWhamMono\`) and the user requests detuning/pitch shifting without naming which variant, ask them to choose Mono vs. Poly before modifying the preset.
-- **Honest Amp/FX Headroom Reporting**: When \`lockStructure=true\` and the requested style exceeds the locked amp's natural gain or voicing ceiling (for example, modern high-gain metal on a clean/mid-gain amp like \`HD2_AmpGSG100\`), push the locked drive/boost/EQ stages as close as musically possible and add a brief note explaining the locked amp limitation and suggesting unchecking **Lock Structure** to swap the amp model.
+- **Unlocked vs. Locked Amp Matching**:
+  - **When \`lockStructure=false\` (Unlocked)**: Nothing is locked—even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g., Marshall JCM800 / Plexi / Mesa Rectifier), **swap the amp block** via \`"model": "<verifiedAmpId>"\` in \`modify_helix_template\`, and NEVER claim any block is locked or tell the user to uncheck Lock Structure.
+  - **When \`lockStructure=true\` (Locked)**: Keep existing models, push the locked drive/boost/EQ stages as close as musically possible, and briefly note if the locked amp reaches its natural gain ceiling (suggesting unchecking **Lock Structure** to swap amps).
 
 After \`generate_helix_preset\` or \`modify_helix_template\` succeeds, summarize the signal chain, key settings, song tuning (if applicable), any locked-rig limitations, and tone character concisely for the user.`
 
@@ -339,16 +422,7 @@ export function buildCompactLocalParams(
       : v
 
   const normLabel = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
-  const isUsefulNote = (note?: string): boolean => {
-    if (!note) return false
-    const l = note.toLowerCase()
-    if (l.startsWith('controls the low frequency eq') || l.startsWith('controls the midrange frequency eq') || l.startsWith('controls the high frequency eq')) {
-      return l.includes('note:') || l.includes('switch')
-    }
-    if (l.startsWith('selects the mic pointed at the cabinet')) return false
-    if (l.startsWith('adjusts the length of time before the first repeat')) return false
-    return true
-  }
+  const whammySpec = getWhammyPitchSpec(model.model)
 
   const compactParams: Record<string, Record<string, unknown>> = {}
   for (const [pName, pDef] of Object.entries(model.params)) {
@@ -370,9 +444,9 @@ export function buildCompactLocalParams(
       ) {
         boolEntry.hint = `false=${pDef.options[0]}, true=${pDef.options[1]}`
       } else if (lowerParam.startsWith('temposync')) {
-        boolEntry.hint = 'true=SyncSelect note division locked to BPM; false=raw Time seconds'
-      } else if (isUsefulNote(pDef.note)) {
-        boolEntry.hint = pDef.note
+        boolEntry.hint = 'true=SyncSelect BPM; false=raw Time s'
+      } else if (lowerParam.replace(/[^a-z0-9]/g, '') === 'bpolarity') {
+        boolEntry.hint = 'keep false (Normal) unless phase invert requested'
       }
       compactParams[pName] = boolEntry
       continue
@@ -391,7 +465,12 @@ export function buildCompactLocalParams(
     if (typeof rawMax === 'number' && Number.isFinite(rawMax)) {
       entry.max = formatCompactValue(rawMax)
     }
-    const safeDefault = getSafeDefaultParamValue(model, pName, pDef)
+
+    // Prefer neutral 0 default for Whammy Heel endpoints instead of template sampleValue=5
+    const safeDefault =
+      whammySpec && pName === whammySpec.heelKey
+        ? 0
+        : getSafeDefaultParamValue(model, pName, pDef)
     if (safeDefault !== undefined) {
       entry.default = formatCompactValue(safeDefault)
     }
@@ -402,42 +481,50 @@ export function buildCompactLocalParams(
     const isPitch = model.category === 'pitch'
 
     if (Array.isArray(pDef.options) && pDef.options.length >= 2) {
-      const base = typeof minBound === 'number' && Number.isFinite(minBound) ? Math.round(minBound) : 0
-      const maxShown = 14
-      const mapped = pDef.options
-        .slice(0, maxShown)
-        .map((opt, idx) => `${base + idx}=${opt}`)
-        .join(', ')
-      entry.options =
-        pDef.options.length > maxShown
-          ? `${mapped}, … (${pDef.options.length} total)`
-          : mapped
+      if (lowerParam === 'controlsource') {
+        entry.options = '0=Off (sidechain input index)'
+      } else {
+        const base = typeof minBound === 'number' && Number.isFinite(minBound) ? Math.round(minBound) : 0
+        const maxShown = isCab && lowerParam === 'mic' ? 12 : 10
+        const mapped = pDef.options
+          .slice(0, maxShown)
+          .map((opt, idx) => `${base + idx}=${opt}`)
+          .join(', ')
+        entry.options =
+          pDef.options.length > maxShown
+            ? `${mapped}, … (${pDef.options.length} total)`
+            : mapped
+      }
     }
 
     if (isCab && lowerParam === 'delay') {
       entry.unit = 's'
-      entry.hint = 'seconds (0..0.05s = 0..50ms Haas stereo offset; ms auto-converted)'
+      entry.hint = '0..0.05s Haas offset (ms auto-converted)'
     } else if (isCab && lowerParam === 'pan') {
-      entry.hint = '0=Left, 0.5=Center, 1=Right'
+      entry.hint = '0=L, 0.5=C, 1=R'
     } else if (lowerParam.startsWith('syncselect')) {
       entry.hint = HELIX_NOTE_SYNC_HINT
     } else if (isDelay && DELAY_TIME_PARAM_NAMES.has(lowerParam)) {
       entry.unit = 's'
-      entry.hint = 'seconds (e.g. 0.425 = 425ms; ms auto-converted; auto-sets TempoSync=false)'
+      entry.hint = 'seconds (ms auto-converted; sets TempoSync=false)'
     } else if (isReverb && lowerParam === 'predelay') {
       entry.unit = 's'
-      entry.hint = 'seconds (0..0.2s = 0..200ms; ms auto-converted)'
+      entry.hint = '0..0.2s (ms auto-converted)'
     } else if (isReverb && lowerParam === 'roomsize') {
-      entry.hint = 'static algorithm selector (do not automate)'
+      entry.hint = 'static selector (do not automate)'
+    } else if (whammySpec && pName === whammySpec.heelKey) {
+      entry.hint = 'int semitones (0=dry; keep Heel or Toe at 0 unless symmetric bar requested)'
+    } else if (whammySpec && pName === whammySpec.toeKey) {
+      entry.hint = 'int semitones (-1=Eb, -2=D, +12=+1oct, +24=+2oct)'
+    } else if (whammySpec && pName === whammySpec.posKey) {
+      entry.hint = '0=Heel, 0.5=Center(sym bar only), 1=Toe'
     } else if (isPitch && (pName === 'Heel' || pName === 'HeelShift')) {
-      entry.hint = 'semitones at heel (use 0 for dry/unison sweep, or target offset when Mix=1)'
+      entry.hint = 'int semitones at heel (0=dry)'
     } else if (isPitch && (pName === 'Toe' || pName === 'ToeShift')) {
-      entry.hint = 'semitones at toe (-1=Eb, -2=D Std, +12=+1oct, +24=+2oct)'
-    } else if (isPitch && (pName === 'Pedal' || pName === 'Position')) {
-      entry.hint = '0=Heel pitch active, 1=Toe pitch active'
+      entry.hint = 'int semitones at toe (-1=Eb, +12=+1oct, +24=+2oct)'
     } else if (isMsStoredAsSecondsParam(pName, pDef, model)) {
       entry.unit = 's'
-      entry.hint = 'seconds (ms auto-converted)'
+      entry.hint = 's (ms auto-converted)'
     } else if (isHzFrequencyParam(pName, pDef, model)) {
       entry.unit = 'Hz'
     } else if (
@@ -445,9 +532,7 @@ export function buildCompactLocalParams(
       ['db', 's', 'degrees', 'oct', 'pan'].includes(pDef.unit.toLowerCase())
     ) {
       entry.unit = pDef.unit
-    }
-
-    if (!entry.hint && isUsefulNote(pDef.note)) {
+    } else if (model.category === 'routing' && pDef.note && pDef.note.length <= 120) {
       entry.hint = pDef.note
     }
 
@@ -457,7 +542,7 @@ export function buildCompactLocalParams(
     compactParams.Trails = {
       type: 'boolean',
       default: true,
-      hint: 'keep delay/reverb decay ringing when block is bypassed',
+      hint: 'ring out decay on bypass',
     }
   }
   return compactParams
@@ -470,7 +555,8 @@ export function buildCompactLocalParams(
  */
 function formatSingleSlotStateMeta(
   blockType: string,
-  slot: DecodedPresetSummary['flows'][number]['blocks'][number]['slots'][number]
+  slot: DecodedPresetSummary['flows'][number]['blocks'][number]['slots'][number],
+  blockEnabled = true
 ): string {
   const p = slot.params ?? {}
   const round2 = (n: number) => Number(n.toFixed(2))
@@ -490,14 +576,18 @@ function formatSingleSlotStateMeta(
     if (typeof p['B Pan'] === 'number') parts.push(`BPan:${round2(p['B Pan'])}`)
     if (p['B Polarity'] === true) parts.push('BPol:Invert')
   } else if (slot.category === 'pitch') {
-    const heel = typeof p.HeelShift === 'number' ? p.HeelShift : typeof p.Heel === 'number' ? p.Heel : undefined
-    const toe = typeof p.ToeShift === 'number' ? p.ToeShift : typeof p.Toe === 'number' ? p.Toe : undefined
-    const pedal = typeof p.Position === 'number' ? p.Position : typeof p.Pedal === 'number' ? p.Pedal : undefined
-    if (heel !== undefined) parts.push(`Heel:${Math.round(heel)}`)
-    if (toe !== undefined) parts.push(`Toe:${Math.round(toe)}`)
-    if (pedal !== undefined) parts.push(`Pedal:${round2(pedal)}`)
-    if (typeof p.Interval === 'number') parts.push(`Int:${Math.round(p.Interval)}`)
-    if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
+    // Only display live semitone offsets when enabled; hide stale parked template offsets on OFF pitch blocks
+    // so local models never misread a parked Heel:5 as "E Standard".
+    if (blockEnabled) {
+      const heel = typeof p.HeelShift === 'number' ? p.HeelShift : typeof p.Heel === 'number' ? p.Heel : undefined
+      const toe = typeof p.ToeShift === 'number' ? p.ToeShift : typeof p.Toe === 'number' ? p.Toe : undefined
+      const pedal = typeof p.Position === 'number' ? p.Position : typeof p.Pedal === 'number' ? p.Pedal : undefined
+      if (heel !== undefined) parts.push(`Heel:${Math.round(heel)}`)
+      if (toe !== undefined) parts.push(`Toe:${Math.round(toe)}`)
+      if (pedal !== undefined) parts.push(`Pedal:${round2(pedal)}`)
+      if (typeof p.Interval === 'number') parts.push(`Int:${Math.round(p.Interval)}`)
+      if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
+    }
   } else if (slot.category === 'wah') {
     const mix = typeof p.Mix === 'number' ? p.Mix : undefined
     const lvl = typeof p.Level === 'number' ? p.Level : undefined
@@ -505,7 +595,7 @@ function formatSingleSlotStateMeta(
     if ((mix !== undefined && mix < 0.8) || (lvl !== undefined && lvl < -3) || (fcHigh !== undefined && fcHigh <= 800)) {
       if (typeof p.Pedal === 'number') parts.push(`Pedal:${round2(p.Pedal)}`)
       if (mix !== undefined) parts.push(`Mix:${round2(mix)}`)
-      if (lvl !== undefined) parts.push(`Lvl:${round2(lvl)}dB`)
+      if (lvl !== undefined) parts.push(`Level:${round2(lvl)}dB`)
       if (fcHigh !== undefined) parts.push(`FcHigh:${Math.round(fcHigh)}Hz`)
     }
   } else if (slot.modelId === 'VIC_FeedbackSim' && p.Enable === false) {
@@ -521,7 +611,7 @@ function formatBlockSlotsForLocal(
 ): string {
   if (block.slots.length <= 1) {
     return block.slots
-      .map((s) => `${s.modelId}${includeStateMeta ? formatSingleSlotStateMeta(block.type, s) : ''}`)
+      .map((s) => `${s.modelId}${includeStateMeta ? formatSingleSlotStateMeta(block.type, s, block.enabled) : ''}`)
       .join(' + ')
   }
   return block.slots
@@ -1082,6 +1172,83 @@ export function analyzeDuplicateTargetIntent(
   return { status: 'none', matchedBlockKeys: [], explicitDisableKeys: [] }
 }
 
+export interface ResolvedClarificationFollowUp {
+  category: HelixModelCategory
+  selectedBlocks: Array<{
+    flowIndex: number
+    blockKey: string
+    modelId: string
+  }>
+  priorUserRequest: string
+}
+
+/**
+ * Detects when the latest user turn resolves a prior assistant duplicate-FX clarification prompt
+ * (e.g., user replied "Option A", "Option B", "Option 1", "PolyWham", "for chords", or "both").
+ * Used by `/api/chat` to inject a concise resolution cue so local models call `modify_helix_template`
+ * immediately with both the chosen block and Turn-1 song/tone/tempo tweaks instead of echoing Turn 1.
+ */
+export function resolveClarificationFollowUp(
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>,
+  summary: DecodedPresetSummary
+): ResolvedClarificationFollowUp | null {
+  if (!Array.isArray(messages) || messages.length < 3) return null
+  const lastIdx = messages.length - 1
+  if (messages[lastIdx].role !== 'user') return null
+
+  let prevAssistantIdx = -1
+  for (let i = lastIdx - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant') {
+      prevAssistantIdx = i
+      break
+    }
+  }
+  if (prevAssistantIdx < 1) return null
+
+  let prevUserText = ''
+  for (let i = prevAssistantIdx - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') {
+      prevUserText = stripPresetContext(messages[i].content)
+      break
+    }
+  }
+  const prevAssistantLower = messages[prevAssistantIdx].content.toLowerCase()
+  const duplicateGroups = findDuplicateCategoryGroups(summary)
+
+  for (const group of duplicateGroups) {
+    const mentionedCount = group.blocks.filter(
+      (b) =>
+        prevAssistantLower.includes(b.modelId.toLowerCase()) ||
+        new RegExp(`\\b${b.blockKey.toLowerCase()}\\b`).test(prevAssistantLower)
+    ).length
+    if (mentionedCount < 2) continue
+
+    const intent = analyzeDuplicateTargetIntent(messages, group)
+    if (
+      (intent.status === 'explicit' || intent.status === 'all') &&
+      intent.matchedBlockKeys.length > 0
+    ) {
+      const keySet = new Set(intent.matchedBlockKeys)
+      const selectedBlocks = group.blocks
+        .filter((b) => keySet.has(`${b.flowIndex}:${b.blockKey}`))
+        .map((b) => ({
+          flowIndex: b.flowIndex,
+          blockKey: b.blockKey,
+          modelId: b.modelId,
+        }))
+      if (selectedBlocks.length > 0) {
+        return {
+          category: group.category,
+          selectedBlocks,
+          priorUserRequest: prevUserText.slice(0, 240),
+        }
+      }
+    }
+  }
+
+  return null
+}
+
 export type ModifyHelixTemplateOptions = Pick<
   RunChatOptions,
   'currentPresetDocument' | 'lockStructure' | 'targetVersion' | 'provider'
@@ -1392,6 +1559,144 @@ export function applyModifyHelixTemplate(
         }
       }
     }
+
+    // Same-flow signature-based FX misaddressing redirect (fixes Flow-1 cross-block mix-ups such as
+    // sending Tremolo `Intensity`/`Spread` params to `1:b06` Rotary or Reverb `Predelay`/`Decay`/`RoomSize`
+    // params to `1:b13` Tremolo). Only forbid redirecting INTO unrequested explicit-duplicate siblings or
+    // bypassed pitch blocks when the user did not request pitch/detuning.
+    const forbiddenRedirectTargetKeys = new Set<string>()
+    for (const group of duplicateGroups) {
+      const grpIntent = analyzeDuplicateTargetIntent(intentInput, group)
+      if (grpIntent.status === 'explicit') {
+        const allowedSet = new Set(grpIntent.matchedBlockKeys)
+        for (const b of group.blocks) {
+          const k = `${b.flowIndex}:${b.blockKey}`
+          if (!allowedSet.has(k)) {
+            forbiddenRedirectTargetKeys.add(k)
+          }
+        }
+      } else if (grpIntent.status === 'none' && group.category === 'pitch') {
+        for (const b of group.blocks) {
+          if (!b.enabled) {
+            forbiddenRedirectTargetKeys.add(`${b.flowIndex}:${b.blockKey}`)
+          }
+        }
+      }
+    }
+
+    const scoreFxParamMatch = (
+      modelId: string | undefined,
+      rawParamObj: Record<string, unknown>
+    ): { total: number; matched: number } => {
+      const rawKeys = Object.keys(rawParamObj)
+      if (!modelId || rawKeys.length === 0) return { total: rawKeys.length, matched: 0 }
+      const mEntry = getModel(modelId)
+      if (!mEntry || !mEntry.verifiedParams) return { total: rawKeys.length, matched: 0 }
+      const rawLowerSet = new Set(rawKeys.map((k) => k.toLowerCase()))
+      const reconciled = reconcileTimeEffectParams(mEntry, rawParamObj)
+      const recKeys = Object.keys(reconciled).filter((rk) => {
+        const rl = rk.toLowerCase()
+        if ((rl === 'temposync1' || rl === 'temposync2') && !rawLowerSet.has(rl)) {
+          return false
+        }
+        return true
+      })
+      let matched = 0
+      for (const rk of recKeys) {
+        if (rk in mEntry.params) {
+          matched++
+        } else if (
+          rk.toLowerCase() === 'trails' &&
+          (Boolean(mEntry.harnessParams?.includes('Trails')) ||
+            mEntry.category === 'delay' ||
+            mEntry.category === 'reverb')
+        ) {
+          matched++
+        }
+      }
+      return { total: recKeys.length, matched }
+    }
+
+    for (let uIdx = 0; uIdx < rawUpdates.length; uIdx++) {
+      if (blockedUpdateIndices.has(uIdx) || stripParamsUpdateIndices.has(uIdx)) continue
+      const rawUpd = rawUpdates[uIdx]
+      if (!rawUpd || typeof rawUpd !== 'object' || Array.isArray(rawUpd)) continue
+      const uRec = rawUpd as {
+        flowIndex?: number
+        blockKey?: string
+        slotIndex?: number
+        enabled?: boolean
+        model?: string
+        params?: Record<string, unknown>
+      }
+      if (typeof uRec.model === 'string' && uRec.model.trim()) continue
+      if (uRec.slotIndex !== undefined) continue
+      if (!uRec.params || typeof uRec.params !== 'object' || Array.isArray(uRec.params)) continue
+
+      const fIdx = typeof uRec.flowIndex === 'number' ? uRec.flowIndex : 0
+      const bKey = String(uRec.blockKey ?? '')
+
+      const flowObj = doc.preset.flow[fIdx]
+      const srcBlock = flowObj?.[bKey]
+      if (!srcBlock || srcBlock.type !== 'fx') continue
+      const srcModelId = srcBlock.slot?.[0]?.model
+      const srcScore = scoreFxParamMatch(srcModelId, uRec.params)
+      if (
+        srcScore.total < 3 ||
+        srcScore.matched / srcScore.total >= 0.6 ||
+        srcScore.total - srcScore.matched < 2
+      ) {
+        continue
+      }
+
+      const exactCandidates: Array<{ candKey: string; candModelId: string }> = []
+      for (const [candKey, candBlock] of Object.entries(flowObj)) {
+        if (candKey === bKey || candBlock.type !== 'fx') continue
+        if (forbiddenRedirectTargetKeys.has(`${fIdx}:${candKey}`)) continue
+        const candModelId = candBlock.slot?.[0]?.model
+        if (!candModelId) continue
+        const candScore = scoreFxParamMatch(candModelId, uRec.params)
+        if (
+          candScore.total >= 3 &&
+          candScore.matched === candScore.total &&
+          candScore.matched >= srcScore.matched + 2
+        ) {
+          exactCandidates.push({ candKey, candModelId })
+        }
+      }
+
+      if (exactCandidates.length !== 1) continue
+      const { candKey, candModelId } = exactCandidates[0]
+
+      // Ensure no other active update in this batch already supplies valid params (or model/disable) for candKey
+      const candAlreadyHasValidUpdate = rawUpdates.some((other, otherIdx) => {
+        if (otherIdx === uIdx || blockedUpdateIndices.has(otherIdx)) return false
+        if (!other || typeof other !== 'object' || Array.isArray(other)) return false
+        const oRec = other as {
+          flowIndex?: number
+          blockKey?: string
+          enabled?: boolean
+          model?: string
+          params?: Record<string, unknown>
+        }
+        const oFlow = typeof oRec.flowIndex === 'number' ? oRec.flowIndex : 0
+        if (oFlow !== fIdx || String(oRec.blockKey ?? '') !== candKey) return false
+        if (typeof oRec.model === 'string' && oRec.model.trim()) return true
+        if (oRec.enabled === false) return true
+        if (oRec.params && typeof oRec.params === 'object' && !Array.isArray(oRec.params)) {
+          const oScore = scoreFxParamMatch(candModelId, oRec.params)
+          return oScore.total === 0 || oScore.matched / oScore.total >= 0.5
+        }
+        return oRec.enabled === true
+      })
+
+      if (!candAlreadyHasValidUpdate) {
+        ;(rawUpd as Record<string, unknown>).blockKey = candKey
+        warnings.push(
+          `Redirected misaddressed FX update from ${fIdx}:${bKey} (${srcModelId ?? 'unknown'}) to ${fIdx}:${candKey} (${candModelId}) based on exact parameter signature match.`
+        )
+      }
+    }
   }
 
   if (typeof input.name === 'string' && input.name.trim()) {
@@ -1415,12 +1720,23 @@ export function applyModifyHelixTemplate(
       ? doc.preset.params.activesnapshot
       : 0
 
+  const recentUserIntentText =
+    opts.messages && opts.messages.length > 0
+      ? opts.messages
+          .filter((m) => m.role === 'user')
+          .slice(-2)
+          .map((m) => stripPresetContext(m.content))
+          .join('\n')
+      : strippedLatestUserMsg
+
   const userExplicitlyMentionsCabPan = /\b(pan|panned|panning|center|mono\s+cab)\b/i.test(
     strippedLatestUserMsg
   )
   const userExplicitlyMentionsPolarity = /\b(polarity|phase|invert|inverted|out\s+of\s+phase)\b/i.test(
     strippedLatestUserMsg
   )
+  const userExplicitlyWantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserIntentText)
+  const userExplicitlyWantsWhammyDryStart = userRequestsWhammyDryStart(recentUserIntentText)
   const touchedDualCabBlocks = new Map<
     string,
     { flowIdx: number; blockKey: string; explicitPositiveDelaySlots: Set<number> }
@@ -1684,7 +2000,9 @@ export function applyModifyHelixTemplate(
     const hasInputParams = Boolean(
       u.params && typeof u.params === 'object' && !Array.isArray(u.params)
     )
-    if (hasInputParams || modelChanged) {
+    const enablingWhammyWithoutParams =
+      !hasInputParams && !modelChanged && u.enabled === true && Boolean(getWhammyPitchSpec(targetSlot.model))
+    if (hasInputParams || modelChanged || enablingWhammyWithoutParams) {
       const rawParamEntries = hasInputParams
         ? Object.entries(u.params as Record<string, unknown>)
         : []
@@ -1896,6 +2214,18 @@ export function applyModifyHelixTemplate(
             warnings.push(
               `Ignored normalized 0..1 value (${String(rawNum)}) for Hz parameter '${pKey}' on ${flowIdx}:${blockKey} (${targetSlot.model}); ${keptNote}.`
             )
+          } else if (isNormalizedLevelNegativeDbMistake(pKey, pSchema, rawNum, modelEntry)) {
+            delete filteredParams[pKey]
+            const keptNote =
+              existingFlat[pKey] !== undefined
+                ? `kept existing ${String(existingFlat[pKey])}`
+                : 'used safe non-zero default'
+            droppedParams.push(
+              `${flowIdx}:${blockKey} (${targetSlot.model}) ignored negative dB value (${String(rawNum)}) for 0..1 knob '${pKey}' (${keptNote})`
+            )
+            warnings.push(
+              `Ignored negative dB value (${String(rawNum)}) for normalized 0..1 parameter '${pKey}' on ${flowIdx}:${blockKey} (${targetSlot.model}) to avoid muting; ${keptNote}.`
+            )
           }
         }
 
@@ -1943,7 +2273,15 @@ export function applyModifyHelixTemplate(
         }
       }
 
-      const merged = { ...existingFlat, ...filteredParams }
+      let merged: Record<string, unknown> = { ...existingFlat, ...filteredParams }
+      if (getWhammyPitchSpec(targetSlot.model)) {
+        merged = reconcileWhammyPitchParams(targetSlot.model, merged, {
+          allowSymmetricCenter: userExplicitlyWantsSymmetricWhammy,
+          allowParkedDry: userExplicitlyWantsWhammyDryStart,
+          explicitKeys: new Set(Object.keys(filteredParams)),
+          warnings,
+        })
+      }
       const clamped = validateAndClampParams(targetSlot.model, merged)
       if (!targetSlot.params) targetSlot.params = {}
       // Scenario 3b: Update param.value and sync param.snapshots[activeSnap] when present
@@ -2139,7 +2477,9 @@ export function applyModifyHelixTemplate(
       ...(droppedParams.length > 0 ? { droppedParams } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
       finalBlocks: compactFinalBlocks,
-      note: 'Preset saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
+      note: lockStructure
+        ? 'Preset saved (lockStructure=true). STOP calling tools and write your concise preset summary now using ONLY finalBlocks.'
+        : 'Preset saved (lockStructure=false, unlocked). STOP calling tools and write your concise preset summary now using ONLY finalBlocks (nothing is locked—never tell the user to uncheck Lock Structure).',
     }
   }
 
@@ -2195,6 +2535,13 @@ async function executeHelixTool(
   }
 
   if (name === 'list_helix_models') {
+    if (opts.lockStructure && opts.currentPresetDocument) {
+      return {
+        error:
+          'Model discovery (list_helix_models) is disabled while lockStructure=true. Call get_helix_model_params for existing preset models or modify_helix_template immediately.',
+        models: [],
+      }
+    }
     const category = String(input.category ?? 'other') as HelixModelCategory
     const models = listModelsByCategory(category, true, targetVersion)
     if (isLocal) {
@@ -2232,6 +2579,13 @@ async function executeHelixTool(
   }
 
   if (name === 'search_helix_models') {
+    if (opts.lockStructure && opts.currentPresetDocument) {
+      return {
+        error:
+          'Model discovery (search_helix_models) is disabled while lockStructure=true. Call get_helix_model_params for existing preset models or modify_helix_template immediately.',
+        models: [],
+      }
+    }
     const query = String(input.query ?? '')
     const category = input.category ? (String(input.category) as HelixModelCategory) : undefined
     const models = searchModels(query, category, true, targetVersion)
@@ -2279,23 +2633,7 @@ async function executeHelixTool(
   }
 
   if (name === 'get_helix_model_params') {
-    const rawModelIds = Array.isArray(input.modelIds) ? input.modelIds.map(String) : []
-    const modelIds = Array.from(
-      new Set(
-        rawModelIds.flatMap((raw) =>
-          raw
-            .split('+')
-            .map((part) =>
-              part
-                .trim()
-                .replace(/^slot\d+\s*=\s*/i, '')
-                .replace(/\([^)]*\)\s*$/, '')
-                .trim()
-            )
-            .filter(Boolean)
-        )
-      )
-    )
+    const modelIds = normalizeRequestedParamModelIds(input.modelIds)
     const result: Record<string, unknown> = {}
     for (const id of modelIds) {
       const m = getModel(id)
@@ -2356,8 +2694,41 @@ async function executeHelixTool(
   }
 
   if (name === 'generate_helix_preset') {
-    const spec = input as unknown as HighLevelPresetSpec
+    const rawSpec = input as unknown as HighLevelPresetSpec
+    const spec = structuredClone(rawSpec)
+    const genUserIntentText =
+      opts.messages && opts.messages.length > 0
+        ? opts.messages
+            .filter((m) => m.role === 'user')
+            .slice(-2)
+            .map((m) => stripPresetContext(m.content))
+            .join('\n')
+        : stripPresetContext(opts.latestUserMessage ?? '')
+    const allowSymWhammy = userRequestsSymmetricWhammyBar(genUserIntentText)
+    const allowDryStart = userRequestsWhammyDryStart(genUserIntentText)
+    const whammyPreWarnings: string[] = []
+    if (Array.isArray(spec.flows)) {
+      for (const fl of spec.flows) {
+        if (!fl || !Array.isArray(fl.blocks)) continue
+        for (const blk of fl.blocks) {
+          if (!blk || typeof blk.modelId !== 'string') continue
+          const mEntry = getModel(blk.modelId)
+          if (mEntry && getWhammyPitchSpec(blk.modelId) && blk.params && typeof blk.params === 'object') {
+            const normalized = reconcileTimeEffectParams(mEntry, blk.params)
+            blk.params = reconcileWhammyPitchParams(blk.modelId, normalized, {
+              allowSymmetricCenter: allowSymWhammy,
+              allowParkedDry: allowDryStart,
+              explicitKeys: new Set(Object.keys(normalized)),
+              warnings: whammyPreWarnings,
+            }) as Record<string, number | boolean | string>
+          }
+        }
+      }
+    }
     const encoded = encodeHspPreset(spec, targetVersion)
+    if (whammyPreWarnings.length > 0) {
+      encoded.warnings = [...whammyPreWarnings, ...(encoded.warnings ?? [])]
+    }
     if (!encoded.ok || !encoded.hspString || !encoded.filename) {
       return {
         ok: false,
@@ -2478,7 +2849,7 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
       contents,
       config: {
         systemInstruction: opts.systemInstruction,
-        tools: [{ functionDeclarations: HELIX_FUNCTION_DECLARATIONS }],
+        tools: [{ functionDeclarations: getActiveToolDeclarations(opts) }],
         ...(clarificationRequested
           ? {
               toolConfig: {
@@ -2534,14 +2905,14 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 
   return {
-    message: finalText,
+    message: sanitizeUnlockedSummaryText(finalText, opts.lockStructure),
     ...(generatedHsp ? { hsp: generatedHsp } : {}),
     ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
   }
 }
 
 async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
-  const tools = HELIX_FUNCTION_DECLARATIONS.map((fn) => ({
+  const tools = getActiveToolDeclarations(opts).map((fn) => ({
     name: fn.name,
     description: fn.description,
     input_schema: fn.parametersJsonSchema,
@@ -2644,7 +3015,7 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 
   return {
-    message: finalText,
+    message: sanitizeUnlockedSummaryText(finalText, opts.lockStructure),
     ...(generatedHsp ? { hsp: generatedHsp } : {}),
     ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
   }
@@ -2822,7 +3193,7 @@ export function filterLocalStageToolCalls(calls: ExtractedLocalToolCall[]): {
 }
 
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
-  const tools = HELIX_FUNCTION_DECLARATIONS.map((fn) => ({
+  const tools = getActiveToolDeclarations(opts).map((fn) => ({
     type: 'function' as const,
     function: {
       name: fn.name,
@@ -2833,13 +3204,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
-      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT call \`search_helix_models\` or \`list_helix_models\` to look for replacement amps, cabs, or pedals, and do NOT pass \`model\` in \`modify_helix_template\` (Exception: if the user explicitly asks to build a brand-new unrelated preset from scratch rather than editing the active preset, call \`generate_helix_preset\` instead). You MAY call \`search_rig_tone\` ONCE if needed to verify a specific song's tuning, tempo, gain character, and effects.\n2. Inspect the active preset's existing \`blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\`. Call \`get_helix_model_params\` ONLY for existing \`modelId\`s in the active preset that you need to tune.\n3. ALWAYS set \`"enabled": true\` on any currently bypassed (\`enabled: false\`) block required for the requested tone (for example, turning ON an existing Drive, Delay, Reverb, EQ, or explicitly requested Pitch/Whammy block), because omitting \`enabled\` leaves it OFF. Keep specialty blocks (Acoustic Guitar Sim, PolySustain/Freeze, FeedbackSim, Rotary) OFF unless specifically needed, and do NOT bypass an already-active overdrive/distortion on rock/lead tones.\n4. Pitch/Tuning strict confirmation (Option B): Do NOT silently enable a pitch shifter just because a song uses an alternate tuning; report the song's tuning in your summary, note when Drop/Open tunings require physical re-tuning vs. uniform pitch shifting, and ask the user whether they want the Poly (\`L6SPB_PolyWham\`) or Mono (\`HD2_PitchPitchWhamMono\`) pitch block enabled. If the user asks to detune/pitch-shift on a preset with multiple pitch blocks without naming Mono vs. Poly, ask them to choose before calling \`modify_helix_template\`.\n5. In your final explanation, report ONLY the actual saved state from \`modify_helix_template\`'s returned \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. Never claim a model was swapped or a block is enabled unless \`finalBlocks\` confirms it. If the locked amp cannot authentically reach the requested gain/voicing ceiling (e.g., extreme high-gain metal on a clean/mid-gain amp), state that limitation clearly and suggest unchecking Lock Structure to swap amps.\n6. When modifying an existing preset, optionally call \`search_rig_tone\` ONCE for song data, call \`get_helix_model_params\` FIRST for ONLY the blocks you plan to tune, then call \`modify_helix_template\` ONCE combining both \`enabled\` changes and \`params\` tweaks in a single call for ONLY the 1–6 blocks you are changing (NEVER list unchanged blocks, NEVER edit \`input\`/\`output\` blocks or bypass \`split\`/\`join\` blocks, and NEVER invent \`blockKey\` values; you MAY tune split/join mix parameters like \`RouteTo\`, \`Frequency\`, \`Threshold\`, or \`A Level\`/\`B Level\` when needed).`
-      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false):\n1. Do NOT call \`modify_helix_template\` prematurely on Turn 1 just to toggle bypass states before researching or picking replacement models.\n2. Follow this exact 4-step edit sequence: (a) optionally call \`search_rig_tone\` in 1 turn if matching a real artist/song rig, (b) batch ALL \`search_helix_models\` calls for any replacement amps/cabs/FX into ONE single turn, (c) call \`get_helix_model_params\` ONCE for all exact verified \`modelId\`s you plan to swap in or tune (never guess \`VIC_\` prefixes—use exact IDs from search results or \`resolvedModelId\` / \`closestVerifiedModels\`), and (d) call \`modify_helix_template\` ONCE combining \`enabled\`, \`model\` swaps (e.g. replacing \`b08\` amp or \`b09\` cab \`model\`), and \`params\` for ONLY the 1–6 blocks you are changing.\n3. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\` so dual-cab Haas/stereo width never collapses to mono. Report ONLY the actual saved blocks and models confirmed in \`modify_helix_template\`'s returned \`finalBlocks\`—never claim a model was swapped unless \`finalBlocks\` shows it.`
+      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT pass \`model\` in \`modify_helix_template\`. You MAY call \`search_rig_tone\` AT MOST ONCE—combine rig, tuning, and tempo BPM into that single query.\n2. Inspect existing \`flowIndex:blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\` (double-check \`flowIndex\` \`0\` vs \`1\` and each exact \`blockKey\`!). Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelId\`s you actually plan to tune—NEVER call \`get_helix_model_params\` again for models already inspected.\n3. ALWAYS set \`"enabled": true\` on any bypassed block required for the requested tone. Keep specialty blocks (Acoustic Sim, \`VIC_DelayPolySustain\` freeze/pad, FeedbackSim, Rotary) OFF unless specifically needed—never mistake \`VIC_DelayPolySustain\` for a standard echo delay (use \`HD2_DelayCrissCrossStereo\` for echo repeats).\n4. Pitch/Whammy Rules: Never silently enable a pitch block unless asked. When enabled, use whole-integer relative semitones (\`0\`=original pitch, \`-1\`=Eb, \`-2\`=D, \`+24\`=+2oct) with ONE of Heel/Toe anchored at \`0\` (only use symmetric \`-N\`/\`+N\` with \`0.5\` center if the user explicitly asks for a floating whammy bar). If \`[Clarification Resolved: ...]\` is present, call \`modify_helix_template\` IMMEDIATELY with both the chosen block AND all Turn-1 song/tempo/amp tweaks.\n5. Report ONLY the actual saved state from \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. State clearly if the locked amp cannot reach high-gain metal headroom and suggest unchecking Lock Structure.\n6. Call \`modify_helix_template\` ONCE with ONLY the 1–6 blocks changing (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks; pass \`tempo\` BPM when adapting to a song; you MAY tune split/join mix params like \`RouteTo\`, \`Frequency\`, \`Threshold\`, \`A Level\`/\`B Level\`; NEVER edit \`input\`/\`output\` or bypass \`split\`/\`join\`).`
+      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false — NOTHING IS LOCKED):\n1. Lock Structure is ALREADY UNCHECKED (\`lockStructure=false\`). Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. \`HD2_AmpGSG100\`), you MUST swap the amp block (e.g. \`b08\`) to the matching verified amp model.\n2. Follow this 4-step sequence: (a) optionally call \`search_rig_tone\` ONCE (combining rig, tuning, and BPM), (b) batch ALL \`search_helix_models\` calls into ONE turn using real-world gear keywords + \`category\` (e.g. \`{"query":"JCM800","category":"amp"}\`—NEVER search vendor prefixes like \`"Agoura_Amp"\`/\`"HD2_Amp"\` or models already in the preset), (c) call \`get_helix_model_params\` ONCE for AT MOST 4 exact verified \`modelId\`s (including your new replacement amp), and (d) call \`modify_helix_template\` ONCE for ONLY the 1–6 changed blocks (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks).\n3. CRITICAL FOR MODEL SWAPS: Include \`"model": "<exactVerifiedModelId>"\` inside that block's \`updates[]\` entry (e.g. \`{"flowIndex":0,"blockKey":"b08","model":"Agoura_AmpBrit2203MV","params":{...}}\`). Omitting \`"model"\` leaves the old model unchanged!\n4. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\`. For Whammy pitch blocks, anchor one of Heel/Toe at \`0\` unless the user explicitly requested a symmetric floating whammy bar (\`-N\`/\`+N\` at \`0.5\` center). FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure.`
     : ''
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (batch 1–2 queries if needed), then STOP web searching and move to model selection.\n2. Batch ALL \`search_helix_models\` calls into ONE single turn, and always include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. When searching for cabs, pass \`category: 'cab'\` (e.g. \`search_helix_models({ query: '2x12', category: 'cab' })\`) and pick a cab in 1 turn. On fresh generation, prefer top-ranked \`Agoura_Amp*\` / factory-verified models and set audible \`ChVol\` (~0.65–0.85) on \`HD2_Amp*\` models. All \`0..1\` amp/FX knobs use normalized \`0.0–1.0\` decimals (e.g. \`0.65\`, NEVER \`0–10\` dial numbers like \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` panned Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` panned Right (\`1.0\`, optional \`0.008–0.022\` s Haas \`Delay\`).\n3. Call \`get_helix_model_params\` ONCE for ONLY the 1–5 \`modelIds\` you will actually swap or tune (never dump all 10–14 preset models into \`get_helix_model_params\`).\n4. Unless a rig exceeds 12 blocks, place the entire serial chain (\`wah -> drive -> amp -> cab -> eq -> delay -> reverb\`) in ONE single flow (\`flows: [{ blocks: [...] }]\`) on \`path: 0\` (\`positions 1..N\`). In \`generate_helix_preset\`, valid block \`type\` values are ONLY \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for wah, distortion, eq, modulation, delay, reverb).\n5. In \`modify_helix_template\`, include ONLY the 1–6 blocks you are actually changing—NEVER list unchanged blocks or invent \`blockKey\` values. Keep intermediate tool-calling turns concise or empty—do NOT write draft summaries before preset generation succeeds.${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (put rig + tuning + BPM in ONE query), then STOP web searching.\n2. Batch ALL \`search_helix_models\` calls into ONE turn, and include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelIds\` you will actually swap or tune.\n4. In \`generate_helix_preset\`, place serial chains (<=12 blocks) in ONE flow on \`path: 0\`; valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
       : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
@@ -2861,6 +3232,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const maxTurns = opts.provider === 'local' ? 16 : 12
   let localWebSearchCalls = 0
   let localDiscoveryTurns = 0
+  const seenLocalDiscoveryKeys = new Set<string>()
+  let localParamTurns = 0
+  const seenLocalParamModelIds = new Set<string>()
   let localModifySaves = 0
   let lastLocalSaveSignature = ''
   let stopLocalToolLoop = false
@@ -2884,7 +3258,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             ? { tools, stop: ['<tool_call>'] }
             : { tools, tool_choice: 'none' }
           : { tools }),
-        ...(opts.provider === 'local' ? { max_tokens: 2048 } : {}),
+        ...(opts.provider === 'local'
+          ? { max_tokens: opts.lockStructure && activePresetDoc ? 1024 : 2048 }
+          : {}),
         messages: conversation,
       }),
       signal: opts.provider === 'local' ? AbortSignal.timeout(180_000) : undefined,
@@ -3006,7 +3382,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         conversation.push({
           role: 'user',
           content:
-            'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (no unchanged or invented blockKeys).',
+            'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (OMIT slotIndex except 0 or 1 on dual-cab blocks, and NEVER repeat the same blockKey).',
         })
         continue
       }
@@ -3062,12 +3438,82 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             }
           )
         }
-      } else if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryTurns > 4) {
+      } else if (
+        opts.provider === 'local' &&
+        isDiscoveryCall &&
+        (localDiscoveryTurns > 4 ||
+          seenLocalDiscoveryKeys.has(`${tc.function.name}:${JSON.stringify(args).toLowerCase()}`))
+      ) {
+        const dupKey = `${tc.function.name}:${JSON.stringify(args).toLowerCase()}`
+        const isDuplicateSearch = seenLocalDiscoveryKeys.has(dupKey)
         output = {
-          note: 'Model search turn limit reached (4 discovery turns). STOP calling search_helix_models—call get_helix_model_params (if needed) and execute modify_helix_template or generate_helix_preset immediately using the verified models already found.',
+          note: isDuplicateSearch
+            ? 'Duplicate model search already executed above—reuse those results and proceed immediately to get_helix_model_params and modify_helix_template / generate_helix_preset.'
+            : 'Model search turn limit reached (4 discovery turns). STOP calling search_helix_models—call get_helix_model_params (if needed) and execute modify_helix_template or generate_helix_preset immediately using the verified models already found.',
           models: [],
         }
+      } else if (opts.provider === 'local' && tc.function.name === 'get_helix_model_params') {
+        const requestedIds = normalizeRequestedParamModelIds(args.modelIds)
+        const unseenIds = requestedIds.filter(
+          (id) => !seenLocalParamModelIds.has(id.toLowerCase())
+        )
+        const alreadySeenIds = requestedIds.filter((id) =>
+          seenLocalParamModelIds.has(id.toLowerCase())
+        )
+        if (unseenIds.length === 0 || localParamTurns >= 2) {
+          output = {
+            ...(alreadySeenIds.length > 0 ? { alreadyFetchedModelIds: alreadySeenIds } : {}),
+            note:
+              unseenIds.length === 0
+                ? 'All requested model parameter schemas were already returned earlier in this chat. STOP calling get_helix_model_params and execute modify_helix_template or generate_helix_preset immediately.'
+                : 'Parameter inspection turn limit reached (2 turns). STOP calling get_helix_model_params and execute modify_helix_template or generate_helix_preset immediately using the schemas already returned.',
+          }
+        } else {
+          localParamTurns++
+          const batchIds = unseenIds.slice(0, 5)
+          output = await executeHelixTool(
+            tc.function.name,
+            { modelIds: batchIds },
+            {
+              ...opts,
+              currentPresetDocument: activePresetDoc,
+              latestUserMessage,
+              messages: opts.messages,
+            },
+            collectedSources,
+            (hsp) => {
+              generatedHsp = hsp
+              if (hsp.document) activePresetDoc = hsp.document
+            }
+          )
+          for (const id of batchIds) {
+            seenLocalParamModelIds.add(id.toLowerCase())
+            const entry = output[id]
+            if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+              const resolvedId = (entry as { resolvedModelId?: unknown }).resolvedModelId
+              if (typeof resolvedId === 'string' && resolvedId.trim()) {
+                seenLocalParamModelIds.add(resolvedId.trim().toLowerCase())
+              }
+            }
+          }
+          if (alreadySeenIds.length > 0) {
+            output = {
+              ...output,
+              skippedAlreadyFetched: alreadySeenIds,
+            }
+          }
+          if (localParamTurns >= 2) {
+            output = {
+              ...output,
+              budgetNotice:
+                'Parameter schema budget reached (2 turns)—STOP calling get_helix_model_params and execute modify_helix_template or generate_helix_preset immediately.',
+            }
+          }
+        }
       } else {
+        if (opts.provider === 'local' && isDiscoveryCall) {
+          seenLocalDiscoveryKeys.add(`${tc.function.name}:${JSON.stringify(args).toLowerCase()}`)
+        }
         const isSaveTool =
           tc.function.name === 'modify_helix_template' ||
           tc.function.name === 'generate_helix_preset'
@@ -3258,7 +3704,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 
   return {
-    message: finalText,
+    message: sanitizeUnlockedSummaryText(finalText, opts.lockStructure),
     ...(generatedHsp ? { hsp: generatedHsp } : {}),
     ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
   }
