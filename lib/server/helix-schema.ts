@@ -52,6 +52,7 @@ export interface HspBlock {
     snapshots?: unknown
   }
   endpoint?: string
+  branch?: string
 }
 
 export type HspFlow = Record<string, HspBlock>

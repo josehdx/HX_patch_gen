@@ -145,6 +145,7 @@ function inferCategory(modelId: string, blockType: string): HelixModelCategory {
   const lower = modelId.toLowerCase()
   if (blockType === 'amp' || lower.includes('amp') || lower.includes('preamp')) return 'amp'
   if (blockType === 'cab' || lower.includes('cab') || lower.includes('ir_')) return 'cab'
+  if (lower.includes('harness')) return 'other'
   if (blockType === 'input' || blockType === 'output' || blockType === 'split' || blockType === 'join' || lower.includes('split') || lower.includes('join') || lower.includes('input') || lower.includes('output') || lower.includes('looper') || lower.includes('send') || lower.includes('return')) return 'routing'
   if (lower.includes('wah')) return 'wah'
   if (lower.includes('dist') || lower.includes('fuzz') || lower.includes('drive') || lower.includes('scream') || lower.includes('rat') || lower.includes('klon') || lower.includes('tube')) return 'distortion'
@@ -714,6 +715,9 @@ export function resolveNumericBounds(
     if (lowerName === 'pan' || lowerName.endsWith('pan')) {
       minBound = 0
       maxBound = 1
+    } else if (model?.type === 'output' && lowerName === 'gain') {
+      minBound = -120
+      maxBound = 20
     } else if (
       (isAmp && NORMALIZED_AMP_KNOB_NAMES.has(lowerName) && obsMin >= 0 && obsMax <= 1) ||
       (isAmp &&
@@ -833,7 +837,13 @@ export function getSafeDefaultParamValue(
   schema: HelixParamSchema
 ): number | boolean | string | undefined {
   if (schema.valueType === 'boolean' || schema.valueType === 'string') {
+    if ((model.type === 'split' || model.type === 'join') && paramName === 'enable') {
+      return true
+    }
     return schema.sampleValue
+  }
+  if (model.model === 'P35_AppDSPSplitY' && (paramName === 'BalanceA' || paramName === 'BalanceB')) {
+    return typeof schema.rawDefault === 'number' ? schema.rawDefault : 0.5
   }
 
   const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)
@@ -1213,6 +1223,13 @@ export function userRequestsSymmetricWhammyBar(text: string): boolean {
  * Returns true ONLY when the user explicitly asks to keep the Whammy pedal parked in its
  * dry/unshifted position (0 semitones) until swept manually with an expression pedal.
  */
+export function userRequestsWdwTopology(text: string): boolean {
+  if (!text || !text.trim()) return false
+  return /\b(wet\s*[\/\-]\s*dry\s*[\/\-]\s*wet|w\s*\/\s*d\s*\/\s*w|\bwdw\b|3[\s-]*bus\s+(?:parallel\s+)?wet|kill[\s-]*dry\s+wet[\s\/\-]*dry)\b/i.test(
+    text
+  )
+}
+
 export function userRequestsWhammyDryStart(text: string): boolean {
   if (!text || !text.trim()) return false
   return /\b(start\s+(?:dry|unshifted|at\s+heel|at\s+0|bypassed)|park(?:ed)?\s+(?:dry|unshifted|at\s+heel|at\s+0)|keep\s+(?:the\s+)?(?:pedal|position)\s+(?:at\s+)?(?:0|heel|dry)|leave\s+(?:it\s+)?(?:dry|unshifted))\b/i.test(

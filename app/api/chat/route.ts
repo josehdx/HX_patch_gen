@@ -11,7 +11,9 @@ import {
   getAvailableVersions,
   getDefaultVersion,
   userRequestsSymmetricWhammyBar,
+  userRequestsWdwTopology,
 } from '@/lib/server/helix-catalog'
+import { analyzePresetTopology } from '@/lib/preset-topology'
 import type { AiProvider, WebSearchMode } from '@/lib/types'
 
 export const maxDuration = 300
@@ -99,6 +101,9 @@ export async function POST(request: NextRequest) {
   const provider = resolveProvider(aiConfig?.provider)
 
   if (currentPresetSummary && cleanMessages.length > 0) {
+    if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
+      currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
+    }
     const lastIdx = cleanMessages.length - 1
     if (cleanMessages[lastIdx].role === 'user') {
       const resolvedClarification = resolveClarificationFollowUp(
@@ -150,13 +155,19 @@ export async function POST(request: NextRequest) {
         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
         : ''
 
+      const wantsWdw = userRequestsWdwTopology(recentUserText)
+      const wdwConversionNote =
+        wantsWdw && Array.isArray(currentPresetSummary.flows) && currentPresetSummary.flows.length === 2
+          ? '\n[W/D/W Conversion Requested]: Keep Flow 0 dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Flow 1 blocks (plus Flow 0 Split RouteTo if needed). On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).'
+          : ''
+
       const serializedPresetContext =
         provider === 'local'
           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
           : JSON.stringify(currentPresetSummary)
       cleanMessages[lastIdx] = {
         ...cleanMessages[lastIdx],
-        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}`,
+        content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
       }
     }
   }

@@ -34,14 +34,23 @@ export interface HighLevelBlockSpec {
   dualCabSlot?: HighLevelSlotSpec
 }
 
+export interface HighLevelOutputParams {
+  gain?: number
+  pan?: number
+}
+
 export interface HighLevelFlowSpec {
   blocks: HighLevelBlockSpec[]
   inputModelId?: string
   outputModelId?: string
+  outputParams?: HighLevelOutputParams
+  path1OutputModelId?: string
+  path1OutputParams?: HighLevelOutputParams
 }
 
 export interface HighLevelPresetSpec {
   name: string
+  topology?: 'standard' | 'parallel_join' | 'wet_dry' | 'wdw'
   tempo?: number
   activeSnapshot?: number
   inputLevel?: number
@@ -132,8 +141,185 @@ export function encodeHspPreset(
   targetVersion?: string
 ): EncodeHspResult {
   const tempo = typeof spec.tempo === 'number' && Number.isFinite(spec.tempo) ? spec.tempo : 120
-  const flowsSpec = Array.isArray(spec.flows) ? spec.flows.slice(0, 2) : []
+  let flowsSpec: HighLevelFlowSpec[] = Array.isArray(spec.flows)
+    ? structuredClone(spec.flows.slice(0, 2))
+    : []
   const warnings: string[] = []
+
+  // Auto-promote flat 1-flow specs into a true 2-Flow 3-Bus Kill-Dry W/D/W rig when topology === 'wdw'
+  if (spec.topology === 'wdw' && flowsSpec.length === 1) {
+    const srcBlocks = flowsSpec[0].blocks ?? []
+    const cabIdx = srcBlocks.findIndex((b) => inferBlockType(b.modelId, b.type) === 'cab')
+    const ampIdx = srcBlocks.findIndex((b) => inferBlockType(b.modelId, b.type) === 'amp')
+    const pivotIdx = cabIdx >= 0 ? cabIdx : ampIdx
+    const coreBlocks: HighLevelBlockSpec[] = []
+    const wetCandidates: HighLevelBlockSpec[] = []
+
+    srcBlocks.forEach((blk, idx) => {
+      const m = getModel(blk.modelId)
+      const bType = inferBlockType(blk.modelId, blk.type)
+      const isPostCoreWet =
+        pivotIdx >= 0 &&
+        idx > pivotIdx &&
+        bType === 'fx' &&
+        blk.modelId !== 'VIC_DelayPolySustain' &&
+        (m?.category === 'delay' || m?.category === 'reverb' || m?.category === 'modulation')
+      if (isPostCoreWet) {
+        wetCandidates.push(blk)
+      } else {
+        coreBlocks.push({ ...blk, path: 0, position: undefined })
+      }
+    })
+
+    if (wetCandidates.length === 0) {
+      wetCandidates.push(
+        {
+          modelId: 'HD2_DelayCrissCrossStereo',
+          type: 'fx',
+          enabled: true,
+          params: {
+            Mix: 1.0,
+            Level: -6,
+            TempoSync1: true,
+            TempoSync2: true,
+            SyncSelect1: 6,
+            SyncSelect2: 8,
+            PanA: 0,
+            PanB: 1,
+            Headroom: 0,
+          },
+        },
+        {
+          modelId: 'VIC_ReverbRotatingStereo',
+          type: 'fx',
+          enabled: true,
+          params: {
+            Mix: 1.0,
+            Level: -6,
+            Decay: 3.6,
+            Predelay: 0.032,
+            LowCut: 180,
+            HighCut: 8500,
+          },
+        }
+      )
+    } else if (wetCandidates.length === 1) {
+      const onlyCat = getModel(wetCandidates[0].modelId)?.category
+      wetCandidates.push(
+        onlyCat === 'reverb'
+          ? {
+              modelId: 'HD2_DelayCrissCrossStereo',
+              type: 'fx',
+              enabled: true,
+              params: {
+                Mix: 1.0,
+                Level: -6,
+                TempoSync1: true,
+                TempoSync2: true,
+                SyncSelect1: 6,
+                SyncSelect2: 8,
+                PanA: 0,
+                PanB: 1,
+                Headroom: 0,
+              },
+            }
+          : {
+              modelId: 'VIC_ReverbRotatingStereo',
+              type: 'fx',
+              enabled: true,
+              params: {
+                Mix: 1.0,
+                Level: -6,
+                Decay: 3.6,
+                Predelay: 0.032,
+                LowCut: 180,
+                HighCut: 8500,
+              },
+            }
+      )
+    }
+
+    coreBlocks.push({
+      modelId: 'P35_AppDSPSplitAB',
+      type: 'split',
+      path: 0,
+      position: 12,
+      enabled: true,
+      params: { RouteTo: 0.5, enable: true },
+    })
+
+    const flow1Blocks: HighLevelBlockSpec[] = [
+      {
+        modelId: 'P35_AppDSPSplitY',
+        type: 'split',
+        path: 0,
+        position: 2,
+        enabled: true,
+        params: { BalanceA: 0.5, BalanceB: 0.5, enable: true },
+      },
+    ]
+
+    wetCandidates.forEach((wb, wIdx) => {
+      const targetPath: 0 | 1 = wIdx % 2 === 0 ? 0 : 1
+      const stereoSib = !isStereoEffectModel(wb.modelId)
+        ? resolveChannelSiblingModel(wb.modelId, 'stereo', targetVersion)
+        : undefined
+      const effId = stereoSib ? stereoSib.model : wb.modelId
+      const effModel = getModel(effId)
+      const nextParams: Record<string, number | boolean | string> = { ...(wb.params ?? {}) }
+      if (effModel && 'Mix' in effModel.params) {
+        nextParams.Mix = 1.0
+      }
+      if (effModel && 'Level' in effModel.params && nextParams.Level === undefined) {
+        nextParams.Level = -6
+      }
+      flow1Blocks.push({
+        ...wb,
+        modelId: effId,
+        type: 'fx',
+        enabled: true,
+        path: targetPath,
+        position: 3 + Math.floor(wIdx / 2),
+        params: nextParams,
+      })
+    })
+
+    flowsSpec = [
+      {
+        inputModelId: flowsSpec[0].inputModelId ?? 'C63_InputHost',
+        outputModelId: 'C63_OutputHost',
+        outputParams: flowsSpec[0].outputParams ?? { gain: 0, pan: 0.5 },
+        path1OutputModelId: 'P35_OutputPath2A',
+        path1OutputParams: { gain: 0, pan: 0.5 },
+        blocks: coreBlocks,
+      },
+      {
+        inputModelId: 'C63_InputNone',
+        outputModelId: 'C63_OutputHost',
+        outputParams: { gain: 0, pan: 0.5 },
+        path1OutputModelId: 'C63_OutputHost',
+        path1OutputParams: { gain: 0, pan: 0.5 },
+        blocks: flow1Blocks,
+      },
+    ]
+    warnings.push(
+      'Restructured preset into a 2-Flow 3-Bus Kill-Dry Wet/Dry/Wet rig (Flow 1 Dry Host + Path 1B->Flow 2 Dual Mix=1.0 Wet Buses).'
+    )
+  } else if (spec.topology === 'wdw' && flowsSpec.length === 2) {
+    if (!flowsSpec[0].path1OutputModelId) {
+      flowsSpec[0].path1OutputModelId = 'P35_OutputPath2A'
+    }
+    if (!flowsSpec[1].inputModelId) {
+      flowsSpec[1].inputModelId = 'C63_InputNone'
+    }
+    for (const wb of flowsSpec[1].blocks ?? []) {
+      const wm = getModel(wb.modelId)
+      if (wm && (wm.category === 'delay' || wm.category === 'reverb') && 'Mix' in wm.params) {
+        wb.enabled = wb.enabled ?? true
+        wb.params = { ...(wb.params ?? {}), Mix: 1.0 }
+      }
+    }
+  }
 
   if (flowsSpec.length === 0) {
     return { ok: false, errors: ['At least 1 flow is required'] }
@@ -172,8 +358,23 @@ export function encodeHspPreset(
     const inputKey = nextKey() // b00
     const outputKey = nextKey() // b01
 
+    const flowSplitCount = (flowSpec.blocks ?? []).filter(
+      (b) => inferBlockType(b.modelId, b.type) === 'split'
+    ).length
+    const flowJoinCount = (flowSpec.blocks ?? []).filter(
+      (b) => inferBlockType(b.modelId, b.type) === 'join'
+    ).length
+    const hasUnjoinedSplit = flowSplitCount > flowJoinCount
+    const bridgesSerialToFlow2 =
+      flowIdx === 0 &&
+      flowsSpec.length === 2 &&
+      !hasUnjoinedSplit &&
+      !flowSpec.outputModelId &&
+      (!flowsSpec[1].inputModelId || flowsSpec[1].inputModelId === 'C63_InputNone')
+
     const inputModel = flowSpec.inputModelId ?? (flowIdx === 0 ? 'C63_InputHost' : 'C63_InputNone')
-    const outputModel = flowSpec.outputModelId ?? 'C63_OutputHost'
+    const outputModel =
+      flowSpec.outputModelId ?? (bridgesSerialToFlow2 ? 'P35_OutputPath2A' : 'C63_OutputHost')
 
     flow[inputKey] = {
       '@enabled': { value: true },
@@ -181,7 +382,7 @@ export function encodeHspPreset(
       harness: { '@enabled': { value: true } },
       path: 0,
       position: 0,
-      slot: [{ model: inputModel, params: {} }],
+      slot: [{ model: inputModel, params: toParamMap(inputModel, { noiseGate: false }) }],
       type: 'input',
     }
 
@@ -191,7 +392,15 @@ export function encodeHspPreset(
       harness: { '@enabled': { value: true } },
       path: 0,
       position: 13,
-      slot: [{ model: outputModel, params: {} }],
+      slot: [
+        {
+          model: outputModel,
+          params: toParamMap(outputModel, {
+            gain: flowSpec.outputParams?.gain ?? 0,
+            pan: flowSpec.outputParams?.pan ?? 0.5,
+          }),
+        },
+      ],
       type: 'output',
     }
 
@@ -394,6 +603,7 @@ export function encodeHspPreset(
       }
 
       const key = nextKey()
+      ;(sb as { assignedKey?: string }).assignedKey = key
       flow[key] = {
         '@enabled': { value: blk.enabled ?? true },
         harness,
@@ -401,6 +611,57 @@ export function encodeHspPreset(
         position,
         slot: slots,
         type,
+      }
+    }
+
+    // Pass 4: Auto-create required Path 1 output (position 13) & wire endpoint/branch on unjoined splits
+    if (hasUnjoinedSplit || flowSpec.path1OutputModelId) {
+      const path1HasBlocks = stagedBlocks.some((sb) => sb.path === 1)
+      const nextFlowUsesBridgeInput =
+        flowIdx === 0 &&
+        flowsSpec.length === 2 &&
+        (!flowsSpec[1].inputModelId || flowsSpec[1].inputModelId === 'C63_InputNone')
+      const resolvedPath1OutModel =
+        flowSpec.path1OutputModelId ??
+        (nextFlowUsesBridgeInput && !path1HasBlocks ? 'P35_OutputPath2A' : 'C63_OutputHost')
+
+      const path1OutKey = nextKey()
+      const unjoinedSplits = stagedBlocks
+        .filter((sb) => sb.type === 'split')
+        .sort((a, b) => a.position - b.position)
+      const lastSplit = unjoinedSplits[unjoinedSplits.length - 1] as
+        | ((typeof stagedBlocks)[number] & { assignedKey?: string })
+        | undefined
+      const splitKey = lastSplit?.assignedKey
+
+      flow[path1OutKey] = {
+        '@enabled': { value: true },
+        ...(splitKey ? { endpoint: splitKey } : {}),
+        harness: { '@enabled': { value: true } },
+        path: 1,
+        position: 13,
+        slot: [
+          {
+            model: resolvedPath1OutModel,
+            params: toParamMap(resolvedPath1OutModel, {
+              gain: flowSpec.path1OutputParams?.gain ?? 0,
+              pan: flowSpec.path1OutputParams?.pan ?? 0.5,
+            }),
+          },
+        ],
+        type: 'output',
+      }
+
+      if (splitKey && flow[splitKey]) {
+        flow[splitKey].endpoint = path1OutKey
+        const firstPath1Blk = stagedBlocks
+          .filter((sb) => sb.path === 1 && sb.position >= (lastSplit?.position ?? 1))
+          .sort((a, b) => a.position - b.position)[0] as
+          | ((typeof stagedBlocks)[number] & { assignedKey?: string })
+          | undefined
+        if (firstPath1Blk?.assignedKey) {
+          flow[splitKey].branch = firstPath1Blk.assignedKey
+        }
       }
     }
 

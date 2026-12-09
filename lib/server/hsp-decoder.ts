@@ -1,5 +1,18 @@
 import { HspDocument, parseHspString } from './helix-schema'
 import { getModel, HelixModelCategory } from './helix-catalog'
+import {
+  analyzePresetTopology,
+  type PresetBusSummary,
+  type PresetTopologyKind,
+  type PresetTopologySummary,
+} from '../preset-topology'
+
+export {
+  analyzePresetTopology,
+  type PresetBusSummary,
+  type PresetTopologyKind,
+  type PresetTopologySummary,
+}
 
 export interface DecodedBlockSummary {
   blockKey: string
@@ -7,6 +20,9 @@ export interface DecodedBlockSummary {
   path: 0 | 1
   position: number
   enabled: boolean
+  trails?: boolean
+  endpoint?: string
+  branch?: string
   slots: Array<{
     modelId: string
     category: HelixModelCategory | 'unknown'
@@ -26,6 +42,7 @@ export interface DecodedPresetSummary {
   activeSnapshot: number
   snapshots: Array<{ index: number; name: string; valid: boolean }>
   flows: DecodedFlowSummary[]
+  topology?: PresetTopologySummary
 }
 
 export interface DecodeHspResult {
@@ -62,12 +79,19 @@ export function decodeHspString(rawInput: string | Buffer): DecodeHspResult {
           }
         })
 
+        const rawTrails = (
+          block.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+        )?.params?.Trails?.value
+
         return {
           blockKey,
           type: block.type,
           path: block.path,
           position: block.position,
           enabled: block['@enabled']?.value ?? true,
+          ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
+          ...(block.endpoint ? { endpoint: block.endpoint } : {}),
+          ...(block.branch ? { branch: block.branch } : {}),
           slots,
         }
       })
@@ -75,6 +99,8 @@ export function decodeHspString(rawInput: string | Buffer): DecodeHspResult {
 
     return { flowIndex, blocks }
   })
+
+  const topology = analyzePresetTopology(flows)
 
   const summary: DecodedPresetSummary = {
     name: doc.meta.name,
@@ -87,6 +113,7 @@ export function decodeHspString(rawInput: string | Buffer): DecodeHspResult {
       valid: s.valid,
     })),
     flows,
+    topology,
   }
 
   return {

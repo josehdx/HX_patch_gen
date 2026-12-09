@@ -24,12 +24,14 @@ import {
   isModelAllowedForVersion,
   isStereoEffectModel,
   listModelsByCategory,
+  parseHelixNoteSyncValue,
   reconcileTimeEffectParams,
   reconcileWhammyPitchParams,
   resolveChannelSiblingModel,
   resolveNumericBounds,
   searchModels,
   userRequestsSymmetricWhammyBar,
+  userRequestsWdwTopology,
   userRequestsWhammyDryStart,
   validateAndClampParams,
 } from './helix-catalog'
@@ -174,6 +176,12 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
           type: 'number',
           description: 'Preset tempo in BPM (default 120).',
         },
+        topology: {
+          type: 'string',
+          enum: ['standard', 'parallel_join', 'wet_dry', 'wdw'],
+          description:
+            'Signal-path routing architecture. Set topology: "wdw" whenever the user asks for a Wet/Dry/Wet (W/D/W) preset so a 3-bus Kill-Dry (Flow 0 Dry Host + Path 1B->Flow 1 Dual Mix=1.0 Wet Buses) rig is wired automatically.',
+        },
         snapshots: {
           type: 'array',
           description: 'Optional up to 8 snapshot overrides ({ name, color, tempo, valid }).',
@@ -194,6 +202,31 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
             type: 'object',
             required: ['blocks'],
             properties: {
+              inputModelId: {
+                type: 'string',
+                description:
+                  'Optional input model (default C63_InputHost on Flow 0, C63_InputNone on bridged Flow 1).',
+              },
+              outputModelId: {
+                type: 'string',
+                description:
+                  'Optional Path A output model (default C63_OutputHost, or P35_OutputPath2A for serial cross-flow bridge).',
+              },
+              outputParams: {
+                type: 'object',
+                description:
+                  'Optional Path A output { gain, pan } (pan: 0=Left, 0.5=Center, 1=Right).',
+              },
+              path1OutputModelId: {
+                type: 'string',
+                description:
+                  'Optional Path B output model for unjoined splits (P35_OutputPath2A to feed Flow 1, or C63_OutputHost).',
+              },
+              path1OutputParams: {
+                type: 'object',
+                description:
+                  'Optional Path B output { gain, pan } (pan: 0=Left, 0.5=Center, 1=Right).',
+              },
               blocks: {
                 type: 'array',
                 items: {
@@ -393,6 +426,13 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 - **Tempo-Synced Delays & Modulation**: Prefer note sync (\`TempoSync1: true\` + \`SyncSelect1\`: \`6\`=1/4, \`8\`=1/8D dotted-eighth, \`9\`=1/8, \`12\`=1/16) so delays, tremolos, and rotary speeds lock to song BPM. On dual delays (\`HD2_DelayCrissCrossStereo\`), pan \`PanA: 0.0\` / \`PanB: 1.0\` with complementary subdivisions (e.g. \`SyncSelect1: 6\` + \`SyncSelect2: 8\`), or set \`TempoSync1: false\` when passing exact \`TimeA\`/\`TimeB\` in seconds (e.g. \`0.425\` for 425 ms). Filter repeats with \`LowCut\` (~80–150 Hz) and \`HighCut\` (~3500–5500 Hz). Note: \`VIC_DelayPolySustain\` is a freeze/pad sustain pedal, NOT a rhythmic echo delay—use an actual delay model (e.g. \`HD2_DelayCrissCrossStereo\`) for echo repeats.
 - **Reverb BPM Scaling (e.g. Dynamic Hall \`VIC_ReverbRotatingStereo\`)**: Reverbs have no \`TempoSync\` switch—scale \`Predelay\` and \`Decay\` in seconds from the song's quarter-note time (\`60 / BPM\`): use \`Predelay: 0.020–0.055\` s (20–55 ms) to separate dry pick attack from hall wash, shorter \`Decay\` (\`1.0–2.2\` s) on fast/tight rhythm tracks, and longer \`Decay\` (\`2.8–4.5\` s) on slow/ambient solos. Keep \`RoomSize\` static (\`0\`=10m, \`1\`=20m, \`2\`=30m; never automate), cut low mud via \`LowCut\` (~150–280 Hz) and negative \`BassBoost\` below \`BassFreq\`, and keep \`Trails: true\` for natural spillover.
 
+## Signal-Path Identification & Wet/Dry/Wet (W/D/W) Architecture
+- **Preset Topology Awareness**: Every active preset includes a deterministic \`topology\` summary (\`Single-Path Series\`, \`Parallel Split -> Join\`, \`Dual-Flow Series\`, \`2-Bus Wet/Dry\`, \`3-Bus Dry + Semi-Wet (Hybrid W/D/W)\`, or \`True Wet/Dry/Wet (3-Bus Kill-Dry)\`). Report it accurately whenever asked what signal path a preset uses.
+- **Generating New W/D/W Presets From Scratch**: Pass \`topology: "wdw"\` in \`generate_helix_preset\`. You can either provide a single core chain (\`[pre-amp *Mono FX, Amp, Cab, Stereo Delay, Stereo Reverb]\` — the encoder automatically builds Flow 0 Dry + \`P35_AppDSPSplitAB\` -> \`P35_OutputPath2A\` -> Flow 1 \`C63_InputNone\` + \`P35_AppDSPSplitY\` Dual \`Mix: 1.0\` Kill-Dry Wet Buses) OR specify both \`flows\` explicitly.
+- **Converting an Existing Preset (e.g. \`000_Like a Stone\`) to True W/D/W**:
+  - If the preset already has a 2-flow 3-bus split skeleton (\`Flow 0\` \`P35_AppDSPSplitAB\` + \`P35_OutputPath2A\` -> \`Flow 1\` \`P35_AppDSPSplitY\`): use \`modify_helix_template\` to keep \`0:b11\` \`RouteTo: 0.5\` (50/50 dry vs. wet feed), enable BOTH Flow 1 parallel wet branches (e.g. \`1:b07\` Reverb AND \`1:b14\` Stereo Delay), set \`Mix: 1.0\` (**100% Kill-Dry**) on both wet FX so zero dry signal leaks through Flow 1, trim wet \`Level\`s (around \`-6 dB\`), and bypass pre-split Flow 1 Tremolo/Rotary if pure un-chopped W/D/W ambience is desired. (When \`lockStructure=false\`, you may also pan Flow 1 \`C63_OutputHost\` buses \`pan: 0.0\` Left / \`1.0\` Right if L/C/R separation is requested.)
+  - If the active preset is a 1-flow chain and \`lockStructure=false\`: call \`generate_helix_preset\` with \`topology: "wdw"\` carrying over the active amp, cab, drives, and tempo.
+
 ## Parallel Split & Join Routing Parameters
 - **Split A/B (\`P35_AppDSPSplitAB\`)**: \`RouteTo\` (\`0.0\`..\`1.0\`) balances signal between Path A (\`0.0\`=100% Path A), Even (\`0.5\`=50/50), and Path B (\`1.0\`=100% Path B). On dual-flow presets where Path B feeds Flow 1 (e.g., Flow 1 tremolo/rotary/reverb), setting \`RouteTo: 1.0\` sends 100% of signal through Flow 1 for full-depth tremolo/rotary without dry Path A bleed, while \`0.5\` blends dry + wet in parallel.
 - **Split Y (\`P35_AppDSPSplitY\`) / Crossover (\`P35_AppDSPSplitXOver\`) / Dynamic (\`P35_AppDSPSplitDyn\`)**: Tune \`Frequency\` (Hz) on Crossover or \`Threshold\`/\`Attack\`/\`Decay\` on Dynamic Split as needed, while preserving stereo \`BalanceA\`/\`BalanceB\` and keeping \`enable: true\`.
@@ -554,16 +594,179 @@ export function buildCompactLocalParams(
  * preserving flowIndex, blockKey, type, path, position, ON/OFF state, and slot modelIds while
  * omitting raw untouched float maps (local models inspect target schemas via get_helix_model_params).
  */
+const HELIX_SYNC_INDEX_LABELS: Record<number, string> = {
+  1: '1/1',
+  2: '1/2D',
+  3: '1/2',
+  4: '1/2T',
+  5: '1/4D',
+  6: '1/4',
+  7: '1/4T',
+  8: '1/8D',
+  9: '1/8',
+  10: '1/8T',
+  11: '1/16D',
+  12: '1/16',
+  13: '1/16T',
+  14: '1/32D',
+  15: '1/32',
+  16: '1/32T',
+  17: '1/64D',
+  18: '1/64',
+  19: '1/64T',
+}
+
+export interface ExplicitWetAndDelayIntent {
+  leftSync?: number
+  rightSync?: number
+  singleSync?: number
+  headroomDb?: number
+  trails?: boolean
+  wetLevelDb?: number
+  bypassAllModulation: boolean
+}
+
+const SUBDIV_TOKEN_SRC =
+  '(?:1\/(?:1|2|4|8|16|32|64)(?:[dDtT]|\.)?|(?:dotted[\s-]*)?(?:whole|half|quarter|eighth|8th|sixteenth|16th|thirty[\s-]*second|32nd)(?:[\s-]*notes?)?(?:[\s-]*triplets?)?)'
+
+export function parseExplicitWetAndDelayIntent(userText: string): ExplicitWetAndDelayIntent {
+  const clean = stripPresetContext(userText || '')
+  const out: ExplicitWetAndDelayIntent = {
+    bypassAllModulation:
+      /\b(?:bypass|turn\s+off|switch\s+off|disable|mute)\s+(?:all|both)\s+(?:the\s+)?modulation(?:\s+effects|\s+blocks)?\b/i.test(
+        clean
+      ),
+  }
+  if (!clean) return out
+
+  const leftBeforeRe = new RegExp(
+    `\\b(${SUBDIV_TOKEN_SRC})\\s*(?:notes?\\s+)?(?:repeats?\\s+)?(?:on\\s+(?:the\\s+)?|for\\s+(?:the\\s+)?)?left\\b`,
+    'i'
+  )
+  const leftAfterRe = new RegExp(
+    `\\bleft(?:\\s+(?:channel|side|delay|tap))?\\s*(?:at|to|synced\\s+to|=|:)?\\s*(${SUBDIV_TOKEN_SRC})\\b`,
+    'i'
+  )
+  const rightBeforeRe = new RegExp(
+    `\\b(${SUBDIV_TOKEN_SRC})\\s*(?:notes?\\s+)?(?:repeats?\\s+)?(?:on\\s+(?:the\\s+)?|for\\s+(?:the\\s+)?)?right\\b`,
+    'i'
+  )
+  const rightAfterRe = new RegExp(
+    `\\bright(?:\\s+(?:channel|side|delay|tap))?\\s*(?:at|to|synced\\s+to|=|:)?\\s*(${SUBDIV_TOKEN_SRC})\\b`,
+    'i'
+  )
+
+  const leftMatch = leftBeforeRe.exec(clean) ?? leftAfterRe.exec(clean)
+  if (leftMatch?.[1]) {
+    const parsedL = parseHelixNoteSyncValue(leftMatch[1])
+    if (parsedL !== undefined) out.leftSync = parsedL
+  }
+
+  const rightMatch = rightBeforeRe.exec(clean) ?? rightAfterRe.exec(clean)
+  if (rightMatch?.[1]) {
+    const parsedR = parseHelixNoteSyncValue(rightMatch[1])
+    if (parsedR !== undefined) out.rightSync = parsedR
+  }
+
+  if (out.leftSync === undefined && out.rightSync === undefined && /\b(?:delay|echo)\b/i.test(clean)) {
+    const delayClauseSubRe = new RegExp(
+      `\\b(?:delay|echo)[^.\n]{0,55}?\\b(${SUBDIV_TOKEN_SRC})\\b`,
+      'i'
+    )
+    const singleM = delayClauseSubRe.exec(clean)
+    if (singleM?.[1]) {
+      const parsedS = parseHelixNoteSyncValue(singleM[1])
+      if (parsedS !== undefined) out.singleSync = parsedS
+    }
+  }
+
+  const hrBefore = /([+-]?\d+(?:\.\d+)?)\s*db\s+headroom\b/i.exec(clean)
+  const hrAfter = /\bheadroom\s*(?:of|at|to|=|:)?\s*([+-]?\d+(?:\.\d+)?)\s*(?:db)?\b/i.exec(clean)
+  const hrRaw = hrBefore?.[1] ?? hrAfter?.[1]
+  if (hrRaw !== undefined) {
+    const n = Number(hrRaw)
+    if (Number.isFinite(n)) {
+      out.headroomDb = Math.min(12, Math.max(-12, Number(n.toFixed(2))))
+    }
+  } else if (/\b(?:clean\s+)?unity\s+headroom\b/i.test(clean)) {
+    out.headroomDb = 0
+  }
+
+  if (/\btrails?\s*(?:on|enabled|active|true)\b|\bwith\s+trails?\b/i.test(clean)) {
+    out.trails = true
+  } else if (/\btrails?\s*(?:off|disabled|false)\b|\bno\s+trails?\b/i.test(clean)) {
+    out.trails = false
+  }
+
+  const wetLvlMatch =
+    /(?:100%\s*wet|kill[-\s]*dry|output\s+levels?|their\s+(?:output\s+)?levels?|wet\s+(?:buses|levels?)|(?:delay|reverb)\s+and\s+(?:stereo\s+|hall\s+)?(?:delay|reverb))[^.\n]{0,75}?(?:at|around|down\s+to|back\s+to|to|=)\s*(-?\d+(?:\.\d+)?)\s*db\b/i.exec(
+      clean
+    )
+  if (wetLvlMatch?.[1] !== undefined) {
+    const lvl = Number(wetLvlMatch[1])
+    if (Number.isFinite(lvl) && lvl >= -60 && lvl <= 6) {
+      out.wetLevelDb = Number(lvl.toFixed(2))
+    }
+  }
+
+  return out
+}
+
+function userExplicitlyTargetsFlow0DryBlock(
+  userText: string,
+  blockKey: string,
+  category: HelixModelCategory | undefined,
+  modelId: string | undefined
+): boolean {
+  const clean = stripPresetContext(userText || '')
+  if (!clean) return false
+  const escapedKey = blockKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  if (escapedKey && new RegExp(`\\b(?:0:)?${escapedKey}\\b`, 'i').test(clean)) {
+    return true
+  }
+  if (modelId && clean.toLowerCase().includes(modelId.toLowerCase())) {
+    return true
+  }
+  switch (category) {
+    case 'wah':
+      return /\b(wah|fassel|cry\s*baby|chrome|weeper|throaty|vetta)\b/i.test(clean)
+    case 'distortion':
+      return /\b(scream(?:er)?|808|ts808|ts9|overdrive|distortion|fuzz|boost|rat|klon|minotaur|drive\s+pedal)\b/i.test(
+        clean
+      )
+    case 'amp':
+      return /\b(swap\s+(?:the\s+)?amp|change\s+(?:the\s+)?amp|replace\s+(?:the\s+)?amp|agoura|plexi|jcm|2203|rectif|mesa|fender|vox|dumble|gsg|chvol|master\s+vol|amp\s+(?:drive|gain|bass|mid|treble|presence|level))\b/i.test(
+        clean
+      )
+    case 'cab':
+      return /\b(dual\s+cab|swap\s+(?:the\s+)?cab|change\s+(?:the\s+)?cab|greenback|v30|mics?\b|sm57|r121|md421|haas)\b/i.test(
+        clean
+      )
+    case 'eq':
+      return /\b(eq\b|equalizer|parametric)\b/i.test(clean)
+    case 'pitch':
+      return /\b(whammy|wham|polywham|whammono|pitch|detun|downtun|octave|capo)\b/i.test(clean)
+    case 'dynamics':
+      return /\b(compressor|comp\b|noise\s*gate|limiter)\b/i.test(clean)
+    default:
+      return false
+  }
+}
+
 function formatSingleSlotStateMeta(
   blockType: string,
   slot: DecodedPresetSummary['flows'][number]['blocks'][number]['slots'][number],
-  blockEnabled = true
+  blockEnabled = true,
+  blockTrails?: boolean
 ): string {
   const p = slot.params ?? {}
   const round2 = (n: number) => Number(n.toFixed(2))
   const parts: string[] = []
 
-  if (blockType === 'split') {
+  if (blockType === 'output') {
+    if (typeof p.pan === 'number' && Math.abs(p.pan - 0.5) > 0.05) parts.push(`pan:${round2(p.pan)}`)
+    if (typeof p.gain === 'number' && Math.abs(p.gain) > 0.05) parts.push(`gain:${round2(p.gain)}dB`)
+  } else if (blockType === 'split') {
     if (typeof p.RouteTo === 'number') parts.push(`RouteTo:${round2(p.RouteTo)}`)
     if (typeof p.BalanceA === 'number') parts.push(`BalA:${round2(p.BalanceA)}`)
     if (typeof p.BalanceB === 'number') parts.push(`BalB:${round2(p.BalanceB)}`)
@@ -599,6 +802,32 @@ function formatSingleSlotStateMeta(
       if (lvl !== undefined) parts.push(`Level:${round2(lvl)}dB`)
       if (fcHigh !== undefined) parts.push(`FcHigh:${Math.round(fcHigh)}Hz`)
     }
+  } else if (
+    blockEnabled &&
+    (slot.category === 'delay' || slot.category === 'reverb') &&
+    slot.modelId !== 'VIC_DelayPolySustain'
+  ) {
+    if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
+    if (typeof p.Level === 'number') parts.push(`Level:${round2(p.Level)}dB`)
+    if (slot.category === 'delay') {
+      if (p.TempoSync1 !== false && typeof p.SyncSelect1 === 'number') {
+        parts.push(`Sync1:${HELIX_SYNC_INDEX_LABELS[Math.round(p.SyncSelect1)] ?? p.SyncSelect1}`)
+      } else if (typeof p.Time === 'number' && p.Time > 0) {
+        parts.push(`Time:${Math.round(p.Time * 1000)}ms`)
+      } else if (typeof p.TimeA === 'number' && p.TimeA > 0) {
+        parts.push(`TimeA:${Math.round(p.TimeA * 1000)}ms`)
+      }
+      if (p.TempoSync2 !== false && typeof p.SyncSelect2 === 'number') {
+        parts.push(`Sync2:${HELIX_SYNC_INDEX_LABELS[Math.round(p.SyncSelect2)] ?? p.SyncSelect2}`)
+      } else if (typeof p.TimeB === 'number' && p.TimeB > 0) {
+        parts.push(`TimeB:${Math.round(p.TimeB * 1000)}ms`)
+      }
+      if (typeof p.PanA === 'number' && typeof p.PanB === 'number') {
+        parts.push(`Pan:${round2(p.PanA)}/${round2(p.PanB)}`)
+      }
+      if (typeof p.Headroom === 'number') parts.push(`Headroom:${round2(p.Headroom)}dB`)
+    }
+    if (typeof blockTrails === 'boolean') parts.push(`Trails:${blockTrails}`)
   } else if (slot.modelId === 'VIC_FeedbackSim' && p.Enable === false) {
     parts.push('Enable:false')
   }
@@ -612,7 +841,10 @@ function formatBlockSlotsForLocal(
 ): string {
   if (block.slots.length <= 1) {
     return block.slots
-      .map((s) => `${s.modelId}${includeStateMeta ? formatSingleSlotStateMeta(block.type, s, block.enabled) : ''}`)
+      .map(
+        (s) =>
+          `${s.modelId}${includeStateMeta ? formatSingleSlotStateMeta(block.type, s, block.enabled, block.trails) : ''}`
+      )
       .join(' + ')
   }
   return block.slots
@@ -639,6 +871,14 @@ export function formatCompactPresetContextForLocal(
     name: summary.name,
     tempo: summary.tempo,
     activeSnapshot: summary.activeSnapshot,
+    ...(summary.topology
+      ? {
+          topology: `${summary.topology.shortBadge} — ${summary.topology.description}`,
+          ...(summary.topology.wdwImprovementHints.length > 0
+            ? { wdwNotes: summary.topology.wdwImprovementHints }
+            : {}),
+        }
+      : {}),
     blocks: summary.flows.flatMap((f) =>
       f.blocks.map((b) => {
         const typeLabel = b.type === 'cab' && b.slots.length > 1 ? 'cab,dual' : b.type
@@ -786,6 +1026,7 @@ export function findDuplicateCategoryGroups(
       }
       const primary = b.slots[0]
       if (!primary) continue
+      if (primary.modelId === 'VIC_DelayPolySustain') continue
       const cat = primary.category as HelixModelCategory
       if (!cat || cat === 'other' || (cat as string) === 'routing') continue
       const list = byCategory.get(cat) ?? []
@@ -1556,6 +1797,41 @@ export function applyModifyHelixTemplate(
       }
     }
 
+    // Expand nested `params.slot0` / `params.slot1` objects on Dual-Cab updates into proper `slotIndex: 0 | 1` entries
+    if (blk?.type === 'cab' && uRec.slotIndex === undefined) {
+      const s0Obj =
+        pObj.slot0 && typeof pObj.slot0 === 'object' && !Array.isArray(pObj.slot0)
+          ? (pObj.slot0 as Record<string, unknown>)
+          : undefined
+      const s1Obj =
+        pObj.slot1 && typeof pObj.slot1 === 'object' && !Array.isArray(pObj.slot1)
+          ? (pObj.slot1 as Record<string, unknown>)
+          : undefined
+      if (s0Obj || s1Obj) {
+        delete pObj.slot0
+        delete pObj.slot1
+        if (s0Obj && s1Obj) {
+          uRec.slotIndex = 0
+          uRec.params = { ...pObj, ...s0Obj }
+          rawUpdates.push({
+            flowIndex: fIdx,
+            blockKey: bKey,
+            slotIndex: 1,
+            params: { ...s1Obj },
+          })
+          continue
+        } else if (s0Obj) {
+          uRec.slotIndex = 0
+          uRec.params = { ...pObj, ...s0Obj }
+          continue
+        } else if (s1Obj) {
+          uRec.slotIndex = 1
+          uRec.params = { ...pObj, ...s1Obj }
+          continue
+        }
+      }
+    }
+
     if (Object.keys(pObj).length === 0) {
       delete uRec.params
     }
@@ -1912,11 +2188,21 @@ export function applyModifyHelixTemplate(
   )
   const userExplicitlyWantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserIntentText)
   const userExplicitlyWantsWhammyDryStart = userRequestsWhammyDryStart(recentUserIntentText)
+  const userExplicitlyWantsWdw = userRequestsWdwTopology(recentUserIntentText)
+  const wetDelayIntent = parseExplicitWetAndDelayIntent(strippedLatestUserMsg || recentUserIntentText)
+  const userMentionsWah = userExplicitlyTargetsFlow0DryBlock(
+    strippedLatestUserMsg,
+    '',
+    'wah',
+    undefined
+  )
   const touchedDualCabBlocks = new Map<
     string,
     { flowIdx: number; blockKey: string; explicitPositiveDelaySlots: Set<number> }
   >()
   const touchedSplitJoinKeys = new Set<string>()
+  const touchedFxBlockKeys = new Set<string>()
+  const explicitlySetParamKeysByBlock = new Map<string, Set<string>>()
 
   for (let updIdx = 0; updIdx < rawUpdates.length; updIdx++) {
     if (blockedUpdateIndices.has(updIdx)) continue
@@ -1943,6 +2229,33 @@ export function applyModifyHelixTemplate(
     const isInputOrOutputBlock = block.type === 'input' || block.type === 'output'
     const isSplitOrJoinBlock = block.type === 'split' || block.type === 'join'
     const isRoutingBlock = isInputOrOutputBlock || isSplitOrJoinBlock
+
+    // Protect Flow 0 Dry-Core blocks (Wah, Drive, Amp, Dual Cab, EQ, Pitch) from unrequested collateral edits during 2-flow W/D/W conversions
+    if (userExplicitlyWantsWdw && doc.preset.flow.length === 2 && flowIdx === 0 && !isRoutingBlock) {
+      const curBlkModel = block.slot?.[0]?.model
+      const curBlkEntry = curBlkModel ? getModel(curBlkModel) : undefined
+      const curEnabled = block['@enabled']?.value ?? true
+      const hasParamsOrModel =
+        (typeof u.model === 'string' && u.model.trim().length > 0) ||
+        Boolean(u.params && typeof u.params === 'object' && Object.keys(u.params).length > 0)
+      const changesBypass = typeof u.enabled === 'boolean' && u.enabled !== curEnabled
+      if (!hasParamsOrModel && !changesBypass) {
+        continue
+      }
+      if (
+        !userExplicitlyTargetsFlow0DryBlock(
+          strippedLatestUserMsg,
+          blockKey,
+          curBlkEntry?.category,
+          curBlkModel
+        )
+      ) {
+        warnings.push(
+          `Preserved Flow 0 dry-core block 0:${blockKey} (${curBlkModel ?? block.type}) untouched during W/D/W conversion.`
+        )
+        continue
+      }
+    }
 
     if (lockStructure && isInputOrOutputBlock) {
       skippedStructuralEdits.push(
@@ -2026,6 +2339,9 @@ export function applyModifyHelixTemplate(
           nextInternal.snapshots = snaps
         }
         primarySlot.params.Enable = nextInternal
+      }
+      if (!isRoutingBlock && u.enabled === true) {
+        touchedFxBlockKeys.add(`${flowIdx}:${blockKey}`)
       }
     }
 
@@ -2270,6 +2586,20 @@ export function applyModifyHelixTemplate(
         filteredParams[pKey] = pVal
       }
 
+      // Guard subtly-parked Wah blocks (e.g. 0:b05 Mix:0.17) against accidental Mix:1.0 overwrites when the user never mentioned Wah
+      const preSlotEntry = getModel(targetSlot.model)
+      if (preSlotEntry?.category === 'wah' && !userMentionsWah && filteredParams.Mix !== undefined) {
+        const curWahMix =
+          typeof targetSlot.params?.Mix?.value === 'number' ? targetSlot.params.Mix.value : undefined
+        const nextWahMix = Number(filteredParams.Mix)
+        if (curWahMix !== undefined && curWahMix < 0.5 && Number.isFinite(nextWahMix) && nextWahMix >= 0.9) {
+          delete filteredParams.Mix
+          warnings.push(
+            `Preserved existing Wah Mix (${Number(curWahMix.toFixed(2))}) on ${flowIdx}:${blockKey} because Wah was not mentioned.`
+          )
+        }
+      }
+
       const existingFlat: Record<string, unknown> = {}
       if (!modelChanged) {
         for (const [k, v] of Object.entries(targetSlot.params ?? {})) {
@@ -2491,6 +2821,17 @@ export function applyModifyHelixTemplate(
         const lFlow = typeof lu.flowIndex === 'number' ? lu.flowIndex : 0
         return `${lFlow}:${String(lu.blockKey ?? '')}` === blockCompositeKey && lu.enabled === false
       })
+      if (!isRoutingBlock) {
+        touchedFxBlockKeys.add(blockCompositeKey)
+        const recSet = explicitlySetParamKeysByBlock.get(blockCompositeKey) ?? new Set<string>()
+        for (const fk of Object.keys(filteredParams)) {
+          recSet.add(fk)
+        }
+        if (harnessParamChanged) {
+          recSet.add('Trails')
+        }
+        explicitlySetParamKeysByBlock.set(blockCompositeKey, recSet)
+      }
       const appliedMeaningfulEdit =
         modelChanged || harnessParamChanged || Object.keys(filteredParams).length > 0
       if (isSplitOrJoinBlock && appliedMeaningfulEdit) {
@@ -2582,6 +2923,195 @@ export function applyModifyHelixTemplate(
     }
   }
 
+  const setSyncedSlotParam = (
+    slot: { params: Record<string, HspParamValue> },
+    key: string,
+    val: number | boolean | string
+  ) => {
+    const prev = slot.params[key]
+    const next: HspParamValue = { ...(prev ?? {}), value: val }
+    if (prev && Array.isArray(prev.snapshots) && activeSnap >= 0 && activeSnap < prev.snapshots.length) {
+      const snaps = [...prev.snapshots]
+      snaps[activeSnap] = val
+      next.snapshots = snaps
+    }
+    slot.params[key] = next
+  }
+
+  const setSyncedHarnessTrails = (blk: HspBlock, trailsVal: boolean) => {
+    const prevHarness = (blk.harness ?? {}) as {
+      params?: Record<string, HspParamValue>
+      [key: string]: unknown
+    }
+    const prevHarnessParams = prevHarness.params ?? {}
+    const prevTrails = prevHarnessParams.Trails
+    const nextTrails: HspParamValue = { ...(prevTrails ?? {}), value: trailsVal }
+    if (
+      prevTrails &&
+      Array.isArray(prevTrails.snapshots) &&
+      activeSnap >= 0 &&
+      activeSnap < prevTrails.snapshots.length
+    ) {
+      const snaps = [...prevTrails.snapshots]
+      snaps[activeSnap] = trailsVal
+      nextTrails.snapshots = snaps
+    }
+    ;(blk as unknown as { harness: Record<string, unknown> }).harness = {
+      ...prevHarness,
+      params: {
+        ...prevHarnessParams,
+        Trails: nextTrails,
+      },
+    }
+  }
+
+  if (wetDelayIntent.bypassAllModulation) {
+    doc.preset.flow.forEach((flObj, fIdx) => {
+      for (const [bKey, blk] of Object.entries(flObj ?? {})) {
+        if (blk.type !== 'fx') continue
+        const s0 = blk.slot?.[0]
+        const m0 = s0 ? getModel(s0.model) : undefined
+        if (m0?.category === 'modulation' && (blk['@enabled']?.value ?? true)) {
+          const prevEn = blk['@enabled'] ?? { value: false }
+          const nextEn: HspBlock['@enabled'] = { ...prevEn, value: false }
+          if (Array.isArray(prevEn.snapshots) && activeSnap >= 0 && activeSnap < prevEn.snapshots.length) {
+            const snaps = [...prevEn.snapshots]
+            snaps[activeSnap] = false
+            nextEn.snapshots = snaps
+          }
+          blk['@enabled'] = nextEn
+          warnings.push(`Bypassed modulation block ${fIdx}:${bKey} (${s0!.model}) per request.`)
+        }
+      }
+    })
+  }
+
+  if (userExplicitlyWantsWdw && doc.preset.flow.length === 2) {
+    const flow1 = doc.preset.flow[1]
+    const f1Splits = Object.values(flow1 ?? {}).filter((b) => b.type === 'split')
+    const f1SplitPos = f1Splits.length > 0 ? Math.max(...f1Splits.map((b) => b.position)) : -1
+    if (f1SplitPos >= 0) {
+      for (const [bKey, blk] of Object.entries(flow1)) {
+        if (blk.type !== 'fx') continue
+        const s0 = blk.slot?.[0]
+        const m0 = s0 ? getModel(s0.model) : undefined
+        if (!s0 || !m0 || (m0.category !== 'delay' && m0.category !== 'reverb')) continue
+
+        const compKey = `1:${bKey}`
+        if (
+          blk.position > f1SplitPos &&
+          blk['@enabled']?.value === false &&
+          !allExplicitDisableKeys.has(compKey)
+        ) {
+          const prevEn = blk['@enabled'] ?? { value: true }
+          const nextEn: HspBlock['@enabled'] = { ...prevEn, value: true }
+          if (Array.isArray(prevEn.snapshots) && activeSnap >= 0 && activeSnap < prevEn.snapshots.length) {
+            const snaps = [...prevEn.snapshots]
+            snaps[activeSnap] = true
+            nextEn.snapshots = snaps
+          }
+          blk['@enabled'] = nextEn
+          touchedFxBlockKeys.add(compKey)
+          warnings.push(
+            `Auto-enabled parallel Flow 1 wet branch ${compKey} (${s0.model}) so W/D/W Path B outputs wet signal instead of bypassed dry bleed.`
+          )
+        }
+
+        if (!(blk['@enabled']?.value ?? true)) continue
+
+        if ('Mix' in m0.params) {
+          const curMix = typeof s0.params?.Mix?.value === 'number' ? (s0.params.Mix.value as number) : 0
+          if (curMix < 0.99) {
+            setSyncedSlotParam(s0, 'Mix', 1.0)
+            warnings.push(
+              `Enforced Mix=1.0 (100% kill-dry) on Flow 1 wet block ${compKey} (${s0.model}) for true W/D/W routing.`
+            )
+          }
+        }
+
+        const expSet = explicitlySetParamKeysByBlock.get(compKey) ?? new Set<string>()
+        if (wetDelayIntent.wetLevelDb !== undefined && 'Level' in m0.params) {
+          const curLvl =
+            typeof s0.params?.Level?.value === 'number' ? (s0.params.Level.value as number) : undefined
+          const isNormalizedPositiveMistake =
+            wetDelayIntent.wetLevelDb < 0 &&
+            curLvl !== undefined &&
+            curLvl > 0 &&
+            curLvl <= 1
+          if (!expSet.has('Level') || isNormalizedPositiveMistake) {
+            setSyncedSlotParam(s0, 'Level', wetDelayIntent.wetLevelDb)
+          }
+        }
+
+        if (wetDelayIntent.trails !== undefined && !expSet.has('Trails')) {
+          setSyncedHarnessTrails(blk, wetDelayIntent.trails)
+        }
+      }
+    }
+  }
+
+  // Backfill explicit user-requested stereo delay subdivisions, Headroom (dB), and Trails on active touched delay blocks
+  doc.preset.flow.forEach((flObj, fIdx) => {
+    for (const [bKey, blk] of Object.entries(flObj ?? {})) {
+      if (blk.type !== 'fx' || !(blk['@enabled']?.value ?? true)) continue
+      const compKey = `${fIdx}:${bKey}`
+      if (!touchedFxBlockKeys.has(compKey)) continue
+      const s0 = blk.slot?.[0]
+      const m0 = s0 ? getModel(s0.model) : undefined
+      if (!s0 || !m0 || m0.category !== 'delay' || s0.model === 'VIC_DelayPolySustain') continue
+      if (!s0.params) s0.params = {}
+      const expSet = explicitlySetParamKeysByBlock.get(compKey) ?? new Set<string>()
+
+      if (
+        wetDelayIntent.leftSync !== undefined &&
+        'SyncSelect1' in m0.params &&
+        !expSet.has('SyncSelect1') &&
+        !expSet.has('TimeA') &&
+        !expSet.has('Time')
+      ) {
+        if ('TempoSync1' in m0.params) setSyncedSlotParam(s0, 'TempoSync1', true)
+        setSyncedSlotParam(s0, 'SyncSelect1', wetDelayIntent.leftSync)
+        if ('PanA' in m0.params && !expSet.has('PanA')) {
+          setSyncedSlotParam(s0, 'PanA', 0)
+        }
+      } else if (
+        wetDelayIntent.singleSync !== undefined &&
+        'SyncSelect1' in m0.params &&
+        !expSet.has('SyncSelect1') &&
+        !expSet.has('TimeA') &&
+        !expSet.has('Time')
+      ) {
+        if ('TempoSync1' in m0.params) setSyncedSlotParam(s0, 'TempoSync1', true)
+        setSyncedSlotParam(s0, 'SyncSelect1', wetDelayIntent.singleSync)
+      }
+
+      if (
+        wetDelayIntent.rightSync !== undefined &&
+        'SyncSelect2' in m0.params &&
+        !expSet.has('SyncSelect2') &&
+        !expSet.has('TimeB')
+      ) {
+        if ('TempoSync2' in m0.params) setSyncedSlotParam(s0, 'TempoSync2', true)
+        setSyncedSlotParam(s0, 'SyncSelect2', wetDelayIntent.rightSync)
+        if ('PanB' in m0.params && !expSet.has('PanB')) {
+          setSyncedSlotParam(s0, 'PanB', 1)
+        }
+      }
+
+      if (
+        wetDelayIntent.headroomDb !== undefined &&
+        'Headroom' in m0.params &&
+        !expSet.has('Headroom')
+      ) {
+        setSyncedSlotParam(s0, 'Headroom', wetDelayIntent.headroomDb)
+      }
+
+      if (wetDelayIntent.trails !== undefined && !expSet.has('Trails')) {
+        setSyncedHarnessTrails(blk, wetDelayIntent.trails)
+      }
+    }
+  })
+
   const validation = validateHspDocument(doc)
   if (!validation.valid) {
     return {
@@ -2651,6 +3181,7 @@ export function applyModifyHelixTemplate(
       ...(skippedUnrequestedSiblings.length > 0 ? { skippedUnrequestedSiblings } : {}),
       ...(droppedParams.length > 0 ? { droppedParams } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(decoded.summary.topology ? { topology: decoded.summary.topology.shortBadge } : {}),
       finalBlocks: compactFinalBlocks,
       note: lockStructure
         ? 'Preset saved (lockStructure=true). STOP calling tools and write your concise preset summary now using ONLY finalBlocks.'
@@ -2879,6 +3410,9 @@ async function executeHelixTool(
             .map((m) => stripPresetContext(m.content))
             .join('\n')
         : stripPresetContext(opts.latestUserMessage ?? '')
+    if (!spec.topology && userRequestsWdwTopology(genUserIntentText)) {
+      spec.topology = 'wdw'
+    }
     const allowSymWhammy = userRequestsSymmetricWhammyBar(genUserIntentText)
     const allowDryStart = userRequestsWhammyDryStart(genUserIntentText)
     const whammyPreWarnings: string[] = []
@@ -2964,6 +3498,7 @@ async function executeHelixTool(
         tempo: decoded.summary.tempo,
         blockCount,
         ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+        ...(decoded.summary.topology ? { topology: decoded.summary.topology.shortBadge } : {}),
         finalBlocks: compactFinalBlocks,
         note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
       }
@@ -3562,6 +4097,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     if (toolCalls.length === 0) {
       if (
         opts.provider === 'local' &&
+        !generatedHsp &&
         data.choices?.[0]?.finish_reason === 'length' &&
         !localTruncationRetried
       ) {
@@ -3734,14 +4270,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           )
           if (opts.provider === 'local' && isSaveTool && output && output.ok === true) {
             lastLocalSaveSignature = saveSignature
-            if (tc.function.name === 'generate_helix_preset') {
-              stopLocalToolLoop = true
-            } else {
-              localModifySaves++
-              if (localModifySaves >= 2) {
-                stopLocalToolLoop = true
-              }
-            }
+            localModifySaves++
+            finalText = ''
+            stopLocalToolLoop = true
           }
           if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryTurns >= 3) {
             output = {
@@ -3798,15 +4329,18 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 (b) =>
                   `Flow ${f.flowIndex} ${b.blockKey} (${b.type}): ${formatBlockSlotsForLocal(
                     b,
-                    b.type === 'cab' && b.slots.length > 1
+                    true
                   )} [${b.enabled ? 'ENABLED' : 'BYPASSED'}]`
               )
           )
           .join('\n')
       : ''
 
+    const savedTopoLine = generatedHsp?.summary.topology
+      ? `Topology: ${generatedHsp.summary.topology.shortBadge} (${generatedHsp.summary.topology.description})\n`
+      : ''
     const summaryPrompt = generatedHsp
-      ? `Provide a concise summary of the actual saved preset "${generatedHsp.summary.name}" (${generatedHsp.summary.tempo} BPM). CRITICAL: Describe ONLY the exact models and ENABLED/BYPASSED states listed below—do NOT claim any model was added or swapped unless it appears in this list:\n${savedBlocksGroundTruth}`
+      ? `Provide a concise summary (under 220 words) of the actual saved preset "${generatedHsp.summary.name}" (${generatedHsp.summary.tempo} BPM). CRITICAL: Describe ONLY the exact topology, models, parameter tags, and ENABLED/BYPASSED states listed below—do NOT claim any parameter was skipped if it appears in the tags below, and do NOT claim any model was swapped unless it appears in this list:\n${savedTopoLine}${savedBlocksGroundTruth}`
       : 'Summarize what you found so far and note clearly that preset generation did not complete within the turn limit.'
 
     // For local Qwen/LM Studio: keep `tools` in the request body and wrap the prompt in
@@ -3855,7 +4389,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         body: JSON.stringify({
           model: opts.model,
           ...(opts.provider === 'local'
-            ? { tools, stop: ['<tool_call>'], max_tokens: 700 }
+            ? { tools, stop: ['<tool_call>'], max_tokens: 900 }
             : { tools, tool_choice: 'none' }),
           messages: summaryMessages,
         }),
@@ -3863,9 +4397,28 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       })
       if (summaryRes.ok) {
         const summaryData = (await summaryRes.json()) as {
-          choices?: Array<{ message?: { content?: string | null } }>
+          choices?: Array<{
+            finish_reason?: string | null
+            message?: { content?: string | null }
+          }>
         }
-        const summaryContent = summaryData.choices?.[0]?.message?.content?.trim()
+        let summaryContent = summaryData.choices?.[0]?.message?.content?.trim() ?? ''
+        if (
+          summaryContent &&
+          summaryData.choices?.[0]?.finish_reason === 'length' &&
+          !/[.!?)`\]]$/.test(summaryContent)
+        ) {
+          const lastBoundary = Math.max(
+            summaryContent.lastIndexOf('.\n'),
+            summaryContent.lastIndexOf('. '),
+            summaryContent.lastIndexOf('\n')
+          )
+          if (lastBoundary > summaryContent.length * 0.5) {
+            summaryContent = summaryContent
+              .slice(0, lastBoundary + (summaryContent[lastBoundary] === '.' ? 1 : 0))
+              .trim()
+          }
+        }
         if (summaryContent) finalText = summaryContent
       }
     } catch {

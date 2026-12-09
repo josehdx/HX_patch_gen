@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796744996,
+    "date": 1796835985,
     "name": "02 DualCab Ambient Stereo"
   },
   "preset": {
@@ -28,7 +28,20 @@ rpshnosj{
           "slot": [
             {
               "model": "C63_InputHost",
-              "params": {}
+              "params": {
+                "Trim": {
+                  "value": 0
+                },
+                "decay": {
+                  "value": 0.10000000149011612
+                },
+                "noiseGate": {
+                  "value": false
+                },
+                "threshold": {
+                  "value": -60
+                }
+              }
             }
           ],
           "type": "input"
@@ -48,7 +61,14 @@ rpshnosj{
           "slot": [
             {
               "model": "C63_OutputHost",
-              "params": {}
+              "params": {
+                "gain": {
+                  "value": 0
+                },
+                "pan": {
+                  "value": 0.5
+                }
+              }
             }
           ],
           "type": "output"

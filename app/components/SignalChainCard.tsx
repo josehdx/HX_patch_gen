@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import type { DecodedBlockSummary, HspPresetResult } from '@/lib/types'
 import { downloadHspFile } from '@/lib/api'
+import { analyzePresetTopology } from '@/lib/preset-topology'
 
 interface SignalChainCardProps {
   preset: HspPresetResult
@@ -103,6 +104,7 @@ export default function SignalChainCard({
   saved = false,
 }: SignalChainCardProps) {
   const { summary, filename, hspString } = preset
+  const topology = summary.topology ?? analyzePresetTopology(summary.flows)
 
   const processingBlocksCount = summary.flows.reduce(
     (acc, f) =>
@@ -122,6 +124,22 @@ export default function SignalChainCard({
             <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-fg-2">
               {processingBlocksCount} / 32 blocks (No DSP limit)
             </span>
+            {topology && (
+              <>
+                <span>•</span>
+                <span
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                    topology.isTrueKillDryWdw
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                      : topology.isWdwFamily
+                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                        : 'border-purple-500/35 bg-purple-500/10 text-purple-300'
+                  }`}
+                >
+                  {topology.shortBadge}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -167,14 +185,40 @@ export default function SignalChainCard({
         })}
       </div>
 
+      {/* Topology & Output Bus Map */}
+      {topology && topology.hostOutputBusCount > 1 && (
+        <div className="rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 space-y-1.5 text-xs">
+          <div className="text-[11px] font-medium text-fg-2">{topology.description}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {topology.buses.map((bus, bIdx) => (
+              <span
+                key={bIdx}
+                className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-fg-3 font-mono"
+              >
+                {bus.label} ({bus.outputBlockKey})
+              </span>
+            ))}
+          </div>
+          {topology.wdwImprovementHints.length > 0 && (
+            <div className="text-[11px] text-amber-300/90 pt-0.5">
+              W/D/W Note: {topology.wdwImprovementHints.join(' ')}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Flows & Paths */}
       <div className="space-y-3">
         {summary.flows.map((flow) => {
+          const isNotableOutput = (b: DecodedBlockSummary) =>
+            b.type === 'output' &&
+            ((b.slots[0]?.modelId ?? '').startsWith('P35_OutputPath2') ||
+              (topology?.hostOutputBusCount ?? 1) > 1)
           const pathA = flow.blocks.filter(
-            (b) => b.path === 0 && b.type !== 'input' && b.type !== 'output'
+            (b) => b.path === 0 && b.type !== 'input' && (b.type !== 'output' || isNotableOutput(b))
           )
           const pathB = flow.blocks.filter(
-            (b) => b.path === 1 && b.type !== 'input' && b.type !== 'output'
+            (b) => b.path === 1 && b.type !== 'input' && (b.type !== 'output' || isNotableOutput(b))
           )
 
           return (

@@ -25,6 +25,7 @@ import {
   getActiveToolDeclarations,
   type HspResult,
   normalizeRequestedParamModelIds,
+  parseExplicitWetAndDelayIntent,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
 } from '../lib/server/ai-tools'
@@ -1201,6 +1202,177 @@ function main() {
     `Expected chained 1:b04 -> 0:b04 -> 0:b14 redirect to activate Eb detune on 0:b14 WhamMono, got ${JSON.stringify(q2MonoSlot)}`
   )
   console.log('[PASS] Qwen 9B quirks: nested params.Enabled hoist & cross-flow 1:b04 -> 0:b04 pitch redirect')
+
+  // 18. W/D/W Topology Identification, In-Place Conversion of 000_Like a Stone, & From-Scratch W/D/W Generation
+  assert(
+    likeAStoneDec.summary!.topology?.kind === 'semi_wdw_parallel' &&
+      likeAStoneDec.summary!.topology?.hostOutputBusCount === 3 &&
+      likeAStoneDec.summary!.topology?.isTrueKillDryWdw === false,
+    `Expected 000_Like a Stone to classify as semi_wdw_parallel (3 buses), got ${JSON.stringify(likeAStoneDec.summary!.topology)}`
+  )
+
+  let wdwConvertedHsp: HspResult | undefined
+  const wdwConvRes = applyModifyHelixTemplate(
+    {
+      name: 'Like a Stone — True W/D/W',
+      updates: [
+        { flowIndex: 1, blockKey: 'b13', enabled: false },
+        { flowIndex: 1, blockKey: 'b07', enabled: true, params: { Mix: 0.4, Level: -6 } },
+        {
+          flowIndex: 1,
+          blockKey: 'b14',
+          enabled: true,
+          params: { Mix: 0.35, Level: -6, SyncSelect1: 6, SyncSelect2: 8, Headroom: 0 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Make this a true Wet/Dry/Wet setup with a 50/50 dry/wet balance, bypass all modulation, turn on the stereo delay, and run both delay and hall reverb 100% wet kill-dry at -6 dB.',
+    },
+    (hsp) => {
+      wdwConvertedHsp = hsp
+    }
+  )
+  assert(
+    wdwConvRes.ok === true &&
+      wdwConvertedHsp?.summary.topology?.kind === 'true_wdw_parallel' &&
+      wdwConvertedHsp?.summary.topology?.isTrueKillDryWdw === true,
+    `Expected converted Like a Stone to classify as true_wdw_parallel, got ${JSON.stringify(wdwConvertedHsp?.summary.topology)}`
+  )
+
+  const scratchWdw = encodeHspPreset({
+    name: '04 Studio WDW Lead',
+    tempo: 116,
+    topology: 'wdw',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'HD2_DistScream808Mono', enabled: true },
+          { modelId: 'Agoura_AmpBrit2203MV', enabled: true },
+          {
+            modelId: cabV30,
+            enabled: true,
+            dualCabSlot: { modelId: cabAlt, params: { Delay: 0.014 } },
+          },
+          { modelId: 'HD2_DelayCrissCrossStereo', enabled: true },
+          { modelId: 'VIC_ReverbRotatingStereo', enabled: true },
+        ],
+      },
+    ],
+  })
+  assert(
+    scratchWdw.ok && !!scratchWdw.hspString,
+    `Scratch WDW encode failed: ${scratchWdw.errors.join('; ')}`
+  )
+  const scratchWdwDec = decodeHspString(scratchWdw.hspString!)
+  assert(
+    scratchWdwDec.ok &&
+      scratchWdwDec.summary?.topology?.kind === 'true_wdw_parallel' &&
+      scratchWdwDec.summary?.topology?.hostOutputBusCount === 3,
+    `Expected scratch WDW preset to decode as true_wdw_parallel, got ${JSON.stringify(scratchWdwDec.summary?.topology)}`
+  )
+  console.log('[PASS] W/D/W topology identification, 000_Like a Stone kill-dry conversion, & from-scratch W/D/W generation')
+
+  // 19. Regression: qwen3.5-9b-mlx W/D/W log replay — (1) natural-language stereo delay L/R sync, 0 dB headroom, & Trails backfill,
+  //     (2) Flow 0 Dry-Core & Wah Mix:0.17 protection + nested slot0/slot1 Dual-Cab clean handling, and
+  //     (3) normalized 0..1 positive Level (0.5) healing to -6 dB on dB-scaled W/D/W wet buses
+  const wdwUserPrompt =
+    'Make this a true Wet/Dry/Wet setup with a 50/50 dry/wet balance, bypass all modulation, turn on the stereo delay (quarter-note left, dotted-eighth right, 0 dB headroom, trails on), and run both the delay and hall reverb 100% wet kill-dry at -6 dB.'
+  const parsedIntent = parseExplicitWetAndDelayIntent(wdwUserPrompt)
+  assert(
+    parsedIntent.leftSync === 6 &&
+      parsedIntent.rightSync === 8 &&
+      parsedIntent.headroomDb === 0 &&
+      parsedIntent.trails === true &&
+      parsedIntent.wetLevelDb === -6 &&
+      parsedIntent.bypassAllModulation === true,
+    `Unexpected parseExplicitWetAndDelayIntent output: ${JSON.stringify(parsedIntent)}`
+  )
+
+  let qwenWdwHsp: HspResult | undefined
+  const qwenWdwRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: 'b01', enabled: false },
+        { flowIndex: 0, blockKey: 'b02', enabled: false },
+        { flowIndex: 0, blockKey: 'b04', enabled: false },
+        { flowIndex: 0, blockKey: 'b14', enabled: false },
+        { flowIndex: 0, blockKey: 'b13', enabled: false },
+        { flowIndex: 1, blockKey: 'b06', enabled: false },
+        { flowIndex: 1, blockKey: 'b13', enabled: false },
+        { flowIndex: 1, blockKey: 'b14', enabled: true },
+        { flowIndex: 0, blockKey: 'b05', params: { Mix: 1 } },
+        { flowIndex: 0, blockKey: 'b06', params: { Level: -6 } },
+        { flowIndex: 0, blockKey: 'b08', params: { Level: -6 } },
+        {
+          flowIndex: 0,
+          blockKey: 'b09',
+          params: { slot0: { Pan: 0, Delay: 0 }, slot1: { Pan: 1, Haas: 0.018 } },
+        },
+        { flowIndex: 1, blockKey: 'b07', params: { Mix: 1, Level: 0.5 } },
+        { flowIndex: 1, blockKey: 'b14', params: { Mix: 1, Level: 0.5 } },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: wdwUserPrompt,
+    },
+    (hsp) => {
+      qwenWdwHsp = hsp
+    }
+  )
+  assert(
+    qwenWdwRes.ok === true && !!qwenWdwHsp?.document,
+    `Expected qwen3.5-9b W/D/W replay to succeed: ${JSON.stringify(qwenWdwRes)}`
+  )
+  assert(
+    qwenWdwRes.droppedParams === undefined,
+    `Expected zero droppedParams on protected Flow 0 dry blocks, got: ${JSON.stringify(qwenWdwRes.droppedParams)}`
+  )
+  const qWahMix = qwenWdwHsp!.document!.preset.flow[0].b05.slot[0].params.Mix?.value as number
+  const qDriveLvl = qwenWdwHsp!.document!.preset.flow[0].b06.slot[0].params.Level?.value as number
+  const qRev = qwenWdwHsp!.document!.preset.flow[1].b07
+  const qDly = qwenWdwHsp!.document!.preset.flow[1].b14
+  assert(
+    qWahMix < 0.25 && qDriveLvl > 0.8,
+    `Expected Flow 0 Wah Mix (~0.17) and Scream808 Level (~0.85) to stay untouched, got WahMix=${qWahMix}, DriveLevel=${qDriveLvl}`
+  )
+  assert(
+    qRev['@enabled']?.value === true &&
+      qRev.slot[0].params.Mix?.value === 1 &&
+      qRev.slot[0].params.Level?.value === -6 &&
+      (qRev.harness as { params?: { Trails?: { value?: unknown } } })?.params?.Trails?.value === true,
+    `Expected 1:b07 Reverb ON with Mix=1, Level=-6, Trails=true; got ${JSON.stringify(qRev)}`
+  )
+  assert(
+    qDly['@enabled']?.value === true &&
+      qDly.slot[0].params.Mix?.value === 1 &&
+      qDly.slot[0].params.Level?.value === -6 &&
+      qDly.slot[0].params.TempoSync1?.value === true &&
+      qDly.slot[0].params.TempoSync2?.value === true &&
+      qDly.slot[0].params.SyncSelect1?.value === 6 &&
+      qDly.slot[0].params.SyncSelect2?.value === 8 &&
+      qDly.slot[0].params.PanA?.value === 0 &&
+      qDly.slot[0].params.PanB?.value === 1 &&
+      qDly.slot[0].params.Headroom?.value === 0 &&
+      (qDly.harness as { params?: { Trails?: { value?: unknown } } })?.params?.Trails?.value === true,
+    `Expected 1:b14 Delay ON with Mix=1, Level=-6, Sync1=6(1/4), Sync2=8(1/8D), Pan=0/1, Headroom=0, Trails=true; got ${JSON.stringify(qDly)}`
+  )
+  const decDlySummary = qwenWdwHsp!.summary.flows[1].blocks.find((b) => b.blockKey === 'b14')
+  assert(
+    decDlySummary?.trails === true &&
+      qwenWdwHsp!.summary.topology?.kind === 'true_wdw_parallel',
+    `Expected decoded 1:b14 summary trails=true and topology=true_wdw_parallel`
+  )
+  console.log('[PASS] qwen3.5-9b W/D/W replay: single-save exit, L/R delay sync+headroom+trails backfill, & Flow 0 Wah/Dry protection')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

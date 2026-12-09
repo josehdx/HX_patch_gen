@@ -323,7 +323,7 @@ export default function Home() {
     const importMsg: ChatMessage = {
       id: uuidv4(),
       role: 'assistant',
-      content: `Imported **${preset.summary.name}** (\`${preset.filename}\`). Ask me to tweak any amp, cab, effect, or routing in this preset.`,
+      content: `Imported **${preset.summary.name}** (\`${preset.filename}\`)${preset.summary.topology ? ` — detected signal path: **${preset.summary.topology.shortBadge}**` : ''}. Ask me to tweak any amp, cab, effect, or routing in this preset.`,
       hsp: preset,
     }
     const nextMsgs = [...messages, importMsg]

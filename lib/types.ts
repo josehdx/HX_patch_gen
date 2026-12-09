@@ -1,4 +1,5 @@
 import type { HspDocument } from './server/helix-schema'
+import type { PresetTopologySummary } from './preset-topology'
 
 export type AiProvider = 'gemini' | 'anthropic' | 'openai' | 'local'
 
@@ -26,6 +27,9 @@ export interface DecodedBlockSummary {
   path: 0 | 1
   position: number
   enabled: boolean
+  trails?: boolean
+  endpoint?: string
+  branch?: string
   slots: Array<{
     modelId: string
     category: string
@@ -45,6 +49,7 @@ export interface DecodedPresetSummary {
   activeSnapshot: number
   snapshots: Array<{ index: number; name: string; valid: boolean }>
   flows: DecodedFlowSummary[]
+  topology?: PresetTopologySummary
 }
 
 export interface HspPresetResult {
