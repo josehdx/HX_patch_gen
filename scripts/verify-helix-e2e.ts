@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { decodeHspString } from '../lib/server/hsp-decoder'
+import { summarizeToolOutputForLog } from '../lib/server/debug-logger'
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import { validateHspDocument } from '../lib/server/helix-schema'
 import {
@@ -20,6 +21,7 @@ import {
   applyModifyHelixTemplate,
   buildCompactLocalParams,
   extractFallbackLocalToolCalls,
+  stripLocalReasoningTags,
   filterLocalStageToolCalls,
   findDuplicateCategoryGroups,
   formatCompactPresetContextForLocal,
@@ -213,12 +215,12 @@ function main() {
     flows: [
       {
         blocks: [
-          { modelId: 'C63_SplitY', type: 'split', path: 0, position: 1, enabled: true },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1, enabled: true },
           { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, position: 2, enabled: true },
           { modelId: cabV30, type: 'cab', path: 0, position: 3, enabled: true },
           { modelId: cleanAmp, type: 'amp', path: 1, position: 2, enabled: true },
           { modelId: cabAlt, type: 'cab', path: 1, position: 3, enabled: true },
-          { modelId: 'C63_Join', type: 'join', path: 0, position: 4, enabled: true },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4, enabled: true },
           { modelId: reverbModel, type: 'fx', path: 0, position: 5, enabled: true },
         ],
       },
@@ -2074,6 +2076,169 @@ function main() {
     `Expected validateHspDocument to reject consecutive unmerged splits, got ${JSON.stringify(nestedSplitVal)}`
   )
   console.log('[PASS] v1.9.5 centered Merge A/B Pan defaults, path-grouped span placement, left-to-right unjoinedSplitPos, & nested-split guard')
+
+  // 24. v1.9.6 Release Sync, Root `HX_dir_structure.txt` Contract, & Resizable/Versioned UI Checks
+  const versionTxtPath = path.join(process.cwd(), 'VERSION.txt')
+  const pkgJsonPath = path.join(process.cwd(), 'package.json')
+  const dirStructPath = path.join(process.cwd(), 'HX_dir_structure.txt')
+  const mainPagePath = path.join(process.cwd(), 'app', 'page.tsx')
+  const catalogMetaRoutePath = path.join(process.cwd(), 'app', 'api', 'catalog-meta', 'route.ts')
+
+  assert(fs.existsSync(versionTxtPath), 'Missing root VERSION.txt')
+  assert(fs.existsSync(dirStructPath), 'Missing root HX_dir_structure.txt')
+  const versionTxt = fs.readFileSync(versionTxtPath, 'utf8').trim()
+  const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }
+  assert(
+    Boolean(versionTxt) && pkgJson.version === versionTxt,
+    `Expected VERSION.txt (${versionTxt}) to match package.json version (${pkgJson.version})`
+  )
+
+  const dirStructText = fs.readFileSync(dirStructPath, 'utf8')
+  for (const requiredEntry of [
+    `v${versionTxt}`,
+    'HX_dir_structure.txt',
+    'CHANGELOG.md',
+    'VERSION.txt',
+    'page.tsx',
+    'debug-logger.ts',
+    'hsp-encoder.ts',
+    '000_Like a Stone.hsp',
+    'helix_native_preset_configuration_000_like_a_stone.md',
+    'physics_layer_override_user_prompts.md',
+    'doctor.mjs',
+    'replay-chat-log.ts',
+    'verify-helix-e2e.ts',
+  ]) {
+    assert(
+      dirStructText.includes(requiredEntry),
+      `Expected root HX_dir_structure.txt to stay synced and include "${requiredEntry}"`
+    )
+  }
+
+  // Verify starter-template artifacts: CHANGELOG.md, synced .env.example, .gitignore logs rule, scripts
+  const changelogPath = path.join(process.cwd(), 'CHANGELOG.md')
+  const envExamplePath = path.join(process.cwd(), '.env.example')
+  const gitignorePath = path.join(process.cwd(), '.gitignore')
+  assert(fs.existsSync(changelogPath), 'Missing root CHANGELOG.md')
+  assert(
+    fs.readFileSync(changelogPath, 'utf8').includes(`## [${versionTxt}]`),
+    `Expected CHANGELOG.md to include section ## [${versionTxt}]`
+  )
+  const envExText = fs.readFileSync(envExamplePath, 'utf8')
+  for (const envKey of [
+    'GOOGLE_GENERATIVE_AI_API_KEY',
+    'ANTHROPIC_API_KEY',
+    'OPENAI_API_KEY',
+    'TAVILY_API_KEY',
+    'HX_DEBUG_LOGS',
+  ]) {
+    assert(envExText.includes(envKey), `Expected .env.example to document ${envKey}`)
+  }
+  const gitignoreText = fs.readFileSync(gitignorePath, 'utf8')
+  assert(
+    gitignoreText.includes('logs/*') &&
+      gitignoreText.includes('!logs/.gitkeep') &&
+      !gitignoreText.includes('.dart_tool'),
+    'Expected .gitignore to ignore logs/* while keeping !logs/.gitkeep and removing legacy .dart_tool'
+  )
+  for (const reqScript of ['doctor.mjs', 'replay-chat-log.ts', 'run_lmstudio_qwen.sh']) {
+    assert(
+      fs.existsSync(path.join(process.cwd(), 'scripts', reqScript)),
+      `Missing scripts/${reqScript}`
+    )
+  }
+  assert(
+    fs.existsSync(path.join(process.cwd(), 'logs', 'lms', '.gitkeep')),
+    'Missing logs/lms/.gitkeep placeholder'
+  )
+  const lmsScriptText = fs.readFileSync(
+    path.join(process.cwd(), 'scripts', 'run_lmstudio_qwen.sh'),
+    'utf8'
+  )
+  assert(
+    lmsScriptText.includes('qwen3.5') &&
+      lmsScriptText.includes('24576') &&
+      lmsScriptText.includes('log stream --source server') &&
+      lmsScriptText.includes('lms_server_latest.log'),
+    'Expected scripts/run_lmstudio_qwen.sh to default to qwen3.5 @ 24576 ctx and stream logs to lms_server_latest.log'
+  )
+
+  // Verify Qwen 3.5 <think>...</think> blocks are cleanly stripped before standalone JSON tool extraction & prose
+  const qwen35ThinkPayload =
+    '<think>Need to inspect JCM800 amp models first.</think>\n{"name":"search_helix_models","arguments":{"query":"JCM800","category":"amp"}}'
+  const qwen35Extracted = extractFallbackLocalToolCalls(qwen35ThinkPayload)
+  assert(
+    qwen35Extracted.calls.length === 1 &&
+      qwen35Extracted.calls[0].name === 'search_helix_models' &&
+      qwen35Extracted.cleanedProse === '',
+    `Expected Qwen 3.5 <think> standalone JSON tool call to parse cleanly, got ${JSON.stringify(qwen35Extracted)}`
+  )
+  assert(
+    stripLocalReasoningTags('<think>internal reasoning</think>Dialed in punchy 2203 tone.') ===
+      'Dialed in punchy 2203 tone.',
+    'Expected stripLocalReasoningTags to remove <think> block from summary text'
+  )
+  assert(
+    fs.existsSync(path.join(process.cwd(), 'docs', 'physics_layer_override_user_prompts.md')),
+    'Missing docs/physics_layer_override_user_prompts.md'
+  )
+
+  // Verify debug-logger redacts secret keys in arbitrary tool outputs
+  const redactedCheck = summarizeToolOutputForLog('custom_tool', {
+    apiKey: 'sk-live-secret',
+    tavilyApiKey: 'tvly-secret',
+    safeField: 'ok',
+  })
+  assert(
+    redactedCheck.summary.apiKey === '[REDACTED]' &&
+      redactedCheck.summary.tavilyApiKey === '[REDACTED]' &&
+      redactedCheck.summary.safeField === 'ok',
+    `Expected summarizeToolOutputForLog to redact secret keys, got ${JSON.stringify(redactedCheck)}`
+  )
+
+  // Verify Prompt 2C (`03_Parallel_Split_Rig.hsp` B Polarity inversion on P35_AppDSPJoin) works directly
+  const p03Dec = decodeHspString(splitPreset.hspString!)
+  assert(p03Dec.ok && !!p03Dec.document, 'Failed to decode 03_Parallel_Split_Rig.hsp')
+  let p03PolarityHsp: HspResult | undefined
+  const p03PolarityRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: 'b07', params: { 'B Polarity': true } }],
+    },
+    {
+      currentPresetDocument: p03Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Invert B Polarity on the P35_AppDSPJoin merge block so Path B sums 180 degrees out of phase.',
+    },
+    (hsp) => {
+      p03PolarityHsp = hsp
+    }
+  )
+  assert(
+    p03PolarityRes.ok === true &&
+      p03PolarityHsp?.document?.preset.flow[0].b07.slot[0].params['B Polarity']?.value === true,
+    'Expected 03_Parallel_Split_Rig.hsp b07 (P35_AppDSPJoin) to accept explicit B Polarity=true override'
+  )
+
+  const mainPageText = fs.readFileSync(mainPagePath, 'utf8')
+  const catalogMetaText = fs.readFileSync(catalogMetaRoutePath, 'utf8')
+  assert(
+    catalogMetaText.includes('appVersion') &&
+      mainPageText.includes('app-release-version') &&
+      mainPageText.includes('HX Patch Gen v{appVersion}'),
+    'Expected main UI and /api/catalog-meta to expose the release version badge'
+  )
+  assert(
+    mainPageText.includes('resize-y') &&
+      mainPageText.includes('handlePromptTopResizeStart') &&
+      !mainPageText.includes('resize-none'),
+    'Expected prompt textarea in app/page.tsx to be resizable (resize-y + top drag handle, no resize-none)'
+  )
+  console.log(
+    `[PASS] v${versionTxt} starter-template suite (CHANGELOG, .env.example, debug-logger, doctor, replay, physics prompts, UI badge/resize, & HX_dir_structure.txt)`
+  )
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

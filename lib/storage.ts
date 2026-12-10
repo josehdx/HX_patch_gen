@@ -13,7 +13,7 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   model: 'gemini-2.5-flash',
   apiKey: '',
   tavilyApiKey: '',
-  localBaseUrl: 'http://127.0.0.1:11434/v1',
+  localBaseUrl: 'http://127.0.0.1:1234/v1',
   webSearchMode: 'auto',
   searxngUrl: 'http://127.0.0.1:8080',
   targetVersion: '1.3.3.1',

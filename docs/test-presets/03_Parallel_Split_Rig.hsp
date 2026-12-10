@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796898740,
+    "date": 1796919951,
     "name": "03 Parallel Split Rig"
   },
   "preset": {
@@ -86,8 +86,18 @@ rpshnosj{
           "position": 1,
           "slot": [
             {
-              "model": "C63_SplitY",
-              "params": {}
+              "model": "P35_AppDSPSplitY",
+              "params": {
+                "BalanceA": {
+                  "value": 0.5
+                },
+                "BalanceB": {
+                  "value": 0.5
+                },
+                "enable": {
+                  "value": true
+                }
+              }
             }
           ],
           "type": "split",
@@ -382,8 +392,27 @@ rpshnosj{
           "position": 4,
           "slot": [
             {
-              "model": "C63_Join",
-              "params": {}
+              "model": "P35_AppDSPJoin",
+              "params": {
+                "A Level": {
+                  "value": 0
+                },
+                "A Pan": {
+                  "value": 0.5
+                },
+                "B Level": {
+                  "value": 0
+                },
+                "B Pan": {
+                  "value": 0.5
+                },
+                "B Polarity": {
+                  "value": false
+                },
+                "Level": {
+                  "value": 0
+                }
+              }
             }
           ],
           "type": "join",

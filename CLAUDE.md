@@ -4,8 +4,9 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
 
 ## Architecture Overview
 - **Local Web Server**: Next.js 15 App Router running at `http://localhost:3000/` with no SaaS auth, JWTs, quotas, or database dependencies.
-- **Cloud LLM**: Anthropic SDK (`@anthropic-ai/sdk`) in `app/api/chat/route.ts` & `lib/server/ai-tools.ts`, reading `ANTHROPIC_API_KEY` and optional `FREE_MODEL` from `.env.local`.
-- **Optional Web Search**: `lib/server/tavily.ts` using `TAVILY_API_KEY` (in-memory cache, graceful fallback if unset).
+- **Multi-Provider & Local LLM Engine (`app/api/chat/route.ts`, `lib/server/ai-tools.ts`)**: Supports **Google Gemini** (`@google/genai`, `GOOGLE_GENERATIVE_AI_API_KEY`), **Anthropic Claude** (`ANTHROPIC_API_KEY`), **OpenAI** (`OPENAI_API_KEY`), and **Local LLMs** via OpenAI-compatible loopback endpoints (Ollama `:11434/v1` and LM Studio `:1234/v1` or `:1235/v1`) with KV-cache-preserving `<tool_response>` summary turns and fenced-JSON fallback extraction.
+- **Multi-Backend Web Search (`lib/server/tavily.ts`)**: Supports `auto` (Tavily when `TAVILY_API_KEY` is set, else DuckDuckGo HTML), `tavily`, `duckduckgo`, local `searxng` (`http://127.0.0.1:8080`), or `off`, with an in-memory query cache.
+- **Structured Debug & LM Studio Server Logs (`lib/server/debug-logger.ts`, `scripts/run_lmstudio_qwen.sh`, `scripts/replay-chat-log.ts`)**: Writes secret-redacted chat + tool-call traces to `logs/chat/runs/chat_<ts>_<id>.json` and `logs/chat/chat_latest.json` (`HX_DEBUG_LOGS=1`), and streams headless LM Studio server logs (`lms log stream --source server`) into `logs/lms/lms_server_<ts>.log` and `logs/lms/lms_server_latest.log` while auto-loading `qwen3.5` at `24576` context.
 
 ## `.hsp` File Format (`lib/server/helix-schema.ts`)
 - **Prefix**: Exact 8-character prefix `"rpshnosj"` immediately followed by JSON.
@@ -34,13 +35,17 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
 - **Parameter Hydration**: `hsp-encoder.ts` pre-populates all known parameters for verified models using `sampleValue` defaults, then overlays and clamps AI-provided values via `validateAndClampParams`.
 
 ## AI Tool Pipeline (`lib/server/ai-tools.ts`)
-1. `search_rig_tone` — Optional Tavily web search for artist/song rigs.
-2. `list_helix_models` — List verified models by category.
-3. `search_helix_models` — Search verified models by keyword.
-4. `get_helix_model_params` — Inspect exact parameter names, types, bounds, and defaults.
-5. `generate_helix_preset` — Encode, validate, and serialize a `HighLevelPresetSpec` to `.hsp`.
+1. `search_rig_tone` — Optional web search (Tavily / DuckDuckGo / local SearXNG) for artist/song rigs, tunings, and BPM.
+2. `list_helix_models` — List verified models by category for the active `targetVersion` (`1.3.3.1` or `1.4.0`).
+3. `search_helix_models` — Search verified models by real-world gear synonyms or keywords.
+4. `get_helix_model_params` — Inspect exact parameter names, types, bounds, units, and safe defaults.
+5. `generate_helix_preset` — Encode, validate, and serialize a new `HighLevelPresetSpec` (including `topology: "wdw"` and multi-Split/Merge chains) to `.hsp`.
+6. `modify_helix_template` — Deterministically edit an imported/active `.hsp` preset while enforcing `lockStructure` boundaries, Haas `0 ms` dual-cab anchoring, and Whammy pitch physics.
+
+## Root Project Structure Map (`HX_dir_structure.txt`)
+- `HX_dir_structure.txt` (repository root) — Canonical directory and file map for `HX_patch_gen`. **Release Maintenance Rule:** Keep `HX_dir_structure.txt` in the root folder updated alongside `VERSION.txt` and `package.json` on every upcoming version whenever files, routes, or capabilities change (`npm run verify` enforces version and file-map sync).
 
 ## UI Architecture
-- `app/page.tsx` — Main chat interface, sidebar (Saved Library + Chat History in `hx_stadium_*` `localStorage`), and theme switcher (`dark`, `oled`, `oxblood`, `tweed`).
-- `app/components/SignalChainCard.tsx` — Visualizes flows, paths, snapshots, dual-cab slots, and block parameters, with **Download .hsp** and **Save to Library**.
+- `app/page.tsx` — Main chat interface, sidebar (Saved Library + Chat History in `hx_stadium_*` `localStorage`), theme switcher (`dark`, `oled`, `oxblood`, `tweed`), auto-expanding + top-bar/corner drag-resizable prompt entry box (preventing long-prompt truncation), and non-invasive corner release version badge (`VERSION.txt` / `/api/catalog-meta`).
+- `app/components/SignalChainCard.tsx` — Visualizes flows, paths, dual inputs/outputs, snapshots, dual-cab slots, and block parameters, with **Download .hsp** and **Save to Library**.
 - `app/components/HspImportControl.tsx` — Drag-and-drop / file picker `.hsp` importer via `POST /api/decode`.

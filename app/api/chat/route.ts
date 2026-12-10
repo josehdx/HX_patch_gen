@@ -14,7 +14,12 @@ import {
   userRequestsWdwTopology,
 } from '@/lib/server/helix-catalog'
 import { analyzePresetTopology } from '@/lib/preset-topology'
-import type { AiProvider, WebSearchMode } from '@/lib/types'
+import {
+  summarizeToolOutputForLog,
+  writeChatDebugLog,
+  type RecordedToolCall,
+} from '@/lib/server/debug-logger'
+import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
 
 export const maxDuration = 300
 
@@ -63,8 +68,77 @@ function resolveModel(provider: AiProvider, clientModel?: string): string {
   if (trimmed) return trimmed
   if (provider === 'gemini') return process.env.GEMINI_MODEL || 'gemini-2.5-flash'
   if (provider === 'anthropic') return process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
-  if (provider === 'local') return 'qwen2.5:14b'
+  if (provider === 'local') return 'qwen3.5'
   return process.env.OPENAI_MODEL || 'gpt-5-mini'
+}
+
+async function resolveLiveLocalTarget(
+  baseUrl: string,
+  requestedModel: string
+): Promise<{ baseUrl: string; model: string }> {
+  const probeModels = async (candidateBase: string): Promise<string[] | null> => {
+    try {
+      const res = await fetch(`${candidateBase}/models`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(1500),
+      })
+      if (!res.ok) return null
+      const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
+      if (!Array.isArray(data?.data)) return null
+      return data.data
+        .filter((m) => String(m?.type ?? '').toLowerCase() !== 'embedding')
+        .map((m) => String(m?.id ?? '').trim())
+        .filter(Boolean)
+    } catch {
+      return null
+    }
+  }
+
+  let activeBase = baseUrl
+  let loaded = await probeModels(activeBase)
+  if (loaded === null) {
+    const candidates = [
+      (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
+      'http://127.0.0.1:1234/v1',
+      'http://127.0.0.1:1235/v1',
+      'http://127.0.0.1:11434/v1',
+    ].filter((u) => Boolean(u) && u !== activeBase)
+    for (const alt of candidates) {
+      const altModels = await probeModels(alt)
+      if (altModels !== null) {
+        activeBase = alt
+        loaded = altModels
+        break
+      }
+    }
+  }
+
+  if (!loaded || loaded.length === 0) {
+    return { baseUrl: activeBase, model: requestedModel }
+  }
+  if (loaded.includes(requestedModel)) {
+    return { baseUrl: activeBase, model: requestedModel }
+  }
+
+  const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
+  const reqLow = requestedModel.toLowerCase()
+  const reqNorm = norm(requestedModel)
+  const matched = loaded.find((id) => {
+    const idLow = id.toLowerCase()
+    const idNorm = norm(id)
+    if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
+    if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
+      return true
+    }
+    return false
+  })
+  if (matched) {
+    return { baseUrl: activeBase, model: matched }
+  }
+  if (loaded.length === 1) {
+    return { baseUrl: activeBase, model: loaded[0] }
+  }
+  return { baseUrl: activeBase, model: requestedModel }
 }
 
 export async function POST(request: NextRequest) {
@@ -99,6 +173,9 @@ export async function POST(request: NextRequest) {
   )
 
   const provider = resolveProvider(aiConfig?.provider)
+  const rawUserPrompt = stripPresetContext(
+    [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  )
 
   if (currentPresetSummary && cleanMessages.length > 0) {
     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
@@ -158,7 +235,7 @@ export async function POST(request: NextRequest) {
       const wantsWdw = userRequestsWdwTopology(recentUserText)
       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
       const f0SplitModel =
-        currentPresetSummary.flows?.[0]?.blocks?.find((b) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
+        currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
       const f0SplitHint =
         f0SplitModel === 'P35_AppDSPSplitAB'
           ? ' (plus Flow 0 Split A/B RouteTo if needed)'
@@ -182,7 +259,7 @@ export async function POST(request: NextRequest) {
     }
   }
   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
-  const model = resolveModel(provider, aiConfig?.model)
+  let model = resolveModel(provider, aiConfig?.model)
   const tavilyApiKey = (
     (aiConfig?.tavilyApiKey ?? '').trim() ||
     (process.env.TAVILY_API_KEY ?? '').trim()
@@ -200,6 +277,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       )
     }
+    const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
+    localBaseUrl = resolvedLocal.baseUrl
+    model = resolvedLocal.model
   }
 
   if (!apiKey && provider !== 'local') {
@@ -215,6 +295,18 @@ export async function POST(request: NextRequest) {
     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
   )
 
+  const reqStartMs = Date.now()
+  const recordedTools: RecordedToolCall[] = []
+  const inputSummaryMeta = currentPresetSummary
+    ? {
+        name: String(currentPresetSummary.name ?? ''),
+        tempo: Number(currentPresetSummary.tempo ?? 120),
+        ...(currentPresetSummary.topology?.shortBadge
+          ? { topology: String(currentPresetSummary.topology.shortBadge) }
+          : {}),
+      }
+    : null
+
   try {
     const result = await runChat({
       messages: cleanMessages,
@@ -229,6 +321,46 @@ export async function POST(request: NextRequest) {
       currentPresetDocument: currentPresetDocument ?? undefined,
       lockStructure: Boolean(lockStructure),
       targetVersion,
+      onToolExecuted: ({ name, input, output, durationMs }) => {
+        const { ok, summary } = summarizeToolOutputForLog(name, output)
+        recordedTools.push({
+          seq: recordedTools.length + 1,
+          name,
+          input,
+          durationMs,
+          ok,
+          outputSummary: summary,
+        })
+      },
+    })
+
+    writeChatDebugLog({
+      provider,
+      model,
+      targetVersion,
+      lockStructure: Boolean(lockStructure),
+      webSearchMode,
+      ...(localBaseUrl ? { localBaseUrl } : {}),
+      ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
+      userPrompt: rawUserPrompt,
+      messageCount: cleanMessages.length,
+      inputPresetSummary: inputSummaryMeta,
+      inputPresetDocument: currentPresetDocument ?? null,
+      toolCalls: recordedTools,
+      outputPreset: result.hsp
+        ? {
+            filename: result.hsp.filename,
+            name: result.hsp.summary.name,
+            tempo: result.hsp.summary.tempo,
+            ...(result.hsp.summary.topology?.shortBadge
+              ? { topology: result.hsp.summary.topology.shortBadge }
+              : {}),
+            blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
+          }
+        : null,
+      assistantMessage: result.message,
+      sourcesCount: result.sources?.length ?? 0,
+      totalDurationMs: Date.now() - reqStartMs,
     })
 
     console.log('[chat] done')
@@ -236,6 +368,21 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.error('[chat] error:', err)
     const message = err instanceof Error ? err.message : 'Internal server error'
+    writeChatDebugLog({
+      provider,
+      model,
+      targetVersion,
+      lockStructure: Boolean(lockStructure),
+      webSearchMode,
+      ...(localBaseUrl ? { localBaseUrl } : {}),
+      userPrompt: rawUserPrompt,
+      messageCount: cleanMessages.length,
+      inputPresetSummary: inputSummaryMeta,
+      inputPresetDocument: currentPresetDocument ?? null,
+      toolCalls: recordedTools,
+      error: message,
+      totalDurationMs: Date.now() - reqStartMs,
+    })
     return NextResponse.json({ error: message }, { status: 500 })
   }
 }

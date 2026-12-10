@@ -194,11 +194,17 @@ export default function Home() {
   const [aiSettings, setAiSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS)
   const [showSettings, setShowSettings] = useState(false)
   const [lockStructure, setLockStructure] = useState(false)
+  const [appVersion, setAppVersion] = useState<string>(
+    process.env.NEXT_PUBLIC_APP_VERSION || '1.9.6'
+  )
+  const [manualInputHeight, setManualInputHeight] = useState<number | null>(null)
 
   const activeConvIdRef = useRef<string | null>(null)
   const inFlightControllersRef = useRef<Map<string, AbortController>>(new Map())
   const deletedConvIdsRef = useRef<Set<string>>(new Set())
   const chatEndRef = useRef<HTMLDivElement>(null)
+  const promptTextareaRef = useRef<HTMLTextAreaElement>(null)
+  const lastAutoHeightRef = useRef<number>(72)
 
   const isCurrentChatLoading = Boolean(activeConvId && inFlightIds.has(activeConvId))
 
@@ -243,7 +249,65 @@ export default function Home() {
     setThemeState(t)
     document.documentElement.setAttribute('data-theme', t)
     setAiSettings(getAiSettings())
+
+    fetch('/api/catalog-meta')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (typeof d?.appVersion === 'string' && d.appVersion.trim()) {
+          setAppVersion(d.appVersion.trim())
+        }
+      })
+      .catch(() => {
+        /* keep build-time NEXT_PUBLIC_APP_VERSION fallback */
+      })
   }, [])
+
+  useEffect(() => {
+    const el = promptTextareaRef.current
+    if (!el) return
+    const minH = 72
+    const maxViewportH =
+      typeof window !== 'undefined' ? Math.max(220, Math.floor(window.innerHeight * 0.68)) : 480
+
+    if (manualInputHeight !== null) {
+      const clampedManual = Math.min(maxViewportH, Math.max(minH, manualInputHeight))
+      el.style.height = `${clampedManual}px`
+      return
+    }
+
+    const autoMaxH =
+      typeof window !== 'undefined' ? Math.min(420, Math.max(200, Math.floor(window.innerHeight * 0.52))) : 360
+    el.style.height = 'auto'
+    const nextH = Math.min(autoMaxH, Math.max(minH, el.scrollHeight))
+    el.style.height = `${nextH}px`
+    lastAutoHeightRef.current = nextH
+  }, [input, manualInputHeight])
+
+  const handlePromptTopResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    const el = promptTextareaRef.current
+    if (!el) return
+    const startY = e.clientY
+    const startH = el.getBoundingClientRect().height
+    const minH = 68
+    const maxH =
+      typeof window !== 'undefined' ? Math.max(240, Math.floor(window.innerHeight * 0.72)) : 520
+
+    const onMove = (ev: PointerEvent) => {
+      // Dragging the top edge upward (ev.clientY < startY) increases textarea height
+      const delta = startY - ev.clientY
+      const nextH = Math.round(Math.min(maxH, Math.max(minH, startH + delta)))
+      setManualInputHeight(nextH)
+    }
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -579,8 +643,16 @@ export default function Home() {
 
         {/* Theme Switcher */}
         <div className="border-t border-white/10 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-fg-3 mb-2">
-            Theme
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-3">
+              Theme
+            </span>
+            <span
+              className="font-mono text-[10px] text-fg-4 select-none"
+              title={`HX Patch Gen release v${appVersion}`}
+            >
+              v{appVersion}
+            </span>
           </div>
           <div className="grid grid-cols-4 gap-1">
             {THEMES.map((t) => (
@@ -640,7 +712,9 @@ export default function Home() {
               <span className="text-fg-4">•</span>
               <span className="font-mono text-fg-3 max-w-[140px] truncate">{aiSettings.model}</span>
               <span className="text-fg-4">•</span>
-              <span className="font-mono text-fg-3">v{aiSettings.targetVersion ?? '1.3.3.1'}</span>
+              <span className="font-mono text-fg-3" title="Target Helix Stadium Native plugin catalog version">
+                Native v{aiSettings.targetVersion ?? '1.3.3.1'}
+              </span>
             </button>
             <button
               type="button"
@@ -767,7 +841,7 @@ export default function Home() {
         </div>
 
         {/* Input Bar */}
-        <div className="border-t border-white/10 bg-surface-1/80 p-4 space-y-2">
+        <div className="border-t border-white/10 bg-surface-1/80 px-4 pt-2.5 pb-2 space-y-2">
           {activePreset && (
             <div className="mx-auto max-w-3xl flex items-center justify-between text-[11px] text-fg-3">
               <label className="inline-flex items-center gap-2 cursor-pointer select-none">
@@ -793,28 +867,48 @@ export default function Home() {
             }}
             className="mx-auto max-w-3xl flex items-end gap-2"
           >
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  handleSend()
+            <div className="flex-1 min-w-0 flex flex-col">
+              {/* Top drag-resize handle (drag upward/downward to resize; double-click to auto-fit) */}
+              <div
+                onPointerDown={handlePromptTopResizeStart}
+                onDoubleClick={() => setManualInputHeight(null)}
+                title="Drag up or down to resize prompt box (double-click to auto-fit)"
+                className="group flex items-center justify-center h-3 -mb-1 cursor-ns-resize select-none touch-none"
+              >
+                <span className="h-1 w-9 rounded-full bg-white/15 group-hover:bg-white/35 transition-colors" />
+              </div>
+              <textarea
+                ref={promptTextareaRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onMouseUp={(e) => {
+                  const h = e.currentTarget.offsetHeight
+                  if (manualInputHeight === null && Math.abs(h - lastAutoHeightRef.current) > 6) {
+                    setManualInputHeight(h)
+                  } else if (manualInputHeight !== null && Math.abs(h - manualInputHeight) > 4) {
+                    setManualInputHeight(h)
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    handleSend()
+                  }
+                }}
+                placeholder={
+                  activePreset
+                    ? `Ask to tweak "${activePreset.summary.name}" or create a new preset…`
+                    : 'Describe a Helix Stadium Native tone or rig…'
                 }
-              }}
-              placeholder={
-                activePreset
-                  ? `Ask to tweak "${activePreset.summary.name}" or create a new preset…`
-                  : 'Describe a Helix Stadium Native tone or rig…'
-              }
-              rows={2}
-              className="flex-1 resize-none rounded-2xl border border-white/10 bg-surface-2 px-4 py-3 text-sm text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
-            />
+                rows={2}
+                className="w-full min-h-[72px] max-h-[68vh] resize-y overflow-y-auto whitespace-pre-wrap break-words rounded-2xl border border-white/10 bg-surface-2 px-4 py-3 text-sm leading-relaxed text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
+              />
+            </div>
             {isCurrentChatLoading ? (
               <button
                 type="button"
                 onClick={handleStopCurrentChat}
-                className="rounded-2xl border border-white/15 bg-surface-2 px-4 py-3 text-xs font-semibold text-fg-2 hover:text-fg"
+                className="rounded-2xl border border-white/15 bg-surface-2 px-4 py-3 text-xs font-semibold text-fg-2 hover:text-fg shrink-0"
               >
                 Stop
               </button>
@@ -822,12 +916,38 @@ export default function Home() {
               <button
                 type="submit"
                 disabled={!input.trim()}
-                className="rounded-2xl bg-accent px-5 py-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40 transition-opacity"
+                className="rounded-2xl bg-accent px-5 py-3 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-40 transition-opacity shrink-0"
               >
                 Send
               </button>
             )}
           </form>
+
+          {/* Non-invasive bottom footer strip with optional resize reset & corner release badge */}
+          <div className="flex items-center justify-between text-[10px] text-fg-4 px-1 pt-0.5">
+            <div className="flex items-center gap-2 truncate">
+              <span className="hidden sm:inline select-none">
+                Enter to send · Shift+Enter for newline · Drag top bar or corner to resize
+              </span>
+              {manualInputHeight !== null && (
+                <button
+                  type="button"
+                  onClick={() => setManualInputHeight(null)}
+                  className="rounded border border-white/10 bg-surface-2 px-1.5 py-0.5 text-[10px] text-fg-3 hover:text-fg transition-colors"
+                  title="Reset prompt box height to automatic fit"
+                >
+                  Auto-fit size
+                </button>
+              )}
+            </div>
+            <span
+              data-testid="app-release-version"
+              title={`HX Patch Gen release v${appVersion}`}
+              className="ml-auto font-mono text-[10px] text-fg-4/90 select-none shrink-0"
+            >
+              HX Patch Gen v{appVersion}
+            </span>
+          </div>
         </div>
       </main>
 

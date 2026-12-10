@@ -1,0 +1,186 @@
+import fs from 'fs'
+import path from 'path'
+import type { AiProvider, DecodedPresetSummary, WebSearchMode } from '../types'
+import type { HspDocument } from './helix-schema'
+
+export interface RecordedToolCall {
+  seq: number
+  name: string
+  input: Record<string, unknown>
+  durationMs: number
+  ok: boolean
+  outputSummary: Record<string, unknown>
+}
+
+export interface ChatDebugLogPayload {
+  provider: AiProvider
+  model: string
+  targetVersion: string
+  lockStructure: boolean
+  webSearchMode: WebSearchMode
+  localBaseUrl?: string
+  searxngUrl?: string
+  userPrompt: string
+  messageCount: number
+  inputPresetSummary?: {
+    name: string
+    tempo: number
+    topology?: string
+  } | null
+  inputPresetDocument?: HspDocument | null
+  toolCalls: RecordedToolCall[]
+  outputPreset?: {
+    filename: string
+    name: string
+    tempo: number
+    topology?: string
+    blockCount: number
+  } | null
+  assistantMessage?: string
+  sourcesCount?: number
+  error?: string
+  totalDurationMs: number
+}
+
+export function isDebugLoggingEnabled(): boolean {
+  const raw = (process.env.HX_DEBUG_LOGS ?? '1').trim().toLowerCase()
+  return raw !== '0' && raw !== 'false' && raw !== 'off' && raw !== 'no'
+}
+
+function readReleaseVersion(): string {
+  try {
+    const v = fs.readFileSync(path.join(process.cwd(), 'VERSION.txt'), 'utf8').trim()
+    if (v) return v
+  } catch {
+    // ignore
+  }
+  return process.env.NEXT_PUBLIC_APP_VERSION || '1.9.6'
+}
+
+function redactSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(redactSecrets)
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (/apikey|secret|token|authorization|password/i.test(k)) {
+        out[k] = '[REDACTED]'
+      } else {
+        out[k] = redactSecrets(v)
+      }
+    }
+    return out
+  }
+  return value
+}
+
+export function summarizeToolOutputForLog(
+  toolName: string,
+  output: Record<string, unknown>
+): { ok: boolean; summary: Record<string, unknown> } {
+  const hasError = typeof output.error === 'string' || output.ok === false
+  const ok = !hasError
+
+  if (toolName === 'generate_helix_preset' || toolName === 'modify_helix_template') {
+    const summaryObj = output.summary as DecodedPresetSummary | undefined
+    return {
+      ok,
+      summary: {
+        ok: output.ok ?? ok,
+        ...(typeof output.filename === 'string' ? { filename: output.filename } : {}),
+        ...(typeof output.name === 'string'
+          ? { name: output.name }
+          : summaryObj?.name
+            ? { name: summaryObj.name }
+            : {}),
+        ...(typeof output.topology === 'string'
+          ? { topology: output.topology }
+          : summaryObj?.topology?.shortBadge
+            ? { topology: summaryObj.topology.shortBadge }
+            : {}),
+        ...(Array.isArray(output.warnings) ? { warnings: output.warnings } : {}),
+        ...(Array.isArray(output.skippedStructuralEdits)
+          ? { skippedStructuralEdits: output.skippedStructuralEdits }
+          : {}),
+        ...(Array.isArray(output.droppedParams) ? { droppedParams: output.droppedParams } : {}),
+        ...(Array.isArray(output.errors) ? { errors: output.errors } : {}),
+        ...(typeof output.error === 'string' ? { error: output.error } : {}),
+        ...(output.clarificationRequired ? { clarificationRequired: true } : {}),
+      },
+    }
+  }
+
+  if (toolName === 'search_helix_models' || toolName === 'list_helix_models') {
+    return {
+      ok,
+      summary: {
+        ...(typeof output.query === 'string' ? { query: output.query } : {}),
+        ...(typeof output.category === 'string' ? { category: output.category } : {}),
+        ...(typeof output.count === 'number' ? { count: output.count } : {}),
+        ...(typeof output.error === 'string' ? { error: output.error } : {}),
+      },
+    }
+  }
+
+  if (toolName === 'get_helix_model_params') {
+    const keys = Object.keys(output)
+    return {
+      ok,
+      summary: {
+        requestedCount: keys.length,
+        models: keys.slice(0, 12),
+      },
+    }
+  }
+
+  if (toolName === 'search_rig_tone') {
+    const sources = Array.isArray(output.sources) ? output.sources.length : 0
+    const textLen = typeof output.text === 'string' ? output.text.length : 0
+    return {
+      ok,
+      summary: { sourcesCount: sources, textChars: textLen },
+    }
+  }
+
+  return {
+    ok,
+    summary: redactSecrets(output) as Record<string, unknown>,
+  }
+}
+
+function formatCompactTimestamp(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_` +
+    `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+  )
+}
+
+export function writeChatDebugLog(payload: ChatDebugLogPayload): string | null {
+  if (!isDebugLoggingEnabled()) return null
+  try {
+    const now = new Date()
+    const ts = formatCompactTimestamp(now)
+    const runId = `${ts}_${Math.random().toString(36).slice(2, 8)}`
+    const chatDir = path.join(process.cwd(), 'logs', 'chat')
+    const runsDir = path.join(chatDir, 'runs')
+    fs.mkdirSync(runsDir, { recursive: true })
+
+    const record = {
+      version: readReleaseVersion(),
+      runId,
+      timestamp: now.toISOString(),
+      ...(redactSecrets(payload) as Record<string, unknown>),
+    }
+
+    const serialized = JSON.stringify(record, null, 2) + '\n'
+    const runFile = path.join(runsDir, `chat_${runId}.json`)
+    const latestFile = path.join(chatDir, 'chat_latest.json')
+    fs.writeFileSync(runFile, serialized, 'utf8')
+    fs.writeFileSync(latestFile, serialized, 'utf8')
+    return runFile
+  } catch {
+    return null
+  }
+}

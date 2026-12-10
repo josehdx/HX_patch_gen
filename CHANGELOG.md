@@ -1,0 +1,33 @@
+# HX Patch Gen — Changelog
+
+## [1.9.6] — 2026-12-10
+### Added
+- **Main UI Release Version Badge (`app/page.tsx`, `next.config.ts`, `/api/catalog-meta`):** Displays `HX Patch Gen v1.9.6` non-invasively in the bottom-right workspace corner and bottom-left sidebar footer, while labeling the Top Bar target version `Native v1.3.3.1` / `v1.4.0`.
+- **Auto-Expanding & Drag-Resizable Prompt Box (`app/page.tsx`):** Eliminates two-line prompt truncation by auto-growing as you type or paste, adding a top drag-resize grip (`cursor-ns-resize`, double-click or click **Auto-fit size** to reset) plus native `resize-y` support.
+- **Root Directory Map (`HX_dir_structure.txt`) & `CHANGELOG.md`:** Added permanent root project structure map and release history enforced by `npm run verify`.
+- **LM Studio Qwen 3.5 Auto-Loader & Server Log Streamer (`scripts/run_lmstudio_qwen.sh`, `logs/lms/`):** Automatically scans downloaded MLX/GGUF models, loads `qwen3.5` with `--context-length 24576` (and `--gpu max` on GGUF), auto-resolves the loaded model ID in `/api/chat`, strips `<think>` blocks cleanly, and streams `lms log stream --source server` to `logs/lms/lms_server_<ts>.log` and `logs/lms/lms_server_latest.log`.
+- **Structured Server Debug Logger (`lib/server/debug-logger.ts`, `logs/chat/`):** Writes secret-redacted tool-call transcripts to `logs/chat/runs/chat_<ts>_<id>.json` and `logs/chat/chat_latest.json` (disable via `HX_DEBUG_LOGS=0`).
+- **Offline LLM Replay Harness, Prerequisites Doctor & Full Check Gate (`scripts/replay-chat-log.ts`, `scripts/doctor.mjs`):** Added `npm run replay` (sub-second offline `.hsp` replay of recorded chat logs or `--self-test`), `npm run doctor` (read-only environment & local LLM endpoint check), and `npm run check` (`tsc --noEmit` + E2E verify + offline replay).
+- **Physics Override Test Prompts (`docs/physics_layer_override_user_prompts.md`):** Bundled soft/hard guitar-physics override test prompts and upgraded `docs/test-presets/03_Parallel_Split_Rig.hsp` to verified `P35_AppDSPSplitY` + `P35_AppDSPJoin`.
+
+### Fixed
+- Synced `.env.example`, `README.md`, and `CLAUDE.md` with all four active AI providers (`Gemini`, `Anthropic Claude`, `OpenAI`, and `Local Ollama / LM Studio`) and all web search modes (`auto`, `tavily`, `duckduckgo`, `searxng`, `off`), and cleaned `.gitignore`.
+
+## [1.9.5] — 2026-12-10
+### Fixed
+- **Centered Neutral `P35_AppDSPJoin` (`Merge`) & `Split` Defaults:** `getSafeDefaultParamValue()` and `buildCompactLocalParams()` now prefer `schema.rawDefault` across all `split` and `join` models (`A Pan = 0.5`, `B Pan = 0.5`, `B Polarity = false`, `Reverse = false`).
+- **Two-Phase Path-Grouped Span Placement (`hsp-encoder.ts` Pass 1):** Aligns omitted-position `path: 1` blocks inside their parent `Split..Merge` column span even when all `path: 0` blocks precede all `path: 1` blocks.
+- **Left-to-Right Loop Classifier & Nested-Split Guard (`preset-topology.ts`, `helix-schema.ts`):** Computes `unjoinedSplitPos` left-to-right on hybrid `Standalone Merge + Open Split` flows and rejects consecutive unmerged `split` blocks.
+
+## [1.9.4] — 2026-12-10
+### Added
+- **Multi-Split / Multi-Merge Single-Flow Generation:** Span-aware `path: 1` auto-positioning, cross-split Dual-Cab stereo propagation, bidirectional closed `Split <-> Merge` `endpoint`/`branch` linking, and `Multi-Split -> Merge (2x)` topology badges.
+- **Paired AI Reference Template (`docs/`):** Bundled `docs/helix_native_preset_configuration_000_like_a_stone.md` and `docs/README.md` alongside `docs/000_Like a Stone.hsp`.
+
+## [1.9.3] — 2026-12-09
+### Added
+- **Cross-Flow Outputs & Standalone Merge:** Verified catalog, encoder, and topology support for `P35_OutputPath2B`, `P35_OutputPath2A_B` (`Path 2A+B`), `P35_OutputNone`, standalone `P35_AppDSPJoin` with auto-wired Path B Input (`path: 1, position: 0`), W/D/W split-type preservation, and canonical `Split Y` `docs/000_Like a Stone.hsp` template (`764` total verified models).
+
+## [1.9.2] — 2026-12-08
+### Added
+- Deterministic signal-path topology analyzer (`Single-Path Series`, `Parallel Split -> Join`, `2-Bus Wet/Dry`, `3-Bus Hybrid W/D/W`, `True 3-Bus Kill-Dry W/D/W`), strict `lockStructure=true` boundary enforcement, zero-anchored vs. opt-in symmetric Whammy pitch physics, and `stadium-param-semantics.json` enrichment.

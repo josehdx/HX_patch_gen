@@ -1,0 +1,89 @@
+# HX Patch Gen — Project Directory & File Structure (v1.9.6)
+
+/Users/jose/Documents/Git/HX_patch_gen/
+├── VERSION.txt                      # Canonical tool release stamp ("1.9.6") read by Next.js, /api/catalog-meta, logger, and UI
+├── HX_dir_structure.txt             # Canonical root project structure map (kept updated on every upcoming release)
+├── CHANGELOG.md                     # Version-by-version release changelog (v1.9.2 through v1.9.6)
+├── CLAUDE.md                        # Technical architecture, .hsp schema rules, routing invariants, and catalog reference
+├── README.md                        # Setup instructions, multi-provider config, npm scripts, and reference preset overview
+├── LICENSE                          # Project license
+│
+├── package.json                     # Dependencies & scripts (`dev`, `build`, `start`, `lint`, `typecheck`, `verify`, `replay`, `doctor`, `check`, `lms`, `lms:auto`, `sync-catalog`)
+├── package-lock.json                # Locked dependency tree (synced to version "1.9.6")
+├── next.config.ts                   # Standalone Next.js + PWA config; injects VERSION.txt into NEXT_PUBLIC_APP_VERSION
+├── tsconfig.json                    # TypeScript compiler configuration (`@/*` path alias)
+├── next-env.d.ts                    # Next.js TypeScript ambient declarations
+├── tailwind.config.ts               # Tailwind CSS theme tokens (`bg`, `surface`, `primary`, `fg..fg-4`) and animations
+├── postcss.config.mjs               # PostCSS + Autoprefixer configuration
+├── .env.example                     # `.env.local` template (Gemini, Anthropic, OpenAI, Local Ollama/LM Studio, Tavily/SearXNG, `HX_DEBUG_LOGS`)
+├── .gitignore                       # Git exclusions (`node_modules`, `.next`, `.env.local`, `logs/*` except `logs/.gitkeep`)
+│
+├── app/                             # [Next.js 15 App Router — UI & Local API Routes]
+│   ├── layout.tsx                   # Root HTML layout, early `hx_stadium_theme` hydration, and `<UpdateBanner />`
+│   ├── page.tsx                     # Main chat UI, sidebar library/history, auto-grow + resizable prompt box, v1.9.6 corner badge
+│   ├── globals.css                  # Multi-theme CSS variables (`dark`, `oled`, `oxblood`, `tweed`, etc.) and prose styles
+│   ├── UpdateBanner.tsx             # PWA service-worker update notification banner
+│   ├── components/
+│   │   ├── HspImportControl.tsx     # Drag-and-drop / file-picker `.hsp` preset importer (`POST /api/decode`)
+│   │   ├── SettingsModal.tsx        # AI provider/model selector, local LLM auto-detect, web search, and Native v1.3.3.1/v1.4.0 target
+│   │   └── SignalChainCard.tsx      # Dual-flow / Path A+B visualizer, topology & bus map, snapshots, params, `.hsp` download
+│   └── api/
+│       ├── catalog-meta/route.ts    # `GET /api/catalog-meta`: live `appVersion`, `availableVersions`, and model `countsByVersion`
+│       ├── chat/route.ts            # `POST /api/chat`: cloud & local LLM tool loop, lockStructure rules, W/D/W notes, and debug logging
+│       ├── convert/route.ts         # `POST /api/convert`: encodes high-level JSON preset specs into downloadable `.hsp`
+│       ├── decode/route.ts          # `POST /api/decode`: parses uploaded `.hsp` files and classifies signal-path topology
+│       └── local-models/route.ts    # `POST /api/local-models`: queries local Ollama / LM Studio `/v1/models` endpoints
+│
+├── lib/                             # [Shared Client & Server TypeScript Modules]
+│   ├── api.ts                       # Browser API client (`sendChat`, `decodeHspFile`, `downloadHspFile`)
+│   ├── preset-topology.ts           # Deterministic topology classifier (Series, Multi-Split->Merge, Dual-Input->Merge, W/D/W)
+│   ├── storage.ts                   # Browser `localStorage` persistence (`hx_stadium_*` chats, preset library, AI settings, theme)
+│   ├── types.ts                     # Shared TypeScript interfaces for presets, flows, blocks, messages, and settings
+│   └── server/
+│       ├── ai-tools.ts              # Tool declarations, system prompts, parameter/routing guards, `modify_helix_template`, and `onToolExecuted` hook
+│       ├── debug-logger.ts          # Secret-redacted `/api/chat` debug logger writing `logs/chat/runs/chat_<ts>.json` & `logs/chat/chat_latest.json`
+│       ├── helix-catalog.ts         # 764-model catalog loader, synonyms, routing aliases, unit conversions, Whammy & Split/Merge defaults
+│       ├── helix-schema.ts          # `.hsp` (`"rpshnosj"` + JSON) types, left-to-right Split/Merge/Path-B validator, and serializer
+│       ├── hsp-decoder.ts           # `.hsp` parser producing `DecodedPresetSummary` + `PresetTopologySummary`
+│       ├── hsp-encoder.ts           # 4-pass `.hsp` builder (W/D/W, span-aware `path: 1` placement, stereo rules, `endpoint`/`branch` wiring)
+│       ├── tavily.ts                # Artist/song rig web search (Tavily, DuckDuckGo, local SearXNG) with in-memory cache
+│       └── data/
+│           ├── stadium-catalog.json         # Primary database of 764 parameter-verified models (747 v1.3.3.1 + 17 v1.4.0)
+│           ├── stadium-param-semantics.json # UI labels, units, raw bounds/defaults, and discrete option names (641 models)
+│           ├── 03_binary_blocks_filtered.txt # Extracted Helix Stadium Native DSP binary block identifiers
+│           └── 04_binary_registry_slice.txt # Extracted Helix Stadium Native binary registry names
+│
+├── logs/                            # [Structured Local Debug & LM Studio Server Logs — gitignored except `.gitkeep`]
+│   ├── .gitkeep                     # Keeps `logs/` present in clean clones while runtime logs stay untracked
+│   ├── hx_server.log                # Next.js runtime stdout/stderr log written when launched via `~/Documents/hx_preflight.sh`
+│   ├── lms/                         # Headless LM Studio server log archive streamed by `run_lmstudio_qwen.sh` / `hx_preflight.sh`
+│   │   ├── .gitkeep                 # Keeps `logs/lms/` present in clean clones
+│   │   ├── lms_server_latest.log    # Live-updating pointer to the active/most recent LM Studio server session log
+│   │   └── lms_server_<ts>.log      # Immutable timestamped `lms log stream --source server` transcripts
+│   └── chat/                        # Created automatically at runtime when `HX_DEBUG_LOGS=1` (default)
+│       ├── chat_latest.json         # Pointer copy of the most recent `/api/chat` run & tool-call trace (read by `npm run replay`)
+│       └── runs/chat_<ts>_<id>.json # Immutable timestamped `/api/chat` transcripts (API keys strictly redacted)
+│
+├── docs/                            # [Canonical Reference Template, AI Docs, Physics Prompts & Test Fixtures]
+│   ├── 000_Like a Stone.hsp         # Canonical 2-flow, dual-`Split Y` reference template (120 BPM, SNAPSHOT 6, 18 ms Haas Dual Cab)
+│   ├── helix_native_preset_configuration_000_like_a_stone.md  # Plain-language configuration record of `000_Like a Stone.hsp`
+│   ├── physics_layer_override_user_prompts.md                 # User prompts testing soft physics overrides vs. hard Haas/Mono-Stereo rules
+│   ├── README.md                    # Pairing guide instructing external AI tools how to read the `.hsp` + `.md` pair together
+│   ├── jinha_template_for_LM_studio # Reference Jinja chat template for local LM Studio tool-calling inference
+│   └── test-presets/                # DAW-loadable `.hsp` fixtures regenerated and verified by `npm run verify`
+│       ├── 01_Agoura_Rock_SinglePath.hsp
+│       ├── 02_DualCab_Ambient_Stereo.hsp
+│       └── 03_Parallel_Split_Rig.hsp
+│
+├── scripts/                         # [CLI Verification, LM Studio Qwen 3.5 Loader, Doctor, Replay & Catalog Sync]
+│   ├── run_lmstudio_qwen.sh         # Headless LM Studio Qwen 3.5 (`ctx=24576`) auto/interactive loader + `logs/lms/` streamer (`npm run lms`)
+│   ├── doctor.mjs                   # Zero-API-cost prerequisites, catalog, `.env.local`, and local LLM probe (`npm run doctor`)
+│   ├── replay-chat-log.ts           # Sub-second offline replay of `logs/chat/` tool-call traces (`npm run replay`)
+│   ├── verify-helix-e2e.ts          # 24-section E2E regression suite (`npm run verify`) covering catalog, routing, W/D/W, logger, UI & docs sync
+│   └── sync-stadium-catalog.mjs     # macOS Helix Stadium Native `.hsp` & `c63md-*.bin` catalog sync utility (`npm run sync-catalog`)
+│
+└── public/                          # [Static Web & PWA Assets]
+    ├── manifest.json                # Web application manifest
+    └── icons/
+        ├── icon-192.png
+        └── icon-512.png

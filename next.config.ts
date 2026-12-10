@@ -7,13 +7,26 @@ const withPWA = require('next-pwa')({
   disable: process.env.NODE_ENV === 'development',
 })
 
+import fs from 'fs'
+import path from 'path'
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { version } = require('./package.json')
+const { version: pkgVersion } = require('./package.json')
+
+function resolveReleaseVersion(): string {
+  try {
+    const raw = fs.readFileSync(path.join(process.cwd(), 'VERSION.txt'), 'utf8').trim()
+    if (raw) return raw
+  } catch {
+    // Fallback to package.json version
+  }
+  return pkgVersion
+}
 
 const nextConfig: NextConfig = {
   output: 'standalone',
   devIndicators: false,
-  env: { NEXT_PUBLIC_APP_VERSION: version },
+  env: { NEXT_PUBLIC_APP_VERSION: resolveReleaseVersion() },
 }
 
 export default withPWA(nextConfig)

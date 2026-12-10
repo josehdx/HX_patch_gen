@@ -73,6 +73,12 @@ export interface RunChatOptions {
   currentPresetDocument?: HspDocument
   lockStructure?: boolean
   targetVersion?: string
+  onToolExecuted?: (entry: {
+    name: string
+    input: Record<string, unknown>
+    output: Record<string, unknown>
+    durationMs: number
+  }) => void
 }
 
 const VALID_CATEGORIES: HelixModelCategory[] = [
@@ -3403,22 +3409,51 @@ export function applyModifyHelixTemplate(
   }
 }
 
+type ExecuteHelixToolOpts = Pick<
+  RunChatOptions,
+  | 'tavilyApiKey'
+  | 'webSearchMode'
+  | 'searxngUrl'
+  | 'currentPresetDocument'
+  | 'lockStructure'
+  | 'targetVersion'
+  | 'provider'
+  | 'onToolExecuted'
+> & {
+  latestUserMessage?: string
+  messages?: Array<{ role: 'user' | 'assistant'; content: string }>
+}
+
 async function executeHelixTool(
   name: string,
   input: Record<string, unknown>,
-  opts: Pick<
-    RunChatOptions,
-    | 'tavilyApiKey'
-    | 'webSearchMode'
-    | 'searxngUrl'
-    | 'currentPresetDocument'
-    | 'lockStructure'
-    | 'targetVersion'
-    | 'provider'
-  > & {
-    latestUserMessage?: string
-    messages?: Array<{ role: 'user' | 'assistant'; content: string }>
-  },
+  opts: ExecuteHelixToolOpts,
+  collectedSources: { title: string; url: string }[],
+  onHspGenerated: (hsp: HspResult) => void
+): Promise<Record<string, unknown>> {
+  const t0 = Date.now()
+  let rawInputSnapshot: Record<string, unknown> = input
+  if (opts.onToolExecuted) {
+    try {
+      rawInputSnapshot = structuredClone(input)
+    } catch {
+      rawInputSnapshot = { ...input }
+    }
+  }
+  const output = await executeHelixToolCore(name, input, opts, collectedSources, onHspGenerated)
+  opts.onToolExecuted?.({
+    name,
+    input: rawInputSnapshot,
+    output,
+    durationMs: Date.now() - t0,
+  })
+  return output
+}
+
+async function executeHelixToolCore(
+  name: string,
+  input: Record<string, unknown>,
+  opts: ExecuteHelixToolOpts,
   collectedSources: { title: string; url: string }[],
   onHspGenerated: (hsp: HspResult) => void
 ): Promise<Record<string, unknown>> {
@@ -4039,6 +4074,14 @@ function parseLocalToolCallJson(jsonText: string): ExtractedLocalToolCall[] {
  * Extracts tool calls from local-LLM text output when the model emits JSON
  * inside `<tool_call>` tags, Markdown code fences, or as a standalone JSON payload.
  */
+export function stripLocalReasoningTags(content: string): string {
+  if (!content) return ''
+  return content
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '')
+    .trim()
+}
+
 export function extractFallbackLocalToolCalls(content: string): {
   calls: ExtractedLocalToolCall[]
   cleanedProse: string
@@ -4046,7 +4089,7 @@ export function extractFallbackLocalToolCalls(content: string): {
   if (!content) return { calls: [], cleanedProse: '' }
 
   const calls: ExtractedLocalToolCall[] = []
-  let prose = content
+  let prose = stripLocalReasoningTags(content)
 
   // a) <tool_call>...</tool_call> blocks
   prose = prose.replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi, (match, inner: string) => {
@@ -4210,7 +4253,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             : { tools, tool_choice: 'none' }
           : { tools }),
         ...(opts.provider === 'local'
-          ? { max_tokens: opts.lockStructure && activePresetDoc ? 1024 : 2048 }
+          ? {
+              max_tokens: /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model)
+                ? 4096
+                : opts.lockStructure && activePresetDoc
+                  ? 1024
+                  : 2048,
+            }
           : {}),
         messages: conversation,
       }),
@@ -4278,8 +4327,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           content: cleanedProse || null,
           tool_calls: toolCalls,
         }
-      } else if (msg.content.trim()) {
-        finalText = msg.content.trim()
+      } else {
+        const cleanedNoThink = stripLocalReasoningTags(msg.content)
+        if (cleanedNoThink) finalText = cleanedNoThink
       }
     } else {
       if (opts.provider === 'local' && toolCalls.length > 0) {
@@ -4628,7 +4678,11 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         body: JSON.stringify({
           model: opts.model,
           ...(opts.provider === 'local'
-            ? { tools, stop: ['<tool_call>'], max_tokens: 900 }
+            ? {
+                tools,
+                stop: ['<tool_call>'],
+                max_tokens: /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model) ? 1800 : 900,
+              }
             : { tools, tool_choice: 'none' }),
           messages: summaryMessages,
         }),
@@ -4641,7 +4695,11 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             message?: { content?: string | null }
           }>
         }
-        let summaryContent = summaryData.choices?.[0]?.message?.content?.trim() ?? ''
+        const rawSummaryContent = summaryData.choices?.[0]?.message?.content?.trim() ?? ''
+        let summaryContent =
+          opts.provider === 'local'
+            ? stripLocalReasoningTags(rawSummaryContent)
+            : rawSummaryContent
         if (
           summaryContent &&
           summaryData.choices?.[0]?.finish_reason === 'length' &&

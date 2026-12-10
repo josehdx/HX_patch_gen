@@ -1,0 +1,267 @@
+import fs from 'fs'
+import path from 'path'
+import { applyModifyHelixTemplate, type HspResult } from '../lib/server/ai-tools'
+import { encodeHspPreset, type HighLevelPresetSpec } from '../lib/server/hsp-encoder'
+import { decodeHspString } from '../lib/server/hsp-decoder'
+import { validateHspDocument, type HspDocument } from '../lib/server/helix-schema'
+import type { RecordedToolCall } from '../lib/server/debug-logger'
+
+interface StoredChatDebugLog {
+  version?: string
+  runId?: string
+  timestamp?: string
+  provider?: string
+  model?: string
+  targetVersion?: string
+  lockStructure?: boolean
+  userPrompt?: string
+  inputPresetDocument?: HspDocument | null
+  toolCalls?: RecordedToolCall[]
+}
+
+function buildSyntheticSelfTestLog(): StoredChatDebugLog {
+  const templatePath = path.join(process.cwd(), 'docs', '000_Like a Stone.hsp')
+  const raw = fs.readFileSync(templatePath, 'utf8')
+  const dec = decodeHspString(raw)
+  if (!dec.ok || !dec.document) {
+    throw new Error(`Failed to decode canonical template for self-test: ${dec.error}`)
+  }
+
+  return {
+    version: fs.readFileSync(path.join(process.cwd(), 'VERSION.txt'), 'utf8').trim(),
+    runId: 'selftest_offline_replay',
+    timestamp: new Date().toISOString(),
+    provider: 'local',
+    model: 'qwen2.5-coder-14b-instruct-mlx',
+    targetVersion: '1.3.3.1',
+    lockStructure: true,
+    userPrompt:
+      'Convert 000_Like a Stone to a true 100% Kill-Dry Wet/Dry/Wet rig at 108 BPM with dotted-eighth / quarter stereo delay.',
+    inputPresetDocument: dec.document,
+    toolCalls: [
+      {
+        seq: 1,
+        name: 'modify_helix_template',
+        durationMs: 0,
+        ok: true,
+        outputSummary: {},
+        input: {
+          name: 'Like a Stone True WDW',
+          tempo: 108,
+          updates: [
+            { flowIndex: 1, blockKey: 'b13', enabled: false },
+            {
+              flowIndex: 1,
+              blockKey: 'b07',
+              enabled: true,
+              params: { Mix: 1.0, Level: -6, Decay: 3.2, Predelay: 0.035, Trails: true },
+            },
+            {
+              flowIndex: 1,
+              blockKey: 'b14',
+              enabled: true,
+              params: {
+                Mix: 1.0,
+                Level: -6,
+                TempoSync1: true,
+                TempoSync2: true,
+                SyncSelect1: 6,
+                SyncSelect2: 8,
+                PanA: 0.0,
+                PanB: 1.0,
+                Headroom: 0,
+                Trails: true,
+              },
+            },
+          ],
+        },
+      },
+    ],
+  }
+}
+
+function main() {
+  const args = process.argv.slice(2)
+  const isSelfTest = args.includes('--self-test')
+  let writeHspOut = ''
+  let explicitLogPath = ''
+
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--self-test') continue
+    if (a === '--write-hsp') {
+      writeHspOut = args[++i] ?? ''
+      continue
+    }
+    if (a === '-h' || a === '--help') {
+      console.log(
+        'Usage: npx tsx scripts/replay-chat-log.ts [logs/chat/chat_latest.json] [--self-test] [--write-hsp out.hsp]'
+      )
+      process.exit(0)
+    }
+    if (!a.startsWith('-')) {
+      explicitLogPath = a
+    }
+  }
+
+  const t0 = Date.now()
+  let logDoc: StoredChatDebugLog
+  let sourceLabel: string
+
+  if (isSelfTest) {
+    logDoc = buildSyntheticSelfTestLog()
+    sourceLabel = 'built-in --self-test fixture (000_Like a Stone -> True W/D/W)'
+  } else {
+    const targetPath = explicitLogPath
+      ? path.resolve(process.cwd(), explicitLogPath)
+      : path.join(process.cwd(), 'logs', 'chat', 'chat_latest.json')
+    if (!fs.existsSync(targetPath)) {
+      console.log(
+        `[INFO] No recorded chat debug log found at ${targetPath}; running --self-test offline replay check instead.`
+      )
+      logDoc = buildSyntheticSelfTestLog()
+      sourceLabel = 'built-in --self-test fallback (no live chat_latest.json yet)'
+    } else {
+      logDoc = JSON.parse(fs.readFileSync(targetPath, 'utf8')) as StoredChatDebugLog
+      sourceLabel = targetPath
+    }
+  }
+
+  const targetVersion = logDoc.targetVersion || '1.3.3.1'
+  const lockStructure = Boolean(logDoc.lockStructure)
+  const provider =
+    logDoc.provider === 'local' ||
+    logDoc.provider === 'anthropic' ||
+    logDoc.provider === 'openai' ||
+    logDoc.provider === 'gemini'
+      ? logDoc.provider
+      : 'local'
+  let workingDoc: HspDocument | undefined = logDoc.inputPresetDocument
+    ? structuredClone(logDoc.inputPresetDocument)
+    : undefined
+  let latestHsp: HspResult | undefined
+
+  const mutationCalls = (logDoc.toolCalls ?? []).filter(
+    (tc) => tc.name === 'generate_helix_preset' || tc.name === 'modify_helix_template'
+  )
+
+  const stepResults: Array<Record<string, unknown>> = []
+
+  for (const tc of mutationCalls) {
+    if (tc.name === 'generate_helix_preset') {
+      const spec = structuredClone(tc.input) as unknown as HighLevelPresetSpec
+      const enc = encodeHspPreset(spec, targetVersion)
+      if (!enc.ok || !enc.hspString || !enc.document || !enc.filename) {
+        stepResults.push({ seq: tc.seq, tool: tc.name, ok: false, errors: enc.errors })
+        continue
+      }
+      const dec = decodeHspString(enc.hspString)
+      const val = validateHspDocument(enc.document)
+      if (!dec.ok || !dec.summary || !val.valid) {
+        stepResults.push({
+          seq: tc.seq,
+          tool: tc.name,
+          ok: false,
+          errors: val.errors.length ? val.errors : [dec.error ?? 'Decode failed'],
+        })
+        continue
+      }
+      workingDoc = enc.document
+      latestHsp = {
+        filename: enc.filename,
+        hspString: enc.hspString,
+        summary: dec.summary,
+        document: enc.document,
+      }
+      stepResults.push({
+        seq: tc.seq,
+        tool: tc.name,
+        ok: true,
+        presetName: dec.summary.name,
+        topology: dec.summary.topology?.shortBadge ?? 'unknown',
+        warnings: enc.warnings ?? [],
+      })
+    } else if (tc.name === 'modify_helix_template') {
+      if (!workingDoc) {
+        stepResults.push({
+          seq: tc.seq,
+          tool: tc.name,
+          ok: false,
+          errors: ['Missing inputPresetDocument in recorded log for modify_helix_template'],
+        })
+        continue
+      }
+      let captured: HspResult | undefined
+      const modRes = applyModifyHelixTemplate(
+        structuredClone(tc.input),
+        {
+          currentPresetDocument: workingDoc,
+          lockStructure,
+          targetVersion,
+          provider,
+          latestUserMessage: logDoc.userPrompt ?? '',
+        },
+        (hsp) => {
+          captured = hsp
+        }
+      )
+      if (!captured || !captured.document) {
+        stepResults.push({
+          seq: tc.seq,
+          tool: tc.name,
+          ok: false,
+          result: modRes,
+        })
+        continue
+      }
+      const val = validateHspDocument(captured.document)
+      workingDoc = captured.document
+      latestHsp = captured
+      stepResults.push({
+        seq: tc.seq,
+        tool: tc.name,
+        ok: val.valid,
+        presetName: captured.summary.name,
+        tempo: captured.summary.tempo,
+        topology: captured.summary.topology?.shortBadge ?? 'unknown',
+        ...(val.errors.length ? { schemaErrors: val.errors } : {}),
+      })
+    }
+  }
+
+  if (writeHspOut && latestHsp) {
+    const outAbs = path.resolve(process.cwd(), writeHspOut)
+    fs.mkdirSync(path.dirname(outAbs), { recursive: true })
+    fs.writeFileSync(outAbs, latestHsp.hspString, 'utf8')
+  }
+
+  const allPassed =
+    mutationCalls.length === 0 || stepResults.every((r) => Boolean(r.ok))
+
+  const report = {
+    source: sourceLabel,
+    runId: logDoc.runId ?? 'unknown',
+    provider: logDoc.provider ?? 'unknown',
+    model: logDoc.model ?? 'unknown',
+    lockStructure,
+    targetVersion,
+    mutationCallsReplayed: mutationCalls.length,
+    allPassed,
+    finalTopology: latestHsp?.summary.topology?.shortBadge ?? null,
+    replayTimeMs: Date.now() - t0,
+    steps: stepResults,
+  }
+
+  console.log(JSON.stringify(report, null, 2))
+  if (!allPassed) {
+    process.exit(1)
+  }
+  if (isSelfTest && report.finalTopology !== 'True Wet/Dry/Wet (3-Bus Kill-Dry)') {
+    console.error(
+      `[FAIL] Expected --self-test replay to produce True Wet/Dry/Wet (3-Bus Kill-Dry), got ${report.finalTopology}`
+    )
+    process.exit(1)
+  }
+}
+
+main()

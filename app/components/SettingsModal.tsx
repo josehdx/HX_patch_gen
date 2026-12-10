@@ -25,7 +25,7 @@ export const PROVIDER_MODELS: Record<AiProvider, { label: string; models: string
   },
   local: {
     label: 'Local LLM (Ollama / LM Studio)',
-    models: ['qwen2.5:14b', 'llama3.1:8b'],
+    models: ['qwen3.5', 'qwen2.5-coder-14b-instruct-mlx', 'qwen2.5:14b', 'llama3.1:8b'],
   },
 }
 
@@ -50,7 +50,7 @@ export default function SettingsModal({
   })
   const [apiKey, setApiKey] = useState<string>(initialSettings.apiKey)
   const [localBaseUrl, setLocalBaseUrl] = useState<string>(
-    initialSettings.localBaseUrl || 'http://127.0.0.1:11434/v1'
+    initialSettings.localBaseUrl || 'http://127.0.0.1:1234/v1'
   )
   const [detectedModels, setDetectedModels] = useState<string[]>([])
   const [detectStatus, setDetectStatus] = useState<{
@@ -140,7 +140,7 @@ export default function SettingsModal({
       model: resolvedModel,
       apiKey: apiKey.trim(),
       tavilyApiKey: tavilyApiKey.trim(),
-      localBaseUrl: localBaseUrl.trim() || 'http://127.0.0.1:11434/v1',
+      localBaseUrl: localBaseUrl.trim() || 'http://127.0.0.1:1234/v1',
       webSearchMode,
       searxngUrl: searxngUrl.trim() || 'http://127.0.0.1:8080',
       targetVersion,
@@ -287,7 +287,7 @@ export default function SettingsModal({
             onChange={(e) => setCustomModel(e.target.value)}
             placeholder={
               provider === 'local'
-                ? 'e.g. qwen2.5:14b or llama3.1:8b'
+                ? 'e.g. qwen3.5, qwen2.5-coder-14b-instruct-mlx, or llama3.1:8b'
                 : 'e.g. gemini-2.5-pro or claude-opus-4-6'
             }
             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"

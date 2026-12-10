@@ -445,6 +445,69 @@ export function encodeHspPreset(
     return { ok: false, errors: ['At least 1 flow is required'] }
   }
 
+  if (spec.topology !== 'wdw' && flowsSpec.length === 2) {
+    const [f0, f1] = flowsSpec
+    const hasCustomIo = Boolean(
+      f0.outputModelId || f0.path1OutputModelId ||
+      f1.inputModelId || f1.path1InputModelId || f1.outputModelId || f1.path1OutputModelId
+    )
+    if ((f1.blocks ?? []).length === 0 && !hasCustomIo) {
+      flowsSpec = [f0]
+    }
+  }
+
+  for (let fIdx = 0; fIdx < flowsSpec.length; fIdx++) {
+    const cleaned: HighLevelBlockSpec[] = []
+    for (const blk of flowsSpec[fIdx].blocks ?? []) {
+      if (!blk || typeof blk.modelId !== 'string') continue
+      const bType = inferBlockType(blk.modelId, blk.type)
+      if (blk.params && typeof blk.params === 'object' && 'dualCabSlot' in blk.params) {
+        const rawNested = (blk.params as Record<string, unknown>).dualCabSlot
+        const nextP = { ...blk.params }
+        delete (nextP as Record<string, unknown>).dualCabSlot
+        blk.params = nextP
+        if (
+          bType === 'cab' && !blk.dualCabSlot && rawNested && typeof rawNested === 'object' &&
+          typeof (rawNested as { modelId?: unknown }).modelId === 'string' &&
+          (rawNested as { modelId: string }).modelId !== blk.modelId
+        ) {
+          blk.dualCabSlot = rawNested as HighLevelSlotSpec
+        }
+      }
+      if (bType === 'cab' && !blk.dualCabSlot && cleaned.length > 0) {
+        const blkPath = blk.path === 1 ? 1 : 0
+        const rawSlotIdx = (blk as unknown as { slotIndex?: unknown }).slotIndex
+        let mateIdx = -1
+        for (let k = cleaned.length - 1; k >= 0; k--) {
+          const prev = cleaned[k]
+          const prevType = inferBlockType(prev.modelId, prev.type)
+          if (prevType === 'split' || prevType === 'join') break
+          if ((prev.path === 1 ? 1 : 0) !== blkPath) continue
+          if (prevType === 'amp') break
+          if (prevType === 'cab' && !prev.dualCabSlot) {
+            const samePos = typeof prev.position === 'number' && prev.position === blk.position
+            if (rawSlotIdx === 1 || rawSlotIdx === '1' || samePos || k === cleaned.length - 1) {
+              mateIdx = k
+            }
+            break
+          }
+        }
+        if (mateIdx >= 0) {
+          const primary = cleaned[mateIdx]
+          const p0 = { ...(primary.params ?? {}) }
+          const p1 = { ...(blk.params ?? {}) }
+          if (p0.Pan === undefined || p0.Pan === 0.5) p0.Pan = 0.0
+          if (p1.Pan === undefined || p1.Pan === 0.5 || p1.Pan === p0.Pan) p1.Pan = p0.Pan === 1.0 ? 0.0 : 1.0
+          primary.params = p0
+          primary.dualCabSlot = { modelId: blk.modelId, params: p1 }
+          continue
+        }
+      }
+      cleaned.push(blk)
+    }
+    flowsSpec[fIdx].blocks = cleaned
+  }
+
   if (targetVersion) {
     const versionErrors: string[] = []
     for (const f of flowsSpec) {

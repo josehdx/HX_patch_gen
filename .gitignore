@@ -12,10 +12,18 @@ out/
 .env.test.local
 .env.production.local
 
-# Misc
-.DS_Store
+# Structured runtime debug & LM Studio server logs (keep .gitkeep placeholders tracked)
+logs/*
+!logs/.gitkeep
+!logs/lms/
+logs/lms/*
+!logs/lms/.gitkeep
 *.log
+
+# Misc OS & editor files
+.DS_Store
 .swp
+.idea/
 
 # next-pwa generated files
 public/sw.js
@@ -23,12 +31,6 @@ public/sw.js.map
 public/workbox-*.js
 public/workbox-*.js.map
 
-# Build artifacts
+# Build artifacts & local data
 tsconfig.tsbuildinfo
-
-# Data
 /data/
-
-# IDE / Dart tooling (from research)
-.idea/
-.dart_tool/
