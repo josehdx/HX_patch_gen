@@ -23,6 +23,7 @@ import {
   findDuplicateCategoryGroups,
   formatCompactPresetContextForLocal,
   getActiveToolDeclarations,
+  guardLockedGenerateHelixPreset,
   type HspResult,
   normalizeRequestedParamModelIds,
   parseExplicitWetAndDelayIntent,
@@ -764,17 +765,29 @@ function main() {
   assert(
     !lockedTools.includes('search_helix_models') &&
       !lockedTools.includes('list_helix_models') &&
+      !lockedTools.includes('generate_helix_preset') &&
       lockedTools.includes('modify_helix_template') &&
       lockedTools.includes('get_helix_model_params'),
-    `Expected locked tool list to strip discovery tools, got ${JSON.stringify(lockedTools)}`
+    `Expected locked tool list to strip discovery & generate_helix_preset tools, got ${JSON.stringify(lockedTools)}`
+  )
+  const emptyLockedTools = getActiveToolDeclarations({
+    lockStructure: true,
+    currentPresetDocument: undefined,
+  }).map((t) => t.name)
+  assert(
+    emptyLockedTools.includes('generate_helix_preset') &&
+      emptyLockedTools.includes('search_helix_models'),
+    `Expected empty-preset tool list to retain generate_helix_preset even when lock checkbox is true, got ${JSON.stringify(emptyLockedTools)}`
   )
   const unlockedTools = getActiveToolDeclarations({
     lockStructure: false,
     currentPresetDocument: likeAStoneDec.document,
   }).map((t) => t.name)
   assert(
-    unlockedTools.includes('search_helix_models') && unlockedTools.includes('list_helix_models'),
-    `Expected unlocked tool list to include discovery tools, got ${JSON.stringify(unlockedTools)}`
+    unlockedTools.includes('search_helix_models') &&
+      unlockedTools.includes('list_helix_models') &&
+      unlockedTools.includes('generate_helix_preset'),
+    `Expected unlocked tool list to include discovery & generate_helix_preset tools, got ${JSON.stringify(unlockedTools)}`
   )
 
   // Whammy auto-park on shifted endpoint (fixes Chat 2 HeelShift=-1, ToeShift=0, Pedal=1 leaving Eb dry!)
@@ -1373,6 +1386,77 @@ function main() {
     `Expected decoded 1:b14 summary trails=true and topology=true_wdw_parallel`
   )
   console.log('[PASS] qwen3.5-9b W/D/W replay: single-save exit, L/R delay sync+headroom+trails backfill, & Flow 0 Wah/Dry protection')
+
+  // 20. Hardened lockStructure=true topology boundary:
+  //     - Blocks converting a 1-flow serial preset (01_Agoura_Rock_SinglePath.hsp) into a 2-flow 3-bus W/D/W rig
+  //       across BOTH generate_helix_preset and modify_helix_template when lockStructure=true (zero preset mutation).
+  //     - Continues allowing in-place W/D/W parameter/bypass tuning on 2-flow 3-bus templates (000_Like a Stone.hsp) when lockStructure=true.
+  const singlePathDec = decodeHspString(rockPreset.hspString!)
+  assert(
+    singlePathDec.ok &&
+      !!singlePathDec.document &&
+      singlePathDec.summary?.topology?.isWdwFamily === false,
+    'Expected 01_Agoura_Rock_SinglePath.hsp to decode as non-WDW single_series'
+  )
+
+  const blockedGenOn1Flow = guardLockedGenerateHelixPreset({
+    lockStructure: true,
+    currentPresetDocument: singlePathDec.document,
+  })
+  assert(
+    !!blockedGenOn1Flow &&
+      blockedGenOn1Flow.ok === false &&
+      blockedGenOn1Flow.lockedTopologyBlocked === true &&
+      String(blockedGenOn1Flow.deterministicMessage ?? '').includes('Uncheck **Lock Structure**'),
+    `Expected guardLockedGenerateHelixPreset to block 1-flow -> W/D/W when locked, got ${JSON.stringify(blockedGenOn1Flow)}`
+  )
+
+  const redirectedGenOn3Bus = guardLockedGenerateHelixPreset({
+    lockStructure: true,
+    currentPresetDocument: likeAStoneDec.document,
+  })
+  assert(
+    !!redirectedGenOn3Bus &&
+      redirectedGenOn3Bus.ok === false &&
+      String(redirectedGenOn3Bus.error ?? '').includes('modify_helix_template'),
+    `Expected guardLockedGenerateHelixPreset on 3-bus template to redirect to modify_helix_template, got ${JSON.stringify(redirectedGenOn3Bus)}`
+  )
+
+  assert(
+    guardLockedGenerateHelixPreset({
+      lockStructure: false,
+      currentPresetDocument: singlePathDec.document,
+    }) === null,
+    'Expected guardLockedGenerateHelixPreset to allow generate_helix_preset when lockStructure=false'
+  )
+
+  let mutated1FlowLocked = false
+  const blockedModOn1Flow = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: 'b06', params: { Mix: 1, Level: -6 } },
+        { flowIndex: 0, blockKey: 'b07', params: { Mix: 1, Level: -6 } },
+      ],
+    },
+    {
+      currentPresetDocument: singlePathDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: wdwUserPrompt,
+    },
+    () => {
+      mutated1FlowLocked = true
+    }
+  )
+  assert(
+    blockedModOn1Flow.ok === false &&
+      blockedModOn1Flow.lockedTopologyBlocked === true &&
+      blockedModOn1Flow.needsClarification === true &&
+      mutated1FlowLocked === false,
+    `Expected applyModifyHelixTemplate to block 1-flow -> W/D/W conversion when lockStructure=true without mutating preset, got ${JSON.stringify(blockedModOn1Flow)}`
+  )
+  console.log('[PASS] Hardened lockStructure=true blocks 1-flow -> 3-bus W/D/W topology rewrites while allowing in-place 3-bus W/D/W tuning')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

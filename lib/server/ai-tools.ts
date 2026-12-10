@@ -317,12 +317,17 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   },
 ]
 
-const LOCKED_EXCLUDED_TOOL_NAMES = new Set(['search_helix_models', 'list_helix_models'])
+const LOCKED_EXCLUDED_TOOL_NAMES = new Set([
+  'search_helix_models',
+  'list_helix_models',
+  'generate_helix_preset',
+])
 
 /**
  * Returns the active tool declarations exposed to the LLM.
  * When `lockStructure=true` and an active preset is loaded, physically strips model-discovery
- * tools (`search_helix_models`, `list_helix_models`) so models cannot enter locked search loops.
+ * tools (`search_helix_models`, `list_helix_models`) AND full-preset replacement
+ * (`generate_helix_preset`) so locked presets can only be edited in place via `modify_helix_template`.
  */
 export function getActiveToolDeclarations(
   opts: Pick<RunChatOptions, 'lockStructure' | 'currentPresetDocument'>
@@ -431,7 +436,8 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 - **Generating New W/D/W Presets From Scratch**: Pass \`topology: "wdw"\` in \`generate_helix_preset\`. You can either provide a single core chain (\`[pre-amp *Mono FX, Amp, Cab, Stereo Delay, Stereo Reverb]\` — the encoder automatically builds Flow 0 Dry + \`P35_AppDSPSplitAB\` -> \`P35_OutputPath2A\` -> Flow 1 \`C63_InputNone\` + \`P35_AppDSPSplitY\` Dual \`Mix: 1.0\` Kill-Dry Wet Buses) OR specify both \`flows\` explicitly.
 - **Converting an Existing Preset (e.g. \`000_Like a Stone\`) to True W/D/W**:
   - If the preset already has a 2-flow 3-bus split skeleton (\`Flow 0\` \`P35_AppDSPSplitAB\` + \`P35_OutputPath2A\` -> \`Flow 1\` \`P35_AppDSPSplitY\`): use \`modify_helix_template\` to keep \`0:b11\` \`RouteTo: 0.5\` (50/50 dry vs. wet feed), enable BOTH Flow 1 parallel wet branches (e.g. \`1:b07\` Reverb AND \`1:b14\` Stereo Delay), set \`Mix: 1.0\` (**100% Kill-Dry**) on both wet FX so zero dry signal leaks through Flow 1, trim wet \`Level\`s (around \`-6 dB\`), and bypass pre-split Flow 1 Tremolo/Rotary if pure un-chopped W/D/W ambience is desired. (When \`lockStructure=false\`, you may also pan Flow 1 \`C63_OutputHost\` buses \`pan: 0.0\` Left / \`1.0\` Right if L/C/R separation is requested.)
-  - If the active preset is a 1-flow chain and \`lockStructure=false\`: call \`generate_helix_preset\` with \`topology: "wdw"\` carrying over the active amp, cab, drives, and tempo.
+  - If the active preset is a 1-flow chain (or lacks a 3-bus W/D/W skeleton) and \`lockStructure=false\`: call \`generate_helix_preset\` with \`topology: "wdw"\` carrying over the active amp, cab, drives, and tempo.
+  - If the active preset lacks a 3-bus W/D/W skeleton (e.g. 1-flow serial or Split->Join) and \`lockStructure=true\`: do NOT fake W/D/W by setting \`Mix: 1.0\` on serial FX; explain that adding parallel splits, cross-flow \`P35_OutputPath2A\` routing, and extra Host outputs requires unchecking **Lock Structure**.
 
 ## Parallel Split & Join Routing Parameters
 - **Split A/B (\`P35_AppDSPSplitAB\`)**: \`RouteTo\` (\`0.0\`..\`1.0\`) balances signal between Path A (\`0.0\`=100% Path A), Even (\`0.5\`=50/50), and Path B (\`1.0\`=100% Path B). On dual-flow presets where Path B feeds Flow 1 (e.g., Flow 1 tremolo/rotary/reverb), setting \`RouteTo: 1.0\` sends 100% of signal through Flow 1 for full-depth tremolo/rotary without dry Path A bleed, while \`0.5\` blends dry + wet in parallel.
@@ -1499,6 +1505,41 @@ export type ModifyHelixTemplateOptions = Pick<
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
+export function buildLockedTopologyRefusal(
+  summary: DecodedPresetSummary | undefined,
+  fallbackName: string
+): Record<string, unknown> {
+  const presetName = summary?.name || fallbackName || 'Active Preset'
+  const badge = summary?.topology?.shortBadge || '1-Flow Serial'
+  const deterministicMessage = `Cannot convert **${presetName}** (\`${badge}\`) into a 2-flow, 3-bus Wet/Dry/Wet topology while **Lock Structure** is enabled, because adding parallel splits, cross-flow routing (\`P35_OutputPath2A\`), and extra Host output buses changes the preset's signal-path structure.\n\nUncheck **Lock Structure** and send your request again to rebuild this preset as a 3-bus Wet/Dry/Wet rig.`
+  return {
+    ok: false,
+    needsClarification: true,
+    lockedTopologyBlocked: true,
+    currentTopology: badge,
+    deterministicMessage,
+    instruction:
+      'STOP calling tools. Tell the user clearly that converting this preset into a 2-flow, 3-bus Wet/Dry/Wet topology requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host output buses, which is blocked while Lock Structure is enabled—ask them to uncheck Lock Structure and send the request again.',
+  }
+}
+
+export function guardLockedGenerateHelixPreset(
+  opts: Pick<RunChatOptions, 'lockStructure' | 'currentPresetDocument'>
+): Record<string, unknown> | null {
+  if (!opts.lockStructure || !opts.currentPresetDocument) {
+    return null
+  }
+  const curDec = decodeHspString(serializeHspDocument(opts.currentPresetDocument))
+  if (curDec.ok && curDec.summary?.topology?.isWdwFamily) {
+    return {
+      ok: false,
+      error:
+        'Generating a new preset structure (generate_helix_preset) is disabled while lockStructure=true. Because this preset already has a 3-bus W/D/W routing skeleton, call modify_helix_template immediately to tune existing block parameters and bypass states in place.',
+    }
+  }
+  return buildLockedTopologyRefusal(curDec.summary, opts.currentPresetDocument.meta.name)
+}
+
 export function applyModifyHelixTemplate(
   input: Record<string, unknown>,
   opts: ModifyHelixTemplateOptions,
@@ -1839,6 +1880,22 @@ export function applyModifyHelixTemplate(
 
   // Duplicate-FX targeting, wrong-blockKey sibling redirect & pitch-first clarification (Scenario 4)
   const currentDecoded = decodeHspString(serializeHspDocument(doc))
+  const earlyRecentUserText =
+    opts.messages && opts.messages.length > 0
+      ? opts.messages
+          .filter((m) => m.role === 'user')
+          .slice(-2)
+          .map((m) => stripPresetContext(m.content))
+          .join('\n')
+      : strippedLatestUserMsg
+  if (
+    lockStructure &&
+    userRequestsWdwTopology(earlyRecentUserText) &&
+    currentDecoded.ok &&
+    !currentDecoded.summary?.topology?.isWdwFamily
+  ) {
+    return buildLockedTopologyRefusal(currentDecoded.summary, doc.meta.name)
+  }
   if (currentDecoded.ok && currentDecoded.summary) {
     const duplicateGroups = findDuplicateCategoryGroups(currentDecoded.summary)
 
@@ -2274,6 +2331,7 @@ export function applyModifyHelixTemplate(
         skippedStructuralEdits.push(
           `Skipped bypass change on ${flowIdx}:${blockKey} (${block.type}) while lockStructure=true`
         )
+        touchedSplitJoinKeys.add(`${flowIdx}:${blockKey}`)
         skipEnabledChangeOnLockedSplitJoin = true
       }
     }
@@ -2292,6 +2350,9 @@ export function applyModifyHelixTemplate(
         skippedStructuralEdits.push(
           `Skipped disabling routing block ${flowIdx}:${blockKey} (${block.type}): user did not request routing/bypass changes`
         )
+        if (isSplitOrJoinBlock) {
+          touchedSplitJoinKeys.add(`${flowIdx}:${blockKey}`)
+        }
         continue
       }
     }
@@ -3400,6 +3461,10 @@ async function executeHelixTool(
   }
 
   if (name === 'generate_helix_preset') {
+    const lockedGenBlock = guardLockedGenerateHelixPreset(opts)
+    if (lockedGenBlock) {
+      return lockedGenBlock
+    }
     const rawSpec = input as unknown as HighLevelPresetSpec
     const spec = structuredClone(rawSpec)
     const genUserIntentText =
@@ -3523,6 +3588,12 @@ async function executeHelixTool(
 function formatDeterministicClarificationMessage(
   clarification: Record<string, unknown>
 ): string {
+  if (
+    typeof clarification.deterministicMessage === 'string' &&
+    clarification.deterministicMessage.trim()
+  ) {
+    return clarification.deterministicMessage.trim()
+  }
   const category = String(clarification.category ?? 'effect')
   const candidates = Array.isArray(clarification.candidates)
     ? (clarification.candidates as Array<{
@@ -4289,13 +4360,21 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       }
       const toolPayloadForModel =
         opts.provider === 'local' && output && output.needsClarification === true
-          ? {
-              status: 'PAUSED_FOR_USER_CLARIFICATION',
-              needsClarification: true,
-              category: output.category,
-              candidates: output.candidates,
-              instruction: `${String(output.instruction ?? '')} CRITICAL: Do NOT emit <tool_call>. Reply directly in plain text asking the user to choose one of the listed candidates (include each candidate's exact blockKey and modelId), and briefly note song tuning or locked-amp limits if relevant.`,
-            }
+          ? output.lockedTopologyBlocked === true
+            ? {
+                status: 'BLOCKED_BY_LOCKED_STRUCTURE',
+                needsClarification: true,
+                lockedTopologyBlocked: true,
+                currentTopology: output.currentTopology,
+                instruction: `${String(output.instruction ?? '')} CRITICAL: Do NOT emit <tool_call>. Reply directly in plain text explaining that converting ${String(output.currentTopology ?? 'this preset')} to a 2-flow, 3-bus Wet/Dry/Wet topology requires unchecking Lock Structure.`,
+              }
+            : {
+                status: 'PAUSED_FOR_USER_CLARIFICATION',
+                needsClarification: true,
+                category: output.category,
+                candidates: output.candidates,
+                instruction: `${String(output.instruction ?? '')} CRITICAL: Do NOT emit <tool_call>. Reply directly in plain text asking the user to choose one of the listed candidates (include each candidate's exact blockKey and modelId), and briefly note song tuning or locked-amp limits if relevant.`,
+              }
           : output
       conversation.push({
         role: 'tool',
@@ -4322,8 +4401,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 (b) =>
                   b.type !== 'input' &&
                   b.type !== 'output' &&
-                  b.type !== 'split' &&
-                  b.type !== 'join'
+                  ((b.type !== 'split' && b.type !== 'join') ||
+                    Boolean(generatedHsp?.summary.topology?.isWdwFamily))
               )
               .map(
                 (b) =>
