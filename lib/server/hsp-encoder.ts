@@ -418,6 +418,17 @@ export function encodeHspPreset(
     } else {
       flowsSpec[0].path1OutputModelId = normalizeRoutingModelAlias(flowsSpec[0].path1OutputModelId)
     }
+    if (flowsSpec[0].path1OutputModelId === 'P35_OutputPath2A_B') {
+      flowsSpec[1].path1InputModelId = flowsSpec[1].path1InputModelId ?? 'C63_InputNone'
+      const hasF1Join = (flowsSpec[1].blocks ?? []).some(
+        (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === 'join'
+      )
+      if (!hasF1Join && Array.isArray(flowsSpec[1].blocks)) {
+        flowsSpec[1].blocks = flowsSpec[1].blocks.filter(
+          (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) !== 'split'
+        )
+      }
+    }
     if (!flowsSpec[1].inputModelId) {
       flowsSpec[1].inputModelId = 'C63_InputNone'
     }
@@ -584,16 +595,45 @@ export function encodeHspPreset(
       return p
     }
 
-    // Pass 1: Resolve path, span-aware non-overlapping position, and block type
-    //         When `position` is omitted on multi-Split/Merge chains, Path B (`path: 1`) blocks
-    //         stay aligned inside their active `Split..Merge` column span, and each `Merge`
-    //         automatically shifts past both Path A and Path B blocks in that loop.
-    let cursor0 = 1
-    let cursor1 = 1
-    let activeSplitPos: number | null = null
-    let spanMaxPos1 = 0
+    const countFreePositions = (used: Set<number>, lo: number, hi: number): number => {
+      if (lo > hi) return 0
+      let free = 0
+      for (let pos = lo; pos <= hi; pos++) {
+        if (!used.has(pos)) free++
+      }
+      return free
+    }
+    const findMaxSafeJoinPosition = (minPos: number, afterUnpos0: number): number => {
+      const floorPos = findNextFreePosition(usedPositions0, minPos)
+      for (let cand = 12; cand >= floorPos; cand--) {
+        if (usedPositions0.has(cand)) continue
+        if (countFreePositions(usedPositions0, cand + 1, 12) >= afterUnpos0) {
+          return cand
+        }
+      }
+      return floorPos
+    }
 
-    const stagedBlocks = (flowSpec.blocks ?? []).map((blk) => {
+    // Pass 1: Two-phase span-aware coordinate planner (supports BOTH interleaved signal-order
+    //         arrays AND path-grouped arrays where all `path: 0` blocks precede all `path: 1` blocks).
+    interface PreStagedItem {
+      idx: number
+      blk: HighLevelBlockSpec
+      path: 0 | 1
+      type: HspBlockType
+      position: number | null
+      explicit: boolean
+    }
+    interface ParallelLoopSpan {
+      id: number
+      splitIdx: number | null
+      joinIdx: number | null
+      splitPos?: number
+      p1Indices: number[]
+      placed?: boolean
+    }
+
+    const preItems: PreStagedItem[] = (flowSpec.blocks ?? []).map((blk, idx) => {
       const bType = inferBlockType(blk.modelId, blk.type)
       const path: 0 | 1 =
         bType === 'split' || bType === 'join'
@@ -601,55 +641,215 @@ export function encodeHspPreset(
           : flowHasParallelPathB && blk.path === 1
             ? 1
             : 0
-      const usedPositions = path === 0 ? usedPositions0 : usedPositions1
-
-      let position: number
-      if (
+      const targetUsed = path === 0 ? usedPositions0 : usedPositions1
+      const hasValidExplicit =
         typeof blk.position === 'number' &&
         Number.isInteger(blk.position) &&
         blk.position >= 1 &&
         blk.position <= 12 &&
-        !usedPositions.has(blk.position)
-      ) {
-        position = blk.position
-      } else if (bType === 'split') {
-        position = findNextFreePosition(usedPositions0, cursor0)
-      } else if (bType === 'join') {
-        const minJoinPos = Math.max(cursor0, spanMaxPos1 > 0 ? spanMaxPos1 + 1 : 1)
-        position = findNextFreePosition(usedPositions0, minJoinPos)
-      } else if (path === 0) {
-        position = findNextFreePosition(usedPositions0, cursor0)
-      } else {
-        const minSpanStart = activeSplitPos !== null ? Math.min(12, activeSplitPos + 1) : 1
-        position = findNextFreePosition(usedPositions1, Math.max(cursor1, minSpanStart))
+        !targetUsed.has(blk.position)
+      if (hasValidExplicit) {
+        targetUsed.add(blk.position as number)
       }
-      usedPositions.add(position)
-
-      if (bType === 'split') {
-        activeSplitPos = position
-        cursor0 = Math.max(cursor0, position + 1)
-        cursor1 = Math.max(cursor1, Math.min(12, position + 1))
-        spanMaxPos1 = Math.max(spanMaxPos1, position)
-      } else if (bType === 'join') {
-        activeSplitPos = null
-        cursor0 = Math.max(cursor0, position + 1)
-        cursor1 = Math.max(cursor1, position + 1)
-        spanMaxPos1 = 0
-      } else if (path === 0) {
-        cursor0 = Math.max(cursor0, position + 1)
-      } else {
-        cursor1 = Math.max(cursor1, position + 1)
-        spanMaxPos1 = Math.max(spanMaxPos1, position)
-      }
-
       return {
+        idx,
         blk,
         path,
-        position,
         type: bType,
-        effectiveModelId: blk.modelId,
+        position: hasValidExplicit ? (blk.position as number) : null,
+        explicit: hasValidExplicit,
       }
     })
+
+    const parallelSpans: ParallelLoopSpan[] = []
+    let openSpan: ParallelLoopSpan | null = null
+    let orphanPostJoinP1: number[] = []
+
+    for (const item of preItems) {
+      if (item.type === 'split') {
+        openSpan = {
+          id: parallelSpans.length,
+          splitIdx: item.idx,
+          joinIdx: null,
+          p1Indices: [],
+        }
+        parallelSpans.push(openSpan)
+      } else if (item.type === 'join') {
+        if (openSpan === null) {
+          const standaloneSpan: ParallelLoopSpan = {
+            id: parallelSpans.length,
+            splitIdx: null,
+            joinIdx: item.idx,
+            p1Indices: [...orphanPostJoinP1],
+          }
+          orphanPostJoinP1 = []
+          parallelSpans.push(standaloneSpan)
+        } else {
+          openSpan.joinIdx = item.idx
+        }
+        openSpan = null
+      } else if (item.path === 1 && !item.explicit) {
+        if (openSpan !== null) {
+          openSpan.p1Indices.push(item.idx)
+        } else {
+          orphanPostJoinP1.push(item.idx)
+        }
+      }
+    }
+
+    const p0Indices = preItems.filter((it) => it.path === 0).map((it) => it.idx)
+    const unposP1Indices = preItems.filter((it) => it.path === 1 && !it.explicit).map((it) => it.idx)
+    const isStrictlyPathGrouped =
+      p0Indices.length > 0 &&
+      unposP1Indices.length > 0 &&
+      Math.max(...p0Indices) < Math.min(...unposP1Indices)
+
+    if (
+      isStrictlyPathGrouped &&
+      parallelSpans.length >= 2 &&
+      orphanPostJoinP1.length === 0 &&
+      parallelSpans.slice(0, -1).some((sp) => sp.joinIdx !== null && sp.p1Indices.length === 0) &&
+      unposP1Indices.length >= parallelSpans.length
+    ) {
+      for (const sp of parallelSpans) sp.p1Indices = []
+      let rem = [...unposP1Indices]
+      parallelSpans.forEach((sp, sIdx) => {
+        const spansLeft = parallelSpans.length - sIdx
+        const take = Math.ceil(rem.length / spansLeft)
+        sp.p1Indices.push(...rem.slice(0, take))
+        rem = rem.slice(take)
+      })
+    }
+
+    if (orphanPostJoinP1.length > 0 && parallelSpans.length > 0) {
+      const emptySpans = parallelSpans.filter((sp) => sp.p1Indices.length === 0)
+      const targetSpans = emptySpans.length > 0 ? emptySpans : [parallelSpans[parallelSpans.length - 1]]
+      let rem = [...orphanPostJoinP1]
+      targetSpans.forEach((sp, tIdx) => {
+        const left = targetSpans.length - tIdx
+        const take = Math.ceil(rem.length / left)
+        sp.p1Indices.push(...rem.slice(0, take))
+        rem = rem.slice(take)
+      })
+      orphanPostJoinP1 = []
+    }
+
+    const spanBySplitIdx = new Map<number, ParallelLoopSpan>()
+    const spanByJoinIdx = new Map<number, ParallelLoopSpan>()
+    for (const sp of parallelSpans) {
+      if (sp.splitIdx !== null) spanBySplitIdx.set(sp.splitIdx, sp)
+      if (sp.joinIdx !== null) spanByJoinIdx.set(sp.joinIdx, sp)
+    }
+
+    let remainingUnpos0 = preItems.filter((it) => it.path === 0 && !it.explicit).length
+    let cursor0 = 1
+    let cursor1 = 1
+
+    for (const item of preItems) {
+      if (item.path !== 0) continue
+
+      if (item.explicit && item.position !== null) {
+        const pos = item.position
+        if (item.type === 'split') {
+          cursor0 = Math.max(cursor0, pos + 1)
+          cursor1 = Math.max(cursor1, Math.min(12, pos + 1))
+          const sp = spanBySplitIdx.get(item.idx)
+          if (sp) sp.splitPos = pos
+        } else if (item.type === 'join') {
+          const sp = spanByJoinIdx.get(item.idx)
+          if (sp) {
+            const start1 = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
+            let c1 = Math.max(cursor1, start1)
+            for (const p1Idx of sp.p1Indices) {
+              const p1Pos = findNextFreePosition(usedPositions1, c1)
+              usedPositions1.add(p1Pos)
+              preItems[p1Idx].position = p1Pos
+              c1 = Math.max(c1, p1Pos + 1)
+            }
+            sp.placed = true
+          }
+          cursor0 = Math.max(cursor0, pos + 1)
+          cursor1 = Math.max(cursor1, pos + 1)
+        } else {
+          cursor0 = Math.max(cursor0, pos + 1)
+        }
+        continue
+      }
+
+      remainingUnpos0--
+      if (item.type === 'split') {
+        const pos = findNextFreePosition(usedPositions0, cursor0)
+        usedPositions0.add(pos)
+        item.position = pos
+        cursor0 = Math.max(cursor0, pos + 1)
+        cursor1 = Math.max(cursor1, Math.min(12, pos + 1))
+        const sp = spanBySplitIdx.get(item.idx)
+        if (sp) sp.splitPos = pos
+      } else if (item.type === 'join') {
+        const sp = spanByJoinIdx.get(item.idx)
+        let maxSpanPos1 = 0
+        if (sp) {
+          const start1 = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
+          let c1 = Math.max(cursor1, start1)
+          for (const p1Idx of sp.p1Indices) {
+            const p1Pos = findNextFreePosition(usedPositions1, c1)
+            usedPositions1.add(p1Pos)
+            preItems[p1Idx].position = p1Pos
+            c1 = Math.max(c1, p1Pos + 1)
+            maxSpanPos1 = Math.max(maxSpanPos1, p1Pos)
+          }
+          const loChk = sp.splitPos ?? 0
+          for (const cand1 of preItems) {
+            if (cand1.path === 1 && cand1.explicit && cand1.position !== null && cand1.position > loChk) {
+              if (sp.id === parallelSpans.length - 1 || cand1.idx < item.idx) {
+                maxSpanPos1 = Math.max(maxSpanPos1, cand1.position)
+              }
+            }
+          }
+          sp.placed = true
+        }
+        const desiredJoin = Math.max(cursor0, maxSpanPos1 > 0 ? maxSpanPos1 + 1 : 1)
+        const safeCap = findMaxSafeJoinPosition(cursor0, remainingUnpos0)
+        const pos = findNextFreePosition(usedPositions0, Math.min(desiredJoin, safeCap))
+        usedPositions0.add(pos)
+        item.position = pos
+        cursor0 = Math.max(cursor0, pos + 1)
+        cursor1 = Math.max(cursor1, pos + 1)
+      } else {
+        const pos = findNextFreePosition(usedPositions0, cursor0)
+        usedPositions0.add(pos)
+        item.position = pos
+        cursor0 = Math.max(cursor0, pos + 1)
+      }
+    }
+
+    for (const sp of parallelSpans) {
+      if (sp.placed) continue
+      const start1 = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
+      let c1 = Math.max(cursor1, start1)
+      for (const p1Idx of sp.p1Indices) {
+        const p1Pos = findNextFreePosition(usedPositions1, c1)
+        usedPositions1.add(p1Pos)
+        preItems[p1Idx].position = p1Pos
+        c1 = Math.max(c1, p1Pos + 1)
+      }
+      cursor1 = c1
+    }
+
+    for (const p1Idx of orphanPostJoinP1) {
+      const p1Pos = findNextFreePosition(usedPositions1, cursor1)
+      usedPositions1.add(p1Pos)
+      preItems[p1Idx].position = p1Pos
+      cursor1 = Math.max(cursor1, p1Pos + 1)
+    }
+
+    const stagedBlocks = preItems.map((it) => ({
+      blk: it.blk,
+      path: it.path,
+      position: it.position ?? findNextFreePosition(it.path === 0 ? usedPositions0 : usedPositions1, 1),
+      type: it.type,
+      effectiveModelId: it.blk.modelId,
+    }))
 
     // Pass 2: Enforce Line 6 Mono/Stereo signal-chain routing per path (in signal order),
     //         propagating upstream Path A stereo state across each Split into Path B spans.
@@ -877,13 +1077,15 @@ export function encodeHspPreset(
     }
 
     const path1HasBlocks = stagedBlocks.some((sb) => sb.path === 1)
+    const canHaveLeadingPath1Input = !flowHasSplit || Boolean(firstUnsplitJoin)
     const needsPath1InputForDualParallel =
       !flowHasSplit && (Boolean(flowSpec.path1OutputModelId) || path1HasBlocks)
     const shouldCreatePath1Input =
-      Boolean(flowSpec.path1InputModelId) ||
-      Boolean(firstUnsplitJoin) ||
-      prevBridgesTo2B ||
-      needsPath1InputForDualParallel
+      canHaveLeadingPath1Input &&
+      (Boolean(flowSpec.path1InputModelId) ||
+        Boolean(firstUnsplitJoin) ||
+        prevBridgesTo2B ||
+        needsPath1InputForDualParallel)
 
     let path1InKey: string | undefined
     if (shouldCreatePath1Input) {

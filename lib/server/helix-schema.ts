@@ -282,9 +282,16 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
       a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
     )
     let activeParallelB = hasPath1Input
+    let activeOriginLabel = hasPath1Input ? 'path 1 input at position 0' : ''
     for (const rb of sortedRouting) {
       if (rb.type === 'split') {
+        if (activeParallelB) {
+          errors.push(
+            `flow[${flowIdx}] has nested/overlapping split block (${rb.blockKey} at position ${rb.position}) while parallel path B is already active from ${activeOriginLabel}`
+          )
+        }
         activeParallelB = true
+        activeOriginLabel = `split ${rb.blockKey} at position ${rb.position}`
       } else {
         if (!activeParallelB) {
           errors.push(
@@ -292,6 +299,7 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
           )
         }
         activeParallelB = false
+        activeOriginLabel = ''
       }
     }
     if (activeParallelB && !hasPath1Output) {

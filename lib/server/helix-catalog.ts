@@ -894,14 +894,21 @@ export function getSafeDefaultParamValue(
   paramName: string,
   schema: HelixParamSchema
 ): number | boolean | string | undefined {
+  const isSplitOrJoin = model.type === 'split' || model.type === 'join'
   if (schema.valueType === 'boolean' || schema.valueType === 'string') {
-    if ((model.type === 'split' || model.type === 'join') && paramName === 'enable') {
+    if (isSplitOrJoin && paramName === 'enable') {
       return true
+    }
+    if (
+      isSplitOrJoin &&
+      (typeof schema.rawDefault === 'boolean' || typeof schema.rawDefault === 'string')
+    ) {
+      return schema.rawDefault
     }
     return schema.sampleValue
   }
-  if (model.model === 'P35_AppDSPSplitY' && (paramName === 'BalanceA' || paramName === 'BalanceB')) {
-    return typeof schema.rawDefault === 'number' ? schema.rawDefault : 0.5
+  if (isSplitOrJoin && typeof schema.rawDefault === 'number' && Number.isFinite(schema.rawDefault)) {
+    return schema.rawDefault
   }
 
   const { minBound, maxBound } = resolveNumericBounds(paramName, schema, model)

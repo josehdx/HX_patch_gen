@@ -493,10 +493,15 @@ export function buildCompactLocalParams(
       pDef.label && normLabel(pDef.label) !== normLabel(pName) ? pDef.label : undefined
 
     if (type === 'boolean') {
+      const safeBoolDefault = getSafeDefaultParamValue(model, pName, pDef)
       const boolEntry: Record<string, unknown> = {
         type: 'boolean',
         ...(distinctLabel ? { label: distinctLabel } : {}),
-        ...(pDef.sampleValue !== undefined ? { default: Boolean(pDef.sampleValue) } : {}),
+        ...(safeBoolDefault !== undefined
+          ? { default: Boolean(safeBoolDefault) }
+          : pDef.sampleValue !== undefined
+            ? { default: Boolean(pDef.sampleValue) }
+            : {}),
       }
       if (
         Array.isArray(pDef.options) &&

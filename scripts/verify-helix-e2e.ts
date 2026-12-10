@@ -1885,6 +1885,196 @@ function main() {
   )
   console.log('[PASS] v1.9.4 multi-Split/Merge span auto-positioning, closed Split <-> Merge linking, stereo propagation, & paired docs MD')
 
+  // 23. v1.9.5 Audit Hardening Suite:
+  //     (a) P35_AppDSPJoin centered A Pan=0.5 / B Pan=0.5 stereo defaults & Crossover/Dynamic Reverse=false defaults
+  //     (b) Path-grouped omitted-position span placement (all path:0 blocks listed before all path:1 blocks)
+  //     (c) Left-to-right unjoinedSplitPos on hybrid Standalone-Merge + Trailing-Open-Split flows & nested-split rejection
+  const joinDefaults = validateAndClampParams('P35_AppDSPJoin', {})
+  assert(
+    joinDefaults['A Pan'] === 0.5 &&
+      joinDefaults['B Pan'] === 0.5 &&
+      joinDefaults['A Level'] === 0 &&
+      joinDefaults['B Level'] === 0 &&
+      joinDefaults['B Polarity'] === false &&
+      joinDefaults.Level === 0,
+    `Expected P35_AppDSPJoin centered neutral stereo defaults (A/B Pan=0.5, A/B Level=0, B Polarity=false), got ${JSON.stringify(joinDefaults)}`
+  )
+  const joinExplicitPan = validateAndClampParams('P35_AppDSPJoin', {
+    'A Pan': 0.0,
+    'B Pan': 1.0,
+    Level: -2.5,
+  })
+  assert(
+    joinExplicitPan['A Pan'] === 0 &&
+      joinExplicitPan['B Pan'] === 1 &&
+      joinExplicitPan.Level === -2.5,
+    `Expected explicit P35_AppDSPJoin A/B Pan overrides to be preserved, got ${JSON.stringify(joinExplicitPan)}`
+  )
+  const xoverDefaults = validateAndClampParams('P35_AppDSPSplitXOver', {})
+  const dynDefaults = validateAndClampParams('P35_AppDSPSplitDyn', {})
+  const joinCompact = buildCompactLocalParams(getModel('P35_AppDSPJoin')!)
+  const xoverCompact = buildCompactLocalParams(getModel('P35_AppDSPSplitXOver')!)
+  assert(
+    xoverDefaults.Frequency === 650 &&
+      xoverDefaults.Reverse === false &&
+      xoverDefaults.enable === true &&
+      dynDefaults.Threshold === -30 &&
+      dynDefaults.Reverse === false &&
+      dynDefaults.enable === true &&
+      joinCompact['A Pan']?.default === 0.5 &&
+      joinCompact['B Pan']?.default === 0.5 &&
+      xoverCompact.Reverse?.default === false,
+    `Expected neutral Crossover/Dynamic/Join defaults in both encoder and compact local schema`
+  )
+  const mlJoin0Params = multiLoopDec.summary!.flows[0].blocks.find((b) => b.type === 'join')!.slots[0].params
+  assert(
+    mlJoin0Params['A Pan'] === 0.5 && mlJoin0Params['B Pan'] === 0.5,
+    `Expected encoded Merge block in multiLoopOmittedPos to have A Pan=0.5 & B Pan=0.5, got ${JSON.stringify(mlJoin0Params)}`
+  )
+
+  // 23b. Path-grouped omitted-position span placement (1-loop asymmetric + 2-loop multi-Split/Merge)
+  const pathGrouped1Loop = encodeHspPreset({
+    name: '12 Path-Grouped Asymmetric Loop',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          { modelId: cabV30, type: 'cab', path: 0 },
+          { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+          { modelId: cleanAmp, type: 'amp', path: 1 },
+        ],
+      },
+    ],
+  })
+  assert(
+    pathGrouped1Loop.ok && !!pathGrouped1Loop.hspString,
+    `Path-grouped 1-loop encode failed: ${pathGrouped1Loop.errors.join('; ')}`
+  )
+  const pg1Dec = decodeHspString(pathGrouped1Loop.hspString!)
+  const pg1Flow = pg1Dec.summary!.flows[0]
+  const pg1Split = pg1Flow.blocks.find((b) => b.type === 'split')!
+  const pg1Join = pg1Flow.blocks.find((b) => b.type === 'join')!
+  const pg1Cab = pg1Flow.blocks.find((b) => b.type === 'cab')!
+  const pg1Path1 = pg1Flow.blocks
+    .filter((b) => b.path === 1 && b.type !== 'input' && b.type !== 'output')
+    .sort((a, b) => a.position - b.position)
+  assert(
+    pg1Path1.length === 2 &&
+      pg1Path1.every((b) => b.position > pg1Split.position && b.position < pg1Join.position) &&
+      pg1Join.position < pg1Cab.position &&
+      pg1Split.endpoint === pg1Join.blockKey &&
+      pg1Join.endpoint === pg1Split.blockKey &&
+      pg1Split.branch === pg1Path1[0].blockKey,
+    `Expected path-grouped Path B blocks inside Split(${pg1Split.position})..Join(${pg1Join.position}) before Cab(${pg1Cab.position}), got path1=${JSON.stringify(pg1Path1)}`
+  )
+
+  const pathGrouped2Loop = encodeHspPreset({
+    name: '13 Path-Grouped 2-Loop Multi-Split Merge',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          {
+            modelId: cabV30,
+            type: 'cab',
+            path: 0,
+            dualCabSlot: { modelId: cabAlt, params: { Delay: 0.014 } },
+          },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 0 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          { modelId: cleanAmp, type: 'amp', path: 1 },
+          { modelId: monoDelayModel, type: 'fx', path: 1 },
+        ],
+      },
+    ],
+  })
+  assert(
+    pathGrouped2Loop.ok && !!pathGrouped2Loop.hspString,
+    `Path-grouped 2-loop encode failed: ${pathGrouped2Loop.errors.join('; ')}`
+  )
+  const pg2Dec = decodeHspString(pathGrouped2Loop.hspString!)
+  const pg2Flow = pg2Dec.summary!.flows[0]
+  const pg2Splits = pg2Flow.blocks.filter((b) => b.type === 'split').sort((a, b) => a.position - b.position)
+  const pg2Joins = pg2Flow.blocks.filter((b) => b.type === 'join').sort((a, b) => a.position - b.position)
+  const pg2Path1 = pg2Flow.blocks
+    .filter((b) => b.path === 1 && b.type !== 'input' && b.type !== 'output')
+    .sort((a, b) => a.position - b.position)
+  assert(
+    pg2Splits.length === 2 &&
+      pg2Joins.length === 2 &&
+      pg2Path1.length === 2 &&
+      pg2Path1[0].position > pg2Splits[0].position &&
+      pg2Path1[0].position < pg2Joins[0].position &&
+      pg2Path1[1].position > pg2Splits[1].position &&
+      pg2Path1[1].position < pg2Joins[1].position &&
+      pg2Splits[0].branch === pg2Path1[0].blockKey &&
+      pg2Splits[1].branch === pg2Path1[1].blockKey,
+    `Expected path-grouped 2-loop Path B blocks distributed into Loop 1 and Loop 2 spans, got path1=${JSON.stringify(pg2Path1)}`
+  )
+  if (monoDelayModel.endsWith('Mono')) {
+    assert(
+      pg2Path1[1].slots[0].modelId.endsWith('Stereo'),
+      `Expected path-grouped Loop 2 mono delay to auto-upgrade to Stereo after Dual Cab, got ${pg2Path1[1].slots[0].modelId}`
+    )
+  }
+
+  // 23c. Hybrid Standalone Merge (pos < Split) + Trailing Open Split on one flow & nested-split rejection
+  const hybridMergeThenOpenSplit = encodeHspPreset({
+    name: '14 Hybrid Standalone Merge + Trailing Open Split',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0 },
+          { modelId: cleanAmp, type: 'amp', path: 1 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          {
+            modelId: cabV30,
+            type: 'cab',
+            path: 0,
+            dualCabSlot: { modelId: cabAlt, params: { Delay: 0.012 } },
+          },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 0 },
+          { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 1 },
+        ],
+      },
+    ],
+  })
+  assert(
+    hybridMergeThenOpenSplit.ok && !!hybridMergeThenOpenSplit.hspString,
+    `Hybrid Standalone Merge + Open Split encode failed: ${hybridMergeThenOpenSplit.errors.join('; ')}`
+  )
+  const hybDec = decodeHspString(hybridMergeThenOpenSplit.hspString!)
+  const hybBus2 = hybDec.summary?.topology?.buses.find((b) => b.path === 1 && b.role !== 'bridge')
+  assert(
+    hybDec.ok &&
+      hybDec.summary?.topology?.hostOutputBusCount === 2 &&
+      !!hybBus2 &&
+      hybBus2.activeFxModels.includes('HD2_DelayCrissCrossStereo') &&
+      !hybBus2.activeFxModels.includes(cleanAmp),
+    `Expected left-to-right unjoinedSplitPos to isolate Bus 2 to post-Split CrissCrossDelay (excluding pre-Merge ${cleanAmp}), got ${JSON.stringify(hybDec.summary?.topology)}`
+  )
+
+  // Nested consecutive splits without an intervening join MUST be rejected by validateHspDocument
+  const nestedSplitDoc = structuredClone(coDec.document!)
+  for (const [bk, blk] of Object.entries(nestedSplitDoc.preset.flow[0])) {
+    if (blk.type === 'join') {
+      delete nestedSplitDoc.preset.flow[0][bk]
+    }
+  }
+  const nestedSplitVal = validateHspDocument(nestedSplitDoc)
+  assert(
+    !nestedSplitVal.valid &&
+      nestedSplitVal.errors.some((e) => /nested\/overlapping split block/i.test(e)),
+    `Expected validateHspDocument to reject consecutive unmerged splits, got ${JSON.stringify(nestedSplitVal)}`
+  )
+  console.log('[PASS] v1.9.5 centered Merge A/B Pan defaults, path-grouped span placement, left-to-right unjoinedSplitPos, & nested-split guard')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 

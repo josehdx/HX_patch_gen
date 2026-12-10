@@ -78,6 +78,49 @@ function isBlockKillDry(b: TopologyBlockInput): boolean {
   return false
 }
 
+interface FlowRoutingLoopAnalysis {
+  closedSplitJoinCount: number
+  standaloneMergeCount: number
+  unjoinedSplitPos: number
+  hasUnmergedPath1Input: boolean
+}
+
+function inspectFlowRoutingLoops(flow: TopologyFlowInput): FlowRoutingLoopAnalysis {
+  const hasPath1Input = flow.blocks.some((b) => b.type === 'input' && b.path === 1)
+  const routing = flow.blocks
+    .filter((b) => b.type === 'split' || b.type === 'join')
+    .sort((a, b) =>
+      a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
+    )
+
+  let openKind: 'none' | 'input' | 'split' = hasPath1Input ? 'input' : 'none'
+  let openSplitPos = -1
+  let closedSplitJoinCount = 0
+  let standaloneMergeCount = 0
+
+  for (const rb of routing) {
+    if (rb.type === 'split') {
+      openKind = 'split'
+      openSplitPos = rb.position
+    } else {
+      if (openKind === 'split') {
+        closedSplitJoinCount++
+      } else {
+        standaloneMergeCount++
+      }
+      openKind = 'none'
+      openSplitPos = -1
+    }
+  }
+
+  return {
+    closedSplitJoinCount,
+    standaloneMergeCount,
+    unjoinedSplitPos: openKind === 'split' ? openSplitPos : -1,
+    hasUnmergedPath1Input: openKind === 'input',
+  }
+}
+
 export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopologySummary {
   const buses: PresetBusSummary[] = []
   const wdwImprovementHints: string[] = []
@@ -108,15 +151,11 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
     f0BridgeOut && f0BridgeOut.path === 1 && f0RouteTo !== undefined && f0RouteTo >= 0.99
   )
 
-  for (const flow of flows) {
-    const splits = flow.blocks
-      .filter((b) => b.type === 'split')
-      .sort((a, b) => a.position - b.position)
-    const joins = flow.blocks
-      .filter((b) => b.type === 'join')
-      .sort((a, b) => a.position - b.position)
-    const unjoinedSplitPos =
-      splits.length > joins.length ? (splits[splits.length - 1]?.position ?? 0) : -1
+  const flowLoopStats = flows.map((f) => inspectFlowRoutingLoops(f))
+
+  for (let fIdx = 0; fIdx < flows.length; fIdx++) {
+    const flow = flows[fIdx]
+    const unjoinedSplitPos = flowLoopStats[fIdx].unjoinedSplitPos
 
     for (const outBlk of flow.blocks.filter((b) => b.type === 'output')) {
       const outModel = outBlk.slots[0]?.modelId ?? 'C63_OutputHost'
@@ -264,21 +303,12 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
   const hasDualCab = flows.some((f) =>
     f.blocks.some((b) => b.type === 'cab' && b.slots.length >= 2)
   )
-  const maxClosedLoopsPerFlow = flows.reduce((maxLoops, f) => {
-    const sc = f.blocks.filter((b) => b.type === 'split').length
-    const jc = f.blocks.filter((b) => b.type === 'join').length
-    return Math.max(maxLoops, Math.min(sc, jc))
-  }, 0)
-  const hasSplitJoin = flows.some((f) => {
-    const sc = f.blocks.filter((b) => b.type === 'split').length
-    const jc = f.blocks.filter((b) => b.type === 'join').length
-    return sc > 0 && jc >= sc
-  })
-  const hasStandaloneMerge = flows.some((f) => {
-    const sc = f.blocks.filter((b) => b.type === 'split').length
-    const jc = f.blocks.filter((b) => b.type === 'join').length
-    return jc > sc
-  })
+  const maxClosedLoopsPerFlow = flowLoopStats.reduce(
+    (maxLoops, st) => Math.max(maxLoops, st.closedSplitJoinCount),
+    0
+  )
+  const hasSplitJoin = flowLoopStats.some((st) => st.closedSplitJoinCount > 0)
+  const hasStandaloneMerge = flowLoopStats.some((st) => st.standaloneMergeCount > 0)
 
   if (hasDryBus && wetFamilyBuses.length >= 2) {
     const allTrueKillDry =

@@ -16,10 +16,10 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
   - `position`: `0` (input), `1..12` (processing/split/join), `13` (output).
   - No overlapping `path + position` within a flow.
   - **No DSP limits**: Maximum **32** total processing blocks across flows.
-  - **Parallel Split & Merge Balance**: Any `join` (`Merge`) without an upstream `split` requires a `path: 1` `input` block at `position: 0`; any unmerged parallel `path: 1` branch (`split` or `path: 1` `input` not closed by a `join`) requires a `path: 1` `output` block at `position: 13` (`C63_OutputHost`, `P35_OutputPath2A`, `P35_OutputPath2B`, `P35_OutputPath2A_B`, or `P35_OutputNone`).
+  - **Parallel Split & Merge Balance**: Evaluated left-to-right per flow — any `join` (`Merge`) without an upstream `split` requires a `path: 1` `input` block at `position: 0`; nested/consecutive unmerged `split` blocks while Path B is already active are rejected; and any unmerged parallel `path: 1` branch requires a `path: 1` `output` block at `position: 13` (`C63_OutputHost`, `P35_OutputPath2A`, `P35_OutputPath2B`, `P35_OutputPath2A_B`, or `P35_OutputNone`).
 - **Snapshots**: Array of `8` snapshot objects (`{ name, color, source, tempo, valid }`).
 
-  - **Multi-Split / Multi-Merge Linking (`hsp-encoder.ts` v1.9.4)**: Supports multiple sequential `Split -> Merge` (`P35_AppDSPJoin`) loops on a single flow with span-aware `path: 1` auto-positioning (keeping Path B blocks inside their parent `Split..Merge` column span when positions are omitted), cross-split stereo propagation, and bidirectional `endpoint` + `branch` wiring on both closed `Split <-> Merge` loops and unmerged Path B outputs.
+  - **Multi-Split / Multi-Merge Linking (`hsp-encoder.ts` v1.9.5)**: Supports multiple sequential `Split -> Merge` (`P35_AppDSPJoin`) loops on a single flow with two-phase span-aware `path: 1` auto-positioning (keeping Path B blocks inside their parent `Split..Merge` column span whether listed inline or path-grouped after all `path: 0` blocks), centered `A Pan = 0.5` / `B Pan = 0.5` stereo Merge defaults, cross-split stereo propagation, and bidirectional `endpoint` + `branch` wiring on both closed `Split <-> Merge` loops and unmerged Path B outputs.
 
 ## Reference Template Preset (`docs/`)
 - **Paired Canonical Reference**:
