@@ -33,6 +33,10 @@ A local Next.js web application that generates, inspects, and refines **Line 6 H
    ```
    Open [http://localhost:3000/](http://localhost:3000/).
 
+## Reference Preset & Documentation
+- `docs/000_Like a Stone.hsp` — Canonical 2-flow, dual-`Split Y` reference template preset.
+- `docs/helix_native_preset_configuration_000_like_a_stone.md` — Companion configuration guide documenting the exact routing, pan/balance values, `18 ms` Haas dual-cab widening, and stored Flow 2 parameters in `docs/000_Like a Stone.hsp` (see `docs/README.md` for AI tool guidance).
+
 ## Scripts
 - `npm run dev` — Start Next.js dev server on `http://localhost:3000/`
 - `npm run build` — Production build

@@ -14,6 +14,7 @@ import {
   isKnownMonoCollapseFxModel,
   isModelAllowedForVersion,
   isStereoEffectModel,
+  normalizeRoutingModelAlias,
   resolveChannelSiblingModel,
   validateAndClampParams,
 } from './helix-catalog'
@@ -34,6 +35,13 @@ export interface HighLevelBlockSpec {
   dualCabSlot?: HighLevelSlotSpec
 }
 
+export interface HighLevelInputParams {
+  Trim?: number
+  noiseGate?: boolean
+  threshold?: number
+  decay?: number
+}
+
 export interface HighLevelOutputParams {
   gain?: number
   pan?: number
@@ -42,6 +50,9 @@ export interface HighLevelOutputParams {
 export interface HighLevelFlowSpec {
   blocks: HighLevelBlockSpec[]
   inputModelId?: string
+  inputParams?: HighLevelInputParams
+  path1InputModelId?: string
+  path1InputParams?: HighLevelInputParams
   outputModelId?: string
   outputParams?: HighLevelOutputParams
   path1OutputModelId?: string
@@ -51,6 +62,10 @@ export interface HighLevelFlowSpec {
 export interface HighLevelPresetSpec {
   name: string
   topology?: 'standard' | 'parallel_join' | 'wet_dry' | 'wdw'
+  flow0SplitModelId?: string
+  flow0SplitParams?: Record<string, number | boolean | string>
+  flow1SplitModelId?: string
+  flow1SplitParams?: Record<string, number | boolean | string>
   tempo?: number
   activeSnapshot?: number
   inputLevel?: number
@@ -136,6 +151,43 @@ export function sanitizeHspFilename(name: string): string {
   return `${cleaned || 'Helix_Stadium_Preset'}.hsp`
 }
 
+const VERIFIED_SPLIT_MODELS = new Set([
+  'P35_AppDSPSplitY',
+  'P35_AppDSPSplitAB',
+  'P35_AppDSPSplitXOver',
+  'P35_AppDSPSplitDyn',
+])
+
+function buildResolvedSplitBlockSpec(
+  requestedModelId: string | undefined,
+  requestedParams: Record<string, number | boolean | string> | undefined,
+  position: number,
+  defaultModel: 'P35_AppDSPSplitAB' | 'P35_AppDSPSplitY'
+): HighLevelBlockSpec {
+  const norm = requestedModelId ? normalizeRoutingModelAlias(requestedModelId) : defaultModel
+  const modelId = VERIFIED_SPLIT_MODELS.has(norm) ? norm : defaultModel
+  const defaultParams: Record<string, number | boolean | string> =
+    modelId === 'P35_AppDSPSplitY'
+      ? { BalanceA: 0.5, BalanceB: 0.5, enable: true }
+      : modelId === 'P35_AppDSPSplitXOver'
+        ? { Frequency: 650, Reverse: false, enable: true }
+        : modelId === 'P35_AppDSPSplitDyn'
+          ? { Threshold: -30, Attack: 0.01, Decay: 0.2, Reverse: false, enable: true }
+          : { RouteTo: 0.5, enable: true }
+  return {
+    modelId,
+    type: 'split',
+    path: 0,
+    position,
+    enabled: true,
+    params: {
+      ...defaultParams,
+      ...(requestedParams ?? {}),
+      enable: true,
+    },
+  }
+}
+
 export function encodeHspPreset(
   spec: HighLevelPresetSpec,
   targetVersion?: string
@@ -154,20 +206,26 @@ export function encodeHspPreset(
     const pivotIdx = cabIdx >= 0 ? cabIdx : ampIdx
     const coreBlocks: HighLevelBlockSpec[] = []
     const wetCandidates: HighLevelBlockSpec[] = []
+    const explicitSplits: HighLevelBlockSpec[] = []
 
     srcBlocks.forEach((blk, idx) => {
-      const m = getModel(blk.modelId)
-      const bType = inferBlockType(blk.modelId, blk.type)
+      const normBlkId = normalizeRoutingModelAlias(blk.modelId)
+      const m = getModel(normBlkId)
+      const bType = inferBlockType(normBlkId, blk.type)
+      if (bType === 'split') {
+        explicitSplits.push({ ...blk, modelId: normBlkId, type: 'split' })
+        return
+      }
       const isPostCoreWet =
         pivotIdx >= 0 &&
         idx > pivotIdx &&
         bType === 'fx' &&
-        blk.modelId !== 'VIC_DelayPolySustain' &&
+        normBlkId !== 'VIC_DelayPolySustain' &&
         (m?.category === 'delay' || m?.category === 'reverb' || m?.category === 'modulation')
       if (isPostCoreWet) {
-        wetCandidates.push(blk)
+        wetCandidates.push({ ...blk, modelId: normBlkId })
       } else {
-        coreBlocks.push({ ...blk, path: 0, position: undefined })
+        coreBlocks.push({ ...blk, modelId: normBlkId, path: 0, position: undefined })
       }
     })
 
@@ -239,25 +297,29 @@ export function encodeHspPreset(
       )
     }
 
-    coreBlocks.push({
-      modelId: 'P35_AppDSPSplitAB',
-      type: 'split',
-      path: 0,
-      position: 12,
-      enabled: true,
-      params: { RouteTo: 0.5, enable: true },
-    })
+    const resolvedFlow0Split = buildResolvedSplitBlockSpec(
+      spec.flow0SplitModelId ?? explicitSplits[0]?.modelId,
+      spec.flow0SplitParams ?? explicitSplits[0]?.params,
+      12,
+      'P35_AppDSPSplitAB'
+    )
+    coreBlocks.push(resolvedFlow0Split)
 
-    const flow1Blocks: HighLevelBlockSpec[] = [
-      {
-        modelId: 'P35_AppDSPSplitY',
-        type: 'split',
-        path: 0,
-        position: 2,
-        enabled: true,
-        params: { BalanceA: 0.5, BalanceB: 0.5, enable: true },
-      },
-    ]
+    const resolvedBridgeOut = flowsSpec[0].path1OutputModelId
+      ? normalizeRoutingModelAlias(flowsSpec[0].path1OutputModelId)
+      : 'P35_OutputPath2A'
+    const usesDual2ABBridge = resolvedBridgeOut === 'P35_OutputPath2A_B'
+
+    const flow1Blocks: HighLevelBlockSpec[] = usesDual2ABBridge
+      ? []
+      : [
+          buildResolvedSplitBlockSpec(
+            spec.flow1SplitModelId ?? explicitSplits[1]?.modelId,
+            spec.flow1SplitParams ?? explicitSplits[1]?.params,
+            2,
+            'P35_AppDSPSplitY'
+          ),
+        ]
 
     wetCandidates.forEach((wb, wIdx) => {
       const targetPath: 0 | 1 = wIdx % 2 === 0 ? 0 : 1
@@ -286,15 +348,21 @@ export function encodeHspPreset(
 
     flowsSpec = [
       {
-        inputModelId: flowsSpec[0].inputModelId ?? 'C63_InputHost',
+        inputModelId: flowsSpec[0].inputModelId
+          ? normalizeRoutingModelAlias(flowsSpec[0].inputModelId)
+          : 'C63_InputHost',
+        inputParams: flowsSpec[0].inputParams,
         outputModelId: 'C63_OutputHost',
         outputParams: flowsSpec[0].outputParams ?? { gain: 0, pan: 0.5 },
-        path1OutputModelId: 'P35_OutputPath2A',
-        path1OutputParams: { gain: 0, pan: 0.5 },
+        path1OutputModelId: resolvedBridgeOut.startsWith('P35_OutputPath2')
+          ? resolvedBridgeOut
+          : 'P35_OutputPath2A',
+        path1OutputParams: flowsSpec[0].path1OutputParams ?? { gain: 0, pan: 0.5 },
         blocks: coreBlocks,
       },
       {
         inputModelId: 'C63_InputNone',
+        ...(usesDual2ABBridge ? { path1InputModelId: 'C63_InputNone' } : {}),
         outputModelId: 'C63_OutputHost',
         outputParams: { gain: 0, pan: 0.5 },
         path1OutputModelId: 'C63_OutputHost',
@@ -306,8 +374,49 @@ export function encodeHspPreset(
       'Restructured preset into a 2-Flow 3-Bus Kill-Dry Wet/Dry/Wet rig (Flow 1 Dry Host + Path 1B->Flow 2 Dual Mix=1.0 Wet Buses).'
     )
   } else if (spec.topology === 'wdw' && flowsSpec.length === 2) {
+    const f0Blocks = flowsSpec[0].blocks ?? []
+    const f0SplitIdx = f0Blocks.findIndex(
+      (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === 'split'
+    )
+    if (f0SplitIdx >= 0 && spec.flow0SplitModelId) {
+      const existingSplit = f0Blocks[f0SplitIdx]
+      f0Blocks[f0SplitIdx] = buildResolvedSplitBlockSpec(
+        spec.flow0SplitModelId,
+        { ...(existingSplit.params ?? {}), ...(spec.flow0SplitParams ?? {}) },
+        existingSplit.position ?? 12,
+        'P35_AppDSPSplitAB'
+      )
+    } else if (
+      f0SplitIdx < 0 &&
+      !(flowsSpec[0].outputModelId && normalizeRoutingModelAlias(flowsSpec[0].outputModelId).startsWith('P35_OutputPath2'))
+    ) {
+      f0Blocks.push(
+        buildResolvedSplitBlockSpec(
+          spec.flow0SplitModelId,
+          spec.flow0SplitParams,
+          12,
+          'P35_AppDSPSplitAB'
+        )
+      )
+      flowsSpec[0].blocks = f0Blocks
+    }
+    const f1Blocks = flowsSpec[1].blocks ?? []
+    const f1SplitIdx = f1Blocks.findIndex(
+      (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === 'split'
+    )
+    if (f1SplitIdx >= 0 && spec.flow1SplitModelId) {
+      const existingF1Split = f1Blocks[f1SplitIdx]
+      f1Blocks[f1SplitIdx] = buildResolvedSplitBlockSpec(
+        spec.flow1SplitModelId,
+        { ...(existingF1Split.params ?? {}), ...(spec.flow1SplitParams ?? {}) },
+        existingF1Split.position ?? 2,
+        'P35_AppDSPSplitY'
+      )
+    }
     if (!flowsSpec[0].path1OutputModelId) {
       flowsSpec[0].path1OutputModelId = 'P35_OutputPath2A'
+    } else {
+      flowsSpec[0].path1OutputModelId = normalizeRoutingModelAlias(flowsSpec[0].path1OutputModelId)
     }
     if (!flowsSpec[1].inputModelId) {
       flowsSpec[1].inputModelId = 'C63_InputNone'
@@ -350,6 +459,26 @@ export function encodeHspPreset(
     }
   }
 
+  // Pre-normalize routing model aliases across all flows before building cross-flow bridges
+  for (const fs of flowsSpec) {
+    if (fs.inputModelId) fs.inputModelId = normalizeRoutingModelAlias(fs.inputModelId)
+    if (fs.path1InputModelId) fs.path1InputModelId = normalizeRoutingModelAlias(fs.path1InputModelId)
+    if (fs.outputModelId) fs.outputModelId = normalizeRoutingModelAlias(fs.outputModelId)
+    if (fs.path1OutputModelId) fs.path1OutputModelId = normalizeRoutingModelAlias(fs.path1OutputModelId)
+    for (const blk of fs.blocks ?? []) {
+      if (blk && typeof blk.modelId === 'string') {
+        const normBlk = normalizeRoutingModelAlias(blk.modelId)
+        const bType = inferBlockType(normBlk, blk.type)
+        if (bType === 'split' || bType === 'join') {
+          blk.modelId = normBlk
+        }
+      }
+    }
+  }
+
+  let resolvedFlow0OutModel = ''
+  let resolvedFlow0Path1OutModel = ''
+
   const builtFlows: HspFlow[] = flowsSpec.map((flowSpec, flowIdx) => {
     const flow: HspFlow = {}
     let blockCounter = 0
@@ -364,17 +493,40 @@ export function encodeHspPreset(
     const flowJoinCount = (flowSpec.blocks ?? []).filter(
       (b) => inferBlockType(b.modelId, b.type) === 'join'
     ).length
+    const flowHasSplit = flowSplitCount > 0
+    const flowHasJoin = flowJoinCount > 0
     const hasUnjoinedSplit = flowSplitCount > flowJoinCount
     const bridgesSerialToFlow2 =
       flowIdx === 0 &&
       flowsSpec.length === 2 &&
       !hasUnjoinedSplit &&
       !flowSpec.outputModelId &&
+      !flowSpec.path1OutputModelId &&
       (!flowsSpec[1].inputModelId || flowsSpec[1].inputModelId === 'C63_InputNone')
 
-    const inputModel = flowSpec.inputModelId ?? (flowIdx === 0 ? 'C63_InputHost' : 'C63_InputNone')
+    const prevBridgesTo2A =
+      flowIdx === 1 &&
+      (resolvedFlow0OutModel === 'P35_OutputPath2A' ||
+        resolvedFlow0OutModel === 'P35_OutputPath2A_B' ||
+        resolvedFlow0Path1OutModel === 'P35_OutputPath2A' ||
+        resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B')
+    const prevBridgesTo2B =
+      flowIdx === 1 &&
+      (resolvedFlow0OutModel === 'P35_OutputPath2B' ||
+        resolvedFlow0OutModel === 'P35_OutputPath2A_B' ||
+        resolvedFlow0Path1OutModel === 'P35_OutputPath2B' ||
+        resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B')
+
+    const defaultFlow1Path0Input =
+      prevBridgesTo2B && !prevBridgesTo2A && flowHasJoin ? 'C63_InputHost' : 'C63_InputNone'
+    const inputModel =
+      flowSpec.inputModelId ?? (flowIdx === 0 ? 'C63_InputHost' : defaultFlow1Path0Input)
     const outputModel =
       flowSpec.outputModelId ?? (bridgesSerialToFlow2 ? 'P35_OutputPath2A' : 'C63_OutputHost')
+
+    if (flowIdx === 0) {
+      resolvedFlow0OutModel = outputModel
+    }
 
     flow[inputKey] = {
       '@enabled': { value: true },
@@ -382,7 +534,15 @@ export function encodeHspPreset(
       harness: { '@enabled': { value: true } },
       path: 0,
       position: 0,
-      slot: [{ model: inputModel, params: toParamMap(inputModel, { noiseGate: false }) }],
+      slot: [
+        {
+          model: inputModel,
+          params: toParamMap(inputModel, {
+            noiseGate: false,
+            ...(flowSpec.inputParams ?? {}),
+          }),
+        },
+      ],
       type: 'input',
     }
 
@@ -404,15 +564,43 @@ export function encodeHspPreset(
       type: 'output',
     }
 
-    const flowHasSplit = (flowSpec.blocks ?? []).some(
-      (b) => inferBlockType(b.modelId, b.type) === 'split'
-    )
+    const flowHasParallelPathB =
+      flowHasSplit ||
+      flowHasJoin ||
+      Boolean(flowSpec.path1InputModelId) ||
+      Boolean(flowSpec.path1OutputModelId) ||
+      prevBridgesTo2B
     const usedPositions0 = new Set<number>()
     const usedPositions1 = new Set<number>()
+    const findNextFreePosition = (used: Set<number>, startPos: number): number => {
+      let p = Math.max(1, Math.min(12, Math.floor(startPos)))
+      while (used.has(p) && p < 12) {
+        p++
+      }
+      if (!used.has(p)) return p
+      for (let fallback = 12; fallback >= 1; fallback--) {
+        if (!used.has(fallback)) return fallback
+      }
+      return p
+    }
 
-    // Pass 1: Resolve path, non-overlapping position, and block type
+    // Pass 1: Resolve path, span-aware non-overlapping position, and block type
+    //         When `position` is omitted on multi-Split/Merge chains, Path B (`path: 1`) blocks
+    //         stay aligned inside their active `Split..Merge` column span, and each `Merge`
+    //         automatically shifts past both Path A and Path B blocks in that loop.
+    let cursor0 = 1
+    let cursor1 = 1
+    let activeSplitPos: number | null = null
+    let spanMaxPos1 = 0
+
     const stagedBlocks = (flowSpec.blocks ?? []).map((blk) => {
-      const path: 0 | 1 = flowHasSplit && blk.path === 1 ? 1 : 0
+      const bType = inferBlockType(blk.modelId, blk.type)
+      const path: 0 | 1 =
+        bType === 'split' || bType === 'join'
+          ? 0
+          : flowHasParallelPathB && blk.path === 1
+            ? 1
+            : 0
       const usedPositions = path === 0 ? usedPositions0 : usedPositions1
 
       let position: number
@@ -424,36 +612,88 @@ export function encodeHspPreset(
         !usedPositions.has(blk.position)
       ) {
         position = blk.position
+      } else if (bType === 'split') {
+        position = findNextFreePosition(usedPositions0, cursor0)
+      } else if (bType === 'join') {
+        const minJoinPos = Math.max(cursor0, spanMaxPos1 > 0 ? spanMaxPos1 + 1 : 1)
+        position = findNextFreePosition(usedPositions0, minJoinPos)
+      } else if (path === 0) {
+        position = findNextFreePosition(usedPositions0, cursor0)
       } else {
-        position = 1
-        while (usedPositions.has(position) && position < 12) {
-          position++
-        }
+        const minSpanStart = activeSplitPos !== null ? Math.min(12, activeSplitPos + 1) : 1
+        position = findNextFreePosition(usedPositions1, Math.max(cursor1, minSpanStart))
       }
       usedPositions.add(position)
+
+      if (bType === 'split') {
+        activeSplitPos = position
+        cursor0 = Math.max(cursor0, position + 1)
+        cursor1 = Math.max(cursor1, Math.min(12, position + 1))
+        spanMaxPos1 = Math.max(spanMaxPos1, position)
+      } else if (bType === 'join') {
+        activeSplitPos = null
+        cursor0 = Math.max(cursor0, position + 1)
+        cursor1 = Math.max(cursor1, position + 1)
+        spanMaxPos1 = 0
+      } else if (path === 0) {
+        cursor0 = Math.max(cursor0, position + 1)
+      } else {
+        cursor1 = Math.max(cursor1, position + 1)
+        spanMaxPos1 = Math.max(spanMaxPos1, position)
+      }
 
       return {
         blk,
         path,
         position,
-        type: inferBlockType(blk.modelId, blk.type),
+        type: bType,
         effectiveModelId: blk.modelId,
       }
     })
 
-    // Pass 2: Enforce Line 6 Mono/Stereo signal-chain routing per path (in signal order)
+    // Pass 2: Enforce Line 6 Mono/Stereo signal-chain routing per path (in signal order),
+    //         propagating upstream Path A stereo state across each Split into Path B spans.
+    const splitStereoStates: Array<{ position: number; stereo: boolean }> = []
+    const joinPositions = stagedBlocks
+      .filter((sb) => sb.type === 'join')
+      .map((sb) => sb.position)
+      .sort((a, b) => a - b)
+
     for (const activePath of [0, 1] as const) {
       const pathBlocks = stagedBlocks
         .filter((sb) => sb.path === activePath)
         .sort((a, b) => a.position - b.position)
 
-      const lastAmpPos = pathBlocks.reduce(
-        (maxPos, sb) => (sb.type === 'amp' ? Math.max(maxPos, sb.position) : maxPos),
-        -1
-      )
+      const hasDownstreamAmpInSameSpan = (pos: number): boolean => {
+        const nextJoinPos = joinPositions.find((jp) => jp > pos) ?? 14
+        return pathBlocks.some(
+          (cand) => cand.type === 'amp' && cand.position > pos && cand.position < nextJoinPos
+        )
+      }
 
       let stereoActive = false
+      let lastInheritedSplitIdx = -1
       for (const sb of pathBlocks) {
+        if (activePath === 1 && splitStereoStates.length > 0) {
+          let matchedSplitIdx = -1
+          for (let sIdx = 0; sIdx < splitStereoStates.length; sIdx++) {
+            if (splitStereoStates[sIdx].position <= sb.position) {
+              matchedSplitIdx = sIdx
+            }
+          }
+          if (matchedSplitIdx > lastInheritedSplitIdx) {
+            stereoActive = splitStereoStates[matchedSplitIdx].stereo
+            lastInheritedSplitIdx = matchedSplitIdx
+          }
+        }
+
+        if (sb.type === 'split') {
+          if (activePath === 0) {
+            splitStereoStates.push({ position: sb.position, stereo: stereoActive })
+          }
+          continue
+        }
+
         if (sb.type === 'amp') {
           // All Helix amp/preamp heads are mono
           stereoActive = false
@@ -480,8 +720,8 @@ export function encodeHspPreset(
         }
 
         if (sb.type === 'fx') {
-          // 1) Pre-amp zone: normalize *Stereo FX to *Mono before a mono amp head
-          if (lastAmpPos > 0 && sb.position < lastAmpPos) {
+          // 1) Pre-amp zone: normalize *Stereo FX to *Mono before a mono amp head in the same span
+          if (hasDownstreamAmpInSameSpan(sb.position)) {
             if (isStereoEffectModel(sb.effectiveModelId)) {
               const monoSibling = resolveChannelSiblingModel(
                 sb.effectiveModelId,
@@ -614,29 +854,121 @@ export function encodeHspPreset(
       }
     }
 
-    // Pass 4: Auto-create required Path 1 output (position 13) & wire endpoint/branch on unjoined splits
-    if (hasUnjoinedSplit || flowSpec.path1OutputModelId) {
-      const path1HasBlocks = stagedBlocks.some((sb) => sb.path === 1)
+    // Pass 4: Auto-create Path 1 Input (position 0) for standalone Merge / Path 2B / Path 2A+B,
+    //         and Path 1 Output (position 13) for unmerged parallel Path B branches
+    type AssignedStagedBlock = (typeof stagedBlocks)[number] & { assignedKey?: string }
+    const stagedRoutingSorted = (stagedBlocks as AssignedStagedBlock[])
+      .filter((sb) => sb.type === 'split' || sb.type === 'join')
+      .sort((a, b) =>
+        a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
+      )
+
+    let simOpen = false
+    let firstUnsplitJoin: AssignedStagedBlock | undefined
+    for (const rb of stagedRoutingSorted) {
+      if (rb.type === 'split') {
+        simOpen = true
+      } else {
+        if (!simOpen && !firstUnsplitJoin) {
+          firstUnsplitJoin = rb
+        }
+        simOpen = false
+      }
+    }
+
+    const path1HasBlocks = stagedBlocks.some((sb) => sb.path === 1)
+    const needsPath1InputForDualParallel =
+      !flowHasSplit && (Boolean(flowSpec.path1OutputModelId) || path1HasBlocks)
+    const shouldCreatePath1Input =
+      Boolean(flowSpec.path1InputModelId) ||
+      Boolean(firstUnsplitJoin) ||
+      prevBridgesTo2B ||
+      needsPath1InputForDualParallel
+
+    let path1InKey: string | undefined
+    if (shouldCreatePath1Input) {
+      const resolvedPath1InModel =
+        flowSpec.path1InputModelId ??
+        (flowIdx === 1 && prevBridgesTo2B ? 'C63_InputNone' : 'C63_InputHost')
+      path1InKey = nextKey()
+      flow[path1InKey] = {
+        '@enabled': { value: true },
+        ...(firstUnsplitJoin?.assignedKey ? { endpoint: firstUnsplitJoin.assignedKey } : {}),
+        harness: { '@enabled': { value: true } },
+        path: 1,
+        position: 0,
+        slot: [
+          {
+            model: resolvedPath1InModel,
+            params: toParamMap(resolvedPath1InModel, {
+              noiseGate: false,
+              ...(flowSpec.path1InputParams ?? {}),
+            }),
+          },
+        ],
+        type: 'input',
+      }
+    }
+
+    // Wire bidirectional `endpoint` and `branch` pointers across every sequential parallel loop:
+    //   - Closed `Split <-> Merge`: `split.endpoint = joinKey`, `join.endpoint = splitKey`,
+    //     `split.branch = firstPath1BlockInSpan`
+    //   - Standalone `Path 1 Input <-> Merge`: `path1In.endpoint = joinKey`, `join.endpoint = path1InKey`
+    //   - Unmerged trailing `Split` / `Path 1 Input`: wired to Path 1 Output at position 13
+    type OpenParallelOrigin = { kind: 'split' | 'input'; key: string; pos: number }
+    let openOrigin: OpenParallelOrigin | undefined =
+      shouldCreatePath1Input && path1InKey
+        ? { kind: 'input', key: path1InKey, pos: 0 }
+        : undefined
+
+    for (const rb of stagedRoutingSorted) {
+      if (rb.type === 'split' && rb.assignedKey) {
+        openOrigin = { kind: 'split', key: rb.assignedKey, pos: rb.position }
+      } else if (rb.type === 'join' && rb.assignedKey) {
+        const joinKey = rb.assignedKey
+        if (openOrigin && flow[openOrigin.key] && flow[joinKey]) {
+          flow[openOrigin.key].endpoint = joinKey
+          flow[joinKey].endpoint = openOrigin.key
+          if (openOrigin.kind === 'split') {
+            const firstSpanPath1Blk = (stagedBlocks as AssignedStagedBlock[])
+              .filter(
+                (sb) =>
+                  sb.path === 1 &&
+                  sb.position >= openOrigin!.pos &&
+                  sb.position <= rb.position
+              )
+              .sort((a, b) => a.position - b.position)[0]
+            if (firstSpanPath1Blk?.assignedKey) {
+              flow[openOrigin.key].branch = firstSpanPath1Blk.assignedKey
+            }
+          }
+        }
+        openOrigin = undefined
+      }
+    }
+    const hasUnmergedPathB = Boolean(openOrigin)
+
+    if (hasUnmergedPathB || flowSpec.path1OutputModelId) {
       const nextFlowUsesBridgeInput =
         flowIdx === 0 &&
         flowsSpec.length === 2 &&
-        (!flowsSpec[1].inputModelId || flowsSpec[1].inputModelId === 'C63_InputNone')
+        (!flowsSpec[1].inputModelId ||
+          flowsSpec[1].inputModelId === 'C63_InputNone' ||
+          flowsSpec[1].path1InputModelId === 'C63_InputNone')
       const resolvedPath1OutModel =
         flowSpec.path1OutputModelId ??
         (nextFlowUsesBridgeInput && !path1HasBlocks ? 'P35_OutputPath2A' : 'C63_OutputHost')
 
+      if (flowIdx === 0) {
+        resolvedFlow0Path1OutModel = resolvedPath1OutModel
+      }
+
       const path1OutKey = nextKey()
-      const unjoinedSplits = stagedBlocks
-        .filter((sb) => sb.type === 'split')
-        .sort((a, b) => a.position - b.position)
-      const lastSplit = unjoinedSplits[unjoinedSplits.length - 1] as
-        | ((typeof stagedBlocks)[number] & { assignedKey?: string })
-        | undefined
-      const splitKey = lastSplit?.assignedKey
+      const endpointKey = openOrigin?.key ?? path1InKey
 
       flow[path1OutKey] = {
         '@enabled': { value: true },
-        ...(splitKey ? { endpoint: splitKey } : {}),
+        ...(endpointKey ? { endpoint: endpointKey } : {}),
         harness: { '@enabled': { value: true } },
         path: 1,
         position: 13,
@@ -652,16 +984,18 @@ export function encodeHspPreset(
         type: 'output',
       }
 
-      if (splitKey && flow[splitKey]) {
-        flow[splitKey].endpoint = path1OutKey
-        const firstPath1Blk = stagedBlocks
-          .filter((sb) => sb.path === 1 && sb.position >= (lastSplit?.position ?? 1))
-          .sort((a, b) => a.position - b.position)[0] as
-          | ((typeof stagedBlocks)[number] & { assignedKey?: string })
-          | undefined
-        if (firstPath1Blk?.assignedKey) {
-          flow[splitKey].branch = firstPath1Blk.assignedKey
+      if (openOrigin && flow[openOrigin.key]) {
+        flow[openOrigin.key].endpoint = path1OutKey
+        if (openOrigin.kind === 'split') {
+          const firstPath1Blk = (stagedBlocks as AssignedStagedBlock[])
+            .filter((sb) => sb.path === 1 && sb.position >= openOrigin!.pos)
+            .sort((a, b) => a.position - b.position)[0]
+          if (firstPath1Blk?.assignedKey) {
+            flow[openOrigin.key].branch = firstPath1Blk.assignedKey
+          }
         }
+      } else if (path1InKey && flow[path1InKey] && !flow[path1InKey].endpoint) {
+        flow[path1InKey].endpoint = path1OutKey
       }
     }
 

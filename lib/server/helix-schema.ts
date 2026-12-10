@@ -189,9 +189,13 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
     const occupiedCoords = new Set<string>()
     let inputCount = 0
     let outputCount = 0
+    let hasPath0Input = false
+    let hasPath1Input = false
+    let hasPath0Output = false
     let hasPath1Output = false
     let splitCount = 0
     let joinCount = 0
+    const routingBlocks: Array<{ blockKey: string; type: 'split' | 'join'; position: number }> = []
 
     for (const [blockKey, block] of Object.entries(flowObj)) {
       if (!block || typeof block !== 'object') {
@@ -221,12 +225,19 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
       // Endpoint & slot rules
       if (block.type === 'input') {
         inputCount++
+        if (block.path === 0 && block.position === 0) {
+          hasPath0Input = true
+        } else if (block.path === 1 && block.position === 0) {
+          hasPath1Input = true
+        }
         if (block.position !== 0) {
           errors.push(`flow[${flowIdx}].${blockKey} input block must be at position 0`)
         }
       } else if (block.type === 'output') {
         outputCount++
-        if (block.path === 1 && block.position === 13) {
+        if (block.path === 0 && block.position === 13) {
+          hasPath0Output = true
+        } else if (block.path === 1 && block.position === 13) {
           hasPath1Output = true
         }
         if (block.position !== 13) {
@@ -238,8 +249,14 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
         }
       }
 
-      if (block.type === 'split') splitCount++
-      if (block.type === 'join') joinCount++
+      if (block.type === 'split') {
+        splitCount++
+        routingBlocks.push({ blockKey, type: 'split', position: block.position })
+      }
+      if (block.type === 'join') {
+        joinCount++
+        routingBlocks.push({ blockKey, type: 'join', position: block.position })
+      }
       if (PROCESSING_TYPES.has(block.type)) {
         totalProcessingBlocks++
       }
@@ -254,16 +271,33 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
       }
     }
 
-    if (inputCount === 0) {
-      errors.push(`flow[${flowIdx}] is missing an input block (position 0)`)
+    if (inputCount === 0 || !hasPath0Input) {
+      errors.push(`flow[${flowIdx}] is missing a path 0 input block (position 0)`)
     }
-    if (outputCount === 0) {
-      errors.push(`flow[${flowIdx}] is missing an output block (position 13)`)
+    if (outputCount === 0 || !hasPath0Output) {
+      errors.push(`flow[${flowIdx}] is missing a path 0 output block (position 13)`)
     }
-    if (joinCount > splitCount) {
-      errors.push(`flow[${flowIdx}] has more join blocks (${joinCount}) than split blocks (${splitCount})`)
-    } else if (splitCount > joinCount && !hasPath1Output) {
-      errors.push(`flow[${flowIdx}] has unjoined split blocks (splits=${splitCount}, joins=${joinCount}) without a path 1 output at position 13`)
+
+    const sortedRouting = [...routingBlocks].sort((a, b) =>
+      a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
+    )
+    let activeParallelB = hasPath1Input
+    for (const rb of sortedRouting) {
+      if (rb.type === 'split') {
+        activeParallelB = true
+      } else {
+        if (!activeParallelB) {
+          errors.push(
+            `flow[${flowIdx}] has join/merge block (${rb.blockKey} at position ${rb.position}) without an upstream split or path 1 input block at position 0`
+          )
+        }
+        activeParallelB = false
+      }
+    }
+    if (activeParallelB && !hasPath1Output) {
+      errors.push(
+        `flow[${flowIdx}] has an unmerged parallel path B (splits=${splitCount}, joins=${joinCount}, path1Input=${hasPath1Input}) without a path 1 output at position 13`
+      )
     }
   })
 

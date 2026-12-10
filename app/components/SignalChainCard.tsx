@@ -210,15 +210,22 @@ export default function SignalChainCard({
       {/* Flows & Paths */}
       <div className="space-y-3">
         {summary.flows.map((flow) => {
+          const hasDualInputs = flow.blocks.filter((b) => b.type === 'input').length > 1
           const isNotableOutput = (b: DecodedBlockSummary) =>
             b.type === 'output' &&
             ((b.slots[0]?.modelId ?? '').startsWith('P35_OutputPath2') ||
               (topology?.hostOutputBusCount ?? 1) > 1)
           const pathA = flow.blocks.filter(
-            (b) => b.path === 0 && b.type !== 'input' && (b.type !== 'output' || isNotableOutput(b))
+            (b) =>
+              b.path === 0 &&
+              (b.type !== 'input' || hasDualInputs) &&
+              (b.type !== 'output' || isNotableOutput(b))
           )
           const pathB = flow.blocks.filter(
-            (b) => b.path === 1 && b.type !== 'input' && (b.type !== 'output' || isNotableOutput(b))
+            (b) =>
+              b.path === 1 &&
+              (b.type !== 'input' || hasDualInputs) &&
+              (b.type !== 'output' || isNotableOutput(b))
           )
 
           return (

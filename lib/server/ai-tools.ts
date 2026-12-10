@@ -24,6 +24,7 @@ import {
   isModelAllowedForVersion,
   isStereoEffectModel,
   listModelsByCategory,
+  normalizeRoutingModelAlias,
   parseHelixNoteSyncValue,
   reconcileTimeEffectParams,
   reconcileWhammyPitchParams,
@@ -182,6 +183,11 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
           description:
             'Signal-path routing architecture. Set topology: "wdw" whenever the user asks for a Wet/Dry/Wet (W/D/W) preset so a 3-bus Kill-Dry (Flow 0 Dry Host + Path 1B->Flow 1 Dual Mix=1.0 Wet Buses) rig is wired automatically.',
         },
+        flow0SplitModelId: {
+          type: 'string',
+          description:
+            'Optional Flow 0 split model for W/D/W builds (P35_AppDSPSplitY, P35_AppDSPSplitAB, P35_AppDSPSplitXOver, or P35_AppDSPSplitDyn).',
+        },
         snapshots: {
           type: 'array',
           description: 'Optional up to 8 snapshot overrides ({ name, color, tempo, valid }).',
@@ -205,12 +211,17 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
               inputModelId: {
                 type: 'string',
                 description:
-                  'Optional input model (default C63_InputHost on Flow 0, C63_InputNone on bridged Flow 1).',
+                  'Optional Path A input model (default C63_InputHost on Flow 0, C63_InputNone on bridged Flow 1).',
+              },
+              path1InputModelId: {
+                type: 'string',
+                description:
+                  'Optional Path B input model (C63_InputHost or C63_InputNone) for standalone Merge (P35_AppDSPJoin) or Path 2B / Path 2A+B cross-flow routing.',
               },
               outputModelId: {
                 type: 'string',
                 description:
-                  'Optional Path A output model (default C63_OutputHost, or P35_OutputPath2A for serial cross-flow bridge).',
+                  'Optional Path A output model (C63_OutputHost, P35_OutputPath2A, P35_OutputPath2B, P35_OutputPath2A_B, or P35_OutputNone).',
               },
               outputParams: {
                 type: 'object',
@@ -220,7 +231,7 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
               path1OutputModelId: {
                 type: 'string',
                 description:
-                  'Optional Path B output model for unjoined splits (P35_OutputPath2A to feed Flow 1, or C63_OutputHost).',
+                  'Optional Path B output model for unjoined splits (P35_OutputPath2A, P35_OutputPath2B, P35_OutputPath2A_B, C63_OutputHost, or P35_OutputNone).',
               },
               path1OutputParams: {
                 type: 'object',
@@ -229,6 +240,8 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
               },
               blocks: {
                 type: 'array',
+                description:
+                  'Ordered processing, split, and join blocks. For multi-Split/Merge parallel chains on one flow, list blocks left-to-right in signal order (Split N on path 0 -> Path A/B blocks for Loop N -> P35_AppDSPJoin on path 0 -> next serial block -> Split N+1 ...); omitted path: 1 positions auto-align inside each loop span and closed Split <-> Merge endpoints link automatically.',
                 items: {
                   type: 'object',
                   required: ['modelId'],
@@ -435,14 +448,15 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 - **Preset Topology Awareness**: Every active preset includes a deterministic \`topology\` summary (\`Single-Path Series\`, \`Parallel Split -> Join\`, \`Dual-Flow Series\`, \`2-Bus Wet/Dry\`, \`3-Bus Dry + Semi-Wet (Hybrid W/D/W)\`, or \`True Wet/Dry/Wet (3-Bus Kill-Dry)\`). Report it accurately whenever asked what signal path a preset uses.
 - **Generating New W/D/W Presets From Scratch**: Pass \`topology: "wdw"\` in \`generate_helix_preset\`. You can either provide a single core chain (\`[pre-amp *Mono FX, Amp, Cab, Stereo Delay, Stereo Reverb]\` — the encoder automatically builds Flow 0 Dry + \`P35_AppDSPSplitAB\` -> \`P35_OutputPath2A\` -> Flow 1 \`C63_InputNone\` + \`P35_AppDSPSplitY\` Dual \`Mix: 1.0\` Kill-Dry Wet Buses) OR specify both \`flows\` explicitly.
 - **Converting an Existing Preset (e.g. \`000_Like a Stone\`) to True W/D/W**:
-  - If the preset already has a 2-flow 3-bus split skeleton (\`Flow 0\` \`P35_AppDSPSplitAB\` + \`P35_OutputPath2A\` -> \`Flow 1\` \`P35_AppDSPSplitY\`): use \`modify_helix_template\` to keep \`0:b11\` \`RouteTo: 0.5\` (50/50 dry vs. wet feed), enable BOTH Flow 1 parallel wet branches (e.g. \`1:b07\` Reverb AND \`1:b14\` Stereo Delay), set \`Mix: 1.0\` (**100% Kill-Dry**) on both wet FX so zero dry signal leaks through Flow 1, trim wet \`Level\`s (around \`-6 dB\`), and bypass pre-split Flow 1 Tremolo/Rotary if pure un-chopped W/D/W ambience is desired. (When \`lockStructure=false\`, you may also pan Flow 1 \`C63_OutputHost\` buses \`pan: 0.0\` Left / \`1.0\` Right if L/C/R separation is requested.)
+  - If the preset already has a 2-flow 3-bus split skeleton (\`Flow 0\` \`P35_AppDSPSplitY\` or \`P35_AppDSPSplitAB\` + \`P35_OutputPath2A\`/\`2B\`/\`2A_B\` -> \`Flow 1\` parallel wet branches): use \`modify_helix_template\` to preserve Flow 0's existing split (leave \`P35_AppDSPSplitY\` untouched at \`BalanceA/B: 0.5\`, or keep \`P35_AppDSPSplitAB\` \`RouteTo: 0.5\`), enable BOTH Flow 1 parallel wet branches (e.g. \`1:b07\` Reverb AND \`1:b14\` Stereo Delay), set \`Mix: 1.0\` (**100% Kill-Dry**) on both wet FX so zero dry signal leaks through Flow 1, trim wet \`Level\`s (around \`-6 dB\`), and bypass pre-split Flow 1 Tremolo/Rotary if pure un-chopped W/D/W ambience is desired. (When \`lockStructure=false\`, you may also pan Flow 1 \`C63_OutputHost\` buses \`pan: 0.0\` Left / \`1.0\` Right if L/C/R separation is requested, or route cross-flow outputs to \`P35_OutputPath2A\`, \`P35_OutputPath2B\`, or \`P35_OutputPath2A_B\`.)
   - If the active preset is a 1-flow chain (or lacks a 3-bus W/D/W skeleton) and \`lockStructure=false\`: call \`generate_helix_preset\` with \`topology: "wdw"\` carrying over the active amp, cab, drives, and tempo.
   - If the active preset lacks a 3-bus W/D/W skeleton (e.g. 1-flow serial or Split->Join) and \`lockStructure=true\`: do NOT fake W/D/W by setting \`Mix: 1.0\` on serial FX; explain that adding parallel splits, cross-flow \`P35_OutputPath2A\` routing, and extra Host outputs requires unchecking **Lock Structure**.
 
 ## Parallel Split & Join Routing Parameters
 - **Split A/B (\`P35_AppDSPSplitAB\`)**: \`RouteTo\` (\`0.0\`..\`1.0\`) balances signal between Path A (\`0.0\`=100% Path A), Even (\`0.5\`=50/50), and Path B (\`1.0\`=100% Path B). On dual-flow presets where Path B feeds Flow 1 (e.g., Flow 1 tremolo/rotary/reverb), setting \`RouteTo: 1.0\` sends 100% of signal through Flow 1 for full-depth tremolo/rotary without dry Path A bleed, while \`0.5\` blends dry + wet in parallel.
 - **Split Y (\`P35_AppDSPSplitY\`) / Crossover (\`P35_AppDSPSplitXOver\`) / Dynamic (\`P35_AppDSPSplitDyn\`)**: Tune \`Frequency\` (Hz) on Crossover or \`Threshold\`/\`Attack\`/\`Decay\` on Dynamic Split as needed, while preserving stereo \`BalanceA\`/\`BalanceB\` and keeping \`enable: true\`.
-- **Join / Mixer (\`P35_AppDSPJoin\`)**: Adjust \`A Level\`, \`B Level\`, and \`Level\` (dB) to balance parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase.
+- **Join / Mixer (\`P35_AppDSPJoin\`, UI: Merge)**: Adjust \`A Level\`, \`B Level\`, \`A Pan\`, \`B Pan\`, and \`Level\` (dB) to balance parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase. A standalone \`P35_AppDSPJoin\` without an upstream \`Split\` automatically creates a Path B Input block (\`path1InputModelId\`: \`C63_InputHost\` or \`C63_InputNone\` when fed by \`P35_OutputPath2B\`/\`P35_OutputPath2A_B\`).
+- **Multiple Sequential Splits & Merges on One Flow**: Helix Stadium Native allows multiple sequential \`Split\` -> \`Merge\` (\`P35_AppDSPJoin\`) loops on a single flow (within the 12 horizontal columns \`position: 1..12\`, where each \`Split\` and \`Merge\` takes 1 slot on \`path: 0\`). Example: \`Split 1\` (\`path: 0, pos: 1\`) -> parallel Amps (\`path: 0, pos: 2\` & \`path: 1, pos: 2\`) -> \`Merge 1\` (\`path: 0, pos: 3\`) -> \`Dual Cab\` (\`path: 0, pos: 4\`) -> \`Split 2\` (\`path: 0, pos: 5\`) -> parallel Delay (\`path: 0, pos: 6\`) & Reverb (\`path: 1, pos: 6\`) -> \`Merge 2\` (\`path: 0, pos: 7\`). List blocks strictly in left-to-right signal order (all \`Split\`/\`Merge\` blocks on \`path: 0\`, parallel branch blocks on \`path: 1\` inside their loop's \`splitPos < pos < joinPos\` span); if a multi-stage chain needs more than 12 columns on Path A, bridge into **Flow 2** via \`P35_OutputPath2A\` (or \`P35_OutputPath2A_B\`).
 
 ## Song Tuning, Pitch Shifters & Amp Matching
 - **Report Song Tuning**: When adapting a preset to a specific song or artist, always state the song's recorded guitar tuning (e.g., E Standard, Eb Standard, Drop D) in your final summary.
@@ -903,6 +917,104 @@ const VENDOR_PREFIX_RE = /^(?:Agoura|HD2|HX2|VIC|L6SPB|P35|C63)_/i
  * Resolves an unfound/guessed model ID (e.g. prefix swap `VIC_TremoloOpticalTremMono`
  * instead of `HD2_TremoloOpticalTremMono`) against the verified catalog for `targetVersion`.
  */
+export interface RequestedWdwSplitPreference {
+  flow0SplitModelId?: string
+  flow0SplitParams?: Record<string, number | boolean | string>
+  flow1SplitModelId?: string
+  flow1SplitParams?: Record<string, number | boolean | string>
+}
+
+/**
+ * Extracts explicit user preferences for Helix Stadium Split types (`Split Y`, `Split A/B`,
+ * `Split Crossover`, `Split Dynamic`) and their key routing parameters when building presets.
+ */
+export function parseRequestedWdwSplitPreference(text: string): RequestedWdwSplitPreference {
+  const clean = stripPresetContext(text || '')
+  if (!clean.trim()) return {}
+
+  const detectSplitInSegment = (
+    seg: string
+  ): { modelId: string; params?: Record<string, number | boolean | string> } | undefined => {
+    if (/\b(?:P35_AppDSPSplitXOver|split\s*>?\s*(?:crossover|x-?over))\b/i.test(seg)) {
+      const params: Record<string, number | boolean | string> = {}
+      const freqM = /\b(\d{2,5}(?:\.\d+)?)\s*hz\b/i.exec(seg)
+      if (freqM) params.Frequency = Number(freqM[1])
+      if (/\breverse\s*[:=]?\s*(?:on|true)\b/i.test(seg)) params.Reverse = true
+      else if (/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(seg)) params.Reverse = false
+      return { modelId: 'P35_AppDSPSplitXOver', ...(Object.keys(params).length ? { params } : {}) }
+    }
+    if (/\b(?:P35_AppDSPSplitDyn|split\s*>?\s*dynamic|dynamic\s+split)\b/i.test(seg)) {
+      const params: Record<string, number | boolean | string> = {}
+      const thrM = /\bthreshold\s*[:=]?\s*(-?\d+(?:\.\d+)?)\s*(?:db)?\b/i.exec(seg)
+      if (thrM) {
+        const rawT = Number(thrM[1])
+        params.Threshold = rawT > 0 ? -rawT : rawT
+      }
+      const atkM = /\battack\s*[:=]?\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(seg)
+      if (atkM) params.Attack = Number((Number(atkM[1]) / 1000).toFixed(4))
+      const decM = /\bdecay\s*[:=]?\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(seg)
+      if (decM) params.Decay = Number((Number(decM[1]) / 1000).toFixed(4))
+      if (/\breverse\s*[:=]?\s*(?:on|true)\b/i.test(seg)) params.Reverse = true
+      else if (/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(seg)) params.Reverse = false
+      return { modelId: 'P35_AppDSPSplitDyn', ...(Object.keys(params).length ? { params } : {}) }
+    }
+    if (/\b(?:P35_AppDSPSplitAB|split\s*>?\s*a\s*\/\s*b)\b/i.test(seg)) {
+      const params: Record<string, number | boolean | string> = {}
+      const rtM = /\broute\s*to\s*(?:set\s*to\s*)?[:=]?\s*(0(?:\.\d+)?|1(?:\.0+)?)\b/i.exec(seg)
+      if (rtM) params.RouteTo = Number(rtM[1])
+      return { modelId: 'P35_AppDSPSplitAB', ...(Object.keys(params).length ? { params } : {}) }
+    }
+    if (/\b(?:P35_AppDSPSplitY|split\s*>?\s*y)\b/i.test(seg)) {
+      const params: Record<string, number | boolean | string> = {}
+      const balAM = /\bbalance\s*a\s*[:=]?\s*(0(?:\.\d+)?|1(?:\.0+)?)\b/i.exec(seg)
+      const balBM = /\bbalance\s*b\s*[:=]?\s*(0(?:\.\d+)?|1(?:\.0+)?)\b/i.exec(seg)
+      if (balAM) params.BalanceA = Number(balAM[1])
+      if (balBM) params.BalanceB = Number(balBM[1])
+      return { modelId: 'P35_AppDSPSplitY', ...(Object.keys(params).length ? { params } : {}) }
+    }
+    return undefined
+  }
+
+  const out: RequestedWdwSplitPreference = {}
+
+  if (/\bsplit\s*>?\s*y\s+on\s+both\s+flows\b|\bboth\s+flows[^.\n]{0,40}\bsplit\s*>?\s*y\b/i.test(clean)) {
+    out.flow0SplitModelId = 'P35_AppDSPSplitY'
+    out.flow1SplitModelId = 'P35_AppDSPSplitY'
+    return out
+  }
+
+  const flow2Idx = clean.search(/\bflow\s*2\b|\bsecond\s+flow\b|\bpath\s*2a?\b.{0,20}\binput\s+none\b/i)
+  if (flow2Idx > 0) {
+    const f0Seg = clean.slice(0, flow2Idx)
+    const f1Seg = clean.slice(flow2Idx)
+    const f0Hit = detectSplitInSegment(f0Seg)
+    const f1Hit = detectSplitInSegment(f1Seg)
+    if (f0Hit) {
+      out.flow0SplitModelId = f0Hit.modelId
+      if (f0Hit.params) out.flow0SplitParams = f0Hit.params
+    }
+    if (f1Hit) {
+      out.flow1SplitModelId = f1Hit.modelId
+      if (f1Hit.params) out.flow1SplitParams = f1Hit.params
+    }
+    return out
+  }
+
+  const singleHit = detectSplitInSegment(clean)
+  if (singleHit) {
+    const explicitlyFlow2Only =
+      /\b(?:on|in|for)\s+flow\s*2\b/i.test(clean) && !/\bflow\s*(?:0|1)\b/i.test(clean)
+    if (explicitlyFlow2Only) {
+      out.flow1SplitModelId = singleHit.modelId
+      if (singleHit.params) out.flow1SplitParams = singleHit.params
+    } else {
+      out.flow0SplitModelId = singleHit.modelId
+      if (singleHit.params) out.flow0SplitParams = singleHit.params
+    }
+  }
+  return out
+}
+
 export function resolveVerifiedModelMatches(
   rawId: string,
   targetVersion?: string
@@ -912,6 +1024,17 @@ export function resolveVerifiedModelMatches(
 } {
   const trimmed = rawId.trim()
   if (!trimmed) return { suggestions: [] }
+
+  const aliasedRoutingId = normalizeRoutingModelAlias(trimmed)
+  if (aliasedRoutingId !== trimmed) {
+    const aliasedModel = getModel(aliasedRoutingId)
+    if (aliasedModel && aliasedModel.verifiedParams) {
+      return {
+        exactStemModel: aliasedModel,
+        suggestions: [aliasedModel.model],
+      }
+    }
+  }
 
   const rawStem = trimmed.replace(VENDOR_PREFIX_RE, '')
   const stemLower = rawStem.toLowerCase()
@@ -2443,7 +2566,9 @@ export function applyModifyHelixTemplate(
           `Skipped model change on ${flowIdx}:${blockKey} (${targetSlot.model} -> ${nextModelId}) while lockStructure=true`
         )
       } else {
-        let resolvedNextModelId = nextModelId
+        let resolvedNextModelId = isRoutingBlock
+          ? normalizeRoutingModelAlias(nextModelId)
+          : nextModelId
         let newModelEntry = getModel(resolvedNextModelId)
         if (!newModelEntry || !newModelEntry.verifiedParams) {
           const resolved = resolveVerifiedModelMatches(resolvedNextModelId, targetVersion)
@@ -2755,7 +2880,16 @@ export function applyModifyHelixTemplate(
         for (const pKey of Object.keys(filteredParams)) {
           const pSchema = modelEntry.params[pKey]
           if (!pSchema) {
+            const rawVal = filteredParams[pKey]
             delete filteredParams[pKey]
+            if (
+              targetSlot.model === 'P35_AppDSPSplitY' &&
+              pKey.toLowerCase() === 'routeto' &&
+              Number(rawVal) === 0.5
+            ) {
+              // Harmless no-op: Split Y already routes an even 50/50 unity stereo split at BalanceA/B=0.5
+              continue
+            }
             droppedParams.push(
               `${flowIdx}:${blockKey} (${targetSlot.model}) ignored unknown param '${pKey}'`
             )
@@ -3478,6 +3612,21 @@ async function executeHelixTool(
     if (!spec.topology && userRequestsWdwTopology(genUserIntentText)) {
       spec.topology = 'wdw'
     }
+    if (spec.topology === 'wdw') {
+      const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
+      if (!spec.flow0SplitModelId && splitPref.flow0SplitModelId) {
+        spec.flow0SplitModelId = splitPref.flow0SplitModelId
+        if (!spec.flow0SplitParams && splitPref.flow0SplitParams) {
+          spec.flow0SplitParams = splitPref.flow0SplitParams
+        }
+      }
+      if (!spec.flow1SplitModelId && splitPref.flow1SplitModelId) {
+        spec.flow1SplitModelId = splitPref.flow1SplitModelId
+        if (!spec.flow1SplitParams && splitPref.flow1SplitParams) {
+          spec.flow1SplitParams = splitPref.flow1SplitParams
+        }
+      }
+    }
     const allowSymWhammy = userRequestsSymmetricWhammyBar(genUserIntentText)
     const allowDryStart = userRequestsWhammyDryStart(genUserIntentText)
     const whammyPreWarnings: string[] = []
@@ -3539,18 +3688,22 @@ async function executeHelixTool(
 
     if (isLocal) {
       const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+      const includeParallelRouting = Boolean(
+        decoded.summary.topology?.isWdwFamily ||
+          decoded.summary.topology?.kind === 'parallel_split_join' ||
+          decoded.summary.topology?.kind === 'parallel_dual_output'
+      )
       const compactFinalBlocks = decoded.summary.flows.flatMap((f) =>
         f.blocks
           .filter(
             (b) =>
               b.type !== 'input' &&
               b.type !== 'output' &&
-              b.type !== 'split' &&
-              b.type !== 'join'
+              ((b.type !== 'split' && b.type !== 'join') || includeParallelRouting)
           )
           .map(
             (b) =>
-              `${f.flowIndex}:${b.blockKey} (${b.type}): ${formatBlockSlotsForLocal(
+              `${f.flowIndex}:${b.blockKey} (${b.type}, p${b.path}@${b.position}): ${formatBlockSlotsForLocal(
                 b,
                 b.type === 'cab' && b.slots.length > 1
               )} [${b.enabled ? 'ON' : 'OFF'}]`
@@ -4402,7 +4555,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                   b.type !== 'input' &&
                   b.type !== 'output' &&
                   ((b.type !== 'split' && b.type !== 'join') ||
-                    Boolean(generatedHsp?.summary.topology?.isWdwFamily))
+                    Boolean(generatedHsp?.summary.topology?.isWdwFamily) ||
+                    generatedHsp?.summary.topology?.kind === 'parallel_split_join' ||
+                    generatedHsp?.summary.topology?.kind === 'parallel_dual_output')
               )
               .map(
                 (b) =>

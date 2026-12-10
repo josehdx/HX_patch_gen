@@ -85,13 +85,18 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
 
   const f0 = flows[0]
   const f1 = flows[1]
-  const f0BridgeOut = f0?.blocks.find(
+  const f0BridgeOuts = (f0?.blocks ?? []).filter(
     (b) => b.type === 'output' && (b.slots[0]?.modelId ?? '').startsWith('P35_OutputPath2')
   )
-  const f1Input = f1?.blocks.find((b) => b.type === 'input')
+  const f0BridgeOut = f0BridgeOuts[0]
+  const f1Inputs = (f1?.blocks ?? []).filter((b) => b.type === 'input')
   const f1ReadsBridge =
     Boolean(f1) &&
-    (f1Input?.slots[0]?.modelId === 'C63_InputNone' || f1Input?.slots[0]?.modelId === 'P35_InputNone')
+    (f1Inputs.length === 0 ||
+      f1Inputs.some(
+        (inp) =>
+          inp.slots[0]?.modelId === 'C63_InputNone' || inp.slots[0]?.modelId === 'P35_InputNone'
+      ))
   const crossFlowBridge = Boolean(f0BridgeOut && f1ReadsBridge)
 
   const f0Split = f0?.blocks.find((b) => b.type === 'split')
@@ -104,8 +109,12 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
   )
 
   for (const flow of flows) {
-    const splits = flow.blocks.filter((b) => b.type === 'split')
-    const joins = flow.blocks.filter((b) => b.type === 'join')
+    const splits = flow.blocks
+      .filter((b) => b.type === 'split')
+      .sort((a, b) => a.position - b.position)
+    const joins = flow.blocks
+      .filter((b) => b.type === 'join')
+      .sort((a, b) => a.position - b.position)
     const unjoinedSplitPos =
       splits.length > joins.length ? (splits[splits.length - 1]?.position ?? 0) : -1
 
@@ -120,10 +129,20 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
           ? (outBlk.slots[0].params.gain as number)
           : 0
 
+      if (outModel === 'P35_OutputNone' || outModel === 'C63_OutputNone') {
+        continue
+      }
+
       if (outModel.startsWith('P35_OutputPath2')) {
+        const bridgeDest =
+          outModel === 'P35_OutputPath2B'
+            ? 'Flow 2B'
+            : outModel === 'P35_OutputPath2A_B'
+              ? 'Flow 2A+B'
+              : 'Flow 2A'
         buses.push({
           busIndex: 0,
-          label: `Flow ${flow.flowIndex + 1}${outBlk.path === 0 ? 'A' : 'B'} -> Flow 2 Bridge`,
+          label: `Flow ${flow.flowIndex + 1}${outBlk.path === 0 ? 'A' : 'B'} -> ${bridgeDest} Bridge`,
           role: 'bridge',
           flowIndex: flow.flowIndex,
           path: outBlk.path,
@@ -245,10 +264,20 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
   const hasDualCab = flows.some((f) =>
     f.blocks.some((b) => b.type === 'cab' && b.slots.length >= 2)
   )
+  const maxClosedLoopsPerFlow = flows.reduce((maxLoops, f) => {
+    const sc = f.blocks.filter((b) => b.type === 'split').length
+    const jc = f.blocks.filter((b) => b.type === 'join').length
+    return Math.max(maxLoops, Math.min(sc, jc))
+  }, 0)
   const hasSplitJoin = flows.some((f) => {
     const sc = f.blocks.filter((b) => b.type === 'split').length
     const jc = f.blocks.filter((b) => b.type === 'join').length
     return sc > 0 && jc >= sc
+  })
+  const hasStandaloneMerge = flows.some((f) => {
+    const sc = f.blocks.filter((b) => b.type === 'split').length
+    const jc = f.blocks.filter((b) => b.type === 'join').length
+    return jc > sc
   })
 
   if (hasDryBus && wetFamilyBuses.length >= 2) {
@@ -321,13 +350,25 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
     }
   }
 
-  if (hasSplitJoin) {
+  if (hasSplitJoin || hasStandaloneMerge) {
+    const isMultiStageSplitMerge = maxClosedLoopsPerFlow >= 2
     return {
       kind: 'parallel_split_join',
-      label: 'Parallel Split -> Join Rig',
-      shortBadge: 'Parallel Split -> Join',
-      description:
-        'Splits signal across Path A and Path B in parallel, then merges back through a Join mixer.',
+      label: hasStandaloneMerge && !hasSplitJoin
+        ? 'Parallel Dual-Input -> Merge Rig'
+        : isMultiStageSplitMerge
+          ? `Multi-Stage Parallel Split -> Merge Rig (${maxClosedLoopsPerFlow}x Loops)`
+          : 'Parallel Split -> Join Rig',
+      shortBadge: hasStandaloneMerge && !hasSplitJoin
+        ? 'Parallel Dual-Input -> Merge'
+        : isMultiStageSplitMerge
+          ? `Multi-Split -> Merge (${maxClosedLoopsPerFlow}x)`
+          : 'Parallel Split -> Join',
+      description: hasStandaloneMerge && !hasSplitJoin
+        ? 'Processes Path A and Path B from separate path inputs and mixes them through a Merge block.'
+        : isMultiStageSplitMerge
+          ? `Runs ${maxClosedLoopsPerFlow} sequential Split -> Merge parallel processing stages along the signal path.`
+          : 'Splits signal across Path A and Path B in parallel, then merges back through a Join mixer.',
       crossFlowBridge,
       hostOutputBusCount,
       isWdwFamily: false,

@@ -3,7 +3,7 @@
   "stats": {
     "filesScanned": 273,
     "filesParsed": 273,
-    "uniqueModels": 761,
+    "uniqueModels": 764,
     "maxFlows": 2,
     "pathsSeen": [
       0,
@@ -7337,7 +7337,7 @@
           "valueType": "float",
           "min": null,
           "max": null,
-          "observedMin": -0.000019999999494757503,
+          "observedMin": -1.9999999494757503e-05,
           "observedMax": 0,
           "sampleValue": 0
         },
@@ -8295,7 +8295,7 @@
           "min": null,
           "max": null,
           "observedMin": 0,
-          "observedMax": 0.00005999999848427251,
+          "observedMax": 5.999999848427251e-05,
           "sampleValue": 0
         },
         "Distance": {
@@ -8485,7 +8485,7 @@
           "min": null,
           "max": null,
           "observedMin": 0,
-          "observedMax": 0.00007999999797903001,
+          "observedMax": 7.999999797903001e-05,
           "sampleValue": 0
         },
         "Distance": {
@@ -12030,7 +12030,7 @@
           "valueType": "float",
           "min": null,
           "max": null,
-          "observedMin": 9.014495105930109e-8,
+          "observedMin": 9.014495105930109e-08,
           "observedMax": 2.3000009059906006,
           "sampleValue": 2.3000009059906006
         },
@@ -19234,7 +19234,7 @@
           "min": null,
           "max": null,
           "observedMin": -12.600000381469728,
-          "observedMax": 6.344025749172033e-9,
+          "observedMax": 6.344025749172033e-09,
           "sampleValue": 0
         },
         "Mix": {
@@ -21717,7 +21717,7 @@
           "valueType": "float",
           "min": null,
           "max": null,
-          "observedMin": 3.4570689422253054e-8,
+          "observedMin": 3.4570689422253054e-08,
           "observedMax": 0.7400000095367432,
           "sampleValue": 0.5799999833106995
         }
@@ -35397,7 +35397,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -35487,7 +35487,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -35577,7 +35577,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -35667,7 +35667,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -35757,7 +35757,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -35847,7 +35847,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -35937,7 +35937,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36027,7 +36027,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36117,7 +36117,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36207,7 +36207,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36297,7 +36297,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36387,7 +36387,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36477,7 +36477,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36567,7 +36567,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36657,7 +36657,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -36747,7 +36747,7 @@
         },
         "Delay": {
           "valueType": "integer",
-          "min": -0.00002,
+          "min": -2e-05,
           "max": 0.05,
           "observedMin": 0,
           "observedMax": 0,
@@ -64708,6 +64708,70 @@
           "sampleValue": 0
         }
       }
+    },
+    "P35_OutputPath2B": {
+      "model": "P35_OutputPath2B",
+      "type": "output",
+      "maxSlotsSeen": 1,
+      "occurrences": 1,
+      "harnessParams": [],
+      "params": {
+        "gain": {
+          "valueType": "float",
+          "min": null,
+          "max": null,
+          "observedMin": -14.5,
+          "observedMax": 6,
+          "sampleValue": 0
+        },
+        "pan": {
+          "valueType": "float",
+          "min": null,
+          "max": null,
+          "observedMin": 0,
+          "observedMax": 1,
+          "sampleValue": 0.5
+        }
+      },
+      "minVersion": "1.3.3.1",
+      "displayName": "P35_OutputPath2B"
+    },
+    "P35_OutputPath2A_B": {
+      "model": "P35_OutputPath2A_B",
+      "type": "output",
+      "maxSlotsSeen": 1,
+      "occurrences": 1,
+      "harnessParams": [],
+      "params": {
+        "gain": {
+          "valueType": "float",
+          "min": null,
+          "max": null,
+          "observedMin": -14.5,
+          "observedMax": 6,
+          "sampleValue": 0
+        },
+        "pan": {
+          "valueType": "float",
+          "min": null,
+          "max": null,
+          "observedMin": 0,
+          "observedMax": 1,
+          "sampleValue": 0.5
+        }
+      },
+      "minVersion": "1.3.3.1",
+      "displayName": "P35_OutputPath2A_B"
+    },
+    "P35_OutputNone": {
+      "model": "P35_OutputNone",
+      "type": "output",
+      "maxSlotsSeen": 1,
+      "occurrences": 1,
+      "harnessParams": [],
+      "params": {},
+      "minVersion": "1.3.3.1",
+      "displayName": "P35_OutputNone"
     }
   },
   "installedPluginVersion": "1.3.3.1",

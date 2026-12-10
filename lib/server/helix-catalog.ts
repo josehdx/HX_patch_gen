@@ -377,6 +377,64 @@ export function getCatalogStats(): {
   }
 }
 
+const ROUTING_MODEL_ALIAS_MAP: Record<string, string> = {
+  p35outputpath2a: 'P35_OutputPath2A',
+  c63outputpath2a: 'P35_OutputPath2A',
+  outputpath2a: 'P35_OutputPath2A',
+  path2a: 'P35_OutputPath2A',
+  output2a: 'P35_OutputPath2A',
+  p35outputpath2b: 'P35_OutputPath2B',
+  c63outputpath2b: 'P35_OutputPath2B',
+  outputpath2b: 'P35_OutputPath2B',
+  path2b: 'P35_OutputPath2B',
+  output2b: 'P35_OutputPath2B',
+  p35outputpath2ab: 'P35_OutputPath2A_B',
+  c63outputpath2ab: 'P35_OutputPath2A_B',
+  outputpath2ab: 'P35_OutputPath2A_B',
+  path2ab: 'P35_OutputPath2A_B',
+  output2ab: 'P35_OutputPath2A_B',
+  p35outputnone: 'P35_OutputNone',
+  c63outputnone: 'P35_OutputNone',
+  outputnone: 'P35_OutputNone',
+  c63outputhost: 'C63_OutputHost',
+  p35outputhost: 'C63_OutputHost',
+  outputhost: 'C63_OutputHost',
+  c63inputhost: 'C63_InputHost',
+  p35inputhost: 'C63_InputHost',
+  inputhost: 'C63_InputHost',
+  c63inputnone: 'C63_InputNone',
+  p35inputnone: 'C63_InputNone',
+  inputnone: 'C63_InputNone',
+  p35appdspsplity: 'P35_AppDSPSplitY',
+  splity: 'P35_AppDSPSplitY',
+  p35appdspsplitab: 'P35_AppDSPSplitAB',
+  splitab: 'P35_AppDSPSplitAB',
+  p35appdspsplitxover: 'P35_AppDSPSplitXOver',
+  splitxover: 'P35_AppDSPSplitXOver',
+  splitcrossover: 'P35_AppDSPSplitXOver',
+  p35appdspsplitdyn: 'P35_AppDSPSplitDyn',
+  splitdyn: 'P35_AppDSPSplitDyn',
+  splitdynamic: 'P35_AppDSPSplitDyn',
+  p35appdspjoin: 'P35_AppDSPJoin',
+  appdspjoin: 'P35_AppDSPJoin',
+  merge: 'P35_AppDSPJoin',
+  mergemixer: 'P35_AppDSPJoin',
+}
+
+/**
+ * Normalizes human/LLM shorthand routing model names (e.g. "Path 2A+B", "OutputPath2B",
+ * "Output None", "Split Y", "Split A/B", "Merge") to exact verified Helix Stadium IDs,
+ * while preserving explicit catalog/legacy test IDs (such as C63_SplitY / C63_Join).
+ */
+export function normalizeRoutingModelAlias(rawId: string): string {
+  const trimmed = rawId.trim()
+  if (!trimmed) return trimmed
+  if (catalogState.models.has(trimmed)) return trimmed
+  if (trimmed === 'C63_SplitY' || trimmed === 'C63_Join') return trimmed
+  const key = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '')
+  return ROUTING_MODEL_ALIAS_MAP[key] ?? trimmed
+}
+
 export function getModel(modelId: string): HelixCatalogModel | undefined {
   return catalogState.models.get(modelId)
 }

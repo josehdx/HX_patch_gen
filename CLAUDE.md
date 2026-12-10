@@ -16,13 +16,21 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
   - `position`: `0` (input), `1..12` (processing/split/join), `13` (output).
   - No overlapping `path + position` within a flow.
   - **No DSP limits**: Maximum **32** total processing blocks across flows.
-  - **Unjoined Splits**: `joinCount <= splitCount` per flow; if `splitCount > joinCount`, a `path: 1` `output` block at `position: 13` is required.
+  - **Parallel Split & Merge Balance**: Any `join` (`Merge`) without an upstream `split` requires a `path: 1` `input` block at `position: 0`; any unmerged parallel `path: 1` branch (`split` or `path: 1` `input` not closed by a `join`) requires a `path: 1` `output` block at `position: 13` (`C63_OutputHost`, `P35_OutputPath2A`, `P35_OutputPath2B`, `P35_OutputPath2A_B`, or `P35_OutputNone`).
 - **Snapshots**: Array of `8` snapshot objects (`{ name, color, source, tempo, valid }`).
 
+  - **Multi-Split / Multi-Merge Linking (`hsp-encoder.ts` v1.9.4)**: Supports multiple sequential `Split -> Merge` (`P35_AppDSPJoin`) loops on a single flow with span-aware `path: 1` auto-positioning (keeping Path B blocks inside their parent `Split..Merge` column span when positions are omitted), cross-split stereo propagation, and bidirectional `endpoint` + `branch` wiring on both closed `Split <-> Merge` loops and unmerged Path B outputs.
+
+## Reference Template Preset (`docs/`)
+- **Paired Canonical Reference**:
+  - `docs/000_Like a Stone.hsp` — Active 2-flow, dual-`Split Y` reference template (`120.0 BPM`, `SNAPSHOT 6`, Dual Cab `0 ms` Left / `18 ms` Right Haas widening, Flow 1 Path B `P35_OutputPath2A` -> Flow 2 `C63_InputNone`).
+  - `docs/helix_native_preset_configuration_000_like_a_stone.md` — Authoritative plain-language record of every block, pan/balance setting, Haas delay, and stored semi-wet parameter in `docs/000_Like a Stone.hsp`.
+  - `docs/README.md` — Quick pairing index explaining how external AI tools should read the `.hsp` + `.md` pair together.
+
 ## Model Catalog (`lib/server/helix-catalog.ts`)
-- Primary database: `lib/server/data/stadium-catalog.json` (**240** parameter-verified models).
+- Primary database: `lib/server/data/stadium-catalog.json` (**764** parameter-verified models: `747` for v1.3.3.1 + `17` net-new v1.4.0 models), enriched by `lib/server/data/stadium-param-semantics.json` (`641` models with UI labels, units, and discrete option names).
 - Cross-referenced against `03_binary_blocks_filtered.txt` and `04_binary_registry_slice.txt` using Line 6 prefix mappings (`AmpAgoura*` -> `Agoura_Amp*`, `Amp*` -> `HD2_Amp*`, `Preamp*` -> `HD2_Preamp*`, `CabMicIr_*` -> `HD2_CabMicIr_*`, `EQParametric*` -> `HX2_EQParametric*`, `Dyn*` -> `VIC_Dyn*`).
-- **AI Exposure**: `list_helix_models` and `search_helix_models` enforce `verifiedOnly: true` so the AI only selects from the 240 parameter-verified models.
+- **AI Exposure**: `list_helix_models` and `search_helix_models` enforce `verifiedOnly: true` so the AI only selects from parameter-verified models allowed for `targetVersion`.
 - **Parameter Hydration**: `hsp-encoder.ts` pre-populates all known parameters for verified models using `sampleValue` defaults, then overlays and clamps AI-provided values via `validateAndClampParams`.
 
 ## AI Tool Pipeline (`lib/server/ai-tools.ts`)

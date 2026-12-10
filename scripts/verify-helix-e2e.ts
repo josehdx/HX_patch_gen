@@ -8,6 +8,7 @@ import {
   getCountsByVersion,
   getModel,
   isNormalizedLevelNegativeDbMistake,
+  normalizeRoutingModelAlias,
   reconcileWhammyPitchParams,
   searchModels,
   userRequestsSymmetricWhammyBar,
@@ -27,6 +28,7 @@ import {
   type HspResult,
   normalizeRequestedParamModelIds,
   parseExplicitWetAndDelayIntent,
+  parseRequestedWdwSplitPreference,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
 } from '../lib/server/ai-tools'
@@ -724,10 +726,48 @@ function main() {
     `Expected bypassed 0:b04 pitch block to hide stale Heel:5 in Turn-0 context, got: ${polyCtxLine}`
   )
   assert(
-    splitCtxLine.includes('RouteTo:0.5'),
-    `Expected 0:b11 split block to expose RouteTo:0.5 in Turn-0 context, got: ${splitCtxLine}`
+    splitCtxLine.includes('P35_AppDSPSplitY') &&
+      splitCtxLine.includes('BalA:0.5') &&
+      splitCtxLine.includes('BalB:0.5'),
+    `Expected 0:b11 Split Y template block to expose BalA:0.5,BalB:0.5 in Turn-0 context, got: ${splitCtxLine}`
   )
 
+  // Verify locked Split Y blocks bypass=false & BalanceA=0 edits and silently absorbs redundant RouteTo:0.5
+  let splitYLockedHsp: HspResult | undefined
+  const splitYLockedRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: 'b11', enabled: false, params: { BalanceA: 0, RouteTo: 0.5 } },
+        { flowIndex: 1, blockKey: 'b04', params: { BalanceA: 0 } },
+      ],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Keep 50/50 split balance',
+    },
+    (hsp) => {
+      splitYLockedHsp = hsp
+    }
+  )
+  assert(
+    splitYLockedRes.ok === true &&
+      !!splitYLockedHsp?.document &&
+      splitYLockedRes.droppedParams === undefined &&
+      splitYLockedHsp.document.preset.flow[0].b11['@enabled']?.value === true &&
+      splitYLockedHsp.document.preset.flow[0].b11.slot[0].params.BalanceA?.value === 0.5 &&
+      splitYLockedHsp.document.preset.flow[1].b04.slot[0].params.BalanceA?.value === 0.5,
+    `Expected locked Split Y to block bypass/BalanceA edits and absorb RouteTo:0.5 cleanly, got ${JSON.stringify(splitYLockedRes)}`
+  )
+
+  // Also verify Split A/B RouteTo=1 locked tuning on a Split A/B variant
+  const splitAbVariantDoc = structuredClone(likeAStoneDec.document!)
+  splitAbVariantDoc.preset.flow[0].b11.slot[0] = {
+    model: 'P35_AppDSPSplitAB',
+    params: { RouteTo: { value: 0.5 }, enable: { value: true } },
+  }
   let splitModHsp: HspResult | undefined
   const splitModRes = applyModifyHelixTemplate(
     {
@@ -737,7 +777,7 @@ function main() {
       ],
     },
     {
-      currentPresetDocument: likeAStoneDec.document,
+      currentPresetDocument: splitAbVariantDoc,
       lockStructure: true,
       targetVersion: '1.3.3.1',
       provider: 'local',
@@ -754,7 +794,7 @@ function main() {
       splitModHsp!.document!.preset.flow[1].b04.slot[0].params.BalanceA?.value === 0.5,
     'Expected locked Split A/B RouteTo=1 to succeed while bypass=false and BalanceA=0 remain blocked'
   )
-  console.log('[PASS] Turn-0 compact context hygiene & locked Split A/B RouteTo safety')
+  console.log('[PASS] Turn-0 compact context hygiene & locked Split Y / Split A/B RouteTo safety')
 
   // 15. Regression: Locked discovery tool stripping, Whammy shifted-endpoint auto-park,
   //     negative-dB 0..1 Level muting guard, and real-world Cab Mic string matching ("SM57", "R121")
@@ -1457,6 +1497,393 @@ function main() {
     `Expected applyModifyHelixTemplate to block 1-flow -> W/D/W conversion when lockStructure=true without mutating preset, got ${JSON.stringify(blockedModOn1Flow)}`
   )
   console.log('[PASS] Hardened lockStructure=true blocks 1-flow -> 3-bus W/D/W topology rewrites while allowing in-place 3-bus W/D/W tuning')
+
+  // 21. v1.9.3 Routing & Split Suite:
+  //     (a) docs/000_Like a Stone.hsp verified as user's Split Y template (activesnapshot=5, 18ms Haas Dual Cab)
+  //     (b) P35_OutputPath2B, P35_OutputPath2A_B ("Path 2A+B"), & P35_OutputNone catalog + encoder + topology support
+  //     (c) Standalone Merge (P35_AppDSPJoin, joinCount > splitCount) with auto-wired Path B Input (path:1, pos:0)
+  //         while still rejecting malformed unsplit Join documents lacking a Path B Input
+  //     (d) W/D/W split-type preservation (Split Y, Split A/B, Split Crossover, Split Dynamic) without duplicate splits
+  assert(
+    likeAStoneDec.document!.preset.flow[0].b11.slot[0].model === 'P35_AppDSPSplitY' &&
+      likeAStoneDec.document!.preset.params.activesnapshot === 5 &&
+      Math.abs(
+        (likeAStoneDec.document!.preset.flow[0].b09.slot[1].params.Delay?.value as number) - 0.018
+      ) < 0.0005,
+    'Expected docs/000_Like a Stone.hsp to be the Split Y template (activesnapshot=5, 18ms Haas slot 1)'
+  )
+
+  assert(
+    !!getModel('P35_OutputPath2B')?.verifiedParams &&
+      !!getModel('P35_OutputPath2A_B')?.verifiedParams &&
+      !!getModel('P35_OutputNone')?.verifiedParams &&
+      normalizeRoutingModelAlias('Path 2A+B') === 'P35_OutputPath2A_B' &&
+      normalizeRoutingModelAlias('OutputPath2B') === 'P35_OutputPath2B' &&
+      normalizeRoutingModelAlias('Output None') === 'P35_OutputNone',
+    'Expected P35_OutputPath2B, P35_OutputPath2A_B, and P35_OutputNone in verified catalog with alias mapping'
+  )
+
+  // 21b. W/D/W via Path 2A+B cross-flow bridge + Split Y on Flow 0 (no Split block needed on Flow 2!)
+  const wdwPath2AB = encodeHspPreset({
+    name: '05 WDW Path 2A+B Split Y',
+    tempo: 120,
+    topology: 'wdw',
+    flow0SplitModelId: 'P35_AppDSPSplitY',
+    flows: [
+      {
+        path1OutputModelId: 'Path 2A+B',
+        blocks: [
+          { modelId: 'HD2_DistScream808Mono', enabled: true },
+          { modelId: 'HD2_AmpGSG100', enabled: true },
+          {
+            modelId: cabV30,
+            enabled: true,
+            dualCabSlot: { modelId: cabAlt, params: { Delay: 0.018 } },
+          },
+          { modelId: 'VIC_ReverbRotatingStereo', enabled: true },
+          { modelId: 'HD2_DelayCrissCrossStereo', enabled: true },
+        ],
+      },
+    ],
+  })
+  assert(
+    wdwPath2AB.ok && !!wdwPath2AB.hspString,
+    `WDW Path 2A+B encode failed: ${wdwPath2AB.errors.join('; ')}`
+  )
+  const wdwPath2ABDec = decodeHspString(wdwPath2AB.hspString!)
+  assert(
+    wdwPath2ABDec.ok &&
+      wdwPath2ABDec.summary?.topology?.kind === 'true_wdw_parallel' &&
+      wdwPath2ABDec.summary?.topology?.hostOutputBusCount === 3,
+    `Expected Path 2A+B W/D/W rig to classify as true_wdw_parallel (3 buses), got ${JSON.stringify(wdwPath2ABDec.summary?.topology)}`
+  )
+  const f0Splits2AB = wdwPath2ABDec.summary!.flows[0].blocks.filter((b) => b.type === 'split')
+  const f1Inputs2AB = wdwPath2ABDec.summary!.flows[1].blocks.filter((b) => b.type === 'input')
+  assert(
+    f0Splits2AB.length === 1 &&
+      f0Splits2AB[0].slots[0].modelId === 'P35_AppDSPSplitY' &&
+      f1Inputs2AB.length === 2 &&
+      f1Inputs2AB.every((inp) => inp.slots[0].modelId === 'C63_InputNone'),
+    `Expected 1 Split Y on Flow 0 and dual C63_InputNone inputs on Flow 1 for Path 2A+B bridge`
+  )
+
+  // Verify P35_OutputNone is excluded from active Host output bus count
+  const mutedBranchPreset = encodeHspPreset({
+    name: 'Muted Path B Test',
+    flows: [
+      {
+        path1OutputModelId: 'P35_OutputNone',
+        blocks: [
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+          { modelId: cleanAmp, type: 'amp', path: 0, position: 2 },
+        ],
+      },
+    ],
+  })
+  assert(mutedBranchPreset.ok && !!mutedBranchPreset.hspString, 'Muted Path B encode failed')
+  const mutedBranchDec = decodeHspString(mutedBranchPreset.hspString!)
+  assert(
+    mutedBranchDec.ok && mutedBranchDec.summary?.topology?.hostOutputBusCount === 1,
+    `Expected P35_OutputNone to be excluded from hostOutputBusCount, got ${mutedBranchDec.summary?.topology?.hostOutputBusCount}`
+  )
+
+  // 21c. Standalone Merge (joinCount > splitCount) with auto-created Path B Input + Path 2B cross-flow bridge
+  const standaloneMergePreset = encodeHspPreset({
+    name: '06 Standalone Merge Dual Input',
+    tempo: 112,
+    flows: [
+      {
+        blocks: [
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, position: 2, enabled: true },
+          { modelId: cleanAmp, type: 'amp', path: 1, position: 2, enabled: true },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4, enabled: true },
+          { modelId: cabV30, type: 'cab', path: 0, position: 6, enabled: true },
+        ],
+      },
+    ],
+  })
+  assert(
+    standaloneMergePreset.ok && !!standaloneMergePreset.hspString,
+    `Standalone Merge encode failed: ${standaloneMergePreset.errors.join('; ')}`
+  )
+  const standaloneMergeDec = decodeHspString(standaloneMergePreset.hspString!)
+  assert(
+    standaloneMergeDec.ok &&
+      standaloneMergeDec.summary?.topology?.kind === 'parallel_split_join' &&
+      standaloneMergeDec.summary?.topology?.shortBadge === 'Parallel Dual-Input -> Merge' &&
+      standaloneMergeDec.summary?.flows[0].blocks.filter((b) => b.type === 'input').length === 2,
+    `Expected standalone Merge to decode with 2 inputs and 'Parallel Dual-Input -> Merge' badge, got ${JSON.stringify(standaloneMergeDec.summary?.topology)}`
+  )
+
+  // Malformed raw document with joinCount > splitCount and NO Path 1 Input MUST still fail validation
+  const malformedJoinDoc = structuredClone(standaloneMergeDec.document!)
+  for (const [bk, blk] of Object.entries(malformedJoinDoc.preset.flow[0])) {
+    if (blk.type === 'input' && blk.path === 1) {
+      delete malformedJoinDoc.preset.flow[0][bk]
+    }
+  }
+  const malformedVal = validateHspDocument(malformedJoinDoc)
+  assert(
+    !malformedVal.valid && malformedVal.errors.some((e) => /without an upstream split or path 1 input/i.test(e)),
+    `Expected validateHspDocument to reject unsplit join without Path 1 input, got ${JSON.stringify(malformedVal)}`
+  )
+
+  // Cross-flow Path 2B bridge into Flow 2 standalone Merge
+  const path2BMergePreset = encodeHspPreset({
+    name: '07 Path 2B Bridge Into Flow 2 Merge',
+    flows: [
+      {
+        outputModelId: 'P35_OutputPath2B',
+        blocks: [{ modelId: cleanAmp, type: 'amp', path: 0, position: 2 }],
+      },
+      {
+        blocks: [
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, position: 2 },
+          { modelId: delayModel, type: 'fx', path: 1, position: 3 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 6 },
+        ],
+      },
+    ],
+  })
+  assert(
+    path2BMergePreset.ok && !!path2BMergePreset.hspString,
+    `Path 2B -> Flow 2 Merge encode failed: ${path2BMergePreset.errors.join('; ')}`
+  )
+  const path2BMergeDec = decodeHspString(path2BMergePreset.hspString!)
+  const f2InA = path2BMergeDec.summary!.flows[1].blocks.find((b) => b.type === 'input' && b.path === 0)
+  const f2InB = path2BMergeDec.summary!.flows[1].blocks.find((b) => b.type === 'input' && b.path === 1)
+  assert(
+    f2InA?.slots[0].modelId === 'C63_InputHost' && f2InB?.slots[0].modelId === 'C63_InputNone',
+    `Expected Flow 2 inputs to be Path 2A=C63_InputHost and Path 2B=C63_InputNone, got A=${f2InA?.slots[0].modelId}, B=${f2InB?.slots[0].modelId}`
+  )
+
+  // 21d. W/D/W Split-Type Preference Parsing & Deduplicated Explicit Split Preservation
+  const prefBothY = parseRequestedWdwSplitPreference(
+    'Create a new 118 BPM Wet/Dry/Wet preset using Split Y on both flows.'
+  )
+  const prefXOver = parseRequestedWdwSplitPreference(
+    'Create a 2-flow W/D/W preset where Flow 1 uses Split Crossover at 220 Hz (Reverse On) and Flow 2 uses Split Y.'
+  )
+  const prefDyn = parseRequestedWdwSplitPreference(
+    'Create a W/D/W preset where Flow 1 uses Split Dynamic with Threshold -30 dB, Attack 20 ms, Decay 350 ms, Reverse On.'
+  )
+  assert(
+    prefBothY.flow0SplitModelId === 'P35_AppDSPSplitY' &&
+      prefBothY.flow1SplitModelId === 'P35_AppDSPSplitY' &&
+      prefXOver.flow0SplitModelId === 'P35_AppDSPSplitXOver' &&
+      prefXOver.flow0SplitParams?.Frequency === 220 &&
+      prefXOver.flow0SplitParams?.Reverse === true &&
+      prefXOver.flow1SplitModelId === 'P35_AppDSPSplitY' &&
+      prefDyn.flow0SplitModelId === 'P35_AppDSPSplitDyn' &&
+      prefDyn.flow0SplitParams?.Threshold === -30 &&
+      prefDyn.flow0SplitParams?.Reverse === true,
+    `Unexpected parseRequestedWdwSplitPreference results: ${JSON.stringify({ prefBothY, prefXOver, prefDyn })}`
+  )
+
+  const explicit1FlowSplitWdw = encodeHspPreset({
+    name: '08 Explicit Crossover WDW',
+    topology: 'wdw',
+    flows: [
+      {
+        blocks: [
+          { modelId: cleanAmp, type: 'amp' },
+          { modelId: cabV30, type: 'cab' },
+          {
+            modelId: 'P35_AppDSPSplitXOver',
+            type: 'split',
+            params: { Frequency: 220, Reverse: true },
+          },
+          { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx' },
+          { modelId: 'VIC_ReverbRotatingStereo', type: 'fx' },
+        ],
+      },
+    ],
+  })
+  assert(
+    explicit1FlowSplitWdw.ok && !!explicit1FlowSplitWdw.hspString,
+    `Explicit 1-flow Crossover WDW encode failed: ${explicit1FlowSplitWdw.errors.join('; ')}`
+  )
+  const expXOverDec = decodeHspString(explicit1FlowSplitWdw.hspString!)
+  const expF0Splits = expXOverDec.summary!.flows[0].blocks.filter((b) => b.type === 'split')
+  assert(
+    expF0Splits.length === 1 &&
+      expF0Splits[0].slots[0].modelId === 'P35_AppDSPSplitXOver' &&
+      expF0Splits[0].slots[0].params.Frequency === 220 &&
+      expF0Splits[0].slots[0].params.Reverse === true,
+    `Expected single preserved P35_AppDSPSplitXOver(220Hz, Reverse=true) on Flow 0, got ${JSON.stringify(expF0Splits)}`
+  )
+  console.log('[PASS] v1.9.3 Path 2B / Path 2A+B outputs, standalone Merge Path B inputs, W/D/W split preservation, & Split Y template')
+
+  // 22. v1.9.4 Multi-Split/Merge Span-Aware Auto-Positioning, Closed Split <-> Merge Linking,
+  //     Cross-Split Stereo Propagation, & Paired Reference Docs Verification
+  // 22a. Manual's signature 2-loop single-flow preset with ALL `position` fields OMITTED:
+  //      Split 1 -> parallel Amps -> Merge 1 -> Dual Cab -> Split 2 -> parallel Delay/Reverb -> Merge 2
+  const monoDelayModel =
+    delays.find((d) => d.model.endsWith('Mono') && !!getModel(d.model.replace(/Mono$/, 'Stereo')))?.model ??
+    'HD2_DelaySimpleDelay'
+  const multiLoopOmittedPos = encodeHspPreset({
+    name: '09 Multi-Split Merge Omitted Positions',
+    tempo: 116,
+    flows: [
+      {
+        blocks: [
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0 },
+          { modelId: cleanAmp, type: 'amp', path: 1 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          {
+            modelId: cabV30,
+            type: 'cab',
+            path: 0,
+            dualCabSlot: { modelId: cabAlt, params: { Delay: 0.015 } },
+          },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 0 },
+          { modelId: monoDelayModel, type: 'fx', path: 1 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+        ],
+      },
+    ],
+  })
+  assert(
+    multiLoopOmittedPos.ok && !!multiLoopOmittedPos.hspString && !!multiLoopOmittedPos.document,
+    `Multi-Split/Merge omitted-position encode failed: ${multiLoopOmittedPos.errors.join('; ')}`
+  )
+  const multiLoopDec = decodeHspString(multiLoopOmittedPos.hspString!)
+  assert(
+    multiLoopDec.ok &&
+      multiLoopDec.summary?.topology?.kind === 'parallel_split_join' &&
+      multiLoopDec.summary?.topology?.shortBadge === 'Multi-Split -> Merge (2x)',
+    `Expected Multi-Split -> Merge (2x) topology badge, got ${JSON.stringify(multiLoopDec.summary?.topology)}`
+  )
+  const mlFlow = multiLoopDec.summary!.flows[0]
+  const mlSplits = mlFlow.blocks
+    .filter((b) => b.type === 'split')
+    .sort((a, b) => a.position - b.position)
+  const mlJoins = mlFlow.blocks
+    .filter((b) => b.type === 'join')
+    .sort((a, b) => a.position - b.position)
+  const mlPath1 = mlFlow.blocks
+    .filter((b) => b.path === 1 && b.type !== 'input' && b.type !== 'output')
+    .sort((a, b) => a.position - b.position)
+  assert(
+    mlSplits.length === 2 && mlJoins.length === 2 && mlPath1.length === 2,
+    `Expected 2 splits, 2 joins, and 2 path:1 blocks; got splits=${mlSplits.length}, joins=${mlJoins.length}, path1=${mlPath1.length}`
+  )
+  // Span-aware coordinates: Split 1 < Amp B < Join 1 < Split 2 < Delay B < Join 2
+  assert(
+    mlSplits[0].position < mlPath1[0].position &&
+      mlPath1[0].position < mlJoins[0].position &&
+      mlJoins[0].position < mlSplits[1].position &&
+      mlSplits[1].position < mlPath1[1].position &&
+      mlPath1[1].position < mlJoins[1].position,
+    `Expected strict span alignment Split1(${mlSplits[0].position}) < Path1_A(${mlPath1[0].position}) < Join1(${mlJoins[0].position}) < Split2(${mlSplits[1].position}) < Path1_B(${mlPath1[1].position}) < Join2(${mlJoins[1].position})`
+  )
+  // Bidirectional closed Split <-> Merge endpoint & branch pointers on BOTH loops
+  assert(
+    mlSplits[0].endpoint === mlJoins[0].blockKey &&
+      mlJoins[0].endpoint === mlSplits[0].blockKey &&
+      mlSplits[0].branch === mlPath1[0].blockKey &&
+      mlSplits[1].endpoint === mlJoins[1].blockKey &&
+      mlJoins[1].endpoint === mlSplits[1].blockKey &&
+      mlSplits[1].branch === mlPath1[1].blockKey,
+    `Expected bidirectional endpoint & branch linking on both closed loops, got splits=${JSON.stringify(mlSplits)}, joins=${JSON.stringify(mlJoins)}`
+  )
+  // Cross-split stereo propagation: mono delay placed on Path 1 after Dual Cab + Split 2 auto-upgrades to *Stereo
+  if (monoDelayModel.endsWith('Mono')) {
+    assert(
+      mlPath1[1].slots[0].modelId.endsWith('Stereo'),
+      `Expected Path 1 mono delay after Dual Cab + Split 2 to auto-upgrade to Stereo, got ${mlPath1[1].slots[0].modelId}`
+    )
+  }
+
+  // 22b. Asymmetric parallel branch lengths (Path B has 2 blocks, Path A has 1 block, positions omitted)
+  const asymLoop = encodeHspPreset({
+    name: '10 Asymmetric Parallel Loop',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'P35_AppDSPSplitAB', type: 'split', path: 0 },
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0 },
+          { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+          { modelId: cleanAmp, type: 'amp', path: 1 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          { modelId: cabV30, type: 'cab', path: 0 },
+        ],
+      },
+    ],
+  })
+  assert(asymLoop.ok && !!asymLoop.hspString, `Asymmetric loop encode failed: ${asymLoop.errors.join('; ')}`)
+  const asymDec = decodeHspString(asymLoop.hspString!)
+  const asymFlow = asymDec.summary!.flows[0]
+  const asymSplit = asymFlow.blocks.find((b) => b.type === 'split')!
+  const asymJoin = asymFlow.blocks.find((b) => b.type === 'join')!
+  const asymPath1 = asymFlow.blocks.filter((b) => b.path === 1 && b.type !== 'input' && b.type !== 'output')
+  assert(
+    asymPath1.length === 2 &&
+      asymPath1.every((b) => b.position > asymSplit.position && b.position < asymJoin.position) &&
+      asymSplit.endpoint === asymJoin.blockKey &&
+      asymJoin.endpoint === asymSplit.blockKey,
+    `Expected Merge to shift past both Path B blocks: split=${asymSplit.position}, path1=${asymPath1.map((b) => b.position).join(',')}, join=${asymJoin.position}`
+  )
+
+  // 22c. Closed Loop 1 (Split 1 -> Merge 1) + Open Loop 2 (Split 2 -> Path 1 Output) on one flow
+  const closedThenOpen = encodeHspPreset({
+    name: '11 Closed Loop + Trailing Open Split',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0 },
+          { modelId: cleanAmp, type: 'amp', path: 1 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          { modelId: cabV30, type: 'cab', path: 0 },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 0 },
+          { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 1 },
+        ],
+      },
+    ],
+  })
+  assert(
+    closedThenOpen.ok && !!closedThenOpen.hspString,
+    `Closed+Open multi-split encode failed: ${closedThenOpen.errors.join('; ')}`
+  )
+  const coDec = decodeHspString(closedThenOpen.hspString!)
+  const coFlow = coDec.summary!.flows[0]
+  const coSplits = coFlow.blocks.filter((b) => b.type === 'split').sort((a, b) => a.position - b.position)
+  const coJoin = coFlow.blocks.find((b) => b.type === 'join')!
+  const coPath1Out = coFlow.blocks.find((b) => b.type === 'output' && b.path === 1)!
+  assert(
+    coSplits.length === 2 &&
+      coSplits[0].endpoint === coJoin.blockKey &&
+      coJoin.endpoint === coSplits[0].blockKey &&
+      coSplits[1].endpoint === coPath1Out.blockKey &&
+      coPath1Out.endpoint === coSplits[1].blockKey &&
+      !!coSplits[0].branch &&
+      !!coSplits[1].branch &&
+      coSplits[0].branch !== coSplits[1].branch,
+    `Expected independent closed Loop 1 and open Loop 2 endpoint/branch wiring`
+  )
+
+  // 22d. Paired Reference Documentation Sync Check (`docs/000_Like a Stone.hsp` <-> MD)
+  const refMdPath = path.join(
+    process.cwd(),
+    'docs',
+    'helix_native_preset_configuration_000_like_a_stone.md'
+  )
+  const docsReadmePath = path.join(process.cwd(), 'docs', 'README.md')
+  assert(fs.existsSync(refMdPath), 'Missing docs/helix_native_preset_configuration_000_like_a_stone.md')
+  assert(fs.existsSync(docsReadmePath), 'Missing docs/README.md')
+  const refMdText = fs.readFileSync(refMdPath, 'utf8')
+  assert(
+    refMdText.includes('000_Like a Stone.hsp') &&
+      refMdText.includes('P35_AppDSPSplitY') &&
+      refMdText.includes('18 ms') &&
+      refMdText.includes('SNAPSHOT 6'),
+    'Expected docs/helix_native_preset_configuration_000_like_a_stone.md to stay synced with docs/000_Like a Stone.hsp'
+  )
+  console.log('[PASS] v1.9.4 multi-Split/Merge span auto-positioning, closed Split <-> Merge linking, stereo propagation, & paired docs MD')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
