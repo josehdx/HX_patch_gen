@@ -9,9 +9,9 @@ rpshnosj{
   },
   "preset": {
     "cursor": {
-      "flow": 0,
-      "path": 0,
-      "position": 12
+      "flow": 1,
+      "path": 1,
+      "position": 13
     },
     "flow": [
       {
@@ -35,7 +35,7 @@ rpshnosj{
                   "controller": {
                     "automation": 117571584
                   },
-                  "value": 3.5762786865234375e-7
+                  "value": 3.576278686523438e-7
                 },
                 "decay": {
                   "controller": {
@@ -180,7 +180,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.10000000149011612
                   },
-                  "value": 1.0358999994531275
+                  "value": 0.10000000149011612
                 },
                 "AutoEQ": {
                   "controller": {
@@ -188,7 +188,7 @@ rpshnosj{
                     "midisource": 84082689,
                     "min": 0.0
                   },
-                  "value": 1.0
+                  "value": 0.0
                 },
                 "Decay": {
                   "controller": {
@@ -197,7 +197,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.10000000149011612
                   },
-                  "value": 0.9036000234425068
+                  "value": 0.10000000149011612
                 },
                 "FX Level": {
                   "controller": {
@@ -206,7 +206,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.0
                   },
-                  "value": 0.550000011920929
+                  "value": 1.0
                 },
                 "FreezeSwitch": {
                   "value": false
@@ -218,7 +218,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": -36
                   },
-                  "value": -18
+                  "value": 0
                 },
                 "Level": {
                   "controller": {
@@ -236,7 +236,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.0
                   },
-                  "value": 0.21699999272823334
+                  "value": 0.0
                 },
                 "ModFreq": {
                   "controller": {
@@ -245,7 +245,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.10000000149011612
                   },
-                  "value": 2.4957999881476165
+                  "value": 0.10000000149011612
                 },
                 "Operation": {
                   "controller": {
@@ -263,7 +263,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.0
                   },
-                  "value": 0.1860000044107437
+                  "value": 0.0
                 },
                 "RandSpeed": {
                   "controller": {
@@ -272,7 +272,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0.0
                   },
-                  "value": 0.12600000202655792
+                  "value": 0.0
                 },
                 "SyncSelect1": {
                   "controller": {
@@ -293,10 +293,10 @@ rpshnosj{
                   "value": 6
                 },
                 "TempoSync1": {
-                  "value": true
+                  "value": false
                 },
                 "TempoSync2": {
-                  "value": true
+                  "value": false
                 }
               }
             }
@@ -321,7 +321,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 5,
+          "position": 3,
           "slot": [
             {
               "model": "VIC_FeedbackSim",
@@ -332,7 +332,7 @@ rpshnosj{
                     "midisource": 84082691,
                     "min": 0.15000000596046448
                   },
-                  "value": 1.531889796257019
+                  "value": 6.0
                 },
                 "DryCtrl": {
                   "controller": {
@@ -371,7 +371,7 @@ rpshnosj{
                     "midisource": 84082690,
                     "min": 0.0
                   },
-                  "value": 0.5433070659637451
+                  "value": 1.0
                 },
                 "OffsetThresh": {
                   "controller": {
@@ -381,7 +381,7 @@ rpshnosj{
                     "type": "param"
                   },
                   "snapshots": null,
-                  "value": -30.724409103393555
+                  "value": -29.527559280395508
                 },
                 "OnsetThresh": {
                   "controller": {
@@ -391,7 +391,7 @@ rpshnosj{
                     "type": "param"
                   },
                   "snapshots": null,
-                  "value": 14.480315208435059
+                  "value": 3.0
                 },
                 "Reference": {
                   "controller": {
@@ -400,7 +400,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": 0
                   },
-                  "value": 1
+                  "value": 0
                 },
                 "ReleaseTime": {
                   "controller": {
@@ -408,7 +408,7 @@ rpshnosj{
                     "midisource": 84082692,
                     "min": 0.15000000596046448
                   },
-                  "value": 0.9791337847709656
+                  "value": 0.15000000596046448
                 },
                 "Retrigger": {
                   "controller": {
@@ -425,7 +425,7 @@ rpshnosj{
                     "midisource": 84082694,
                     "min": -120.0
                   },
-                  "value": -100.15747833251953
+                  "value": -88.11023712158203
                 },
                 "Trails": {
                   "controller": {
@@ -434,7 +434,7 @@ rpshnosj{
                     "midisource": 0,
                     "min": false
                   },
-                  "value": false
+                  "value": true
                 }
               }
             }
@@ -458,7 +458,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 3,
+          "position": 4,
           "slot": [
             {
               "model": "L6SPB_PolyWham",
@@ -1068,10 +1068,18 @@ rpshnosj{
         },
         "b11": {
           "@enabled": {
-            "snapshots": null,
+            "snapshots": [
+              true,
+              true,
+              true,
+              null,
+              null,
+              true,
+              true,
+              true
+            ],
             "value": true
           },
-          "endpoint": "b07",
           "harness": {
             "@enabled": {
               "value": true
@@ -1087,14 +1095,12 @@ rpshnosj{
           "slot": [
             {
               "@enabled": true,
-              "model": "P35_AppDSPSplitAB",
+              "model": "P35_AppDSPSplitY",
               "params": {
-                "RouteTo": {
-                  "controller": {
-                    "max": 1.0,
-                    "midisource": 84082814,
-                    "min": 0.0
-                  },
+                "BalanceA": {
+                  "value": 0.5
+                },
+                "BalanceB": {
                   "value": 0.5
                 },
                 "enable": {
@@ -1378,7 +1384,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 4,
+          "position": 5,
           "slot": [
             {
               "@enabled": true,
@@ -1414,7 +1420,7 @@ rpshnosj{
                     "midisource": 84082699,
                     "min": 0.0
                   },
-                  "value": 0.0
+                  "value": 1.0
                 },
                 "Toe": {
                   "controller": {
@@ -1732,7 +1738,7 @@ rpshnosj{
                     "midisource": 84082749,
                     "min": 0.10000000149011612
                   },
-                  "value": 4.351968288421631
+                  "value": 29.509449005126953
                 },
                 "Diffusion": {
                   "controller": {
@@ -1764,7 +1770,7 @@ rpshnosj{
                     "midisource": 84082757,
                     "min": 19.899999618530273
                   },
-                  "value": 274.5716552734375
+                  "value": 158.81179809570313
                 },
                 "Mix": {
                   "controller": {
@@ -1772,7 +1778,7 @@ rpshnosj{
                     "midisource": 84082753,
                     "min": 0.0
                   },
-                  "value": 0.22834645211696625
+                  "value": 0.4566929042339325
                 },
                 "Motion": {
                   "controller": {
@@ -1990,7 +1996,7 @@ rpshnosj{
                     "midisource": 84082769,
                     "min": -60.0
                   },
-                  "value": -1.7952758073806763
+                  "value": -1.7952758073806765
                 },
                 "LowCut": {
                   "controller": {
@@ -2118,7 +2124,7 @@ rpshnosj{
       }
     ],
     "params": {
-      "activesnapshot": 1,
+      "activesnapshot": 5,
       "inputlevel": 0.06000065803527832,
       "inst1Z": "FirstBlock",
       "inst2Z": "FirstBlock",
