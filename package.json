@@ -1,6 +1,6 @@
 {
   "name": "hx-stadium-patch-gen",
-  "version": "1.9.6",
+  "version": "1.9.7",
   "description": "Local AI preset generator, signal-chain inspector, and .hsp exporter for Line 6 Helix Stadium Native",
   "private": true,
   "scripts": {
@@ -15,7 +15,9 @@
     "check": "npm run typecheck && npm run verify && npm run replay -- --self-test",
     "sync-catalog": "node scripts/sync-stadium-catalog.mjs",
     "lms": "bash scripts/run_lmstudio_qwen.sh",
-    "lms:auto": "bash scripts/run_lmstudio_qwen.sh --auto"
+    "lms:auto": "bash scripts/run_lmstudio_qwen.sh --auto",
+    "bump": "python3 scripts/bump_version.py",
+    "bump:hook": "python3 scripts/bump_version.py --install-hook"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",

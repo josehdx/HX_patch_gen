@@ -1,26 +1,31 @@
-# HX Patch Gen — Project Directory & File Structure (v1.9.6)
+# HX Patch Gen — Project Directory & File Structure (v1.9.7)
 
 /Users/jose/Documents/Git/HX_patch_gen/
-├── VERSION.txt                      # Canonical tool release stamp ("1.9.6") read by Next.js, /api/catalog-meta, logger, and UI
+├── VERSION.txt                      # Canonical tool release stamp ("1.9.7") read by Next.js, /api/catalog-meta, logger, and UI
 ├── HX_dir_structure.txt             # Canonical root project structure map (kept updated on every upcoming release)
-├── CHANGELOG.md                     # Version-by-version release changelog (v1.9.2 through v1.9.6)
-├── CLAUDE.md                        # Technical architecture, .hsp schema rules, routing invariants, and catalog reference
+├── CHANGELOG.md                     # Version-by-version release changelog (v1.9.2 through v1.9.7)
+├── CLAUDE.md                        # Technical architecture, incremental edit contract, .hsp schema, and catalog reference
+├── AGENTS.md                        # Cross-agent incremental SEARCH/REPLACE & minimal-context rules + check gates
 ├── README.md                        # Setup instructions, multi-provider config, npm scripts, and reference preset overview
 ├── LICENSE                          # Project license
 │
-├── package.json                     # Dependencies & scripts (`dev`, `build`, `start`, `lint`, `typecheck`, `verify`, `replay`, `doctor`, `check`, `lms`, `lms:auto`, `sync-catalog`)
-├── package-lock.json                # Locked dependency tree (synced to version "1.9.6")
+├── package.json                     # Dependencies & scripts (`dev`, `build`, `start`, `lint`, `typecheck`, `verify`, `replay`, `doctor`, `check`, `lms`, `lms:auto`, `sync-catalog`, `bump`, `bump:hook`)
+├── package-lock.json                # Locked dependency tree (synced to version "1.9.7")
 ├── next.config.ts                   # Standalone Next.js + PWA config; injects VERSION.txt into NEXT_PUBLIC_APP_VERSION
 ├── tsconfig.json                    # TypeScript compiler configuration (`@/*` path alias)
 ├── next-env.d.ts                    # Next.js TypeScript ambient declarations
 ├── tailwind.config.ts               # Tailwind CSS theme tokens (`bg`, `surface`, `primary`, `fg..fg-4`) and animations
 ├── postcss.config.mjs               # PostCSS + Autoprefixer configuration
+├── .cursorrules                     # Cursor IDE incremental SEARCH/REPLACE & minimal-context editing rules
 ├── .env.example                     # `.env.local` template (Gemini, Anthropic, OpenAI, Local Ollama/LM Studio, Tavily/SearXNG, `HX_DEBUG_LOGS`)
 ├── .gitignore                       # Git exclusions (`node_modules`, `.next`, `.env.local`, `logs/*` except `logs/.gitkeep`)
 │
+├── .githooks/
+│   └── pre-commit                   # Tracked Git pre-commit hook (auto-bumps VERSION.txt & syncs metadata on commit)
+│
 ├── app/                             # [Next.js 15 App Router — UI & Local API Routes]
 │   ├── layout.tsx                   # Root HTML layout, early `hx_stadium_theme` hydration, and `<UpdateBanner />`
-│   ├── page.tsx                     # Main chat UI, sidebar library/history, auto-grow + resizable prompt box, v1.9.6 corner badge
+│   ├── page.tsx                     # Main chat UI, sidebar library/history, auto-grow + resizable prompt box, v1.9.7 corner badge
 │   ├── globals.css                  # Multi-theme CSS variables (`dark`, `oled`, `oxblood`, `tweed`, etc.) and prose styles
 │   ├── UpdateBanner.tsx             # PWA service-worker update notification banner
 │   ├── components/
@@ -79,6 +84,7 @@
 │   ├── run_lmstudio_qwen.sh         # Headless LM Studio Qwen 3.5 (`ctx=24576`) auto/interactive loader + `logs/lms/` streamer (`npm run lms`)
 │   ├── doctor.mjs                   # Zero-API-cost prerequisites, catalog, `.env.local`, and local LLM probe (`npm run doctor`)
 │   ├── replay-chat-log.ts           # Sub-second offline replay of `logs/chat/` tool-call traces (`npm run replay`)
+│   ├── bump_version.py              # Automatic VERSION.txt bumper & companion-file sync utility (`npm run bump`, `--pre-commit`)
 │   ├── verify-helix-e2e.ts          # 24-section E2E regression suite (`npm run verify`) covering catalog, routing, W/D/W, logger, UI & docs sync
 │   └── sync-stadium-catalog.mjs     # macOS Helix Stadium Native `.hsp` & `c63md-*.bin` catalog sync utility (`npm run sync-catalog`)
 │

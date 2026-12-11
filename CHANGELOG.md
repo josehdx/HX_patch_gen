@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.7] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `.cursorrules`, `.githooks/pre-commit`, `AGENTS.md`, `CLAUDE.md`, `scripts/bump_version.py`, `scripts/doctor.mjs` (+1 more).
+
 ## [1.9.6] — 2026-12-10
 ### Added
 - **Main UI Release Version Badge (`app/page.tsx`, `next.config.ts`, `/api/catalog-meta`):** Displays `HX Patch Gen v1.9.6` non-invasively in the bottom-right workspace corner and bottom-left sidebar footer, while labeling the Top Bar target version `Native v1.3.3.1` / `v1.4.0`.

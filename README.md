@@ -7,7 +7,7 @@ A local Next.js 15 web application that generates, inspects, and refines **Line 
 - **Natural-Language Preset Generation**: Describe any guitar tone, artist rig, multi-Split/Merge parallel chain, or 3-bus Kill-Dry Wet/Dry/Wet (`W/D/W`) setup and download a valid `.hsp` file (`"rpshnosj"` + JSON).
 - **Interactive Signal-Chain Visualizer**: Inspect dual-flow / dual-path (`Path A` & `Path B`) routing, topology bus maps, 8 snapshots, Haas dual-cab slots, and block parameters.
 - **`.hsp` Import & Locked/Unlocked AI Remix**: Drag-and-drop an existing `.hsp` preset and toggle **Lock Structure** to either tune parameters in place or swap amps/routing freely.
-- **Resizable Prompt Box & Structured Debug Logs**: Auto-growing + drag-resizable prompt input, corner release badge (`v1.9.6`), and secret-redacted `logs/chat/` transcripts with offline replay.
+- **Resizable Prompt Box & Structured Debug Logs**: Auto-growing + drag-resizable prompt input, corner release badge (`v1.9.7`), and secret-redacted `logs/chat/` transcripts with offline replay.
 - **Flexible Web Rig Research**: Supports `auto` (Tavily if key configured, else free DuckDuckGo), Tavily API, DuckDuckGo, local SearXNG (`:8080`), or `off`.
 
 ## Prerequisites
@@ -37,7 +37,7 @@ A local Next.js 15 web application that generates, inspects, and refines **Line 
 
 ## Reference Preset & Documentation
 - `HX_dir_structure.txt` — Complete root-level directory and file structure reference (updated with every release).
-- `CHANGELOG.md` — Version-by-version release history (`v1.9.2` through `v1.9.6`).
+- `CHANGELOG.md` — Version-by-version release history (`v1.9.2` through `v1.9.7`).
 - `docs/000_Like a Stone.hsp` & `docs/helix_native_preset_configuration_000_like_a_stone.md` — Canonical 2-flow, dual-`Split Y` reference template and plain-language configuration record (see `docs/README.md`).
 - `docs/physics_layer_override_user_prompts.md` — Prompt suite testing soft guitar-physics overrides (`[PHYS-03..09]`) against hard Haas/channel rules (`[PHYS-01..02]`).
 
@@ -48,5 +48,6 @@ A local Next.js 15 web application that generates, inspects, and refines **Line 
 - `npm run verify` — Run 24-section end-to-end `.hsp` schema, catalog, routing, W/D/W, and UI/docs sync suite
 - `npm run replay` — Replay `logs/chat/chat_latest.json` (or `-- --self-test`) offline through the deterministic `.hsp` verifier in under 1 second
 - `npm run check` — Run full non-interactive verification gate (`tsc --noEmit` + `npm run verify` + `npm run replay -- --self-test`)
+- `npm run bump` / `npm run bump:hook` — Bump `VERSION.txt` (`-- --minor`, `-- --major`, `-- --set X.Y.Z`, or `-- --dry-run`) and sync `package.json`, `package-lock.json`, `HX_dir_structure.txt`, `CHANGELOG.md`, `README.md`, & `.env.example` (auto-runs on `git commit` via `.githooks/pre-commit`)
 - `npm run lms` / `npm run lms:auto` — Launch headless LM Studio (`scripts/run_lmstudio_qwen.sh`) interactively or auto-loading `qwen3.5` (`context=24576`) while streaming server logs to `logs/lms/lms_server_latest.log`
 - `npm run sync-catalog` — Scan macOS Helix Stadium Native factory & user `.hsp` preset folders to refresh `lib/server/data/stadium-catalog.json`

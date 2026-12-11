@@ -2,6 +2,25 @@
 
 Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen`).
 
+## Incremental Edit & Minimal-Context Contract
+- **Incremental Edits Only**: Apply surgical edits to existing files. Never output or rewrite full files, and never repeat untouched functions or imports.
+- **`SEARCH / REPLACE` Output Format**: When proposing code edits in chat or CLI responses, use exact `SEARCH / REPLACE` blocks with 2-3 unchanged anchor lines above and below:
+  ```text
+  File: path/to/file.ts
+  <<<<<<< SEARCH
+  [exact existing lines with 2-3 unchanged anchor lines]
+  =======
+  [exact replacement lines — complete, zero placeholders]
+  >>>>>>> REPLACE
+  ```
+- **Zero Placeholders**: Never emit `// ... existing code ...`, `/* unchanged */`, or truncated blocks inside `SEARCH` or `REPLACE`.
+- **Minimal Input Context (Keep Prompts Small)**:
+  - Compiler or runtime error at line `N`: `nl -ba path/to/file.ts | sed -n '45,85p'` + error output
+  - Bug in a specific function: `grep -n -C 12 "functionName" path/to/file.ts`
+  - Reviewing recent edits: `git diff` (or `git diff -U5`)
+  - Multi-turn session on 1-2 files: share the target file once on Turn 1, then exchange `SEARCH / REPLACE` blocks only
+- **Verification Command**: End every code change by running (or instructing to run) `npm run check`.
+
 ## Architecture Overview
 - **Local Web Server**: Next.js 15 App Router running at `http://localhost:3000/` with no SaaS auth, JWTs, quotas, or database dependencies.
 - **Multi-Provider & Local LLM Engine (`app/api/chat/route.ts`, `lib/server/ai-tools.ts`)**: Supports **Google Gemini** (`@google/genai`, `GOOGLE_GENERATIVE_AI_API_KEY`), **Anthropic Claude** (`ANTHROPIC_API_KEY`), **OpenAI** (`OPENAI_API_KEY`), and **Local LLMs** via OpenAI-compatible loopback endpoints (Ollama `:11434/v1` and LM Studio `:1234/v1` or `:1235/v1`) with KV-cache-preserving `<tool_response>` summary turns and fenced-JSON fallback extraction.
@@ -42,8 +61,9 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
 5. `generate_helix_preset` — Encode, validate, and serialize a new `HighLevelPresetSpec` (including `topology: "wdw"` and multi-Split/Merge chains) to `.hsp`.
 6. `modify_helix_template` — Deterministically edit an imported/active `.hsp` preset while enforcing `lockStructure` boundaries, Haas `0 ms` dual-cab anchoring, and Whammy pitch physics.
 
-## Root Project Structure Map (`HX_dir_structure.txt`)
-- `HX_dir_structure.txt` (repository root) — Canonical directory and file map for `HX_patch_gen`. **Release Maintenance Rule:** Keep `HX_dir_structure.txt` in the root folder updated alongside `VERSION.txt` and `package.json` on every upcoming version whenever files, routes, or capabilities change (`npm run verify` enforces version and file-map sync).
+## Root Project Structure Map (`HX_dir_structure.txt`) & Auto-Versioning
+- `HX_dir_structure.txt` (repository root) — Canonical directory and file map for `HX_patch_gen`. **Release Maintenance Rule:** Keep `HX_dir_structure.txt` in the root folder updated alongside `VERSION.txt`, `package.json`, and `package-lock.json` whenever files, routes, or capabilities change (`npm run verify` enforces version and file-map sync).
+- **Automatic Pre-Commit Version Bump (`scripts/bump_version.py`, `.githooks/pre-commit`)**: `git commit` automatically increments `VERSION.txt` (unless already manually bumped) and synchronizes `package.json`, `package-lock.json`, `HX_dir_structure.txt`, `CHANGELOG.md`, `README.md`, and `.env.example` (`npm run bump:hook` enables `core.hooksPath=.githooks` on a fresh clone).
 
 ## UI Architecture
 - `app/page.tsx` — Main chat interface, sidebar (Saved Library + Chat History in `hx_stadium_*` `localStorage`), theme switcher (`dark`, `oled`, `oxblood`, `tweed`), auto-expanding + top-bar/corner drag-resizable prompt entry box (preventing long-prompt truncation), and non-invasive corner release version badge (`VERSION.txt` / `/api/catalog-meta`).

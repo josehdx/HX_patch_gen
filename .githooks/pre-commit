@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+
+# Tracked Git pre-commit hook for HX_patch_gen
+# 1. Automatically bumps VERSION.txt (unless already manually bumped) and syncs
+#    package.json, package-lock.json, HX_dir_structure.txt, CHANGELOG.md, README.md, & .env.example.
+# 2. Verifies version/changelog sync, Python syntax (py_compile), and shell syntax (bash -n).
+# Bypass once if needed with: SKIP_VERSION_BUMP=1 git commit ... (or git commit --no-verify)
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+python3 "$REPO_ROOT/scripts/bump_version.py" --pre-commit
+python3 "$REPO_ROOT/scripts/bump_version.py" --verify-sync >/dev/null
+
+python3 -m py_compile "$REPO_ROOT/scripts/bump_version.py"
+for sh_f in "$REPO_ROOT"/scripts/*.sh "$REPO_ROOT"/.githooks/pre-commit; do
+  [ -f "$sh_f" ] && bash -n "$sh_f"
+done

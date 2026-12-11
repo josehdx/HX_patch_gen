@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 
@@ -58,16 +59,46 @@ async function main() {
     fail(`Node.js v${process.versions.node} detected; Node.js 20+ is required`)
   }
 
-  // 2. Version & Root Structure Files
+  // 2. Version, Lockfile, & Auto-Version Hook
+  const lockPath = path.join(root, 'package-lock.json')
   if (fs.existsSync(pkgPath)) {
     const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-    if (pkg.version === ver) {
-      pass(`Version sync verified: VERSION.txt == package.json (${ver})`)
+    const lockOk =
+      !fs.existsSync(lockPath) ||
+      (() => {
+        const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+        return lock.version === ver && lock.packages?.['']?.version === ver
+      })()
+    if (pkg.version === ver && lockOk) {
+      pass(`Version sync verified: VERSION.txt == package.json == package-lock.json (${ver})`)
     } else {
-      fail(`Version mismatch: VERSION.txt (${ver}) != package.json (${pkg.version})`)
+      fail(`Version mismatch across VERSION.txt (${ver}), package.json (${pkg.version}), or package-lock.json`)
     }
   } else {
     fail('Missing package.json')
+  }
+
+  const bumpScriptPath = path.join(root, 'scripts', 'bump_version.py')
+  const preCommitPath = path.join(root, '.githooks', 'pre-commit')
+  if (fs.existsSync(bumpScriptPath) && fs.existsSync(preCommitPath)) {
+    if (fs.existsSync(path.join(root, '.git'))) {
+      try {
+        const hooksPath = execFileSync('git', ['-C', root, 'config', '--get', 'core.hooksPath'], {
+          encoding: 'utf8',
+        }).trim()
+        if (hooksPath === '.githooks') {
+          pass('Auto-version pre-commit hook active (core.hooksPath=.githooks)')
+        } else {
+          warn('Git pre-commit hook not active yet (run: npm run bump:hook)')
+        }
+      } catch {
+        warn('Git pre-commit hook not active yet (run: npm run bump:hook)')
+      }
+    } else {
+      pass('Auto-version scripts present (scripts/bump_version.py, .githooks/pre-commit)')
+    }
+  } else {
+    warn('Missing scripts/bump_version.py or .githooks/pre-commit')
   }
 
   for (const reqFile of ['HX_dir_structure.txt', 'CHANGELOG.md', 'CLAUDE.md', 'README.md', '.env.example']) {

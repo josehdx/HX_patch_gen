@@ -2088,9 +2088,15 @@ function main() {
   assert(fs.existsSync(dirStructPath), 'Missing root HX_dir_structure.txt')
   const versionTxt = fs.readFileSync(versionTxtPath, 'utf8').trim()
   const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8')) as { version?: string }
+  const pkgLock = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), 'package-lock.json'), 'utf8')
+  ) as { version?: string; packages?: Record<string, { version?: string }> }
   assert(
-    Boolean(versionTxt) && pkgJson.version === versionTxt,
-    `Expected VERSION.txt (${versionTxt}) to match package.json version (${pkgJson.version})`
+    Boolean(versionTxt) &&
+      pkgJson.version === versionTxt &&
+      pkgLock.version === versionTxt &&
+      pkgLock.packages?.['']?.version === versionTxt,
+    `Expected VERSION.txt (${versionTxt}) to match package.json (${pkgJson.version}) and package-lock.json (${pkgLock.version})`
   )
 
   const dirStructText = fs.readFileSync(dirStructPath, 'utf8')
@@ -2106,6 +2112,8 @@ function main() {
     'helix_native_preset_configuration_000_like_a_stone.md',
     'physics_layer_override_user_prompts.md',
     'doctor.mjs',
+    'bump_version.py',
+    'pre-commit',
     'replay-chat-log.ts',
     'verify-helix-e2e.ts',
   ]) {
@@ -2141,12 +2149,21 @@ function main() {
       !gitignoreText.includes('.dart_tool'),
     'Expected .gitignore to ignore logs/* while keeping !logs/.gitkeep and removing legacy .dart_tool'
   )
-  for (const reqScript of ['doctor.mjs', 'replay-chat-log.ts', 'run_lmstudio_qwen.sh']) {
+  for (const reqScript of [
+    'doctor.mjs',
+    'bump_version.py',
+    'replay-chat-log.ts',
+    'run_lmstudio_qwen.sh',
+  ]) {
     assert(
       fs.existsSync(path.join(process.cwd(), 'scripts', reqScript)),
       `Missing scripts/${reqScript}`
     )
   }
+  assert(
+    fs.existsSync(path.join(process.cwd(), '.githooks', 'pre-commit')),
+    'Missing .githooks/pre-commit hook'
+  )
   assert(
     fs.existsSync(path.join(process.cwd(), 'logs', 'lms', '.gitkeep')),
     'Missing logs/lms/.gitkeep placeholder'
