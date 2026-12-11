@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -2165,6 +2166,7 @@ function main() {
     'ensure-deps.mjs',
     'bump_version.py',
     'pre-commit',
+    'dev-with-logs.mjs',
     'replay-chat-log.ts',
     'verify-helix-e2e.ts',
   ]) {
@@ -2201,6 +2203,7 @@ function main() {
     'Expected .gitignore to ignore logs/* while keeping !logs/.gitkeep and removing legacy .dart_tool'
   )
   for (const reqScript of [
+    'dev-with-logs.mjs',
     'doctor.mjs',
     'ensure-deps.mjs',
     'bump_version.py',
@@ -2307,6 +2310,24 @@ function main() {
   } finally {
     fs.rmSync(tmpReplayDir, { recursive: true, force: true })
   }
+
+  // Verify npm run dev automated logger wrapper (scripts/dev-with-logs.mjs --self-test & package.json wiring)
+  const devLogSelfTestOut = execFileSync(
+    process.execPath,
+    [path.join(process.cwd(), 'scripts', 'dev-with-logs.mjs'), '--self-test'],
+    { encoding: 'utf8' }
+  )
+  assert(
+    devLogSelfTestOut.includes('[PASS] scripts/dev-with-logs.mjs offline self-test passed'),
+    `Expected scripts/dev-with-logs.mjs --self-test to pass, got: ${devLogSelfTestOut}`
+  )
+  const devPkgCheck = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')
+  ) as { scripts?: Record<string, string> }
+  assert(
+    Boolean(devPkgCheck.scripts?.dev?.includes('scripts/dev-with-logs.mjs')),
+    `Expected package.json scripts.dev to invoke scripts/dev-with-logs.mjs, got ${JSON.stringify(devPkgCheck.scripts?.dev)}`
+  )
 
   // Verify Prompt 2C (`03_Parallel_Split_Rig.hsp` B Polarity inversion on P35_AppDSPJoin) works directly
   const p03Dec = decodeHspString(splitPreset.hspString!)
