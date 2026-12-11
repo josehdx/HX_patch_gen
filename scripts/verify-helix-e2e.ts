@@ -41,17 +41,37 @@ function assert(condition: boolean, message: string): void {
   }
 }
 
+function stripHspDateForCompare(raw: string): string {
+  if (!raw.startsWith('rpshnosj{')) return raw
+  try {
+    const parsed = JSON.parse(raw.slice(8)) as { meta?: { date?: unknown } }
+    if (parsed.meta && 'date' in parsed.meta) {
+      parsed.meta.date = 0
+    }
+    return JSON.stringify(parsed)
+  } catch {
+    return raw
+  }
+}
+
 function writeAndVerifyPreset(
   outDir: string,
   filename: string,
   hspString: string
 ): void {
   const outPath = path.join(outDir, filename)
-  fs.writeFileSync(outPath, hspString, 'utf8')
+  const forceWrite = process.env.HX_UPDATE_FIXTURES === '1'
+  const existingRaw = fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf8') : null
+  const unchangedStructurally =
+    existingRaw !== null &&
+    stripHspDateForCompare(existingRaw) === stripHspDateForCompare(hspString)
+  if (forceWrite || !unchangedStructurally) {
+    fs.writeFileSync(outPath, hspString, 'utf8')
+  }
 
   const diskRaw = fs.readFileSync(outPath, 'utf8')
   assert(
-    diskRaw.startsWith('rpshnosj{'),
+    hspString.startsWith('rpshnosj{') && diskRaw.startsWith('rpshnosj{'),
     `${filename} must start with "rpshnosj{"`
   )
 

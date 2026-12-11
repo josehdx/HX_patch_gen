@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.8] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.7] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `.cursorrules`, `.githooks/pre-commit`, `AGENTS.md`, `CLAUDE.md`, `scripts/bump_version.py`, `scripts/doctor.mjs` (+1 more).
