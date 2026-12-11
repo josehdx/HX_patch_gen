@@ -17,7 +17,7 @@
   - Bug in a specific function: `grep -n -C 12 "functionName" path/to/file.ts`
   - Reviewing recent edits: `git diff` (or `git diff -U5`)
   - Multi-turn session on 1-2 files: share the target file once on Turn 1, then exchange `SEARCH / REPLACE` blocks only
-- **Verification Command**: End every code change by running (or instructing to run) `npm run check`.
+- **Verification Command**: End every code change by running (or instructing to run) `npm run check` (includes `npm run deps:check`; use `npm run deps:sync` to sync `node_modules/` with `package-lock.json`).
 
 ## Project Guardrails
 - Follow `CLAUDE.md` and `AGENTS.md` for all `.hsp` encoding/decoding, Split/Merge topology, and 764-model catalog rules (`lib/server/data/`).

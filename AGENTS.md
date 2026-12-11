@@ -24,4 +24,5 @@
 - Keep `HX_dir_structure.txt` synced whenever root or module files are added or removed.
 - `VERSION.txt`, `package.json`, `package-lock.json`, `HX_dir_structure.txt`, and `CHANGELOG.md` auto-bump on `git commit` via `.githooks/pre-commit` (`npm run bump:hook` activates the hook on a fresh clone).
 - Never commit `.env.local` or runtime log payloads under `logs/`.
-- Run `npm run check` (`tsc --noEmit` + `npm run verify` + `npm run replay -- --self-test`) to validate changes.
+- Run `npm run deps:check` (or `npm run deps:sync` to install/sync via `npm ci`) to keep `node_modules/` aligned with `package-lock.json`.
+- Run `npm run check` (`npm run deps:check` + `tsc --noEmit` + `npm run verify` + `npm run replay -- --self-test`) to validate changes.

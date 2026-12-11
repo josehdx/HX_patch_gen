@@ -19,7 +19,7 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
   - Bug in a specific function: `grep -n -C 12 "functionName" path/to/file.ts`
   - Reviewing recent edits: `git diff` (or `git diff -U5`)
   - Multi-turn session on 1-2 files: share the target file once on Turn 1, then exchange `SEARCH / REPLACE` blocks only
-- **Verification Command**: End every code change by running (or instructing to run) `npm run check`.
+- **Verification Command**: End every code change by running (or instructing to run) `npm run check` (runs `npm run deps:check`, `tsc --noEmit`, `npm run verify`, and `npm run replay -- --self-test`; run `npm run deps:sync` if dependencies are missing or out of sync with `package-lock.json`).
 
 ## Architecture Overview
 - **Local Web Server**: Next.js 15 App Router running at `http://localhost:3000/` with no SaaS auth, JWTs, quotas, or database dependencies.

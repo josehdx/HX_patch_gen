@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.10] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `.cursorrules`, `AGENTS.md`, `CLAUDE.md`.
+
 ## [1.9.9] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `scripts/doctor.mjs`, `scripts/ensure-deps.mjs`, `scripts/verify-helix-e2e.ts`.
