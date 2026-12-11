@@ -1,6 +1,6 @@
 {
   "name": "hx-stadium-patch-gen",
-  "version": "1.9.14",
+  "version": "1.9.15",
   "description": "Local AI preset generator, signal-chain inspector, and .hsp exporter for Line 6 Helix Stadium Native",
   "private": true,
   "scripts": {

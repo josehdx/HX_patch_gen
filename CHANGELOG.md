@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.15] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `esp32_s3_multi_fx_live_rig_audit_prompts.md`.
+
 ## [1.9.14] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `helix_stadium_native_patch_ai_user_guide.md`.
