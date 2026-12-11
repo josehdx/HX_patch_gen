@@ -2132,6 +2132,7 @@ function main() {
     'helix_native_preset_configuration_000_like_a_stone.md',
     'physics_layer_override_user_prompts.md',
     'doctor.mjs',
+    'ensure-deps.mjs',
     'bump_version.py',
     'pre-commit',
     'replay-chat-log.ts',
@@ -2171,6 +2172,7 @@ function main() {
   )
   for (const reqScript of [
     'doctor.mjs',
+    'ensure-deps.mjs',
     'bump_version.py',
     'replay-chat-log.ts',
     'run_lmstudio_qwen.sh',

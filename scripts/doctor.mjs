@@ -101,6 +101,18 @@ async function main() {
     warn('Missing scripts/bump_version.py or .githooks/pre-commit')
   }
 
+  const ensureDepsPath = path.join(root, 'scripts', 'ensure-deps.mjs')
+  if (fs.existsSync(ensureDepsPath)) {
+    try {
+      execFileSync(process.execPath, [ensureDepsPath, '--check'], { cwd: root, stdio: 'pipe' })
+      pass('Required dependencies verified & synced with package-lock.json (scripts/ensure-deps.mjs)')
+    } catch {
+      fail('Dependencies missing or out of sync with package-lock.json (run: npm run deps:sync)')
+    }
+  } else {
+    warn('Missing scripts/ensure-deps.mjs')
+  }
+
   for (const reqFile of ['HX_dir_structure.txt', 'CHANGELOG.md', 'CLAUDE.md', 'README.md', '.env.example']) {
     if (fs.existsSync(path.join(root, reqFile))) {
       pass(`Root file present: ${reqFile}`)
