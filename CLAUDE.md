@@ -58,7 +58,7 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
 3. `search_helix_models` — Search verified models by real-world gear synonyms or keywords.
 4. `get_helix_model_params` — Inspect exact parameter names, types, bounds, units, and safe defaults.
 5. `generate_helix_preset` — Encode, validate, and serialize a new `HighLevelPresetSpec` (including `topology: "wdw"` and multi-Split/Merge chains) to `.hsp`.
-6. `modify_helix_template` — Deterministically edit an imported/active `.hsp` preset while enforcing `lockStructure` boundaries, Haas `0 ms` dual-cab anchoring, and Whammy pitch physics.
+6. `modify_helix_template` — Deterministically edit an imported/active `.hsp` preset in place (including `insertBlocks` / `removeBlocks` for `split`, `join`, and `path: 1` blocks when `lockStructure=false`) while enforcing `lockStructure` boundaries, Haas `0 ms` dual-cab anchoring, and Whammy pitch physics.
 
 ## Root Project Structure Map (`HX_dir_structure.txt`) & Auto-Versioning
 - `HX_dir_structure.txt` (repository root) — Canonical directory and file map for `HX_patch_gen`. **Release Maintenance Rule:** Keep `HX_dir_structure.txt` in the root folder updated alongside `VERSION.txt`, `package.json`, and `package-lock.json` whenever files, routes, or capabilities change (`npm run verify` enforces version and file-map sync).

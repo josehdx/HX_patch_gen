@@ -285,7 +285,7 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'modify_helix_template',
     description:
-      'Modify an already-loaded/imported Helix Stadium Native .hsp preset in place. Use this when the user wants to tweak parameters, bypass states, name, or tempo of the active preset (and ALWAYS use this when lockStructure=true).',
+      'Modify an already-loaded/imported Helix Stadium Native .hsp preset in place. Use this when the user wants to tweak parameters, bypass states, name, or tempo of the active preset (and ALWAYS use this when lockStructure=true), or to insert/remove split, join (Merge), and path: 1 (Path B) blocks in place when lockStructure=false.',
     parametersJsonSchema: {
       type: 'object',
       required: ['updates'],
@@ -298,9 +298,64 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
           type: 'number',
           description: 'Optional new tempo in BPM.',
         },
+        insertBlocks: {
+          type: 'array',
+          description:
+            'Optional list of new blocks (split, join/Merge, or path 0/1 amp/cab/FX) to insert in place when lockStructure=false. Ignored when lockStructure=true.',
+          items: {
+            type: 'object',
+            required: ['flowIndex', 'model'],
+            properties: {
+              flowIndex: { type: 'number', description: '0 (Path 1) or 1 (Path 2)' },
+              path: {
+                type: 'number',
+                enum: [0, 1],
+                description: '0 = Path A (default; required for split/join), 1 = parallel Path B.',
+              },
+              position: {
+                type: 'number',
+                description: 'Optional 1..12 grid column (existing blocks at >= position shift right automatically).',
+              },
+              afterBlockKey: {
+                type: 'string',
+                description: 'Optional existing blockKey (e.g. "b04") to insert immediately after.',
+              },
+              beforeBlockKey: {
+                type: 'string',
+                description: 'Optional existing blockKey (e.g. "b05") to insert immediately before.',
+              },
+              model: {
+                type: 'string',
+                description:
+                  'Exact verified model ID (e.g. P35_AppDSPSplitY, P35_AppDSPSplitAB, P35_AppDSPSplitXOver, P35_AppDSPSplitDyn, P35_AppDSPJoin, or a catalog FX/amp/cab ID).',
+              },
+              enabled: {
+                type: 'boolean',
+                description: 'Initial bypass state (defaults to true).',
+              },
+              params: {
+                type: 'object',
+                description: 'Optional initial parameter map to merge and clamp.',
+              },
+            },
+          },
+        },
+        removeBlocks: {
+          type: 'array',
+          description:
+            'Optional list of existing blocks (split, join, or path 0/1 FX/amp/cab) to remove in place when lockStructure=false.',
+          items: {
+            type: 'object',
+            required: ['flowIndex', 'blockKey'],
+            properties: {
+              flowIndex: { type: 'number', description: '0 or 1' },
+              blockKey: { type: 'string', description: 'Existing blockKey to remove, e.g. "b04"' },
+            },
+          },
+        },
         updates: {
           type: 'array',
-          description: 'List of block updates to apply.',
+          description: 'List of existing block updates to apply (pass [] if only inserting/removing blocks).',
           items: {
             type: 'object',
             required: ['flowIndex', 'blockKey'],
@@ -1772,6 +1827,325 @@ export function applyModifyHelixTemplate(
   const skippedUnrequestedSiblings: string[] = []
   const droppedParams: string[] = []
   const warnings: string[] = []
+  const preInsertedSplitJoinKeys = new Set<string>()
+  const preInsertedFxBlockKeys = new Set<string>()
+
+  const ALLOC_SPLIT_MODELS = new Set([
+    'P35_AppDSPSplitY',
+    'P35_AppDSPSplitAB',
+    'P35_AppDSPSplitXOver',
+    'P35_AppDSPSplitDyn',
+  ])
+  const allocateNextBlockKey = (fl: Record<string, HspBlock>): string => {
+    for (let n = 0; n < 100; n++) {
+      const cand = `b${String(n).padStart(2, '0')}`
+      if (!(cand in fl)) return cand
+    }
+    return `b${Object.keys(fl).length}`
+  }
+  const buildHydratedParamMap = (
+    modelId: string,
+    rawParams?: Record<string, unknown>
+  ): Record<string, HspParamValue> => {
+    const routingDefaults: Record<string, number | boolean | string> =
+      modelId === 'P35_AppDSPSplitY'
+        ? { BalanceA: 0.5, BalanceB: 0.5, enable: true }
+        : modelId === 'P35_AppDSPSplitAB'
+          ? { RouteTo: 0.5, enable: true }
+          : modelId === 'P35_AppDSPSplitXOver'
+            ? { Frequency: 650, Reverse: false, enable: true }
+            : modelId === 'P35_AppDSPSplitDyn'
+              ? { Threshold: -30, Attack: 0.01, Decay: 0.2, Reverse: false, enable: true }
+              : modelId === 'P35_AppDSPJoin'
+                ? {
+                    'A Level': 0,
+                    'B Level': 0,
+                    'A Pan': 0.5,
+                    'B Pan': 0.5,
+                    'B Polarity': false,
+                    Level: 0,
+                    enable: true,
+                  }
+                : {}
+    const mergedRaw: Record<string, unknown> = {
+      ...routingDefaults,
+      ...(rawParams ?? {}),
+    }
+    const clamped = validateAndClampParams(modelId, mergedRaw)
+    const out: Record<string, HspParamValue> = {}
+    for (const [k, v] of Object.entries(clamped)) {
+      out[k] = { value: v }
+    }
+    return out
+  }
+  const structuralFlowsModified = new Set<number>()
+
+  // Structural Pre-Pass 1: Remove requested blocks when unlocked
+  if (Array.isArray(input.removeBlocks) && input.removeBlocks.length > 0) {
+    for (const rawRem of input.removeBlocks) {
+      if (!rawRem || typeof rawRem !== 'object' || Array.isArray(rawRem)) continue
+      const rem = rawRem as { flowIndex?: number; blockKey?: string }
+      const fIdx = typeof rem.flowIndex === 'number' ? rem.flowIndex : 0
+      const bKey = String(rem.blockKey ?? '').trim()
+      if (lockStructure) {
+        skippedStructuralEdits.push(
+          `Skipped removing block ${fIdx}:${bKey} while lockStructure=true`
+        )
+        continue
+      }
+      const fl = doc.preset.flow[fIdx]
+      const targetBlk = fl?.[bKey]
+      if (!fl || !targetBlk) {
+        skippedStructuralEdits.push(`Block ${fIdx}:${bKey} not found for removal`)
+        continue
+      }
+      if ((targetBlk.type === 'input' || targetBlk.type === 'output') && targetBlk.path === 0) {
+        skippedStructuralEdits.push(
+          `Skipped removing primary Path A ${targetBlk.type} ${fIdx}:${bKey}`
+        )
+        continue
+      }
+      delete fl[bKey]
+      structuralFlowsModified.add(fIdx)
+    }
+  }
+
+  // Structural Pre-Pass 2: Insert requested split, join, or path 0/1 blocks when unlocked
+  if (Array.isArray(input.insertBlocks) && input.insertBlocks.length > 0) {
+    for (const rawIns of input.insertBlocks) {
+      if (!rawIns || typeof rawIns !== 'object' || Array.isArray(rawIns)) continue
+      const ins = rawIns as {
+        flowIndex?: number
+        path?: number
+        position?: number
+        afterBlockKey?: string
+        beforeBlockKey?: string
+        model?: string
+        enabled?: boolean
+        params?: Record<string, unknown>
+      }
+      const fIdx = typeof ins.flowIndex === 'number' ? ins.flowIndex : 0
+      const rawModel = String(ins.model ?? '').trim()
+      if (lockStructure) {
+        skippedStructuralEdits.push(
+          `Skipped inserting ${rawModel || 'block'} on flow ${fIdx} while lockStructure=true`
+        )
+        continue
+      }
+      const fl = doc.preset.flow[fIdx]
+      if (!fl || !rawModel) {
+        skippedStructuralEdits.push(
+          `Invalid insertBlocks target flow=${fIdx} model="${rawModel}"`
+        )
+        continue
+      }
+      const normModelId = normalizeRoutingModelAlias(rawModel)
+      let bType: HspBlock['type'] = 'fx'
+      let targetPath: 0 | 1 = ins.path === 1 ? 1 : 0
+      if (ALLOC_SPLIT_MODELS.has(normModelId)) {
+        bType = 'split'
+        targetPath = 0
+      } else if (normModelId === 'P35_AppDSPJoin') {
+        bType = 'join'
+        targetPath = 0
+      } else {
+        const mEntry = getModel(normModelId)
+        if (!mEntry || !isModelAllowedForVersion(mEntry, targetVersion)) {
+          skippedStructuralEdits.push(
+            `Skipped unverified/disallowed model "${rawModel}" in insertBlocks (targetVersion=${targetVersion})`
+          )
+          continue
+        }
+        bType =
+          mEntry.type === 'amp' || mEntry.category === 'amp'
+            ? 'amp'
+            : mEntry.type === 'cab' || mEntry.category === 'cab'
+              ? 'cab'
+              : 'fx'
+      }
+
+      const pathBlocks = Object.values(fl)
+        .filter((b) => b.path === targetPath && b.position >= 1 && b.position <= 12)
+        .sort((a, b) => a.position - b.position)
+      let insertPos: number
+      if (typeof ins.position === 'number' && Number.isFinite(ins.position)) {
+        insertPos = Math.max(1, Math.min(12, Math.round(ins.position)))
+      } else if (typeof ins.afterBlockKey === 'string' && fl[ins.afterBlockKey]) {
+        insertPos = Math.max(1, Math.min(12, fl[ins.afterBlockKey].position + 1))
+      } else if (typeof ins.beforeBlockKey === 'string' && fl[ins.beforeBlockKey]) {
+        insertPos = Math.max(1, Math.min(12, fl[ins.beforeBlockKey].position))
+      } else {
+        const maxPos = pathBlocks.reduce((mx, b) => Math.max(mx, b.position), 0)
+        insertPos = Math.max(1, Math.min(12, maxPos + 1))
+      }
+
+      const occupied = new Set(pathBlocks.map((b) => b.position))
+      if (occupied.has(insertPos)) {
+        let freeSlot = -1
+        for (let p = insertPos + 1; p <= 12; p++) {
+          if (!occupied.has(p)) {
+            freeSlot = p
+            break
+          }
+        }
+        if (freeSlot === -1) {
+          skippedStructuralEdits.push(
+            `Cannot insert ${normModelId} at ${fIdx}:${targetPath}:${insertPos} (no free slot <= 12)`
+          )
+          continue
+        }
+        for (const pb of pathBlocks) {
+          if (pb.position >= insertPos && pb.position < freeSlot) {
+            pb.position += 1
+          }
+        }
+      }
+
+      const newKey = allocateNextBlockKey(fl)
+      const rawParamsObj =
+        ins.params && typeof ins.params === 'object' && !Array.isArray(ins.params)
+          ? (ins.params as Record<string, unknown>)
+          : undefined
+      fl[newKey] = {
+        '@enabled': { value: ins.enabled !== false },
+        harness: { '@enabled': { value: true } },
+        path: targetPath,
+        position: insertPos,
+        slot: [{ model: normModelId, params: buildHydratedParamMap(normModelId, rawParamsObj) }],
+        type: bType,
+      }
+      const compKey = `${fIdx}:${newKey}`
+      if (bType === 'split' || bType === 'join') {
+        preInsertedSplitJoinKeys.add(compKey)
+      } else {
+        preInsertedFxBlockKeys.add(compKey)
+      }
+      structuralFlowsModified.add(fIdx)
+    }
+  }
+
+  // Structural Pre-Pass 3: Re-wire bidirectional split/join/path:1 endpoints & branches
+  for (const fIdx of structuralFlowsModified) {
+    const fl = doc.preset.flow[fIdx]
+    if (!fl) continue
+    const entries = Object.entries(fl)
+    const path1Proc = entries
+      .filter(([, b]) => b.path === 1 && b.position >= 1 && b.position <= 12)
+      .sort((a, b) => a[1].position - b[1].position)
+    const routingSorted = entries
+      .filter(([, b]) => b.type === 'split' || b.type === 'join')
+      .sort((a, b) =>
+        a[1].position !== b[1].position
+          ? a[1].position - b[1].position
+          : a[1].type === 'split'
+            ? -1
+            : 1
+      )
+    let path1InEntry = entries.find(([, b]) => b.type === 'input' && b.path === 1)
+    let path1OutEntry = entries.find(([, b]) => b.type === 'output' && b.path === 1)
+
+    let simOpen = false
+    let hasLeadingJoinWithoutSplit = false
+    for (const [, rb] of routingSorted) {
+      if (rb.type === 'split') {
+        simOpen = true
+      } else {
+        if (!simOpen) hasLeadingJoinWithoutSplit = true
+        simOpen = false
+      }
+    }
+
+    if (hasLeadingJoinWithoutSplit && !path1InEntry) {
+      const inKey = allocateNextBlockKey(fl)
+      fl[inKey] = {
+        '@enabled': { value: true },
+        harness: { '@enabled': { value: true } },
+        path: 1,
+        position: 0,
+        slot: [{ model: 'C63_InputNone', params: buildHydratedParamMap('C63_InputNone') }],
+        type: 'input',
+      }
+      path1InEntry = [inKey, fl[inKey]]
+    } else if (
+      !hasLeadingJoinWithoutSplit &&
+      path1InEntry &&
+      path1InEntry[1].slot?.[0]?.model === 'C63_InputNone' &&
+      routingSorted.some(([, b]) => b.type === 'split')
+    ) {
+      delete fl[path1InEntry[0]]
+      path1InEntry = undefined
+    }
+
+    for (const [, b] of Object.entries(fl)) {
+      if (b.type === 'split' || b.type === 'join' || (b.type === 'input' && b.path === 1)) {
+        delete b.endpoint
+        delete b.branch
+      }
+    }
+
+    type OpenParallelNode = { kind: 'split' | 'input'; key: string; pos: number }
+    let openNode: OpenParallelNode | undefined = path1InEntry
+      ? { kind: 'input', key: path1InEntry[0], pos: 0 }
+      : undefined
+
+    for (const [rKey, rBlk] of routingSorted) {
+      if (rBlk.type === 'split') {
+        openNode = { kind: 'split', key: rKey, pos: rBlk.position }
+      } else if (rBlk.type === 'join') {
+        if (openNode && fl[openNode.key]) {
+          fl[openNode.key].endpoint = rKey
+          rBlk.endpoint = openNode.key
+          if (openNode.kind === 'split') {
+            const firstSpanB = path1Proc.find(
+              ([, pb]) => pb.position >= openNode!.pos && pb.position <= rBlk.position
+            )
+            if (firstSpanB) {
+              fl[openNode.key].branch = firstSpanB[0]
+            }
+          }
+        }
+        openNode = undefined
+      }
+    }
+
+    const needsPath1Output =
+      Boolean(openNode) || (routingSorted.length === 0 && path1Proc.length > 0)
+    if (needsPath1Output) {
+      if (!path1OutEntry) {
+        const outKey = allocateNextBlockKey(fl)
+        fl[outKey] = {
+          '@enabled': { value: true },
+          harness: { '@enabled': { value: true } },
+          path: 1,
+          position: 13,
+          slot: [
+            {
+              model: 'C63_OutputHost',
+              params: buildHydratedParamMap('C63_OutputHost', { gain: 0, pan: 0.5 }),
+            },
+          ],
+          type: 'output',
+        }
+        path1OutEntry = [outKey, fl[outKey]]
+      }
+      if (openNode && fl[openNode.key] && path1OutEntry) {
+        fl[openNode.key].endpoint = path1OutEntry[0]
+        if (openNode.kind === 'split') {
+          const firstPostSplitB = path1Proc.find(([, pb]) => pb.position >= openNode!.pos)
+          if (firstPostSplitB) {
+            fl[openNode.key].branch = firstPostSplitB[0]
+          }
+        }
+      } else if (path1InEntry && path1OutEntry && !fl[path1InEntry[0]].endpoint) {
+        fl[path1InEntry[0]].endpoint = path1OutEntry[0]
+      }
+    } else if (
+      path1OutEntry &&
+      path1OutEntry[1].slot?.[0]?.model === 'C63_OutputHost'
+    ) {
+      delete fl[path1OutEntry[0]]
+    }
+  }
 
   const rawUpdates: Array<Record<string, unknown> | unknown> = []
   if (Array.isArray(input.updates)) {
@@ -2469,8 +2843,8 @@ export function applyModifyHelixTemplate(
     string,
     { flowIdx: number; blockKey: string; explicitPositiveDelaySlots: Set<number> }
   >()
-  const touchedSplitJoinKeys = new Set<string>()
-  const touchedFxBlockKeys = new Set<string>()
+  const touchedSplitJoinKeys = new Set<string>(preInsertedSplitJoinKeys)
+  const touchedFxBlockKeys = new Set<string>(preInsertedFxBlockKeys)
   const explicitlySetParamKeysByBlock = new Map<string, Set<string>>()
 
   for (let updIdx = 0; updIdx < rawUpdates.length; updIdx++) {
@@ -4277,7 +4651,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
       ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT pass \`model\` in \`modify_helix_template\`. You MAY call \`search_rig_tone\` AT MOST ONCE—combine rig, tuning, and tempo BPM into that single query.\n2. Inspect existing \`flowIndex:blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\` (double-check \`flowIndex\` \`0\` vs \`1\` and each exact \`blockKey\`!). Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelId\`s you actually plan to tune—NEVER call \`get_helix_model_params\` again for models already inspected.\n3. ALWAYS set \`"enabled": true\` on any bypassed block required for the requested tone. Keep specialty blocks (Acoustic Sim, \`VIC_DelayPolySustain\` freeze/pad, FeedbackSim, Rotary) OFF unless specifically needed—never mistake \`VIC_DelayPolySustain\` for a standard echo delay (use \`HD2_DelayCrissCrossStereo\` for echo repeats).\n4. Pitch/Whammy Rules: Never silently enable a pitch block unless asked. When enabled, use whole-integer relative semitones (\`0\`=original pitch, \`-1\`=Eb, \`-2\`=D, \`+24\`=+2oct) with ONE of Heel/Toe anchored at \`0\` (only use symmetric \`-N\`/\`+N\` with \`0.5\` center if the user explicitly asks for a floating whammy bar). If \`[Clarification Resolved: ...]\` is present, call \`modify_helix_template\` IMMEDIATELY with both the chosen block AND all Turn-1 song/tempo/amp tweaks.\n5. Report ONLY the actual saved state from \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. State clearly if the locked amp cannot reach high-gain metal headroom and suggest unchecking Lock Structure.\n6. Call \`modify_helix_template\` ONCE with ONLY the 1–6 blocks changing (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks; pass \`tempo\` BPM when adapting to a song; you MAY tune split/join mix params like \`RouteTo\`, \`Frequency\`, \`Threshold\`, \`A Level\`/\`B Level\`; NEVER edit \`input\`/\`output\` or bypass \`split\`/\`join\`).`
-      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false — NOTHING IS LOCKED):\n1. Lock Structure is ALREADY UNCHECKED (\`lockStructure=false\`). Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. \`HD2_AmpGSG100\`), you MUST swap the amp block (e.g. \`b08\`) to the matching verified amp model.\n2. Follow this 4-step sequence: (a) optionally call \`search_rig_tone\` ONCE (combining rig, tuning, and BPM), (b) batch ALL \`search_helix_models\` calls into ONE turn using real-world gear keywords + \`category\` (e.g. \`{"query":"JCM800","category":"amp"}\`—NEVER search vendor prefixes like \`"Agoura_Amp"\`/\`"HD2_Amp"\` or models already in the preset), (c) call \`get_helix_model_params\` ONCE for AT MOST 4 exact verified \`modelId\`s (including your new replacement amp), and (d) call \`modify_helix_template\` ONCE for ONLY the 1–6 changed blocks (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks).\n3. CRITICAL FOR MODEL SWAPS: Include \`"model": "<exactVerifiedModelId>"\` inside that block's \`updates[]\` entry (e.g. \`{"flowIndex":0,"blockKey":"b08","model":"Agoura_AmpBrit2203MV","params":{...}}\`). Omitting \`"model"\` leaves the old model unchanged!\n4. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\`. For Whammy pitch blocks, anchor one of Heel/Toe at \`0\` unless the user explicitly requested a symmetric floating whammy bar (\`-N\`/\`+N\` at \`0.5\` center). FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure.`
+      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false — NOTHING IS LOCKED):\n1. Lock Structure is ALREADY UNCHECKED (\`lockStructure=false\`). Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. \`HD2_AmpGSG100\`), you MUST swap the amp block (e.g. \`b08\`) to the matching verified amp model.\n2. Follow this 4-step sequence: (a) optionally call \`search_rig_tone\` ONCE (combining rig, tuning, and BPM), (b) batch ALL \`search_helix_models\` calls into ONE turn using real-world gear keywords + \`category\` (e.g. \`{"query":"JCM800","category":"amp"}\`—NEVER search vendor prefixes like \`"Agoura_Amp"\`/\`"HD2_Amp"\` or models already in the preset), (c) call \`get_helix_model_params\` ONCE for AT MOST 4 exact verified \`modelId\`s (including your new replacement amp), and (d) call \`modify_helix_template\` ONCE for ONLY the 1–6 changed blocks (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks).\n3. CRITICAL FOR MODEL SWAPS: Include \`"model": "<exactVerifiedModelId>"\` inside that block's \`updates[]\` entry (e.g. \`{"flowIndex":0,"blockKey":"b08","model":"Agoura_AmpBrit2203MV","params":{...}}\`). Omitting \`"model"\` leaves the old model unchanged!\n4. IN-PLACE SPLIT / MERGE / PATH B EDITS: To add or remove a Split (\`P35_AppDSPSplitY\`, \`P35_AppDSPSplitAB\`, \`P35_AppDSPSplitXOver\`, \`P35_AppDSPSplitDyn\`), Merge (\`P35_AppDSPJoin\`), or parallel \`path: 1\` (Path B) FX block on the active preset without regenerating from scratch, pass \`insertBlocks\` (\`[{"flowIndex":0,"afterBlockKey":"b04","model":"P35_AppDSPSplitY"},{"flowIndex":0,"path":1,"position":6,"model":"HD2_DelayCrissCrossStereo"},{"flowIndex":0,"afterBlockKey":"b05","model":"P35_AppDSPJoin"}]\`) and/or \`removeBlocks\` (\`[{"flowIndex":0,"blockKey":"b09"}]\`) inside \`modify_helix_template\`.\n5. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\`. For Whammy pitch blocks, anchor one of Heel/Toe at \`0\` unless the user explicitly requested a symmetric floating whammy bar (\`-N\`/\`+N\` at \`0.5\` center). FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure.`
     : ''
 
   const systemContent =

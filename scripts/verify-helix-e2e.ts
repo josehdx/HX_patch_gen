@@ -2290,6 +2290,85 @@ function main() {
     'Expected 03_Parallel_Split_Rig.hsp b07 (P35_AppDSPJoin) to accept explicit B Polarity=true override'
   )
 
+  // Verify in-place Split + Path B + Merge insertion & removal on an existing single-path preset
+  const p01Path = path.join(outDir, '01_Agoura_Rock_SinglePath.hsp')
+  const p01Dec = decodeHspString(fs.readFileSync(p01Path, 'utf8'))
+  assert(p01Dec.ok && !!p01Dec.document, 'Failed to decode 01_Agoura_Rock_SinglePath.hsp')
+  const p01AmpBlock = p01Dec.summary?.flows[0]?.blocks.find((b) => b.type === 'amp')
+  const p01CabBlock = p01Dec.summary?.flows[0]?.blocks.find((b) => b.type === 'cab')
+  assert(Boolean(p01AmpBlock && p01CabBlock), 'Expected amp and cab blocks in 01_Agoura_Rock_SinglePath.hsp')
+  let inPlaceSplitHsp: HspResult | undefined
+  const inPlaceSplitRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, afterBlockKey: p01CabBlock!.blockKey, model: 'P35_AppDSPSplitY' },
+        {
+          flowIndex: 0,
+          path: 1,
+          position: p01CabBlock!.position + 1,
+          model: 'HD2_DelayCrissCrossStereo',
+          params: { Mix: 1.0, Level: -4.5 },
+        },
+        {
+          flowIndex: 0,
+          position: p01CabBlock!.position + 2,
+          model: 'P35_AppDSPJoin',
+          params: { 'B Level': -3.0 },
+        },
+      ],
+      updates: [],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      latestUserMessage:
+        'Insert a Y-Split right after the cab, put a stereo delay on Path B, and merge back with P35_AppDSPJoin.',
+    },
+    (hsp) => {
+      inPlaceSplitHsp = hsp
+    }
+  )
+  assert(
+    inPlaceSplitRes.ok === true &&
+      inPlaceSplitHsp?.summary.topology?.kind === 'parallel_split_join' &&
+      inPlaceSplitHsp?.summary.flows[0]?.blocks.some((b) => b.type === 'split') &&
+      inPlaceSplitHsp?.summary.flows[0]?.blocks.some((b) => b.type === 'join') &&
+      inPlaceSplitHsp?.summary.flows[0]?.blocks.some(
+        (b) => b.path === 1 && b.slots[0]?.modelId === 'HD2_DelayCrissCrossStereo'
+      ) &&
+      inPlaceSplitHsp?.summary.flows[0]?.blocks.some(
+        (b) => b.blockKey === p01AmpBlock!.blockKey && b.type === 'amp'
+      ),
+    `Expected in-place Split+PathB+Merge insertion to produce parallel_split_join while preserving original amp, got ${JSON.stringify(inPlaceSplitRes)}`
+  )
+
+  // Remove the inserted Split, Path B block, and Join in place to restore Single-Path Series
+  const insertedKeysToRemove = (inPlaceSplitHsp!.summary.flows[0]?.blocks ?? [])
+    .filter((b) => b.type === 'split' || b.type === 'join' || b.path === 1)
+    .map((b) => ({ flowIndex: 0, blockKey: b.blockKey }))
+  let restoredSerialHsp: HspResult | undefined
+  const restoredSerialRes = applyModifyHelixTemplate(
+    {
+      removeBlocks: insertedKeysToRemove,
+      updates: [],
+    },
+    {
+      currentPresetDocument: inPlaceSplitHsp!.document,
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      latestUserMessage: 'Remove the parallel split, Path B delay, and merge block.',
+    },
+    (hsp) => {
+      restoredSerialHsp = hsp
+    }
+  )
+  assert(
+    restoredSerialRes.ok === true &&
+      restoredSerialHsp?.summary.topology?.kind === 'single_series',
+    `Expected removing inserted Split/PathB/Join blocks to restore single_series topology, got ${JSON.stringify(restoredSerialRes)}`
+  )
+
   const mainPageText = fs.readFileSync(mainPagePath, 'utf8')
   const catalogMetaText = fs.readFileSync(catalogMetaRoutePath, 'utf8')
   assert(
