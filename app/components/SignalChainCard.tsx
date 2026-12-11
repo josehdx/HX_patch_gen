@@ -12,13 +12,32 @@ interface SignalChainCardProps {
 }
 
 const TYPE_STYLES: Record<string, string> = {
-  amp: 'border-red-500/50 bg-red-500/15 text-red-200',
-  cab: 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-200',
-  fx: 'border-sky-500/45 bg-sky-500/12 text-sky-200',
-  split: 'border-purple-400/55 bg-purple-500/20 text-purple-200',
-  join: 'border-purple-400/55 bg-purple-500/20 text-purple-200',
-  input: 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200',
-  output: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
+  amp: 'border-red-500/65 bg-[#241316] text-red-200',
+  cab: 'border-fuchsia-500/65 bg-[#231223] text-fuchsia-200',
+  fx: 'border-sky-500/55 bg-[#111b26] text-sky-200',
+  split: 'border-purple-400/70 bg-[#1e1529] text-purple-200',
+  join: 'border-purple-400/70 bg-[#1e1529] text-purple-200',
+  input: 'border-emerald-400/65 bg-[#10201a] text-emerald-200',
+  output: 'border-amber-400/65 bg-[#221b10] text-amber-200',
+}
+
+const FX_CATEGORY_STYLES: Record<string, string> = {
+  distortion: 'border-orange-500/65 bg-[#24180f] text-orange-200',
+  wah: 'border-violet-500/65 bg-[#1c1428] text-violet-200',
+  pitch: 'border-purple-500/65 bg-[#1c1428] text-purple-200',
+  eq: 'border-yellow-500/60 bg-[#221f10] text-yellow-200',
+  dynamics: 'border-amber-400/60 bg-[#221c10] text-amber-200',
+  modulation: 'border-blue-500/65 bg-[#101a2a] text-blue-200',
+  delay: 'border-emerald-500/65 bg-[#0f2219] text-emerald-200',
+  reverb: 'border-orange-400/65 bg-[#261510] text-orange-200',
+}
+
+function getNodeStyle(block: DecodedBlockSummary): string {
+  if (block.type === 'fx') {
+    const cat = block.slots[0]?.category ?? ''
+    if (cat && FX_CATEGORY_STYLES[cat]) return FX_CATEGORY_STYLES[cat]
+  }
+  return TYPE_STYLES[block.type] ?? 'border-white/20 bg-[#161922] text-fg-2'
 }
 
 function formatParamValue(val: number | boolean | string): string {
@@ -167,13 +186,34 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
 
   const cols = Array.from({ length: 14 }, (_, i) => i)
 
+  const splitCols = new Set(routingSorted.filter((r) => r.type === 'split').map((r) => r.position))
+  const joinCols = new Set(routingSorted.filter((r) => r.type === 'join').map((r) => r.position))
+
   const renderTile = (block: DecodedBlockSummary | undefined, col: number, pathIdx: 0 | 1) => {
+    const isSplitBelow = pathIdx === 1 && splitCols.has(col)
+    const isJoinBelow = pathIdx === 1 && joinCols.has(col)
+
     if (!block) {
-      const showWire =
-        pathIdx === 0 || (col > 0 && col < 13 && Boolean(pathBActiveAtCol.get(col))) || (col === 13 && Boolean(pathBOutput))
+      const bActive = Boolean(pathBActiveAtCol.get(col))
+      const wireLeft =
+        pathIdx === 0
+          ? col > 0
+          : (bActive && col > 0 && !isSplitBelow) || (col === 13 && Boolean(pathBOutput))
+      const wireRight =
+        pathIdx === 0
+          ? col < 13
+          : (bActive && col < 13 && !isJoinBelow) || isSplitBelow
       return (
-        <div key={col} className="relative flex items-center justify-center h-14">
-          {showWire && <div className="w-full h-[2px] bg-white/20" />}
+        <div key={col} className="relative flex items-center justify-center h-16 px-1">
+          {wireLeft && (
+            <div className="absolute left-0 right-1/2 top-1/2 h-[2px] -translate-y-1/2 bg-white/25 pointer-events-none" />
+          )}
+          {wireRight && (
+            <div className="absolute left-1/2 right-0 top-1/2 h-[2px] -translate-y-1/2 bg-white/25 pointer-events-none" />
+          )}
+          {(isSplitBelow || isJoinBelow) && (
+            <div className="absolute left-1/2 top-[-8px] bottom-1/2 w-[2px] -translate-x-1/2 bg-purple-400/60 pointer-events-none" />
+          )}
         </div>
       )
     }
@@ -186,18 +226,24 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
     const modelId = block.slots[0]?.modelId ?? ''
     const isBridgeIn = block.type === 'input' && modelId === 'C63_InputNone'
     const isBridgeOut = block.type === 'output' && modelId.startsWith('P35_OutputPath2')
-    const style = TYPE_STYLES[block.type] ?? 'border-white/20 bg-white/10 text-fg-2'
+    const style = getNodeStyle(block)
+    const wireLeft = col > 0 && !(pathIdx === 1 && isSplitBelow)
+    const wireRight = col < 13 && !(pathIdx === 1 && isJoinBelow)
 
     return (
-      <div key={col} className="relative flex items-center justify-center h-14">
-        {col > 0 && <div className="absolute left-0 right-1/2 h-[2px] bg-white/25 pointer-events-none" />}
-        {col < 13 && <div className="absolute left-1/2 right-0 h-[2px] bg-white/25 pointer-events-none" />}
-
-        {block.type === 'split' && (
-          <div className="absolute left-1/2 top-1/2 bottom-[-28px] w-[2px] -translate-x-1/2 bg-purple-400/50 pointer-events-none" />
+      <div key={col} className="relative flex items-center justify-center h-16 px-1">
+        {wireLeft && (
+          <div className="absolute left-0 right-1/2 top-1/2 h-[2px] -translate-y-1/2 bg-white/25 pointer-events-none" />
         )}
-        {block.type === 'join' && (
-          <div className="absolute left-1/2 top-1/2 bottom-[-28px] w-[2px] -translate-x-1/2 bg-purple-400/50 pointer-events-none" />
+        {wireRight && (
+          <div className="absolute left-1/2 right-0 top-1/2 h-[2px] -translate-y-1/2 bg-white/25 pointer-events-none" />
+        )}
+
+        {(block.type === 'split' || block.type === 'join') && (
+          <div className="absolute left-1/2 top-1/2 bottom-[-10px] w-[2px] -translate-x-1/2 bg-purple-400/60 pointer-events-none" />
+        )}
+        {(isSplitBelow || isJoinBelow) && (
+          <div className="absolute left-1/2 top-[-8px] bottom-1/2 w-[2px] -translate-x-1/2 bg-purple-400/60 pointer-events-none" />
         )}
 
         <button
@@ -206,10 +252,10 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
           title={`${uid} · ${modelId}${isDualCab ? ` + ${block.slots[1]?.modelId}` : ''}`}
           className={`relative z-10 flex flex-col items-center justify-center transition-all cursor-pointer ${
             isIO || isRouting
-              ? 'w-11 h-11 rounded-full border-2'
-              : 'w-[76px] h-12 rounded-xl border px-1.5'
-          } ${style} ${block.enabled ? 'shadow-sm' : 'opacity-45'} ${
-            isSelected ? 'ring-2 ring-white scale-105' : 'hover:brightness-110'
+              ? 'w-12 h-12 rounded-full border-2'
+              : 'w-full h-[52px] rounded-xl border px-1.5'
+          } ${style} ${block.enabled ? 'shadow-md' : 'opacity-45 grayscale-[30%]'} ${
+            isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-[#0d0f14] scale-[1.03]' : 'hover:brightness-125'
           }`}
         >
           {isIO ? (
@@ -217,13 +263,13 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
               <span className="text-xs font-bold leading-none">
                 {isBridgeIn ? '↴' : isBridgeOut ? '↓' : '→'}
               </span>
-              <span className="text-[9px] font-mono leading-tight mt-0.5 truncate max-w-[40px]">
+              <span className="text-[9px] font-mono leading-tight mt-0.5 truncate max-w-[42px]">
                 {shortModelLabel(block)}
               </span>
             </>
           ) : isRouting ? (
             <>
-              <span className="text-[10px] font-bold leading-none">
+              <span className="text-[11px] font-bold leading-none">
                 {block.type === 'split' ? '⑂' : '⑃'}
               </span>
               <span className="text-[8px] font-mono leading-tight mt-0.5">
@@ -232,7 +278,7 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
             </>
           ) : (
             <>
-              <div className="flex items-center gap-1 text-[8px] uppercase tracking-wider opacity-80">
+              <div className="flex items-center gap-1 text-[8px] uppercase tracking-wider opacity-85">
                 <span>{isDualCab ? '2xCAB' : block.type}</span>
                 {!block.enabled && <span className="text-[8px] opacity-75">OFF</span>}
               </div>
@@ -247,7 +293,7 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
   }
 
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0d0f14] p-3 space-y-2">
+    <div className="rounded-xl border border-white/10 bg-[#0d0f14] p-3.5 space-y-2">
       <div className="flex items-center justify-between text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-semibold uppercase tracking-wider text-fg-2">
@@ -257,17 +303,29 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
             {hasPathB ? `Path ${flow.flowIndex + 1}A + ${flow.flowIndex + 1}B` : `Path ${flow.flowIndex + 1}A`}
           </span>
         </div>
-        <span className="text-[10px] text-fg-4">Click any node to inspect parameters</span>
+        <span className="text-[10px] text-fg-4">Click any node to inspect parameters · Scroll horizontally if needed</span>
       </div>
 
-      <div className="overflow-x-auto pb-1">
-        <div className="min-w-[820px] space-y-0">
+      <div className="overflow-x-auto pb-1.5">
+        <div className="min-w-[1200px] space-y-1">
+          {/* Slot Position Ruler (IN, 1..12, OUT) */}
+          <div className="flex items-center gap-2">
+            <div className="w-14 shrink-0" />
+            <div className="flex-1 grid grid-cols-[56px_repeat(12,minmax(84px,1fr))_58px] items-center text-[9px] font-mono text-fg-4/70">
+              {cols.map((col) => (
+                <div key={col} className="text-center">
+                  {col === 0 ? 'IN' : col === 13 ? 'OUT' : col}
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Upper Lane: Path A (path: 0) */}
           <div className="flex items-center gap-2">
             <div className="w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-3">
               Path {flow.flowIndex + 1}A
             </div>
-            <div className="flex-1 grid grid-cols-[repeat(14,minmax(0,1fr))] items-center">
+            <div className="flex-1 grid grid-cols-[56px_repeat(12,minmax(84px,1fr))_58px] items-center">
               {cols.map((col) => renderTile(pathAByPos.get(col), col, 0))}
             </div>
           </div>
@@ -278,7 +336,7 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
               <div className="w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-4">
                 Path {flow.flowIndex + 1}B
               </div>
-              <div className="flex-1 grid grid-cols-[repeat(14,minmax(0,1fr))] items-center">
+              <div className="flex-1 grid grid-cols-[56px_repeat(12,minmax(84px,1fr))_58px] items-center">
                 {cols.map((col) => renderTile(pathBByPos.get(col), col, 1))}
               </div>
             </div>

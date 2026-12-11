@@ -765,6 +765,23 @@ function main() {
       compactBlocks.some((line) => line.startsWith('1:b14(') && line.includes('Path 2B@12')),
     `Expected unified Path 1A/1B/2A/2B coordinateSystem, 48-block cap, & exact bus map in Turn-0 context, got buses=${JSON.stringify(compactBuses)}`
   )
+  const driveCtxLine = compactBlocks.find((line) => line.startsWith('0:b06(')) ?? ''
+  const ampCtxLine = compactBlocks.find((line) => line.startsWith('0:b08(')) ?? ''
+  const cabCtxLine = compactBlocks.find((line) => line.startsWith('0:b09(')) ?? ''
+  const tremCtxLine = compactBlocks.find((line) => line.startsWith('1:b13(')) ?? ''
+  const revCtxLine = compactBlocks.find((line) => line.startsWith('1:b07(')) ?? ''
+  assert(
+    driveCtxLine.includes('Gain:0.47') &&
+      ampCtxLine.includes('Drive:0.35') &&
+      ampCtxLine.includes('Mid:0.8') &&
+      cabCtxLine.includes('Mic:0') &&
+      cabCtxLine.includes('Mic:5') &&
+      cabCtxLine.includes('Dist:1') &&
+      tremCtxLine.includes('Intensity:1') &&
+      revCtxLine.includes('Decay:29.51s') &&
+      revCtxLine.includes('RoomSize:10m'),
+    `Expected Turn-0 compact context to expose real enabled block params, got drive=${driveCtxLine} | amp=${ampCtxLine} | cab=${cabCtxLine} | trem=${tremCtxLine} | rev=${revCtxLine}`
+  )
 
   // Verify locked Split Y blocks bypass=false & BalanceA=0 edits and silently absorbs redundant RouteTo:0.5
   let splitYLockedHsp: HspResult | undefined

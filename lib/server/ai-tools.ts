@@ -426,6 +426,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - **Path 2A** = \`flowIndex: 1, path: 0\` (block prefix \`1:bXX\`)
   - **Path 2B** = \`flowIndex: 1, path: 1\` (block prefix \`1:bXX\`)
   - When describing presets to the user, ALWAYS use official UI names (**Path 1A, Path 1B, Path 2A, Path 2B**) paired with exact JSON keys (\`0:bXX\` / \`1:bXX\`), and NEVER refer to \`flow[1]\` as a third flow.
+- **Strict Parameter & Routing Ground Truth**: NEVER invent, guess, or estimate parameter names or numbers (e.g. Amp Gain/EQ, Cab Mic/Distance, Tremolo Speed/Depth, Reverb Decay/RoomSize) that are not explicitly present in \`[Active Helix Stadium Native Preset Context]\`. Report ONLY the exact values printed in the context. Likewise, ONLY report a Path 1B or Path 2B Input block if an explicit \`(input,Path 1B@0)\` or \`(input,Path 2B@0)\` entry appears in \`blocks\`—otherwise Path B branches directly from its \`Split\` block with no input node of its own.
 - **DAW Host Insert Mode**: In Cubase, Pro Tools, and Logic Pro, inserting Stadium Native as **Mono>Mono** sums final output to mono regardless of stereo blocks; use **Mono>Stereo** or a stereo track to preserve stereo imaging.
 - **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the parameter-verified catalog. Never invent model IDs.
 
@@ -843,6 +844,50 @@ function formatSingleSlotStateMeta(
       if (lvl !== undefined) parts.push(`Level:${round2(lvl)}dB`)
       if (fcHigh !== undefined) parts.push(`FcHigh:${Math.round(fcHigh)}Hz`)
     }
+  } else if (blockEnabled && blockType === 'amp') {
+    if (typeof p.Drive === 'number') parts.push(`Drive:${round2(p.Drive)}`)
+    else if (typeof p.Gain === 'number') parts.push(`Gain:${round2(p.Gain)}`)
+    if (typeof p.Bass === 'number') parts.push(`Bass:${round2(p.Bass)}`)
+    if (typeof p.Mid === 'number') parts.push(`Mid:${round2(p.Mid)}`)
+    if (typeof p.Treble === 'number') parts.push(`Treble:${round2(p.Treble)}`)
+    if (typeof p.Presence === 'number') parts.push(`Pres:${round2(p.Presence)}`)
+    if (typeof p.ChVol === 'number') parts.push(`ChVol:${round2(p.ChVol)}`)
+    if (typeof p.Master === 'number') parts.push(`Master:${round2(p.Master)}`)
+    if (p.ODSwitch === true) {
+      parts.push('OD:On')
+      if (typeof p.ODDrive === 'number') parts.push(`ODDrive:${round2(p.ODDrive)}`)
+      if (typeof p.ODLevel === 'number') parts.push(`ODLvl:${round2(p.ODLevel)}`)
+    }
+    if (p.MidSwitch === true) parts.push('MidSw:On')
+  } else if (blockEnabled && blockType === 'cab') {
+    if (typeof p.Pan === 'number') parts.push(`Pan:${round2(p.Pan)}`)
+    if (typeof p.Mic === 'number') parts.push(`Mic:${Math.round(p.Mic)}`)
+    if (typeof p.Distance === 'number') parts.push(`Dist:${round2(p.Distance)}`)
+    if (typeof p.Position === 'number') parts.push(`Pos:${round2(p.Position)}`)
+    if (typeof p.LowCut === 'number') parts.push(`LoCut:${Math.round(p.LowCut)}Hz`)
+    if (typeof p.HighCut === 'number') parts.push(`HiCut:${Math.round(p.HighCut)}Hz`)
+  } else if (blockEnabled && slot.category === 'distortion') {
+    if (typeof p.Gain === 'number') parts.push(`Gain:${round2(p.Gain)}`)
+    else if (typeof p.Drive === 'number') parts.push(`Drive:${round2(p.Drive)}`)
+    if (typeof p.Tone === 'number') parts.push(`Tone:${round2(p.Tone)}`)
+    if (typeof p.Level === 'number') parts.push(`Level:${round2(p.Level)}`)
+    if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
+  } else if (blockEnabled && slot.category === 'modulation') {
+    if (typeof p.Speed === 'number') parts.push(`Speed:${round2(p.Speed)}`)
+    else if (typeof p.Rate === 'number') parts.push(`Rate:${round2(p.Rate)}`)
+    if (typeof p.Intensity === 'number') parts.push(`Intensity:${round2(p.Intensity)}`)
+    else if (typeof p.Depth === 'number') parts.push(`Depth:${round2(p.Depth)}`)
+    if (typeof p.Spread === 'number') parts.push(`Spread:${round2(p.Spread)}`)
+    if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
+    if (typeof p.Level === 'number') parts.push(`Level:${round2(p.Level)}dB`)
+    if (p.TempoSync1 === true && typeof p.SyncSelect1 === 'number') {
+      parts.push(`Sync1:${HELIX_SYNC_INDEX_LABELS[Math.round(p.SyncSelect1)] ?? p.SyncSelect1}`)
+    }
+  } else if (blockEnabled && (slot.category === 'dynamics' || slot.category === 'eq')) {
+    if (typeof p.Threshold === 'number') parts.push(`Thresh:${round2(p.Threshold)}dB`)
+    if (typeof p.LowCut === 'number') parts.push(`LoCut:${Math.round(p.LowCut)}Hz`)
+    if (typeof p.HighCut === 'number') parts.push(`HiCut:${Math.round(p.HighCut)}Hz`)
+    if (typeof p.Level === 'number') parts.push(`Level:${round2(p.Level)}dB`)
   } else if (
     blockEnabled &&
     (slot.category === 'delay' || slot.category === 'reverb') &&
@@ -867,6 +912,16 @@ function formatSingleSlotStateMeta(
         parts.push(`Pan:${round2(p.PanA)}/${round2(p.PanB)}`)
       }
       if (typeof p.Headroom === 'number') parts.push(`Headroom:${round2(p.Headroom)}dB`)
+    } else if (slot.category === 'reverb') {
+      if (typeof p.Decay === 'number') parts.push(`Decay:${round2(p.Decay)}s`)
+      if (typeof p.Predelay === 'number') parts.push(`PreDly:${Math.round(p.Predelay * 1000)}ms`)
+      if (typeof p.RoomSize === 'number') {
+        const roomLabels = ['10m', '20m', '30m']
+        const rIdx = Math.round(p.RoomSize)
+        parts.push(`RoomSize:${roomLabels[rIdx] ?? rIdx}`)
+      }
+      if (typeof p.LowCut === 'number') parts.push(`LoCut:${Math.round(p.LowCut)}Hz`)
+      if (typeof p.HighCut === 'number') parts.push(`HiCut:${Math.round(p.HighCut)}Hz`)
     }
     if (typeof blockTrails === 'boolean') parts.push(`Trails:${blockTrails}`)
   } else if (slot.modelId === 'VIC_FeedbackSim' && p.Enable === false) {
@@ -900,6 +955,11 @@ function formatBlockSlotsForLocal(
       if (pan !== undefined) metaParts.push(`Pan:${pan}`)
       if (delayMs > 0) metaParts.push(`Haas:${delayMs}ms`)
       else metaParts.push('Delay:0ms')
+      if (typeof s.params?.Mic === 'number') metaParts.push(`Mic:${Math.round(s.params.Mic)}`)
+      if (typeof s.params?.Distance === 'number') metaParts.push(`Dist:${Number(s.params.Distance.toFixed(2))}`)
+      if (typeof s.params?.Position === 'number') metaParts.push(`Pos:${Number(s.params.Position.toFixed(2))}`)
+      if (typeof s.params?.LowCut === 'number') metaParts.push(`LoCut:${Math.round(s.params.LowCut)}Hz`)
+      if (typeof s.params?.HighCut === 'number') metaParts.push(`HiCut:${Math.round(s.params.HighCut)}Hz`)
       return `slot${idx}=${s.modelId}(${metaParts.join(',')})`
     })
     .join(' + ')
@@ -915,7 +975,7 @@ export function formatCompactPresetContextForLocal(
     tempo: summary.tempo,
     activeSnapshot: summary.activeSnapshot,
     coordinateSystem:
-      '2 Paths ONLY (never invent Flow 2): 0:bXX = Path 1 (Path 1A=path 0, Path 1B=path 1); 1:bXX = Path 2 (Path 2A=path 0, Path 2B=path 1).',
+      '2 Paths ONLY (never invent Flow 2): 0:bXX = Path 1 (Path 1A=path 0, Path 1B=path 1); 1:bXX = Path 2 (Path 2A=path 0, Path 2B=path 1). Report ONLY exact parameter values shown below (never guess unlisted numbers). Path B has NO Input block unless (input,Path 1B@0) or (input,Path 2B@0) is explicitly listed.',
     ...(summary.topology
       ? {
           topology: `${summary.topology.shortBadge} — ${summary.topology.description}`,
