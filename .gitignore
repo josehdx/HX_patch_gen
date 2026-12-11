@@ -34,3 +34,7 @@ public/workbox-*.js.map
 # Build artifacts & local data
 tsconfig.tsbuildinfo
 /data/
+
+# Python bytecode cache
+__pycache__/
+*.py[cod]
