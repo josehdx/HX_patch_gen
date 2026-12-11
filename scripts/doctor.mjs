@@ -156,6 +156,17 @@ async function main() {
     fs.mkdirSync(devLogsDir, { recursive: true })
     fs.mkdirSync(lmsLogsDir, { recursive: true })
     fs.mkdirSync(replayLogsDir, { recursive: true })
+    const restoredGitkeeps = []
+    for (const relKeep of ['logs/.gitkeep', 'logs/lms/.gitkeep']) {
+      const keepPath = path.join(root, relKeep)
+      if (!fs.existsSync(keepPath)) {
+        fs.writeFileSync(keepPath, '', 'utf8')
+        restoredGitkeeps.push(relKeep)
+      }
+    }
+    if (restoredGitkeeps.length > 0) {
+      info(`Auto-restored missing tracked placeholder(s): ${restoredGitkeeps.join(', ')}`)
+    }
     fs.accessSync(logsDir, fs.constants.W_OK)
     fs.accessSync(devLogsDir, fs.constants.W_OK)
     fs.accessSync(lmsLogsDir, fs.constants.W_OK)

@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Auto-heal tracked .gitkeep placeholders if logs/ was manually wiped
+_HX_SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+_HX_ROOT=$(dirname "${_HX_SCRIPT_DIR}")
+mkdir -p "${_HX_ROOT}/logs/lms"
+if [ ! -f "${_HX_ROOT}/logs/.gitkeep" ]; then
+  touch "${_HX_ROOT}/logs/.gitkeep"
+fi
+if [ ! -f "${_HX_ROOT}/logs/lms/.gitkeep" ]; then
+  touch "${_HX_ROOT}/logs/lms/.gitkeep"
+fi
+
 # ==============================================================================
 # HX Patch Gen — LM Studio Qwen 3.5 Auto-Loader & Server Log Streamer
 # Location: /Users/jose/Documents/Git/HX_patch_gen/scripts/run_lmstudio_qwen.sh

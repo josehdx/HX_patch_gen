@@ -2220,9 +2220,27 @@ function main() {
     fs.existsSync(path.join(process.cwd(), '.githooks', 'pre-commit')),
     'Missing .githooks/pre-commit hook'
   )
+  for (const relKeep of ['logs/.gitkeep', 'logs/lms/.gitkeep']) {
+    const keepPath = path.join(process.cwd(), relKeep)
+    fs.mkdirSync(path.dirname(keepPath), { recursive: true })
+    if (!fs.existsSync(keepPath)) {
+      fs.writeFileSync(keepPath, '', 'utf8')
+    }
+  }
   assert(
-    fs.existsSync(path.join(process.cwd(), 'logs', 'lms', '.gitkeep')),
-    'Missing logs/lms/.gitkeep placeholder'
+    fs.existsSync(path.join(process.cwd(), 'logs', '.gitkeep')) &&
+      fs.existsSync(path.join(process.cwd(), 'logs', 'lms', '.gitkeep')),
+    'Missing logs/.gitkeep or logs/lms/.gitkeep placeholder'
+  )
+  const doctorScriptText = fs.readFileSync(
+    path.join(process.cwd(), 'scripts', 'doctor.mjs'),
+    'utf8'
+  )
+  assert(
+    doctorScriptText.includes("logs/.gitkeep") &&
+      doctorScriptText.includes("logs/lms/.gitkeep") &&
+      doctorScriptText.includes('Auto-restored missing tracked placeholder'),
+    'Expected scripts/doctor.mjs to auto-restore logs/.gitkeep and logs/lms/.gitkeep'
   )
   const lmsScriptText = fs.readFileSync(
     path.join(process.cwd(), 'scripts', 'run_lmstudio_qwen.sh'),

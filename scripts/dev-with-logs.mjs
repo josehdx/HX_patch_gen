@@ -208,7 +208,22 @@ function resolveNextInvocation(root, forwardArgs) {
   }
 }
 
+function ensureTrackedLogGitkeeps(root) {
+  for (const relKeep of ['logs/.gitkeep', 'logs/lms/.gitkeep']) {
+    try {
+      const keepPath = path.join(root, relKeep)
+      fs.mkdirSync(path.dirname(keepPath), { recursive: true })
+      if (!fs.existsSync(keepPath)) {
+        fs.writeFileSync(keepPath, '', 'utf8')
+      }
+    } catch {
+      // ignore non-fatal placeholder restore errors
+    }
+  }
+}
+
 function main() {
+  ensureTrackedLogGitkeeps(process.cwd())
   const rawArgs = process.argv.slice(2)
   if (rawArgs.includes('--self-test')) {
     runSelfTest()
