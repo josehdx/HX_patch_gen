@@ -32,10 +32,12 @@ import {
   type HspResult,
   normalizeRequestedParamModelIds,
   parseExplicitWetAndDelayIntent,
+  parseLenientJsonArray,
   parseRequestedWdwSplitPreference,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
   shouldSkipLocalRigWebSearch,
+  userRequestsExplicitJoinPan,
 } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
@@ -2664,8 +2666,110 @@ function main() {
       Array.isArray(clarLogCheck.summary.candidates),
     `Expected summarizeToolOutputForLog to preserve clarification details, got ${JSON.stringify(clarLogCheck)}`
   )
+  // Verify trailing-brace flows recovery, Path B Split..Join span clamping, & P35_AppDSPJoin centered-pan guard
+  const recoveredFlows = parseLenientJsonArray(
+    '[{"inputModelId":"C63_InputHost","blocks":[{"modelId":"Agoura_AmpBrit2203MV","path":0,"position":1}]}]}'
+  )
+  assert(
+    Array.isArray(recoveredFlows) && recoveredFlows.length === 1,
+    `Expected parseLenientJsonArray to recover trailing-brace flows array, got ${JSON.stringify(recoveredFlows)}`
+  )
+  assert(
+    userRequestsExplicitJoinPan('Dual cabs panned hard left and hard right, merged before reverb') === false &&
+      userRequestsExplicitJoinPan('Merge Path A panned hard left and Path B panned hard right') === true,
+    'Expected userRequestsExplicitJoinPan to distinguish dual-cab panning from explicit Merge A/B panning'
+  )
+
+  let qwenSpanPanHsp: HspResult | undefined
+  const qwenSpanPanRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, afterBlockKey: 'b04', model: 'P35_AppDSPSplitY', enabled: true },
+        {
+          flowIndex: 0,
+          path: 1,
+          position: 2,
+          model: 'HD2_DelayCrissCrossStereo',
+          enabled: true,
+          params: { Mix: 1, Level: -4.5 },
+        },
+        {
+          flowIndex: 0,
+          beforeBlockKey: 'b07',
+          model: 'P35_AppDSPJoin',
+          enabled: true,
+          params: { 'A Level': 0, 'B Level': -3, 'A Pan': 0, 'B Pan': 1 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Keep the existing amp and cab untouched, insert a Y-split after the cab, add a 100% wet stereo delay on Path B at -4.5 dB, and merge Path B at -3 dB right before reverb.',
+    },
+    (hsp) => {
+      qwenSpanPanHsp = hsp
+    }
+  )
+  const spFl0 = qwenSpanPanHsp?.document?.preset.flow[0] ?? {}
+  const spSplit = Object.values(spFl0).find((b) => b.type === 'split')
+  const spJoin = Object.values(spFl0).find((b) => b.type === 'join')
+  const spPathBEntry = Object.entries(spFl0).find(
+    ([, b]) => b.path === 1 && b.slot?.[0]?.model === 'HD2_DelayCrissCrossStereo'
+  )
+  assert(
+    qwenSpanPanRes.ok === true &&
+      !!spSplit &&
+      !!spJoin &&
+      !!spPathBEntry &&
+      spPathBEntry[1].position > spSplit.position &&
+      spPathBEntry[1].position < spJoin.position &&
+      spSplit.branch === spPathBEntry[0] &&
+      spJoin.slot?.[0]?.params?.['A Pan']?.value === 0.5 &&
+      spJoin.slot?.[0]?.params?.['B Pan']?.value === 0.5 &&
+      spJoin.slot?.[0]?.params?.['B Level']?.value === -3,
+    `Expected Path B delay clamped inside Split..Join span with branch wired & centered Join A/B Pan=0.5, got split=${spSplit?.position} pathB=${spPathBEntry?.[1].position} branch=${spSplit?.branch} join=${spJoin?.position} aPan=${spJoin?.slot?.[0]?.params?.['A Pan']?.value} bPan=${spJoin?.slot?.[0]?.params?.['B Pan']?.value}`
+  )
+
+  let explicitPanHsp: HspResult | undefined
+  const explicitPanRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, afterBlockKey: 'b04', model: 'P35_AppDSPSplitY', enabled: true },
+        { flowIndex: 0, path: 1, position: 5, model: 'HD2_DelayCrissCrossStereo', enabled: true },
+        {
+          flowIndex: 0,
+          beforeBlockKey: 'b07',
+          model: 'P35_AppDSPJoin',
+          enabled: true,
+          params: { 'A Pan': 0, 'B Pan': 1 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Merge Path A panned hard left and Path B panned hard right before reverb.',
+    },
+    (hsp) => {
+      explicitPanHsp = hsp
+    }
+  )
+  const expJoin = Object.values(explicitPanHsp?.document?.preset.flow[0] ?? {}).find((b) => b.type === 'join')
+  assert(
+    explicitPanRes.ok === true &&
+      expJoin?.slot?.[0]?.params?.['A Pan']?.value === 0 &&
+      expJoin?.slot?.[0]?.params?.['B Pan']?.value === 1,
+    `Expected explicit Merge A/B hard pan request to preserve A Pan=0 & B Pan=1, got ${JSON.stringify(expJoin?.slot?.[0]?.params)}`
+  )
+
   console.log(
-    '[PASS] Qwen 3.5-9B live-trace guards (multi-word search, stringified 4-flow coalescing, I/O hoist, Turn-1 insertBlocks, & web gate)'
+    '[PASS] Qwen 3.5-9B live-trace guards (multi-word search, stringified 4-flow coalescing, trailing-brace flows repair, Path B span clamp, Join centered-pan guard, I/O hoist, Turn-1 insertBlocks, & web gate)'
   )
 
   console.log(

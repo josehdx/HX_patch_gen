@@ -1808,6 +1808,114 @@ export function guardLockedGenerateHelixPreset(
   return buildLockedTopologyRefusal(curDec.summary, opts.currentPresetDocument.meta.name)
 }
 
+/**
+ * Parses a JSON array (or recovers a balanced `[...]` prefix when a local LLM appends
+ * stray trailing braces such as `...}]}]}`).
+ */
+export function parseLenientJsonArray(raw: unknown): unknown[] | null {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw !== 'string') return null
+  let s = raw.trim()
+  const fenceMatch = s.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/i)
+  if (fenceMatch) s = fenceMatch[1].trim()
+  if (!s) return null
+  try {
+    const direct = JSON.parse(s)
+    if (Array.isArray(direct)) return direct
+  } catch {
+    // fall through to balanced-bracket recovery
+  }
+  const start = s.indexOf('[')
+  if (start === -1) return null
+  let inStr = false
+  let esc = false
+  let depth = 0
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i]
+    if (inStr) {
+      if (esc) {
+        esc = false
+      } else if (ch === '\\') {
+        esc = true
+      } else if (ch === '"') {
+        inStr = false
+      }
+    } else {
+      if (ch === '"') {
+        inStr = true
+      } else if (ch === '[' || ch === '{') {
+        depth++
+      } else if (ch === ']' || ch === '}') {
+        depth--
+        if (depth === 0) {
+          const candidate = s.slice(start, i + 1)
+          try {
+            const parsed = JSON.parse(candidate)
+            if (Array.isArray(parsed)) return parsed
+          } catch {
+            // continue
+          }
+          break
+        }
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * Returns true only when the user explicitly requests panning Path A / Path B / Dry / Wet
+ * at a Merge/Join block (avoiding false positives from dual-cab L/R panning prompts).
+ */
+export function userRequestsExplicitJoinPan(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  if (/\b(?:a\s*pan|b\s*pan)\b/i.test(userText)) return true
+  if (
+    /\bpan(?:ned|ning)?\b/i.test(userText) &&
+    /\b(?:path\s*[12]?[ab]|branch\s*[ab]|merge|join|wet\s*\/\s*dry|dry\s*\/\s*wet)\b/i.test(userText) &&
+    /\b(?:left|right|l\s*\/\s*r|hard\s+l|hard\s+r)\b/i.test(userText)
+  ) {
+    return true
+  }
+  return false
+}
+
+function sanitizeUnrequestedJoinHardPan(
+  rawParams: Record<string, unknown>,
+  allowExplicitJoinPan: boolean,
+  warnings?: string[],
+  contextLabel = 'P35_AppDSPJoin'
+): Record<string, unknown> {
+  if (allowExplicitJoinPan) return rawParams
+  const clone: Record<string, unknown> = { ...rawParams }
+  let aKey: string | undefined
+  let bKey: string | undefined
+  for (const k of Object.keys(clone)) {
+    const norm = k.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (norm === 'apan') aKey = k
+    if (norm === 'bpan') bKey = k
+  }
+  const toNormPan = (v: unknown): number | undefined => {
+    const n = typeof v === 'number' ? v : Number(v)
+    if (!Number.isFinite(n)) return undefined
+    if (n > 10 && n <= 100) return n / 100
+    if (n > 1 && n <= 10) return n / 10
+    return n
+  }
+  const aVal = aKey !== undefined ? toNormPan(clone[aKey]) : undefined
+  const bVal = bKey !== undefined ? toNormPan(clone[bKey]) : undefined
+  const isOppositeHardPan =
+    aVal !== undefined && bVal !== undefined && Math.abs(aVal - bVal) >= 0.85
+  if (isOppositeHardPan) {
+    if (aKey !== undefined) clone[aKey] = 0.5
+    if (bKey !== undefined) clone[bKey] = 0.5
+    warnings?.push(
+      `Normalized unrequested hard L/R pan on ${contextLabel} to centered stereo (A Pan=0.5, B Pan=0.5).`
+    )
+  }
+  return clone
+}
+
 export function applyModifyHelixTemplate(
   input: Record<string, unknown>,
   opts: ModifyHelixTemplateOptions,
@@ -1844,6 +1952,16 @@ export function applyModifyHelixTemplate(
     }
     return `b${Object.keys(fl).length}`
   }
+  const joinUserIntentText =
+    opts.messages && opts.messages.length > 0
+      ? opts.messages
+          .filter((m) => m.role === 'user')
+          .slice(-2)
+          .map((m) => stripPresetContext(m.content))
+          .join('\n')
+      : stripPresetContext(opts.latestUserMessage ?? '')
+  const allowExplicitJoinPan = userRequestsExplicitJoinPan(joinUserIntentText)
+
   const buildHydratedParamMap = (
     modelId: string,
     rawParams?: Record<string, unknown>
@@ -1868,9 +1986,18 @@ export function applyModifyHelixTemplate(
                     enable: true,
                   }
                 : {}
+    const sanitizedParams =
+      modelId === 'P35_AppDSPJoin' && rawParams
+        ? sanitizeUnrequestedJoinHardPan(
+            rawParams,
+            allowExplicitJoinPan,
+            warnings,
+            'insertBlocks P35_AppDSPJoin'
+          )
+        : rawParams
     const mergedRaw: Record<string, unknown> = {
       ...routingDefaults,
-      ...(rawParams ?? {}),
+      ...(sanitizedParams ?? {}),
     }
     const clamped = validateAndClampParams(modelId, mergedRaw)
     const out: Record<string, HspParamValue> = {}
@@ -1880,19 +2007,7 @@ export function applyModifyHelixTemplate(
     return out
   }
   const parseMaybeJsonArray = (raw: unknown): unknown[] => {
-    if (Array.isArray(raw)) return raw
-    if (typeof raw === 'string') {
-      const trimmed = raw.trim()
-      if (trimmed.startsWith('[')) {
-        try {
-          const parsed = JSON.parse(trimmed)
-          if (Array.isArray(parsed)) return parsed
-        } catch {
-          return []
-        }
-      }
-    }
-    return []
+    return parseLenientJsonArray(raw) ?? []
   }
   const removeBlocksInput = parseMaybeJsonArray(input.removeBlocks)
   const insertBlocksInput = parseMaybeJsonArray(input.insertBlocks)
@@ -2115,6 +2230,73 @@ export function applyModifyHelixTemplate(
       if (b.type === 'split' || b.type === 'join' || (b.type === 'input' && b.path === 1)) {
         delete b.endpoint
         delete b.branch
+      }
+    }
+
+    // Clamp out-of-span Path B (path: 1) blocks into their Split -> Join span when no standalone Path B input exists
+    if (!hasLeadingJoinWithoutSplit && !path1InEntry && path1Proc.length > 0) {
+      const splitSpans: Array<{ splitPos: number; endPos: number; hasJoin: boolean }> = []
+      let pendingSplitPos: number | undefined
+      for (const [, rb] of routingSorted) {
+        if (rb.type === 'split') {
+          pendingSplitPos = rb.position
+        } else if (rb.type === 'join' && pendingSplitPos !== undefined) {
+          splitSpans.push({ splitPos: pendingSplitPos, endPos: rb.position, hasJoin: true })
+          pendingSplitPos = undefined
+        }
+      }
+      if (pendingSplitPos !== undefined) {
+        splitSpans.push({ splitPos: pendingSplitPos, endPos: 12, hasJoin: false })
+      }
+      if (splitSpans.length > 0) {
+        const usedPath1Pos = new Set(path1Proc.map(([, b]) => b.position))
+        let clampedAnyPath1 = false
+        for (const [pKey, pb] of path1Proc) {
+          const inAnySpan = splitSpans.some((s) => pb.position >= s.splitPos && pb.position <= s.endPos)
+          if (inAnySpan) continue
+          let targetSpan = splitSpans[0]
+          if (pb.position > splitSpans[splitSpans.length - 1].endPos) {
+            targetSpan = splitSpans[splitSpans.length - 1]
+          } else {
+            let bestDist = Infinity
+            for (const s of splitSpans) {
+              const dist = Math.min(Math.abs(pb.position - s.splitPos), Math.abs(pb.position - s.endPos))
+              if (dist < bestDist) {
+                bestDist = dist
+                targetSpan = s
+              }
+            }
+          }
+          const innerMin = Math.min(targetSpan.splitPos + 1, targetSpan.endPos)
+          const innerMax =
+            targetSpan.hasJoin && targetSpan.endPos > targetSpan.splitPos + 1
+              ? targetSpan.endPos - 1
+              : targetSpan.endPos
+          const candidates: number[] = []
+          for (let pos = innerMin; pos <= innerMax; pos++) candidates.push(pos)
+          for (let pos = targetSpan.splitPos; pos <= targetSpan.endPos; pos++) {
+            if (!candidates.includes(pos)) candidates.push(pos)
+          }
+          for (let pos = targetSpan.splitPos; pos <= 12; pos++) {
+            if (!candidates.includes(pos)) candidates.push(pos)
+          }
+          usedPath1Pos.delete(pb.position)
+          const chosenPos = candidates.find((pos) => !usedPath1Pos.has(pos))
+          if (chosenPos !== undefined) {
+            const prevPos = pb.position
+            pb.position = chosenPos
+            usedPath1Pos.add(chosenPos)
+            clampedAnyPath1 = true
+            warnings.push(
+              `Clamped Path B block ${fIdx}:${pKey} from position ${prevPos} to ${chosenPos} inside Split(${targetSpan.splitPos})..Join(${targetSpan.endPos}) span.`
+            )
+          } else {
+            usedPath1Pos.add(pb.position)
+          }
+        }
+        if (clampedAnyPath1) {
+          path1Proc.sort((a, b) => a[1].position - b[1].position)
+        }
       }
     }
 
@@ -3247,9 +3429,17 @@ export function applyModifyHelixTemplate(
     const enablingWhammyWithoutParams =
       !hasInputParams && !modelChanged && u.enabled === true && Boolean(getWhammyPitchSpec(targetSlot.model))
     if (hasInputParams || modelChanged || enablingWhammyWithoutParams) {
-      const rawParamEntries = hasInputParams
-        ? Object.entries(u.params as Record<string, unknown>)
-        : []
+      const effectiveInputParams =
+        hasInputParams && block.type === 'join'
+          ? sanitizeUnrequestedJoinHardPan(
+              u.params as Record<string, unknown>,
+              allowExplicitJoinPan,
+              warnings,
+              `${flowIdx}:${blockKey} P35_AppDSPJoin`
+            )
+          : (u.params as Record<string, unknown> | undefined)
+      const rawParamEntries =
+        hasInputParams && effectiveInputParams ? Object.entries(effectiveInputParams) : []
       if (isDualCabBlock) {
         const dcKey = `${flowIdx}:${blockKey}`
         if (!touchedDualCabBlocks.has(dcKey)) {
@@ -4198,13 +4388,21 @@ async function executeHelixToolCore(
     const rawSpec = input as unknown as HighLevelPresetSpec
     const spec = structuredClone(rawSpec)
     if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
-      try {
-        const parsedFlows = JSON.parse(((spec as unknown as { flows: string }).flows || '').trim())
-        if (Array.isArray(parsedFlows)) {
-          spec.flows = parsedFlows as HighLevelPresetSpec['flows']
+      const parsedFlows = parseLenientJsonArray((spec as unknown as { flows?: unknown }).flows)
+      if (Array.isArray(parsedFlows)) {
+        spec.flows = parsedFlows as HighLevelPresetSpec['flows']
+      }
+    }
+    if (Array.isArray(spec.flows)) {
+      for (const fl of spec.flows) {
+        if (!fl || typeof fl !== 'object') continue
+        const flRec = fl as unknown as Record<string, unknown>
+        if (typeof flRec.inputModelId === 'string' && /^(?:C63|P35)_Output/i.test(flRec.inputModelId)) {
+          if (typeof flRec.outputModelId !== 'string' || !flRec.outputModelId.trim()) {
+            flRec.outputModelId = flRec.inputModelId
+          }
+          flRec.inputModelId = 'C63_InputNone'
         }
-      } catch {
-        // leave to encoder validation
       }
     }
     const genUserIntentText =
@@ -4235,12 +4433,26 @@ async function executeHelixToolCore(
     }
     const allowSymWhammy = userRequestsSymmetricWhammyBar(genUserIntentText)
     const allowDryStart = userRequestsWhammyDryStart(genUserIntentText)
+    const allowExplicitJoinPan = userRequestsExplicitJoinPan(genUserIntentText)
     const whammyPreWarnings: string[] = []
     if (Array.isArray(spec.flows)) {
       for (const fl of spec.flows) {
         if (!fl || !Array.isArray(fl.blocks)) continue
         for (const blk of fl.blocks) {
           if (!blk || typeof blk.modelId !== 'string') continue
+          if (
+            normalizeRoutingModelAlias(blk.modelId) === 'P35_AppDSPJoin' &&
+            blk.params &&
+            typeof blk.params === 'object' &&
+            !Array.isArray(blk.params)
+          ) {
+            blk.params = sanitizeUnrequestedJoinHardPan(
+              blk.params as Record<string, unknown>,
+              allowExplicitJoinPan,
+              whammyPreWarnings,
+              'generate_helix_preset P35_AppDSPJoin'
+            ) as Record<string, number | boolean | string>
+          }
           const mEntry = getModel(blk.modelId)
           if (blk.params && typeof blk.params === 'object' && !Array.isArray(blk.params)) {
             const bp = blk.params as Record<string, unknown>
