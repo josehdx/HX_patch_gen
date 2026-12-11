@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.14] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `helix_stadium_native_patch_ai_user_guide.md`.
+
 ## [1.9.13] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `app/components/SignalChainCard.tsx`, `app/page.tsx`, `lib/server/ai-tools.ts`, `scripts/verify-helix-e2e.ts`.
