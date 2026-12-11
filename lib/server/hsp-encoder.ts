@@ -576,6 +576,7 @@ export function encodeHspPreset(
       !hasUnjoinedSplit &&
       !flowSpec.outputModelId &&
       !flowSpec.path1OutputModelId &&
+      flowsSpec[1].path1InputModelId !== 'C63_InputHost' &&
       (!flowsSpec[1].inputModelId || flowsSpec[1].inputModelId === 'C63_InputNone')
 
     const prevBridgesTo2A =
@@ -592,7 +593,10 @@ export function encodeHspPreset(
         resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B')
 
     const defaultFlow1Path0Input =
-      prevBridgesTo2B && !prevBridgesTo2A && flowHasJoin ? 'C63_InputHost' : 'C63_InputNone'
+      !prevBridgesTo2A &&
+      (flowSpec.path1InputModelId === 'C63_InputHost' || (prevBridgesTo2B && flowHasJoin))
+        ? 'C63_InputHost'
+        : 'C63_InputNone'
     const inputModel =
       flowSpec.inputModelId ?? (flowIdx === 0 ? 'C63_InputHost' : defaultFlow1Path0Input)
     const outputModel =

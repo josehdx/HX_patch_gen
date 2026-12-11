@@ -732,7 +732,7 @@ export default function Home() {
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="mx-auto max-w-3xl space-y-6">
+          <div className="mx-auto max-w-5xl space-y-6">
             {messages.length === 0 ? (
               <div className="space-y-6 pt-6">
                 <div className="text-center space-y-2">
@@ -843,7 +843,7 @@ export default function Home() {
         {/* Input Bar */}
         <div className="border-t border-white/10 bg-surface-1/80 px-4 pt-2.5 pb-2 space-y-2">
           {activePreset && (
-            <div className="mx-auto max-w-3xl flex items-center justify-between text-[11px] text-fg-3">
+            <div className="mx-auto max-w-5xl flex items-center justify-between text-[11px] text-fg-3">
               <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -865,7 +865,7 @@ export default function Home() {
               e.preventDefault()
               handleSend()
             }}
-            className="mx-auto max-w-3xl flex items-end gap-2"
+            className="mx-auto max-w-5xl flex items-end gap-2"
           >
             <div className="flex-1 min-w-0 flex flex-col">
               {/* Top drag-resize handle (drag upward/downward to resize; double-click to auto-fit) */}

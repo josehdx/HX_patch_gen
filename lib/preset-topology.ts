@@ -7,6 +7,7 @@ export type PresetTopologyKind =
   | 'semi_wdw_parallel'
   | 'true_wdw_parallel'
   | 'dual_independent_flows'
+  | 'multi_independent_paths'
 
 export interface TopologySlotInput {
   modelId: string
@@ -51,6 +52,8 @@ export interface PresetTopologySummary {
   shortBadge: string
   description: string
   crossFlowBridge: boolean
+  hostInputCount: number
+  independentPathCount: number
   hostOutputBusCount: number
   isWdwFamily: boolean
   isTrueKillDryWdw: boolean
@@ -298,8 +301,16 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
     }
   }
 
+  const hostInputs = flows.flatMap((f) =>
+    f.blocks.filter((b) => b.type === 'input' && b.slots[0]?.modelId === 'C63_InputHost')
+  )
+  const hostInputCount = hostInputs.length
   const hostBuses = buses.filter((b) => b.role !== 'bridge')
   const hostOutputBusCount = hostBuses.length
+  const independentPathCount =
+    !crossFlowBridge && flows.every((_, idx) => flowLoopStats[idx].closedSplitJoinCount === 0 && flowLoopStats[idx].standaloneMergeCount === 0)
+      ? Math.min(hostInputCount, hostOutputBusCount)
+      : hostInputCount
   const hasDryBus = hostBuses.some((b) => b.role === 'dry')
   const wetFamilyBuses = hostBuses.filter((b) => b.role === 'wet' || b.role === 'semi-wet')
   const hasDualCab = flows.some((f) =>
@@ -328,6 +339,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
         description:
           'Path 1A (flow[0]) sends untouched Dry amp+cab tone straight to Host while bridging Path 1B into Path 2 (flow[1]) for two active 100%-wet (Mix=1.0 kill-dry) parallel ambience buses (Path 2A & Path 2B).',
         crossFlowBridge,
+        hostInputCount,
+        independentPathCount,
         hostOutputBusCount,
         isWdwFamily: true,
         isTrueKillDryWdw: true,
@@ -342,6 +355,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       description:
         'Path 1A (flow[0]) sends Dry amp+cab to Host and bridges Path 1B into Path 2 (flow[1]) for two parallel wet branches (Path 2A & Path 2B), but Path 2 wet FX pass dry bleed (Mix < 1.0) or have a bypassed branch.',
       crossFlowBridge,
+      hostInputCount,
+      independentPathCount,
       hostOutputBusCount,
       isWdwFamily: true,
       isTrueKillDryWdw: false,
@@ -358,6 +373,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       description:
         'Parallel Dry amp+cab bus paired with a dedicated secondary Wet ambience bus.',
       crossFlowBridge,
+      hostInputCount,
+      independentPathCount,
       hostOutputBusCount,
       isWdwFamily: false,
       isTrueKillDryWdw: false,
@@ -374,6 +391,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       description:
         'Path 1 (flow[0]) feeds 100% of its signal into Path 2 (flow[1]) via internal cross-path routing.',
       crossFlowBridge,
+      hostInputCount,
+      independentPathCount,
       hostOutputBusCount,
       isWdwFamily: false,
       isTrueKillDryWdw: false,
@@ -402,6 +421,32 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
           ? `Runs ${maxClosedLoopsPerFlow} sequential Split -> Merge parallel processing stages along the signal path.`
           : 'Splits signal across Path A and Path B in parallel, then merges back through a Join mixer.',
       crossFlowBridge,
+      hostInputCount,
+      independentPathCount,
+      hostOutputBusCount,
+      isWdwFamily: false,
+      isTrueKillDryWdw: false,
+      buses,
+      wdwImprovementHints: [],
+    }
+  }
+
+  if (hostInputCount >= 2 && !crossFlowBridge && independentPathCount >= 2) {
+    const isFourPath = independentPathCount >= 4
+    return {
+      kind: 'multi_independent_paths',
+      label: isFourPath
+        ? '4-Input / 4-Path Independent Multi-Bus Rig'
+        : `${independentPathCount}-Input / ${independentPathCount}-Path Independent Rig`,
+      shortBadge: isFourPath
+        ? '4-Input / 4-Path Independent'
+        : `${independentPathCount}-Input / ${independentPathCount}-Path Independent`,
+      description: isFourPath
+        ? 'Runs 4 independent stereo paths (Path 1A, Path 1B, Path 2A, Path 2B) from 4 separate Host inputs to 4 independent Host outputs (Gig Performer 8-channel / 4-bus matrix).'
+        : `Runs ${independentPathCount} independent Host inputs across separate stereo paths into ${independentPathCount} independent Host outputs.`,
+      crossFlowBridge: false,
+      hostInputCount,
+      independentPathCount,
       hostOutputBusCount,
       isWdwFamily: false,
       isTrueKillDryWdw: false,
@@ -418,6 +463,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       description:
         'Single-flow parallel split feeding two independent Path A / Path B Host outputs.',
       crossFlowBridge,
+      hostInputCount,
+      independentPathCount,
       hostOutputBusCount,
       isWdwFamily: false,
       isTrueKillDryWdw: false,
@@ -433,6 +480,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       shortBadge: 'Dual Independent Flows',
       description: 'Two independent signal flows running concurrently.',
       crossFlowBridge,
+      hostInputCount,
+      independentPathCount,
       hostOutputBusCount,
       isWdwFamily: false,
       isTrueKillDryWdw: false,
@@ -449,6 +498,8 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       ? 'Serial pre-amp + amp chain expanding to stereo through a Dual Cab into post-cab FX.'
       : 'Standard single-path serial guitar chain from Input to Host Output.',
     crossFlowBridge: false,
+    hostInputCount,
+    independentPathCount,
     hostOutputBusCount,
     isWdwFamily: false,
     isTrueKillDryWdw: false,

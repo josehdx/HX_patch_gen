@@ -2287,8 +2287,49 @@ function main() {
       !mainPageText.includes('resize-none'),
     'Expected prompt textarea in app/page.tsx to be resizable (resize-y + top drag handle, no resize-none)'
   )
+  // Verify 4-Input / 4-Path Independent Multi-Bus Gig Performer routing (Path 1A, 1B, 2A, 2B)
+  const fourPathPreset = encodeHspPreset({
+    name: '08 GigPerformer 4-Input Rig',
+    tempo: 120,
+    flows: [
+      {
+        inputModelId: 'C63_InputHost',
+        path1InputModelId: 'C63_InputHost',
+        outputModelId: 'C63_OutputHost',
+        path1OutputModelId: 'C63_OutputHost',
+        blocks: [
+          { modelId: 'HD2_AmpBrit2204', path: 0, position: 2 },
+          { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', path: 0, position: 3 },
+          { modelId: 'Agoura_AmpBritSL100', path: 1, position: 2 },
+          { modelId: 'HD2_CabMicIr_4x12CaliV30WithPan', path: 1, position: 3 },
+        ],
+      },
+      {
+        inputModelId: 'C63_InputHost',
+        path1InputModelId: 'C63_InputHost',
+        outputModelId: 'C63_OutputHost',
+        path1OutputModelId: 'C63_OutputHost',
+        blocks: [
+          { modelId: 'HD2_AmpSVBeastBrt', path: 0, position: 2 },
+          { modelId: 'L6SPB_AcousGtrSimStereo', path: 1, position: 2 },
+        ],
+      },
+    ],
+  })
+  assert(fourPathPreset.ok && !!fourPathPreset.hspString, `4-input encode failed: ${fourPathPreset.errors.join('; ')}`)
+  const fourPathDec = decodeHspString(fourPathPreset.hspString!)
+  assert(
+    fourPathDec.ok &&
+      fourPathDec.summary?.topology?.kind === 'multi_independent_paths' &&
+      fourPathDec.summary?.topology?.hostInputCount === 4 &&
+      fourPathDec.summary?.topology?.independentPathCount === 4 &&
+      fourPathDec.summary?.topology?.hostOutputBusCount === 4 &&
+      fourPathDec.summary?.topology?.shortBadge === '4-Input / 4-Path Independent',
+    `Expected 4-Input / 4-Path Independent topology, got ${JSON.stringify(fourPathDec.summary?.topology)}`
+  )
+
   console.log(
-    `[PASS] v${versionTxt} starter-template suite (CHANGELOG, .env.example, debug-logger, doctor, replay, physics prompts, UI badge/resize, & HX_dir_structure.txt)`
+    `[PASS] v${versionTxt} starter-template suite (CHANGELOG, .env.example, debug-logger, doctor, replay, 4-path I/O, physics prompts, UI badge/resize, & HX_dir_structure.txt)`
   )
 
   console.log('\nAll Stage 6 E2E checks passed!')

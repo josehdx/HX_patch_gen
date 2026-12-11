@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import type { DecodedBlockSummary, HspPresetResult } from '@/lib/types'
+import type { DecodedBlockSummary, DecodedFlowSummary, HspPresetResult } from '@/lib/types'
 import { downloadHspFile } from '@/lib/api'
 import { analyzePresetTopology } from '@/lib/preset-topology'
 
@@ -12,11 +12,13 @@ interface SignalChainCardProps {
 }
 
 const TYPE_STYLES: Record<string, string> = {
-  amp: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  cab: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300',
-  fx: 'border-sky-500/40 bg-sky-500/10 text-sky-300',
-  split: 'border-purple-500/40 bg-purple-500/10 text-purple-300',
-  join: 'border-purple-500/40 bg-purple-500/10 text-purple-300',
+  amp: 'border-red-500/50 bg-red-500/15 text-red-200',
+  cab: 'border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-200',
+  fx: 'border-sky-500/45 bg-sky-500/12 text-sky-200',
+  split: 'border-purple-400/55 bg-purple-500/20 text-purple-200',
+  join: 'border-purple-400/55 bg-purple-500/20 text-purple-200',
+  input: 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200',
+  output: 'border-amber-400/50 bg-amber-500/15 text-amber-200',
 }
 
 function formatParamValue(val: number | boolean | string): string {
@@ -26,6 +28,33 @@ function formatParamValue(val: number | boolean | string): string {
     return val.toFixed(2)
   }
   return String(val)
+}
+
+function shortModelLabel(block: DecodedBlockSummary): string {
+  const modelId = block.slots[0]?.modelId ?? block.blockKey
+  if (block.type === 'input') {
+    return modelId === 'C63_InputHost' ? 'Host In' : 'Bridge In'
+  }
+  if (block.type === 'output') {
+    if (modelId === 'P35_OutputPath2A') return 'Path 2A'
+    if (modelId === 'P35_OutputPath2B') return 'Path 2B'
+    if (modelId === 'P35_OutputPath2A_B') return 'Path 2A+B'
+    if (modelId === 'P35_OutputNone' || modelId === 'C63_OutputNone') return 'Muted'
+    return 'Host Out'
+  }
+  if (block.type === 'split') {
+    if (modelId.endsWith('SplitY')) return 'Split Y'
+    if (modelId.endsWith('SplitAB')) return 'Split A/B'
+    if (modelId.endsWith('SplitXOver')) return 'Split XOver'
+    if (modelId.endsWith('SplitDyn')) return 'Split Dyn'
+    return 'Split'
+  }
+  if (block.type === 'join') return 'Merge'
+  const stripped = modelId.replace(/^(?:Agoura|HD2|HX2|VIC|L6SPB|P35|C63)_/, '')
+  const cleaned = stripped
+    .replace(/^(?:Amp|CabMicIr|Dist|Delay|Reverb|Mod|Tremolo|Rotary|Pitch|Wah|EQ|Dyn)_?/, '')
+    .replace(/(?:Mono|Stereo|WithPan)$/, '')
+  return cleaned.length > 14 ? `${cleaned.slice(0, 13)}…` : cleaned || stripped
 }
 
 function BlockNode({ block }: { block: DecodedBlockSummary }) {
@@ -98,6 +127,168 @@ function BlockNode({ block }: { block: DecodedBlockSummary }) {
   )
 }
 
+interface PluginPathLaneProps {
+  flow: DecodedFlowSummary
+  selectedUid: string | null
+  onSelectBlock: (uid: string, flowIndex: number, block: DecodedBlockSummary) => void
+}
+
+function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProps) {
+  const pathAByPos = new Map<number, DecodedBlockSummary>()
+  const pathBByPos = new Map<number, DecodedBlockSummary>()
+  for (const b of flow.blocks) {
+    if (b.path === 0) pathAByPos.set(b.position, b)
+    else pathBByPos.set(b.position, b)
+  }
+
+  const hasSplitOrJoin = flow.blocks.some((b) => b.type === 'split' || b.type === 'join')
+  const hasPathB = pathBByPos.size > 0 || hasSplitOrJoin
+  const pathBInput = pathBByPos.get(0)
+  const pathBOutput = pathBByPos.get(13)
+
+  const routingSorted = flow.blocks
+    .filter((b) => b.type === 'split' || b.type === 'join')
+    .sort((a, b) =>
+      a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
+    )
+
+  let activeB = Boolean(pathBInput)
+  const pathBActiveAtCol = new Map<number, boolean>()
+  for (let col = 0; col <= 13; col++) {
+    const rAtCol = routingSorted.filter((r) => r.position === col)
+    for (const r of rAtCol) {
+      if (r.type === 'split') activeB = true
+    }
+    pathBActiveAtCol.set(col, activeB || pathBByPos.has(col))
+    for (const r of rAtCol) {
+      if (r.type === 'join') activeB = false
+    }
+  }
+
+  const cols = Array.from({ length: 14 }, (_, i) => i)
+
+  const renderTile = (block: DecodedBlockSummary | undefined, col: number, pathIdx: 0 | 1) => {
+    if (!block) {
+      const showWire =
+        pathIdx === 0 || (col > 0 && col < 13 && Boolean(pathBActiveAtCol.get(col))) || (col === 13 && Boolean(pathBOutput))
+      return (
+        <div key={col} className="relative flex items-center justify-center h-14">
+          {showWire && <div className="w-full h-[2px] bg-white/20" />}
+        </div>
+      )
+    }
+
+    const uid = `${flow.flowIndex}:${block.blockKey}`
+    const isSelected = selectedUid === uid
+    const isIO = block.type === 'input' || block.type === 'output'
+    const isRouting = block.type === 'split' || block.type === 'join'
+    const isDualCab = block.type === 'cab' && block.slots.length > 1
+    const modelId = block.slots[0]?.modelId ?? ''
+    const isBridgeIn = block.type === 'input' && modelId === 'C63_InputNone'
+    const isBridgeOut = block.type === 'output' && modelId.startsWith('P35_OutputPath2')
+    const style = TYPE_STYLES[block.type] ?? 'border-white/20 bg-white/10 text-fg-2'
+
+    return (
+      <div key={col} className="relative flex items-center justify-center h-14">
+        {col > 0 && <div className="absolute left-0 right-1/2 h-[2px] bg-white/25 pointer-events-none" />}
+        {col < 13 && <div className="absolute left-1/2 right-0 h-[2px] bg-white/25 pointer-events-none" />}
+
+        {block.type === 'split' && (
+          <div className="absolute left-1/2 top-1/2 bottom-[-28px] w-[2px] -translate-x-1/2 bg-purple-400/50 pointer-events-none" />
+        )}
+        {block.type === 'join' && (
+          <div className="absolute left-1/2 top-1/2 bottom-[-28px] w-[2px] -translate-x-1/2 bg-purple-400/50 pointer-events-none" />
+        )}
+
+        <button
+          type="button"
+          onClick={() => onSelectBlock(uid, flow.flowIndex, block)}
+          title={`${uid} · ${modelId}${isDualCab ? ` + ${block.slots[1]?.modelId}` : ''}`}
+          className={`relative z-10 flex flex-col items-center justify-center transition-all cursor-pointer ${
+            isIO || isRouting
+              ? 'w-11 h-11 rounded-full border-2'
+              : 'w-[76px] h-12 rounded-xl border px-1.5'
+          } ${style} ${block.enabled ? 'shadow-sm' : 'opacity-45'} ${
+            isSelected ? 'ring-2 ring-white scale-105' : 'hover:brightness-110'
+          }`}
+        >
+          {isIO ? (
+            <>
+              <span className="text-xs font-bold leading-none">
+                {isBridgeIn ? '↴' : isBridgeOut ? '↓' : '→'}
+              </span>
+              <span className="text-[9px] font-mono leading-tight mt-0.5 truncate max-w-[40px]">
+                {shortModelLabel(block)}
+              </span>
+            </>
+          ) : isRouting ? (
+            <>
+              <span className="text-[10px] font-bold leading-none">
+                {block.type === 'split' ? '⑂' : '⑃'}
+              </span>
+              <span className="text-[8px] font-mono leading-tight mt-0.5">
+                {shortModelLabel(block)}
+              </span>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-1 text-[8px] uppercase tracking-wider opacity-80">
+                <span>{isDualCab ? '2xCAB' : block.type}</span>
+                {!block.enabled && <span className="text-[8px] opacity-75">OFF</span>}
+              </div>
+              <div className="font-mono text-[10px] font-semibold text-fg leading-tight truncate w-full text-center mt-0.5">
+                {shortModelLabel(block)}
+              </div>
+            </>
+          )}
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-[#0d0f14] p-3 space-y-2">
+      <div className="flex items-center justify-between text-[11px]">
+        <div className="flex items-center gap-2">
+          <span className="font-semibold uppercase tracking-wider text-fg-2">
+            Path {flow.flowIndex + 1} (flow[{flow.flowIndex}])
+          </span>
+          <span className="text-[10px] font-mono text-fg-4">
+            {hasPathB ? `Path ${flow.flowIndex + 1}A + ${flow.flowIndex + 1}B` : `Path ${flow.flowIndex + 1}A`}
+          </span>
+        </div>
+        <span className="text-[10px] text-fg-4">Click any node to inspect parameters</span>
+      </div>
+
+      <div className="overflow-x-auto pb-1">
+        <div className="min-w-[820px] space-y-0">
+          {/* Upper Lane: Path A (path: 0) */}
+          <div className="flex items-center gap-2">
+            <div className="w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-3">
+              Path {flow.flowIndex + 1}A
+            </div>
+            <div className="flex-1 grid grid-cols-[repeat(14,minmax(0,1fr))] items-center">
+              {cols.map((col) => renderTile(pathAByPos.get(col), col, 0))}
+            </div>
+          </div>
+
+          {/* Lower Parallel Lane: Path B (path: 1) */}
+          {hasPathB && (
+            <div className="flex items-center gap-2 pt-1">
+              <div className="w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-4">
+                Path {flow.flowIndex + 1}B
+              </div>
+              <div className="flex-1 grid grid-cols-[repeat(14,minmax(0,1fr))] items-center">
+                {cols.map((col) => renderTile(pathBByPos.get(col), col, 1))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export default function SignalChainCard({
   preset,
   onSaveToLibrary,
@@ -105,12 +296,30 @@ export default function SignalChainCard({
 }: SignalChainCardProps) {
   const { summary, filename, hspString } = preset
   const topology = summary.topology ?? analyzePresetTopology(summary.flows)
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
+  const [selectedUid, setSelectedUid] = useState<string | null>(null)
 
   const processingBlocksCount = summary.flows.reduce(
     (acc, f) =>
       acc + f.blocks.filter((b) => b.type !== 'input' && b.type !== 'output').length,
     0
   )
+
+  let selectedBlockInfo: { flowIndex: number; block: DecodedBlockSummary } | null = null
+  if (selectedUid) {
+    for (const f of summary.flows) {
+      for (const b of f.blocks) {
+        if (`${f.flowIndex}:${b.blockKey}` === selectedUid) {
+          selectedBlockInfo = { flowIndex: f.flowIndex, block: b }
+          break
+        }
+      }
+    }
+  }
+
+  const handleSelectBlock = (uid: string) => {
+    setSelectedUid((prev) => (prev === uid ? null : uid))
+  }
 
   return (
     <div className="rounded-2xl border border-white/10 bg-surface-2 p-4 space-y-4">
@@ -144,6 +353,26 @@ export default function SignalChainCard({
         </div>
 
         <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl border border-white/10 bg-black/25 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                viewMode === 'grid' ? 'bg-white/15 text-fg' : 'text-fg-3 hover:text-fg'
+              }`}
+            >
+              Plugin Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`rounded-lg px-2.5 py-1 font-medium transition-colors ${
+                viewMode === 'list' ? 'bg-white/15 text-fg' : 'text-fg-3 hover:text-fg'
+              }`}
+            >
+              List
+            </button>
+          </div>
           {onSaveToLibrary && (
             <button
               type="button"
@@ -185,8 +414,8 @@ export default function SignalChainCard({
         })}
       </div>
 
-      {/* Topology & Output Bus Map */}
-      {topology && topology.hostOutputBusCount > 1 && (
+      {/* Topology & I/O Bus Map */}
+      {topology && (topology.hostOutputBusCount > 1 || topology.hostInputCount > 1) && (
         <div className="rounded-xl border border-white/10 bg-black/25 px-3 py-2.5 space-y-1.5 text-xs">
           <div className="text-[11px] font-medium text-fg-2">{topology.description}</div>
           <div className="flex flex-wrap gap-1.5">
@@ -207,61 +436,140 @@ export default function SignalChainCard({
         </div>
       )}
 
-      {/* Flows & Paths */}
-      <div className="space-y-3">
-        {summary.flows.map((flow) => {
-          const hasDualInputs = flow.blocks.filter((b) => b.type === 'input').length > 1
-          const isNotableOutput = (b: DecodedBlockSummary) =>
-            b.type === 'output' &&
-            ((b.slots[0]?.modelId ?? '').startsWith('P35_OutputPath2') ||
-              (topology?.hostOutputBusCount ?? 1) > 1)
-          const pathA = flow.blocks.filter(
-            (b) =>
-              b.path === 0 &&
-              (b.type !== 'input' || hasDualInputs) &&
-              (b.type !== 'output' || isNotableOutput(b))
-          )
-          const pathB = flow.blocks.filter(
-            (b) =>
-              b.path === 1 &&
-              (b.type !== 'input' || hasDualInputs) &&
-              (b.type !== 'output' || isNotableOutput(b))
-          )
-
-          return (
-            <div
-              key={flow.flowIndex}
-              className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2.5"
-            >
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-fg-3">
-                Path {flow.flowIndex + 1} (flow[{flow.flowIndex}])
-              </div>
-
-              {pathA.length > 0 && (
-                <div className="space-y-1.5">
-                  <div className="text-[10px] font-medium text-fg-4">Path {flow.flowIndex + 1}A (Main)</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {pathA.map((b) => (
-                      <BlockNode key={b.blockKey} block={b} />
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {pathB.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-white/5">
-                  <div className="text-[10px] font-medium text-fg-4">Path {flow.flowIndex + 1}B (Parallel)</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {pathB.map((b) => (
-                      <BlockNode key={b.blockKey} block={b} />
-                    ))}
-                  </div>
+      {/* Horizontal Plugin Signal Flow Grid View */}
+      {viewMode === 'grid' ? (
+        <div className="space-y-2">
+          {summary.flows.map((flow, idx) => (
+            <div key={flow.flowIndex} className="space-y-2">
+              <PluginPathLane
+                flow={flow}
+                selectedUid={selectedUid}
+                onSelectBlock={handleSelectBlock}
+              />
+              {idx === 0 && summary.flows.length > 1 && topology?.crossFlowBridge && (
+                <div className="flex items-center justify-center gap-2 text-[10px] font-mono text-purple-300/90 py-0.5">
+                  <span>↓ Cross-Path Bridge (Path 1 → Path 2) ↓</span>
                 </div>
               )}
             </div>
-          )
-        })}
-      </div>
+          ))}
+
+          {/* Plugin Bottom Edit Panel (Selected Block Parameters) */}
+          {selectedBlockInfo && (
+            <div className="rounded-xl border border-white/15 bg-black/35 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-fg-2">
+                    Path {selectedBlockInfo.flowIndex + 1}{selectedBlockInfo.block.path === 0 ? 'A' : 'B'} · {selectedBlockInfo.flowIndex}:{selectedBlockInfo.block.blockKey} @ pos {selectedBlockInfo.block.position}
+                  </span>
+                  <span className="font-mono font-semibold text-fg">
+                    {selectedBlockInfo.block.slots[0]?.modelId ?? selectedBlockInfo.block.blockKey}
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      selectedBlockInfo.block.enabled
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'bg-white/10 text-fg-4'
+                    }`}
+                  >
+                    {selectedBlockInfo.block.enabled ? 'ON' : 'BYPASSED'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedUid(null)}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-fg-3 hover:text-fg"
+                >
+                  Close
+                </button>
+              </div>
+
+              {selectedBlockInfo.block.slots.map((slot, sIdx) => (
+                <div key={sIdx} className="space-y-1">
+                  {selectedBlockInfo.block.slots.length > 1 && (
+                    <div className="text-[10px] font-semibold text-fg-3">
+                      Slot {sIdx + 1}: {slot.modelId}
+                    </div>
+                  )}
+                  {Object.keys(slot.params).length === 0 ? (
+                    <div className="text-[11px] text-fg-4">No editable parameters on this node.</div>
+                  ) : (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 pt-1">
+                      {Object.entries(slot.params).map(([k, v]) => (
+                        <div
+                          key={k}
+                          className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 flex flex-col justify-between"
+                        >
+                          <span className="text-[10px] text-fg-3 truncate">{k}</span>
+                          <span className="font-mono text-xs font-semibold text-fg mt-0.5">
+                            {formatParamValue(v)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Detailed Stacked List View */
+        <div className="space-y-3">
+          {summary.flows.map((flow) => {
+            const hasDualInputs = flow.blocks.filter((b) => b.type === 'input').length > 1
+            const isNotableOutput = (b: DecodedBlockSummary) =>
+              b.type === 'output' &&
+              ((b.slots[0]?.modelId ?? '').startsWith('P35_OutputPath2') ||
+                (topology?.hostOutputBusCount ?? 1) > 1)
+            const pathA = flow.blocks.filter(
+              (b) =>
+                b.path === 0 &&
+                (b.type !== 'input' || hasDualInputs) &&
+                (b.type !== 'output' || isNotableOutput(b))
+            )
+            const pathB = flow.blocks.filter(
+              (b) =>
+                b.path === 1 &&
+                (b.type !== 'input' || hasDualInputs) &&
+                (b.type !== 'output' || isNotableOutput(b))
+            )
+
+            return (
+              <div
+                key={flow.flowIndex}
+                className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2.5"
+              >
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-fg-3">
+                  Path {flow.flowIndex + 1} (flow[{flow.flowIndex}])
+                </div>
+
+                {pathA.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-medium text-fg-4">Path {flow.flowIndex + 1}A (Main)</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {pathA.map((b) => (
+                        <BlockNode key={b.blockKey} block={b} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {pathB.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-white/5">
+                    <div className="text-[10px] font-medium text-fg-4">Path {flow.flowIndex + 1}B (Parallel)</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {pathB.map((b) => (
+                        <BlockNode key={b.blockKey} block={b} />
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
