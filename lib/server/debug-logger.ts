@@ -107,6 +107,13 @@ export function summarizeToolOutputForLog(
         ...(Array.isArray(output.errors) ? { errors: output.errors } : {}),
         ...(typeof output.error === 'string' ? { error: output.error } : {}),
         ...(output.clarificationRequired ? { clarificationRequired: true } : {}),
+        ...(output.needsClarification ? { needsClarification: true } : {}),
+        ...(output.lockedTopologyBlocked ? { lockedTopologyBlocked: true } : {}),
+        ...(typeof output.category === 'string' ? { category: output.category } : {}),
+        ...(Array.isArray(output.candidates) ? { candidates: output.candidates } : {}),
+        ...(typeof output.instruction === 'string' ? { instruction: output.instruction } : {}),
+        ...(typeof output.message === 'string' ? { message: output.message } : {}),
+        ...(typeof output.reason === 'string' ? { reason: output.reason } : {}),
       },
     }
   }

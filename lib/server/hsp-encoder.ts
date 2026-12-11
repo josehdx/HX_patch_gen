@@ -188,15 +188,247 @@ function buildResolvedSplitBlockSpec(
   }
 }
 
+const RECOGNIZED_INPUT_ENDPOINT_MODELS = new Set(['C63_InputHost', 'C63_InputNone'])
+const RECOGNIZED_OUTPUT_ENDPOINT_MODELS = new Set([
+  'C63_OutputHost',
+  'P35_OutputPath2A',
+  'P35_OutputPath2B',
+  'P35_OutputPath2A_B',
+  'P35_OutputNone',
+])
+
+function canonicalizeEndpointModelId(
+  rawId: string | undefined
+): { kind: 'input' | 'output'; modelId: string } | null {
+  if (typeof rawId !== 'string' || !rawId.trim()) return null
+  const norm = normalizeRoutingModelAlias(rawId.trim())
+  if (/^(?:p35|c63)_(?:appdsp)?outputhost$/i.test(norm)) {
+    return { kind: 'output', modelId: 'C63_OutputHost' }
+  }
+  if (/^(?:p35|c63)_(?:appdsp)?outputnone$/i.test(norm)) {
+    return { kind: 'output', modelId: 'P35_OutputNone' }
+  }
+  if (/^(?:p35|c63)_(?:appdsp)?inputhost$/i.test(norm)) {
+    return { kind: 'input', modelId: 'C63_InputHost' }
+  }
+  if (/^(?:p35|c63)_(?:appdsp)?inputnone$/i.test(norm)) {
+    return { kind: 'input', modelId: 'C63_InputNone' }
+  }
+  if (RECOGNIZED_INPUT_ENDPOINT_MODELS.has(norm)) {
+    return { kind: 'input', modelId: norm }
+  }
+  if (RECOGNIZED_OUTPUT_ENDPOINT_MODELS.has(norm)) {
+    return { kind: 'output', modelId: norm }
+  }
+  return null
+}
+
+function tryParseJsonArray(raw: unknown): unknown[] | null {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) return parsed
+      } catch {
+        return null
+      }
+    }
+  }
+  return null
+}
+
+function rebalanceClosedDualAmpSpans(blocks: HighLevelBlockSpec[], warnings: string[]): void {
+  let splitIdx = -1
+  for (let i = 0; i < blocks.length; i++) {
+    const bt = inferBlockType(normalizeRoutingModelAlias(blocks[i].modelId), blocks[i].type)
+    if (bt === 'split') {
+      splitIdx = i
+    } else if (bt === 'join') {
+      blocks[i].path = 0
+      if (splitIdx >= 0) {
+        const spanP0: number[] = []
+        const spanP1: number[] = []
+        for (let k = splitIdx + 1; k < i; k++) {
+          if (blocks[k].path === 1) spanP1.push(k)
+          else spanP0.push(k)
+        }
+        if (
+          spanP0.length === 0 &&
+          spanP1.length >= 2 &&
+          inferBlockType(blocks[spanP1[0]].modelId, blocks[spanP1[0]].type) === 'amp' &&
+          inferBlockType(blocks[spanP1[1]].modelId, blocks[spanP1[1]].type) === 'amp'
+        ) {
+          blocks[spanP1[0]].path = 0
+          warnings.push(
+            `Moved parallel amp "${blocks[spanP1[0]].modelId}" to Path A (path: 0) opposite "${blocks[spanP1[1]].modelId}" on Path B (path: 1).`
+          )
+        }
+      }
+      splitIdx = -1
+    }
+  }
+}
+
+function normalizeIncomingFlowsSpec(
+  rawFlowsInput: unknown,
+  warnings: string[]
+): HighLevelFlowSpec[] {
+  const parsedArr = tryParseJsonArray(rawFlowsInput)
+  if (!parsedArr || parsedArr.length === 0) return []
+
+  let flows: HighLevelFlowSpec[] = []
+  for (const rawItem of parsedArr) {
+    let obj: unknown = rawItem
+    if (typeof obj === 'string') {
+      try {
+        obj = JSON.parse(obj)
+      } catch {
+        continue
+      }
+    }
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue
+    const cloned = structuredClone(obj as HighLevelFlowSpec)
+    const parsedBlocks = tryParseJsonArray((cloned as unknown as { blocks?: unknown }).blocks)
+    cloned.blocks = parsedBlocks
+      ? (parsedBlocks.filter((b) => Boolean(b && typeof b === 'object')) as HighLevelBlockSpec[])
+      : []
+
+    const in0Ep = canonicalizeEndpointModelId(cloned.inputModelId)
+    if (in0Ep) {
+      cloned.inputModelId = in0Ep.kind === 'input' ? in0Ep.modelId : 'C63_InputNone'
+    }
+    const in1Ep = canonicalizeEndpointModelId(cloned.path1InputModelId)
+    if (in1Ep) {
+      cloned.path1InputModelId = in1Ep.kind === 'input' ? in1Ep.modelId : undefined
+    }
+    const out0Ep = canonicalizeEndpointModelId(cloned.outputModelId)
+    if (out0Ep && out0Ep.kind === 'output') {
+      cloned.outputModelId = out0Ep.modelId
+    }
+    const out1Ep = canonicalizeEndpointModelId(cloned.path1OutputModelId)
+    if (out1Ep && out1Ep.kind === 'output') {
+      cloned.path1OutputModelId = out1Ep.modelId
+    }
+
+    const keptBlocks: HighLevelBlockSpec[] = []
+    for (const blk of cloned.blocks) {
+      if (!blk || typeof blk.modelId !== 'string') continue
+      const ep = canonicalizeEndpointModelId(blk.modelId)
+      if (ep) {
+        if (ep.kind === 'output') {
+          if (blk.path === 1) {
+            if (!cloned.path1OutputModelId) cloned.path1OutputModelId = ep.modelId
+          } else if (!cloned.outputModelId) {
+            cloned.outputModelId = ep.modelId
+          }
+        } else {
+          if (blk.path === 1) {
+            if (!cloned.path1InputModelId) cloned.path1InputModelId = ep.modelId
+          } else if (!cloned.inputModelId) {
+            cloned.inputModelId = ep.modelId
+          }
+        }
+        warnings.push(
+          `Hoisted endpoint model "${blk.modelId}" out of processing blocks[] onto flow ${ep.kind} config.`
+        )
+        continue
+      }
+      keptBlocks.push(blk)
+    }
+    cloned.blocks = keptBlocks
+    flows.push(cloned)
+  }
+
+  if (flows.length > 2) {
+    const origCount = flows.length
+    const countType = (fl: HighLevelFlowSpec, t: 'split' | 'join'): number =>
+      (fl.blocks ?? []).filter(
+        (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === t
+      ).length
+
+    while (flows.length > 2) {
+      let mergeIdx = -1
+      for (let i = 0; i < flows.length - 1; i++) {
+        const leftUnclosed = countType(flows[i], 'split') > countType(flows[i], 'join')
+        const rightCloses = countType(flows[i + 1], 'join') > countType(flows[i + 1], 'split')
+        if (leftUnclosed && rightCloses) {
+          mergeIdx = i
+          break
+        }
+      }
+      if (mergeIdx === -1) {
+        for (let i = 0; i < flows.length - 1; i++) {
+          if (countType(flows[i], 'split') > countType(flows[i], 'join')) {
+            mergeIdx = i
+            break
+          }
+        }
+      }
+      if (mergeIdx === -1) {
+        mergeIdx = flows.length - 2
+      }
+      const left = flows[mergeIdx]
+      const right = flows[mergeIdx + 1]
+      const mergedBlocks: HighLevelBlockSpec[] = [
+        ...(left.blocks ?? []),
+        ...(right.blocks ?? []),
+      ].map((b) => ({ ...b, position: undefined }))
+      let seenClosedJoin = false
+      let openSplits = 0
+      for (const mb of mergedBlocks) {
+        const mbt = inferBlockType(normalizeRoutingModelAlias(mb.modelId), mb.type)
+        if (mbt === 'split') {
+          openSplits++
+          seenClosedJoin = false
+        } else if (mbt === 'join') {
+          openSplits = Math.max(0, openSplits - 1)
+          mb.path = 0
+          seenClosedJoin = openSplits === 0
+        } else if (seenClosedJoin && openSplits === 0) {
+          mb.path = 0
+        }
+      }
+      const combined: HighLevelFlowSpec = {
+        blocks: mergedBlocks,
+        ...(left.inputModelId ? { inputModelId: left.inputModelId } : {}),
+        ...(left.inputParams ? { inputParams: left.inputParams } : {}),
+        ...(right.outputModelId
+          ? { outputModelId: right.outputModelId }
+          : left.outputModelId
+            ? { outputModelId: left.outputModelId }
+            : {}),
+        ...(right.outputParams
+          ? { outputParams: right.outputParams }
+          : left.outputParams
+            ? { outputParams: left.outputParams }
+            : {}),
+      }
+      flows.splice(mergeIdx, 2, combined)
+    }
+    warnings.push(
+      `Coalesced ${origCount} sub-branch flow entries into Helix Stadium Native's 2-flow (Path 1 / Path 2) grid.`
+    )
+  }
+
+  for (const fl of flows) {
+    rebalanceClosedDualAmpSpans(fl.blocks ?? [], warnings)
+  }
+
+  return flows.slice(0, 2)
+}
+
 export function encodeHspPreset(
   spec: HighLevelPresetSpec,
   targetVersion?: string
 ): EncodeHspResult {
   const tempo = typeof spec.tempo === 'number' && Number.isFinite(spec.tempo) ? spec.tempo : 120
-  let flowsSpec: HighLevelFlowSpec[] = Array.isArray(spec.flows)
-    ? structuredClone(spec.flows.slice(0, 2))
-    : []
   const warnings: string[] = []
+  let flowsSpec: HighLevelFlowSpec[] = normalizeIncomingFlowsSpec(
+    (spec as unknown as { flows?: unknown }).flows,
+    warnings
+  )
 
   // Auto-promote flat 1-flow specs into a true 2-Flow 3-Bus Kill-Dry W/D/W rig when topology === 'wdw'
   if (spec.topology === 'wdw' && flowsSpec.length === 1) {

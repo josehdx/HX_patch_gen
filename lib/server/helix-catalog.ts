@@ -968,6 +968,57 @@ export function getSafeDefaultParamValue(
   return num
 }
 
+const SEARCH_TOKEN_SYNONYMS: Record<string, string[]> = {
+  compressor: ['compressor', 'comp'],
+  comp: ['comp', 'compressor'],
+  overdrive: ['overdrive', 'dist', 'distortion', 'drive'],
+  distortion: ['distortion', 'dist'],
+  british: ['british', 'brit'],
+  brit: ['brit', 'british'],
+  matchless: ['matchless', 'matchstick', 'match'],
+  marshall: ['marshall', 'brit', 'plexi'],
+  jcm800: ['jcm800', '2203', '2204'],
+  'dc-30': ['dc-30', 'dc30', 'matchstick', '30'],
+  dc30: ['dc30', 'dc-30', 'matchstick', '30'],
+  cab: ['cab', 'cabinet', 'cabmicir'],
+  cabinet: ['cabinet', 'cab', 'cabmicir'],
+  chorus: ['chorus', 'modulation'],
+  plate: ['plate', 'dynplate'],
+  crisscross: ['crisscross', 'criss'],
+}
+
+const VENDOR_PREFIX_SEARCH_TOKENS = new Set([
+  'hd2',
+  'hx2',
+  'vic',
+  'agoura',
+  'l6spb',
+  'p35',
+  'c63',
+])
+
+const GENERIC_CATEGORY_SEARCH_TOKENS = new Set([
+  'amp',
+  'amplifier',
+  'head',
+  'cab',
+  'cabinet',
+  'ir',
+  'pedal',
+  'effect',
+  'fx',
+  'overdrive',
+  'distortion',
+  'compressor',
+  'delay',
+  'reverb',
+  'chorus',
+  'modulation',
+  'eq',
+  'pitch',
+  'wah',
+])
+
 export function searchModels(
   query: string,
   category?: HelixModelCategory,
@@ -984,7 +1035,13 @@ export function searchModels(
     }
   }
 
+  const rawTokens = q ? q.split(/[\s_]+/).filter(Boolean) : []
+  const expandTokenVariants = (tok: string): string[] => SEARCH_TOKEN_SYNONYMS[tok] ?? [tok]
+
+  const eligible: Array<{ model: HelixCatalogModel; haystack: string }> = []
+  const seenIds = new Set<string>()
   const results: HelixCatalogModel[] = []
+
   for (const m of catalogState.models.values()) {
     if (category && m.category !== category) continue
     if (verifiedOnly && !m.verifiedParams) continue
@@ -992,6 +1049,9 @@ export function searchModels(
     const modelLower = m.model.toLowerCase()
     const nameLower = m.displayName ? m.displayName.toLowerCase() : ''
     const basedOnLower = m.basedOn ? m.basedOn.toLowerCase() : ''
+    const haystack = `${modelLower} ${nameLower} ${basedOnLower} ${m.category.toLowerCase()}`
+    eligible.push({ model: m, haystack })
+
     if (
       !q ||
       modelLower.includes(q) ||
@@ -1002,9 +1062,46 @@ export function searchModels(
           modelLower.includes(term) || nameLower.includes(term) || basedOnLower.includes(term)
       )
     ) {
+      seenIds.add(m.model)
       results.push(m)
     }
   }
+
+  if (rawTokens.length >= 2) {
+    const matchesAllTokens = (haystack: string, tokens: string[]): boolean =>
+      tokens.length > 0 &&
+      tokens.every((tok) => expandTokenVariants(tok).some((variant) => haystack.includes(variant)))
+
+    for (const { model, haystack } of eligible) {
+      if (!seenIds.has(model.model) && matchesAllTokens(haystack, rawTokens)) {
+        seenIds.add(model.model)
+        results.push(model)
+      }
+    }
+
+    if (results.length === 0) {
+      const noVendorTokens = rawTokens.filter((t) => !VENDOR_PREFIX_SEARCH_TOKENS.has(t))
+      const coreTokens = noVendorTokens.filter((t) => !GENERIC_CATEGORY_SEARCH_TOKENS.has(t))
+      const fallbackTokens = coreTokens.length > 0 ? noVendorTokens : []
+      if (fallbackTokens.length > 0) {
+        for (const { model, haystack } of eligible) {
+          if (matchesAllTokens(haystack, fallbackTokens)) {
+            seenIds.add(model.model)
+            results.push(model)
+          }
+        }
+      }
+      if (results.length === 0 && coreTokens.length > 0 && coreTokens.length < noVendorTokens.length) {
+        for (const { model, haystack } of eligible) {
+          if (matchesAllTokens(haystack, coreTokens)) {
+            seenIds.add(model.model)
+            results.push(model)
+          }
+        }
+      }
+    }
+  }
+
   return results.sort(compareCatalogModels)
 }
 

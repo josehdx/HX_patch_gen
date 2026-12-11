@@ -301,7 +301,7 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
         insertBlocks: {
           type: 'array',
           description:
-            'Optional list of new blocks (split, join/Merge, or path 0/1 amp/cab/FX) to insert in place when lockStructure=false. Ignored when lockStructure=true.',
+            'Optional list of new blocks (split, join/Merge, or path 0/1 amp/cab/FX) to insert in place when lockStructure=false (ignored when lockStructure=true). Always pass initial parameters (e.g. Mix: 1.0, Level: -4.5, "B Level": -3) directly inside each insertBlocks[].params entry rather than guessing post-insert blockKeys in updates[].',
           items: {
             type: 'object',
             required: ['flowIndex', 'model'],
@@ -335,7 +335,8 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
               },
               params: {
                 type: 'object',
-                description: 'Optional initial parameter map to merge and clamp.',
+                description:
+                  'Initial DSP parameter map for the newly inserted block (e.g. {"Mix":1.0,"Level":-4.5} on a parallel path: 1 delay or {"B Level":-3} on P35_AppDSPJoin).',
               },
             },
           },
@@ -1878,11 +1879,36 @@ export function applyModifyHelixTemplate(
     }
     return out
   }
+  const parseMaybeJsonArray = (raw: unknown): unknown[] => {
+    if (Array.isArray(raw)) return raw
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim()
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed)
+          if (Array.isArray(parsed)) return parsed
+        } catch {
+          return []
+        }
+      }
+    }
+    return []
+  }
+  const removeBlocksInput = parseMaybeJsonArray(input.removeBlocks)
+  const insertBlocksInput = parseMaybeJsonArray(input.insertBlocks)
+  const updatesInput = parseMaybeJsonArray(input.updates)
+  const insertedParallelPath1Fx: Array<{
+    flowIndex: number
+    blockKey: string
+    modelId: string
+    category: string
+    hadExplicitParams: boolean
+  }> = []
   const structuralFlowsModified = new Set<number>()
 
   // Structural Pre-Pass 1: Remove requested blocks when unlocked
-  if (Array.isArray(input.removeBlocks) && input.removeBlocks.length > 0) {
-    for (const rawRem of input.removeBlocks) {
+  if (removeBlocksInput.length > 0) {
+    for (const rawRem of removeBlocksInput) {
       if (!rawRem || typeof rawRem !== 'object' || Array.isArray(rawRem)) continue
       const rem = rawRem as { flowIndex?: number; blockKey?: string }
       const fIdx = typeof rem.flowIndex === 'number' ? rem.flowIndex : 0
@@ -1911,8 +1937,8 @@ export function applyModifyHelixTemplate(
   }
 
   // Structural Pre-Pass 2: Insert requested split, join, or path 0/1 blocks when unlocked
-  if (Array.isArray(input.insertBlocks) && input.insertBlocks.length > 0) {
-    for (const rawIns of input.insertBlocks) {
+  if (insertBlocksInput.length > 0) {
+    for (const rawIns of insertBlocksInput) {
       if (!rawIns || typeof rawIns !== 'object' || Array.isArray(rawIns)) continue
       const ins = rawIns as {
         flowIndex?: number
@@ -1968,12 +1994,12 @@ export function applyModifyHelixTemplate(
         .filter((b) => b.path === targetPath && b.position >= 1 && b.position <= 12)
         .sort((a, b) => a.position - b.position)
       let insertPos: number
-      if (typeof ins.position === 'number' && Number.isFinite(ins.position)) {
-        insertPos = Math.max(1, Math.min(12, Math.round(ins.position)))
-      } else if (typeof ins.afterBlockKey === 'string' && fl[ins.afterBlockKey]) {
+      if (typeof ins.afterBlockKey === 'string' && fl[ins.afterBlockKey]) {
         insertPos = Math.max(1, Math.min(12, fl[ins.afterBlockKey].position + 1))
       } else if (typeof ins.beforeBlockKey === 'string' && fl[ins.beforeBlockKey]) {
         insertPos = Math.max(1, Math.min(12, fl[ins.beforeBlockKey].position))
+      } else if (typeof ins.position === 'number' && Number.isFinite(ins.position)) {
+        insertPos = Math.max(1, Math.min(12, Math.round(ins.position)))
       } else {
         const maxPos = pathBlocks.reduce((mx, b) => Math.max(mx, b.position), 0)
         insertPos = Math.max(1, Math.min(12, maxPos + 1))
@@ -2019,6 +2045,15 @@ export function applyModifyHelixTemplate(
         preInsertedSplitJoinKeys.add(compKey)
       } else {
         preInsertedFxBlockKeys.add(compKey)
+        if (targetPath === 1 && bType === 'fx') {
+          insertedParallelPath1Fx.push({
+            flowIndex: fIdx,
+            blockKey: newKey,
+            modelId: normModelId,
+            category: getModel(normModelId)?.category ?? 'fx',
+            hadExplicitParams: Boolean(rawParamsObj && Object.keys(rawParamsObj).length > 0),
+          })
+        }
       }
       structuralFlowsModified.add(fIdx)
     }
@@ -2148,8 +2183,8 @@ export function applyModifyHelixTemplate(
   }
 
   const rawUpdates: Array<Record<string, unknown> | unknown> = []
-  if (Array.isArray(input.updates)) {
-    for (const upd of input.updates) {
+  if (updatesInput.length > 0) {
+    for (const upd of updatesInput) {
       if (!upd || typeof upd !== 'object' || Array.isArray(upd)) {
         rawUpdates.push(upd)
         continue
@@ -2482,8 +2517,77 @@ export function applyModifyHelixTemplate(
   ) {
     return buildLockedTopologyRefusal(currentDecoded.summary, doc.meta.name)
   }
+  if (insertedParallelPath1Fx.length > 0) {
+    for (let uIdx = 0; uIdx < rawUpdates.length; uIdx++) {
+      const rawUpd = rawUpdates[uIdx]
+      if (!rawUpd || typeof rawUpd !== 'object' || Array.isArray(rawUpd)) continue
+      const uRec = rawUpd as Record<string, unknown>
+      if (uRec.enabled === false) continue
+      const pObj =
+        uRec.params && typeof uRec.params === 'object' && !Array.isArray(uRec.params)
+          ? (uRec.params as Record<string, unknown>)
+          : undefined
+      if (!pObj) continue
+      const mixVal =
+        typeof pObj.Mix === 'number'
+          ? pObj.Mix
+          : typeof pObj.mix === 'number'
+            ? pObj.mix
+            : undefined
+      if (mixVal === undefined || mixVal < 0.99) continue
+      const fIdx = typeof uRec.flowIndex === 'number' ? uRec.flowIndex : 0
+      const bKey = String(uRec.blockKey ?? '')
+      const compKey = `${fIdx}:${bKey}`
+      if (preInsertedFxBlockKeys.has(compKey) || preInsertedSplitJoinKeys.has(compKey)) continue
+      const srcBlk = doc.preset.flow[fIdx]?.[bKey]
+      if (!srcBlk || srcBlk.path !== 0 || srcBlk.type !== 'fx') continue
+      const srcModel = srcBlk.slot?.[0]?.model ? getModel(srcBlk.slot[0].model) : undefined
+      if (srcModel && !('Mix' in srcModel.params)) {
+        blockedUpdateIndices.add(uIdx)
+        warnings.push(
+          `Skipped invalid kill-dry Mix update on Path A non-Mix block ${compKey} (${srcModel.model}).`
+        )
+        continue
+      }
+      const matchingInsertedB = insertedParallelPath1Fx.find(
+        (it) => it.flowIndex === fIdx && !it.hadExplicitParams && it.category === srcModel?.category
+      )
+      if (matchingInsertedB) {
+        uRec.blockKey = matchingInsertedB.blockKey
+        matchingInsertedB.hadExplicitParams = true
+        warnings.push(
+          `Redirected kill-dry Mix=1.0 update from Path A ${compKey} (${srcModel?.model ?? 'fx'}) onto newly inserted Path B ${fIdx}:${matchingInsertedB.blockKey} (${matchingInsertedB.modelId}) to preserve dry Path A signal.`
+        )
+        continue
+      }
+      if (
+        srcModel?.category === 'reverb' &&
+        !insertedParallelPath1Fx.some((it) => it.flowIndex === fIdx && it.category === 'reverb') &&
+        !/\b(?:100%\s*wet|kill[-\s]*dry)\s+reverb\b/i.test(earlyRecentUserText)
+      ) {
+        const insertedJoin = Object.entries(doc.preset.flow[fIdx] ?? {}).find(
+          ([jk, jb]) => jb.type === 'join' && preInsertedSplitJoinKeys.has(`${fIdx}:${jk}`)
+        )
+        if (insertedJoin && typeof pObj.Level === 'number') {
+          const joinParams = insertedJoin[1].slot?.[0]?.params
+          if (joinParams && joinParams['B Level']?.value === 0) {
+            joinParams['B Level'] = { value: Math.max(-60, Math.min(12, pObj.Level)) }
+          }
+        }
+        blockedUpdateIndices.add(uIdx)
+        warnings.push(
+          `Preserved dry mix on serial Path A reverb ${compKey} (${srcModel.model}) during parallel Path B insertion.`
+        )
+      }
+    }
+  }
   if (currentDecoded.ok && currentDecoded.summary) {
     const duplicateGroups = findDuplicateCategoryGroups(currentDecoded.summary)
+      .map((g) => ({
+        ...g,
+        blocks: g.blocks.filter((b) => !preInsertedFxBlockKeys.has(`${b.flowIndex}:${b.blockKey}`)),
+      }))
+      .filter((g) => g.blocks.length >= 2)
 
     type ReferencedDuplicateEntry = {
       idx: number
@@ -4093,6 +4197,16 @@ async function executeHelixToolCore(
     }
     const rawSpec = input as unknown as HighLevelPresetSpec
     const spec = structuredClone(rawSpec)
+    if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
+      try {
+        const parsedFlows = JSON.parse(((spec as unknown as { flows: string }).flows || '').trim())
+        if (Array.isArray(parsedFlows)) {
+          spec.flows = parsedFlows as HighLevelPresetSpec['flows']
+        }
+      } catch {
+        // leave to encoder validation
+      }
+    }
     const genUserIntentText =
       opts.messages && opts.messages.length > 0
         ? opts.messages
@@ -4638,6 +4752,30 @@ export function filterLocalStageToolCalls(calls: ExtractedLocalToolCall[]): {
   return { kept: calls, skipped: [] }
 }
 
+export function shouldSkipLocalRigWebSearch(rawText: string): boolean {
+  const text = stripPresetContext(rawText).trim()
+  if (!text) return false
+  if (
+    /\b(?:song|album|artist|band|guitarist|tone\s+of|sound\s+like|style\s+of|inspired\s+by|cover\s+of|live\s+tone|studio\s+tone)\b/i.test(
+      text
+    )
+  ) {
+    return false
+  }
+  if (
+    /\b(?:Agoura_Amp|HD2_(?:Amp|CabMicIr|Delay|Dist|Chorus|Reverb|Pitch)|HX2_|VIC_|P35_AppDSP)\w+/i.test(
+      text
+    )
+  ) {
+    return true
+  }
+  return (
+    /\bpath\s*(?:1|2|1a|1b|2a|2b|a|b)\b/i.test(text) &&
+    /\b(?:split|merge|join)\b/i.test(text) &&
+    /\b\d{2,3}\s*bpm\b/i.test(text)
+  )
+}
+
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const tools = getActiveToolDeclarations(opts).map((fn) => ({
     type: 'function' as const,
@@ -4651,12 +4789,12 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
       ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT pass \`model\` in \`modify_helix_template\`. You MAY call \`search_rig_tone\` AT MOST ONCE—combine rig, tuning, and tempo BPM into that single query.\n2. Inspect existing \`flowIndex:blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\` (double-check \`flowIndex\` \`0\` vs \`1\` and each exact \`blockKey\`!). Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelId\`s you actually plan to tune—NEVER call \`get_helix_model_params\` again for models already inspected.\n3. ALWAYS set \`"enabled": true\` on any bypassed block required for the requested tone. Keep specialty blocks (Acoustic Sim, \`VIC_DelayPolySustain\` freeze/pad, FeedbackSim, Rotary) OFF unless specifically needed—never mistake \`VIC_DelayPolySustain\` for a standard echo delay (use \`HD2_DelayCrissCrossStereo\` for echo repeats).\n4. Pitch/Whammy Rules: Never silently enable a pitch block unless asked. When enabled, use whole-integer relative semitones (\`0\`=original pitch, \`-1\`=Eb, \`-2\`=D, \`+24\`=+2oct) with ONE of Heel/Toe anchored at \`0\` (only use symmetric \`-N\`/\`+N\` with \`0.5\` center if the user explicitly asks for a floating whammy bar). If \`[Clarification Resolved: ...]\` is present, call \`modify_helix_template\` IMMEDIATELY with both the chosen block AND all Turn-1 song/tempo/amp tweaks.\n5. Report ONLY the actual saved state from \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. State clearly if the locked amp cannot reach high-gain metal headroom and suggest unchecking Lock Structure.\n6. Call \`modify_helix_template\` ONCE with ONLY the 1–6 blocks changing (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks; pass \`tempo\` BPM when adapting to a song; you MAY tune split/join mix params like \`RouteTo\`, \`Frequency\`, \`Threshold\`, \`A Level\`/\`B Level\`; NEVER edit \`input\`/\`output\` or bypass \`split\`/\`join\`).`
-      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false — NOTHING IS LOCKED):\n1. Lock Structure is ALREADY UNCHECKED (\`lockStructure=false\`). Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. \`HD2_AmpGSG100\`), you MUST swap the amp block (e.g. \`b08\`) to the matching verified amp model.\n2. Follow this 4-step sequence: (a) optionally call \`search_rig_tone\` ONCE (combining rig, tuning, and BPM), (b) batch ALL \`search_helix_models\` calls into ONE turn using real-world gear keywords + \`category\` (e.g. \`{"query":"JCM800","category":"amp"}\`—NEVER search vendor prefixes like \`"Agoura_Amp"\`/\`"HD2_Amp"\` or models already in the preset), (c) call \`get_helix_model_params\` ONCE for AT MOST 4 exact verified \`modelId\`s (including your new replacement amp), and (d) call \`modify_helix_template\` ONCE for ONLY the 1–6 changed blocks (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks).\n3. CRITICAL FOR MODEL SWAPS: Include \`"model": "<exactVerifiedModelId>"\` inside that block's \`updates[]\` entry (e.g. \`{"flowIndex":0,"blockKey":"b08","model":"Agoura_AmpBrit2203MV","params":{...}}\`). Omitting \`"model"\` leaves the old model unchanged!\n4. IN-PLACE SPLIT / MERGE / PATH B EDITS: To add or remove a Split (\`P35_AppDSPSplitY\`, \`P35_AppDSPSplitAB\`, \`P35_AppDSPSplitXOver\`, \`P35_AppDSPSplitDyn\`), Merge (\`P35_AppDSPJoin\`), or parallel \`path: 1\` (Path B) FX block on the active preset without regenerating from scratch, pass \`insertBlocks\` (\`[{"flowIndex":0,"afterBlockKey":"b04","model":"P35_AppDSPSplitY"},{"flowIndex":0,"path":1,"position":6,"model":"HD2_DelayCrissCrossStereo"},{"flowIndex":0,"afterBlockKey":"b05","model":"P35_AppDSPJoin"}]\`) and/or \`removeBlocks\` (\`[{"flowIndex":0,"blockKey":"b09"}]\`) inside \`modify_helix_template\`.\n5. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\`. For Whammy pitch blocks, anchor one of Heel/Toe at \`0\` unless the user explicitly requested a symmetric floating whammy bar (\`-N\`/\`+N\` at \`0.5\` center). FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure.`
+      : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false — NOTHING IS LOCKED):\n1. Lock Structure is ALREADY UNCHECKED (\`lockStructure=false\`). Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. \`HD2_AmpGSG100\`), you MUST swap the amp block (e.g. \`b08\`) to the matching verified amp model.\n2. Follow this 4-step sequence: (a) optionally call \`search_rig_tone\` ONCE (combining rig, tuning, and BPM), (b) batch ALL \`search_helix_models\` calls into ONE turn using real-world gear keywords + \`category\` (e.g. \`{"query":"JCM800","category":"amp"}\`—NEVER search vendor prefixes like \`"Agoura_Amp"\`/\`"HD2_Amp"\` or models already in the preset), (c) call \`get_helix_model_params\` ONCE for AT MOST 4 exact verified \`modelId\`s (including your new replacement amp), and (d) call \`modify_helix_template\` ONCE for ONLY the 1–6 changed blocks (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks).\n3. CRITICAL FOR MODEL SWAPS: Include \`"model": "<exactVerifiedModelId>"\` inside that block's \`updates[]\` entry (e.g. \`{"flowIndex":0,"blockKey":"b08","model":"Agoura_AmpBrit2203MV","params":{...}}\`). Omitting \`"model"\` leaves the old model unchanged!\n4. IN-PLACE SPLIT / MERGE / PATH B EDITS: To add or remove a Split (\`P35_AppDSPSplitY\`, \`P35_AppDSPSplitAB\`, \`P35_AppDSPSplitXOver\`, \`P35_AppDSPSplitDyn\`), Merge (\`P35_AppDSPJoin\`), or parallel \`path: 1\` (Path B) FX block on the active preset without regenerating from scratch, pass \`insertBlocks\` WITH inline \`params\` on each new block (\`[{"flowIndex":0,"afterBlockKey":"b04","model":"P35_AppDSPSplitY"},{"flowIndex":0,"path":1,"position":5,"model":"HD2_DelayCrissCrossStereo","params":{"Mix":1.0,"Level":-4.5}},{"flowIndex":0,"beforeBlockKey":"b07","model":"P35_AppDSPJoin","params":{"B Level":-3}}]\`) and/or \`removeBlocks\` (\`[{"flowIndex":0,"blockKey":"b09"}]\`) inside \`modify_helix_template\`—NEVER leave \`insertBlocks[].params\` empty and put Path B \`Mix: 1.0\` onto an existing Path A serial block in \`updates[]\`.\n5. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\`. For Whammy pitch blocks, anchor one of Heel/Toe at \`0\` unless the user explicitly requested a symmetric floating whammy bar (\`-N\`/\`+N\` at \`0.5\` center). FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure.`
     : ''
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. Call \`search_rig_tone\` in at most 1 turn (put rig + tuning + BPM in ONE query), then STOP web searching.\n2. Batch ALL \`search_helix_models\` calls into ONE turn, and include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelIds\` you will actually swap or tune.\n4. In \`generate_helix_preset\`, place serial chains (<=12 blocks) in ONE flow on \`path: 0\`; valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for AT MOST 5 \`modelIds\` you will actually swap or tune.\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
       : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
@@ -4835,8 +4973,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         localTruncationRetried = true
         conversation.push({
           role: 'user',
-          content:
-            'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (OMIT slotIndex except 0 or 1 on dual-cab blocks, and NEVER repeat the same blockKey).',
+          content: activePresetDoc
+            ? 'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (OMIT slotIndex except 0 or 1 on dual-cab blocks, and NEVER repeat the same blockKey).'
+            : 'Your previous tool call was truncated due to length. Call generate_helix_preset with flows as a real JSON array of 1 or 2 flow objects (flows[0] = Path 1, flows[1] = Path 2; NEVER stringify flows and NEVER pass >2 flows), omitting unchanged default parameters.',
         })
         continue
       }
@@ -4871,7 +5010,12 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
       if (opts.provider === 'local' && tc.function.name === 'search_rig_tone') {
         const maxLocalWebSearches = opts.lockStructure && opts.currentPresetDocument ? 1 : 2
-        if (localWebSearchCalls >= maxLocalWebSearches) {
+        if (!opts.currentPresetDocument && shouldSkipLocalRigWebSearch(latestUserMessage)) {
+          output = {
+            text: 'Explicit gear models and multi-path Split/Merge routing are already specified in the user prompt—skip web search and call search_helix_models directly with short 1-2 word gear keywords + category.',
+            sources: [],
+          }
+        } else if (localWebSearchCalls >= maxLocalWebSearches) {
           output = {
             text:
               opts.lockStructure && opts.currentPresetDocument

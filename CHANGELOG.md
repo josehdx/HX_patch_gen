@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.19] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `lib/server/ai-tools.ts`, `lib/server/debug-logger.ts`, `lib/server/helix-catalog.ts`, `lib/server/hsp-encoder.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.18] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `CLAUDE.md`, `scripts/dev-with-logs.mjs`, `scripts/doctor.mjs`, `scripts/verify-helix-e2e.ts`.

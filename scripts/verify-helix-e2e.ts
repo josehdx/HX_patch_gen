@@ -35,6 +35,7 @@ import {
   parseRequestedWdwSplitPreference,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
+  shouldSkipLocalRigWebSearch,
 } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
@@ -2487,6 +2488,166 @@ function main() {
       fourPathDec.summary?.topology?.hostOutputBusCount === 4 &&
       fourPathDec.summary?.topology?.shortBadge === '4-Input / 4-Path Independent',
     `Expected 4-Input / 4-Path Independent topology, got ${JSON.stringify(fourPathDec.summary?.topology)}`
+  )
+
+  // 25. Qwen 3.5-9B live-trace guards (multi-word gear search, stringified 4-flow coalescing,
+  //     blocks[] I/O hoisting, in-place insertBlocks Turn-1 guard, explicit-rig web gate, & logger)
+  for (const [multiQuery, expectedId] of [
+    ['Kinky Compressor', 'HX2_CompressorKinkyCompMono'],
+    ['Minotaur Overdrive', 'HD2_DistMinotaurMono'],
+    ['CrissCross Delay', 'HD2_DelayCrissCrossStereo'],
+    ['Plate Reverb', 'VIC_DynPlateStereo'],
+    ['2x12 Matchless', 'HD2_CabMicIr_2x12MatchG25WithPan'],
+    ['4x12 British V30 cab', 'HD2_CabMicIr_4x12BritV30WithPan'],
+    ['HD2 Reverb Plate Stereo', 'HD2_ReverbPlateStereo'],
+  ] as const) {
+    const hits = searchModels(multiQuery, undefined, true, '1.3.3.1').map((m) => m.model)
+    assert(
+      hits.includes(expectedId),
+      `Expected searchModels("${multiQuery}") to include ${expectedId}, got [${hits.slice(0, 6).join(', ')}]`
+    )
+  }
+
+  const stringifiedFourFlowSpec = {
+    name: 'Two-Path Stereo Rock Rig @ 116 BPM',
+    tempo: 116,
+    flows: JSON.stringify([
+      {
+        inputModelId: 'C63_InputHost',
+        blocks: [
+          { modelId: 'HX2_CompressorKinkyCompStereo', type: 'fx', path: 0, position: 1 },
+          { modelId: 'HD2_DistMinotaurStereo', type: 'fx', path: 0, position: 2 },
+          { modelId: 'P35_AppDSPSplitAB', type: 'split', path: 0, position: 3 },
+        ],
+      },
+      {
+        inputModelId: 'C63_InputHost',
+        path1InputModelId: 'P35_OutputPath2A',
+        blocks: [
+          { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 1, position: 1 },
+          { modelId: 'Agoura_AmpMatchstick30', type: 'amp', path: 1, position: 2 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 1, position: 3 },
+          {
+            modelId: 'HD2_CabMicIr_4x12BritV30WithPan',
+            params: { Pan: 0.0, Delay: 0 },
+            dualCabSlot: {
+              modelId: 'HD2_CabMicIr_2x12MatchG25WithPan',
+              params: { Pan: 1.0, Delay: 0.014 },
+            },
+          },
+          { modelId: 'P35_OutputPath2A', type: 'amp', path: 0, position: 8 },
+        ],
+      },
+      {
+        inputModelId: 'C63_InputNone',
+        blocks: [
+          { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 0, position: 1 },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 2 },
+        ],
+      },
+      {
+        inputModelId: 'C63_InputNone',
+        path1InputModelId: 'P35_OutputPath2A',
+        blocks: [
+          { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 0, position: 3 },
+          { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 1, position: 4 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 5 },
+          { modelId: 'P35_OutputHost', type: 'amp', path: 0, position: 6 },
+        ],
+      },
+    ]),
+  } as unknown as Parameters<typeof encodeHspPreset>[0]
+  const coalesced9bEnc = encodeHspPreset(stringifiedFourFlowSpec, '1.3.3.1')
+  assert(
+    coalesced9bEnc.ok && !!coalesced9bEnc.document && !!coalesced9bEnc.hspString,
+    `Expected stringified 4-flow 9B preset to coalesce & encode cleanly, got ${coalesced9bEnc.errors.join('; ')}`
+  )
+  const coalesced9bVal = validateHspDocument(coalesced9bEnc.document!)
+  const coalesced9bDec = decodeHspString(coalesced9bEnc.hspString!)
+  assert(
+    coalesced9bVal.valid &&
+      coalesced9bDec.ok &&
+      coalesced9bDec.summary?.flows.length === 2 &&
+      coalesced9bDec.summary.flows[0].blocks.some(
+        (b) => b.path === 0 && b.slots[0]?.modelId === 'Agoura_AmpBrit2203MV'
+      ) &&
+      coalesced9bDec.summary.flows[0].blocks.some(
+        (b) => b.path === 1 && b.slots[0]?.modelId === 'Agoura_AmpMatchstick30'
+      ) &&
+      !coalesced9bDec.summary.flows.some((f) =>
+        f.blocks.some((b) => b.position >= 1 && b.position <= 12 && /^P35_Output|^C63_Output/.test(b.slots[0]?.modelId ?? ''))
+      ),
+    `Expected coalesced 2-flow 9B rig with dual amps on Path 1A/1B and no mid-chain Output blocks, got ${JSON.stringify(coalesced9bVal.errors)}`
+  )
+
+  // Replay 225453 Turn-1 in-place insertBlocks (no false b06/b09 clarification, Path A kept dry)
+  let qwenTurn1InPlaceHsp: HspResult | undefined
+  const qwenTurn1InPlaceRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, model: 'P35_AppDSPSplitY', position: 4, enabled: true },
+        { flowIndex: 0, path: 1, position: 5, model: 'HD2_DelayCosmosEchoStereo', enabled: true },
+        { flowIndex: 0, afterBlockKey: 'b06', position: 6, model: 'P35_AppDSPJoin', enabled: true },
+      ],
+      updates: [
+        { flowIndex: 0, blockKey: 'b05', params: { Mix: 1, Level: -4.5 } },
+        { flowIndex: 0, blockKey: 'b06', params: { Mix: 1, Level: -4.5 } },
+        { flowIndex: 0, blockKey: 'b07', params: { Mix: 1, Level: -3 } },
+      ],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Keep the existing amp and cab untouched, and insert a Y-split right after the cab. Add a stereo delay in parallel on Path B set to 100% wet (kill-dry) at -4.5 dB, and merge Path A and Path B back together (with Path B blended at -3 dB) right before the reverb.',
+    },
+    (hsp) => {
+      qwenTurn1InPlaceHsp = hsp
+    }
+  )
+  const savedFl0 = qwenTurn1InPlaceHsp?.document?.preset.flow[0]
+  const insertedPathBDelay = Object.values(savedFl0 ?? {}).find(
+    (b) => b.path === 1 && b.slot?.[0]?.model === 'HD2_DelayCosmosEchoStereo'
+  )
+  const insertedJoinBlk = Object.values(savedFl0 ?? {}).find((b) => b.type === 'join')
+  assert(
+    qwenTurn1InPlaceRes.ok === true &&
+      !qwenTurn1InPlaceRes.needsClarification &&
+      insertedPathBDelay?.slot?.[0]?.params?.Mix?.value === 1 &&
+      insertedPathBDelay?.slot?.[0]?.params?.Level?.value === -4.5 &&
+      (Number(savedFl0?.b06?.slot?.[0]?.params?.Mix?.value ?? 0) < 0.99) &&
+      insertedJoinBlk?.slot?.[0]?.params?.['B Level']?.value === -3 &&
+      (insertedJoinBlk?.position ?? 0) > (savedFl0?.b06?.position ?? 99) &&
+      (insertedJoinBlk?.position ?? 99) < (savedFl0?.b07?.position ?? 0),
+    `Expected Turn-1 9B in-place Split/PathB/Join edit to succeed without false clarification and keep Path A dry, got ${JSON.stringify(qwenTurn1InPlaceRes)}`
+  )
+
+  assert(
+    shouldSkipLocalRigWebSearch(
+      'Build a two-path stereo rock rig at 116 BPM with a separate parallel Split and Merge stage on both Path 1 and Path 2'
+    ) === true &&
+      shouldSkipLocalRigWebSearch('Dial in Tom Morello Like a Stone solo tone') === false,
+    'Expected shouldSkipLocalRigWebSearch to skip explicit Split/Merge+BPM blueprints while preserving artist/song searches'
+  )
+
+  const clarLogCheck = summarizeToolOutputForLog('modify_helix_template', {
+    ok: false,
+    needsClarification: true,
+    category: 'pitch',
+    candidates: [{ flowIndex: 0, blockKey: 'b04', modelId: 'L6SPB_PolyWham' }],
+    instruction: 'Ask user to pick Poly vs Mono pitch.',
+  })
+  assert(
+    clarLogCheck.ok === false &&
+      clarLogCheck.summary.needsClarification === true &&
+      clarLogCheck.summary.category === 'pitch' &&
+      Array.isArray(clarLogCheck.summary.candidates),
+    `Expected summarizeToolOutputForLog to preserve clarification details, got ${JSON.stringify(clarLogCheck)}`
+  )
+  console.log(
+    '[PASS] Qwen 3.5-9B live-trace guards (multi-word search, stringified 4-flow coalescing, I/O hoist, Turn-1 insertBlocks, & web gate)'
   )
 
   console.log(
