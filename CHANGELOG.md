@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.17] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `CLAUDE.md`, `lib/server/debug-logger.ts`, `scripts/doctor.mjs`, `scripts/replay-chat-log.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.16] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `CLAUDE.md`, `app/api/chat/route.ts`, `lib/server/ai-tools.ts`, `scripts/verify-helix-e2e.ts`.

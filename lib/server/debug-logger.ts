@@ -184,3 +184,54 @@ export function writeChatDebugLog(payload: ChatDebugLogPayload): string | null {
     return null
   }
 }
+
+export interface ReplayDebugLogPayload {
+  source: string
+  runId: string
+  selfTest: boolean
+  provider: string
+  model: string
+  lockStructure: boolean
+  targetVersion: string
+  userPrompt?: string | null
+  presetName?: string | null
+  wroteHspPath?: string | null
+  wroteHspBytes?: number | null
+  mutationCallsReplayed: number
+  allPassed: boolean
+  finalTopology: string | null
+  replayTimeMs: number
+  steps: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+export function writeReplayDebugLog(
+  payload: ReplayDebugLogPayload,
+  opts?: { replayDir?: string }
+): { replayId: string; runFile: string; latestFile: string } | null {
+  if (!isDebugLoggingEnabled()) return null
+  try {
+    const now = new Date()
+    const ts = formatCompactTimestamp(now)
+    const replayId = `${ts}_${Math.random().toString(36).slice(2, 8)}`
+    const replayDir = opts?.replayDir ?? path.join(process.cwd(), 'logs', 'replay')
+    const runsDir = path.join(replayDir, 'runs')
+    fs.mkdirSync(runsDir, { recursive: true })
+
+    const record = {
+      version: readReleaseVersion(),
+      replayId,
+      timestamp: now.toISOString(),
+      ...(redactSecrets(payload) as Record<string, unknown>),
+    }
+
+    const serialized = JSON.stringify(record, null, 2) + '\n'
+    const runFile = path.join(runsDir, `replay_${replayId}.json`)
+    const latestFile = path.join(replayDir, 'replay_latest.json')
+    fs.writeFileSync(runFile, serialized, 'utf8')
+    fs.writeFileSync(latestFile, serialized, 'utf8')
+    return { replayId, runFile, latestFile }
+  } catch {
+    return null
+  }
+}

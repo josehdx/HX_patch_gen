@@ -147,14 +147,17 @@ async function main() {
     fail('Missing docs/000_Like a Stone.hsp or companion Markdown configuration file')
   }
 
-  // 5. Structured Logs & LM Studio Server Logs Directory Writability
+  // 5. Structured Logs, Replay Archive & LM Studio Server Logs Directory Writability
   const logsDir = path.join(root, 'logs')
   const lmsLogsDir = path.join(logsDir, 'lms')
+  const replayLogsDir = path.join(logsDir, 'replay')
   try {
     fs.mkdirSync(lmsLogsDir, { recursive: true })
+    fs.mkdirSync(replayLogsDir, { recursive: true })
     fs.accessSync(logsDir, fs.constants.W_OK)
     fs.accessSync(lmsLogsDir, fs.constants.W_OK)
-    pass('Structured debug & LM Studio log directories writable (logs/chat/ & logs/lms/)')
+    fs.accessSync(replayLogsDir, fs.constants.W_OK)
+    pass('Structured debug, replay & LM Studio log directories writable (logs/chat/, logs/replay/ & logs/lms/)')
   } catch (err) {
     warn(`logs/ directory is not writable: ${err instanceof Error ? err.message : String(err)}`)
   }

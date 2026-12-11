@@ -7,7 +7,7 @@ A local Next.js 15 web application that generates, inspects, and refines **Line 
 - **Natural-Language Preset Generation**: Describe any guitar tone, artist rig, multi-Split/Merge parallel chain, or 3-bus Kill-Dry Wet/Dry/Wet (`W/D/W`) setup and download a valid `.hsp` file (`"rpshnosj"` + JSON).
 - **Interactive Signal-Chain Visualizer**: Inspect dual-flow / dual-path (`Path A` & `Path B`) routing, topology bus maps, 8 snapshots, Haas dual-cab slots, and block parameters.
 - **`.hsp` Import & Locked/Unlocked AI Remix**: Drag-and-drop an existing `.hsp` preset and toggle **Lock Structure** to either tune parameters in place or swap amps/routing freely.
-- **Resizable Prompt Box & Structured Debug Logs**: Auto-growing + drag-resizable prompt input, corner release badge (`v1.9.16`), and secret-redacted `logs/chat/` transcripts with offline replay.
+- **Resizable Prompt Box & Structured Debug Logs**: Auto-growing + drag-resizable prompt input, corner release badge (`v1.9.17`), and secret-redacted `logs/chat/` transcripts with offline replay.
 - **Flexible Web Rig Research**: Supports `auto` (Tavily if key configured, else free DuckDuckGo), Tavily API, DuckDuckGo, local SearXNG (`:8080`), or `off`.
 
 ## Prerequisites
@@ -37,7 +37,7 @@ A local Next.js 15 web application that generates, inspects, and refines **Line 
 
 ## Reference Preset & Documentation
 - `HX_dir_structure.txt` — Complete root-level directory and file structure reference (updated with every release).
-- `CHANGELOG.md` — Version-by-version release history (`v1.9.2` through `v1.9.16`).
+- `CHANGELOG.md` — Version-by-version release history (`v1.9.2` through `v1.9.17`).
 - `docs/000_Like a Stone.hsp` & `docs/helix_native_preset_configuration_000_like_a_stone.md` — Canonical 2-flow, dual-`Split Y` reference template and plain-language configuration record (see `docs/README.md`).
 - `docs/physics_layer_override_user_prompts.md` — Prompt suite testing soft guitar-physics overrides (`[PHYS-03..09]`) against hard Haas/channel rules (`[PHYS-01..02]`).
 

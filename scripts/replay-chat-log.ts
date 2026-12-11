@@ -4,7 +4,7 @@ import { applyModifyHelixTemplate, type HspResult } from '../lib/server/ai-tools
 import { encodeHspPreset, type HighLevelPresetSpec } from '../lib/server/hsp-encoder'
 import { decodeHspString } from '../lib/server/hsp-decoder'
 import { validateHspDocument, type HspDocument } from '../lib/server/helix-schema'
-import type { RecordedToolCall } from '../lib/server/debug-logger'
+import { writeReplayDebugLog, type RecordedToolCall } from '../lib/server/debug-logger'
 
 interface StoredChatDebugLog {
   version?: string
@@ -83,19 +83,20 @@ function buildSyntheticSelfTestLog(): StoredChatDebugLog {
 function main() {
   const args = process.argv.slice(2)
   const isSelfTest = args.includes('--self-test')
+  const noLog = args.includes('--no-log')
   let writeHspOut = ''
   let explicitLogPath = ''
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
-    if (a === '--self-test') continue
+    if (a === '--self-test' || a === '--no-log') continue
     if (a === '--write-hsp') {
       writeHspOut = args[++i] ?? ''
       continue
     }
     if (a === '-h' || a === '--help') {
       console.log(
-        'Usage: npx tsx scripts/replay-chat-log.ts [logs/chat/chat_latest.json] [--self-test] [--write-hsp out.hsp]'
+        'Usage: npx tsx scripts/replay-chat-log.ts [logs/chat/chat_latest.json] [--self-test] [--write-hsp out.hsp] [--no-log]'
       )
       process.exit(0)
     }
@@ -229,14 +230,44 @@ function main() {
     }
   }
 
+  let wroteHspPath: string | null = null
+  let wroteHspBytes: number | null = null
   if (writeHspOut && latestHsp) {
     const outAbs = path.resolve(process.cwd(), writeHspOut)
     fs.mkdirSync(path.dirname(outAbs), { recursive: true })
     fs.writeFileSync(outAbs, latestHsp.hspString, 'utf8')
+    wroteHspPath = outAbs
+    wroteHspBytes = Buffer.byteLength(latestHsp.hspString, 'utf8')
   }
 
-  const allPassed =
+  const finalTopology = latestHsp?.summary.topology?.shortBadge ?? null
+  const stepsOk =
     mutationCalls.length === 0 || stepResults.every((r) => Boolean(r.ok))
+  const selfTestTopologyOk =
+    !isSelfTest || finalTopology === 'True Wet/Dry/Wet (3-Bus Kill-Dry)'
+  const allPassed = stepsOk && selfTestTopologyOk
+  const replayTimeMs = Date.now() - t0
+
+  const savedLog = noLog
+    ? null
+    : writeReplayDebugLog({
+        source: sourceLabel,
+        runId: logDoc.runId ?? 'unknown',
+        selfTest: isSelfTest,
+        provider: logDoc.provider ?? 'unknown',
+        model: logDoc.model ?? 'unknown',
+        lockStructure,
+        targetVersion,
+        userPrompt: logDoc.userPrompt ?? null,
+        presetName: latestHsp?.summary.name ?? null,
+        wroteHspPath,
+        wroteHspBytes,
+        mutationCallsReplayed: mutationCalls.length,
+        allPassed,
+        finalTopology,
+        replayTimeMs,
+        steps: stepResults,
+      })
 
   const report = {
     source: sourceLabel,
@@ -245,18 +276,25 @@ function main() {
     model: logDoc.model ?? 'unknown',
     lockStructure,
     targetVersion,
+    ...(wroteHspPath ? { wroteHspPath, wroteHspBytes } : {}),
+    ...(savedLog
+      ? {
+          replayLogPath: path.relative(process.cwd(), savedLog.runFile),
+          replayLatestPath: path.relative(process.cwd(), savedLog.latestFile),
+        }
+      : {}),
     mutationCallsReplayed: mutationCalls.length,
     allPassed,
-    finalTopology: latestHsp?.summary.topology?.shortBadge ?? null,
-    replayTimeMs: Date.now() - t0,
+    finalTopology,
+    replayTimeMs,
     steps: stepResults,
   }
 
   console.log(JSON.stringify(report, null, 2))
-  if (!allPassed) {
+  if (!stepsOk) {
     process.exit(1)
   }
-  if (isSelfTest && report.finalTopology !== 'True Wet/Dry/Wet (3-Bus Kill-Dry)') {
+  if (!selfTestTopologyOk) {
     console.error(
       `[FAIL] Expected --self-test replay to produce True Wet/Dry/Wet (3-Bus Kill-Dry), got ${report.finalTopology}`
     )

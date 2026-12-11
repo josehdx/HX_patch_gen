@@ -1,7 +1,8 @@
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 import { decodeHspString } from '../lib/server/hsp-decoder'
-import { summarizeToolOutputForLog } from '../lib/server/debug-logger'
+import { summarizeToolOutputForLog, writeReplayDebugLog } from '../lib/server/debug-logger'
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
 import {
@@ -2263,6 +2264,49 @@ function main() {
       redactedCheck.summary.safeField === 'ok',
     `Expected summarizeToolOutputForLog to redact secret keys, got ${JSON.stringify(redactedCheck)}`
   )
+
+  // Verify automated replay logger writes timestamped runs + replay_latest.json with secret redaction
+  const tmpReplayDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-replay-log-'))
+  try {
+    const savedReplay = writeReplayDebugLog(
+      {
+        source: 'logs/chat/chat_latest.json',
+        runId: 'test_replay_run',
+        selfTest: false,
+        provider: 'local',
+        model: 'qwen3.5',
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        wroteHspPath: '/tmp/test_split_merge.hsp',
+        wroteHspBytes: 4096,
+        mutationCallsReplayed: 1,
+        allPassed: true,
+        finalTopology: 'Parallel Split -> Join',
+        replayTimeMs: 7,
+        steps: [{ seq: 1, tool: 'modify_helix_template', ok: true }],
+        apiKey: 'sk-should-redact',
+      },
+      { replayDir: tmpReplayDir }
+    )
+    assert(
+      Boolean(savedReplay) &&
+        fs.existsSync(savedReplay!.runFile) &&
+        fs.existsSync(savedReplay!.latestFile),
+      'Expected writeReplayDebugLog to write both runs/replay_<id>.json and replay_latest.json'
+    )
+    const parsedReplayLog = JSON.parse(fs.readFileSync(savedReplay!.latestFile, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    assert(
+      parsedReplayLog.allPassed === true &&
+        parsedReplayLog.wroteHspPath === '/tmp/test_split_merge.hsp' &&
+        parsedReplayLog.apiKey === '[REDACTED]',
+      `Expected replay_latest.json to record wroteHspPath and redact secrets, got ${JSON.stringify(parsedReplayLog)}`
+    )
+  } finally {
+    fs.rmSync(tmpReplayDir, { recursive: true, force: true })
+  }
 
   // Verify Prompt 2C (`03_Parallel_Split_Rig.hsp` B Polarity inversion on P35_AppDSPJoin) works directly
   const p03Dec = decodeHspString(splitPreset.hspString!)
