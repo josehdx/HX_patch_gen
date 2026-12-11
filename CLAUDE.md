@@ -30,13 +30,12 @@ Technical reference for **Helix Stadium Native Patch AI** (`hx-stadium-patch-gen
 ## `.hsp` File Format (`lib/server/helix-schema.ts`)
 - **Prefix**: Exact 8-character prefix `"rpshnosj"` immediately followed by JSON.
 - **Meta**: `{ device_id: 2490624, device_version: 0, date: number, name: string }`.
-- **Flows & Grid**:
-  - Up to 2 flows (`flow[0]`, `flow[1]`), each containing sequential block keys (`b00`, `b01`, ...).
-  - `path`: `0 | 1`
-  - `position`: `0` (input), `1..12` (processing/split/join), `13` (output).
-  - No overlapping `path + position` within a flow.
-  - **No DSP limits**: Maximum **32** total processing blocks across flows.
-  - **Parallel Split & Merge Balance**: Evaluated left-to-right per flow — any `join` (`Merge`) without an upstream `split` requires a `path: 1` `input` block at `position: 0`; nested/consecutive unmerged `split` blocks while Path B is already active are rejected; and any unmerged parallel `path: 1` branch requires a `path: 1` `output` block at `position: 13` (`C63_OutputHost`, `P35_OutputPath2A`, `P35_OutputPath2B`, `P35_OutputPath2A_B`, or `P35_OutputNone`).
+- **Paths & Grid (Official v1.4 Naming <-> JSON Mapping)**:
+  - **2 Paths ONLY** (`flow[0]` = **Path 1**, `flow[1]` = **Path 2**; never invent a 3rd "Flow 2"): **Path 1A** (`flow[0], path: 0`, `0:bXX`), **Path 1B** (`flow[0], path: 1`, `0:bXX`), **Path 2A** (`flow[1], path: 0`, `1:bXX`), **Path 2B** (`flow[1], path: 1`, `1:bXX`).
+  - Each sub-path carries 2 audio channels (L/R) with `position: 0` (input), `1..12` (up to 12 processing/Split/Merge slots), and `13` (output). No overlapping `path + position` within a flow.
+  - **Block Capacity & Hardware Compatibility**: Up to **24** serial blocks on Path 1 (`1A` -> trailing Split -> `1B` with Output 1A muted) and up to **48** total processing blocks (`HSP_MAX_PROCESSING_BLOCKS = 48`) in a 4-lane super-serial chain (`1A -> 1B -> Output Path 2A -> 2A -> 2B`) when `Hardware Compatibility` is **Off** (when **On**, balance DSP by putting pre-FX/Amp/Cab on Path 1 and post-FX on Path 2).
+  - **Mono/Stereo & Cab Rules (v1.4)**: Amp, Preamp, Poly, Clone, and `*Mono` FX blocks collapse preceding stereo to mono; Legacy Distortion/Dynamics/Pitch/Synth are mono, Legacy Mod/Delay vary (Mix can narrow stereo), and Legacy Filter/Reverb are stereo. Single-slot Cab = mono-in/stereo-out; Dual-slot Cab = stereo-in/stereo-out. DAW inserts must be `Mono>Stereo` (or stereo track) to avoid summing to mono.
+  - **Parallel Split, Merge & Dual-Amp Routing**: Evaluated left-to-right per path — any `join` (`Merge`) without an upstream `split` requires a `path: 1` `input` block at `position: 0`; nested/consecutive unmerged `split` blocks while Path B is already active are rejected; and any unmerged parallel `path: 1` branch requires a `path: 1` `output` block at `position: 13` (`C63_OutputHost`, `P35_OutputPath2A`, `P35_OutputPath2B`, `P35_OutputPath2A_B`, or `P35_OutputNone`). Supports parallel Dual-Amp -> Merge -> shared Cab, 1-into-2 dual-output routing, and hard L/R (`0.0`/`1.0`) Split/Merge panning to preserve upstream stereo Cab pan.
 - **Snapshots**: Array of `8` snapshot objects (`{ name, color, source, tempo, valid }`).
 
   - **Multi-Split / Multi-Merge Linking (`hsp-encoder.ts` v1.9.5)**: Supports multiple sequential `Split -> Merge` (`P35_AppDSPJoin`) loops on a single flow with two-phase span-aware `path: 1` auto-positioning (keeping Path B blocks inside their parent `Split..Merge` column span whether listed inline or path-grouped after all `path: 0` blocks), centered `A Pan = 0.5` / `B Pan = 0.5` stereo Merge defaults, cross-split stereo propagation, and bidirectional `endpoint` + `branch` wiring on both closed `Split <-> Merge` loops and unmerged Path B outputs.

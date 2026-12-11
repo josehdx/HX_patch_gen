@@ -1,7 +1,7 @@
 export const HSP_FILE_PREFIX = 'rpshnosj' as const
 
 export const HSP_MAX_FLOWS = 2
-export const HSP_MAX_PROCESSING_BLOCKS = 32
+export const HSP_MAX_PROCESSING_BLOCKS = 48
 export const HSP_SNAPSHOT_COUNT = 8
 
 export type HspBlockType =

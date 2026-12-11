@@ -122,7 +122,7 @@ export default function SignalChainCard({
             <span>{summary.tempo} BPM</span>
             <span>•</span>
             <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-fg-2">
-              {processingBlocksCount} / 32 blocks (No DSP limit)
+              {processingBlocksCount} / 48 blocks (No DSP limit)
             </span>
             {topology && (
               <>
@@ -195,7 +195,7 @@ export default function SignalChainCard({
                 key={bIdx}
                 className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-fg-3 font-mono"
               >
-                {bus.label} ({bus.outputBlockKey})
+                {bus.label} (Path {bus.flowIndex + 1}{bus.path === 0 ? 'A' : 'B'} · {bus.flowIndex}:{bus.outputBlockKey})
               </span>
             ))}
           </div>
@@ -234,12 +234,12 @@ export default function SignalChainCard({
               className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2.5"
             >
               <div className="text-[11px] font-semibold uppercase tracking-wider text-fg-3">
-                Flow {flow.flowIndex + 1}
+                Path {flow.flowIndex + 1} (flow[{flow.flowIndex}])
               </div>
 
               {pathA.length > 0 && (
                 <div className="space-y-1.5">
-                  <div className="text-[10px] font-medium text-fg-4">Path A (Main)</div>
+                  <div className="text-[10px] font-medium text-fg-4">Path {flow.flowIndex + 1}A (Main)</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {pathA.map((b) => (
                       <BlockNode key={b.blockKey} block={b} />
@@ -250,7 +250,7 @@ export default function SignalChainCard({
 
               {pathB.length > 0 && (
                 <div className="space-y-1.5 pt-1 border-t border-white/5">
-                  <div className="text-[10px] font-medium text-fg-4">Path B (Parallel)</div>
+                  <div className="text-[10px] font-medium text-fg-4">Path {flow.flowIndex + 1}B (Parallel)</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {pathB.map((b) => (
                       <BlockNode key={b.blockKey} block={b} />

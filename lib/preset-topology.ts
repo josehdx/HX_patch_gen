@@ -175,13 +175,13 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       if (outModel.startsWith('P35_OutputPath2')) {
         const bridgeDest =
           outModel === 'P35_OutputPath2B'
-            ? 'Flow 2B'
+            ? 'Path 2B'
             : outModel === 'P35_OutputPath2A_B'
-              ? 'Flow 2A+B'
-              : 'Flow 2A'
+              ? 'Path 2A+B'
+              : 'Path 2A'
         buses.push({
           busIndex: 0,
-          label: `Flow ${flow.flowIndex + 1}${outBlk.path === 0 ? 'A' : 'B'} -> ${bridgeDest} Bridge`,
+          label: `Path ${flow.flowIndex + 1}${outBlk.path === 0 ? 'A' : 'B'} -> ${bridgeDest} Bridge`,
           role: 'bridge',
           flowIndex: flow.flowIndex,
           path: outBlk.path,
@@ -280,15 +280,17 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
         const targetFx = postSplitFx.length > 0 ? postSplitFx : allBranchWet
         const activeTarget = targetFx.filter((b) => b.enabled)
         if (activeTarget.length === 0 && targetFx.length > 0) {
+          const pLabel = `Path 2${outBlk.path === 0 ? 'A' : 'B'}`
           wdwImprovementHints.push(
-            `Flow 2 Path ${outBlk.path === 0 ? 'A' : 'B'} wet block (${targetFx[0].slots[0]?.modelId}) is currently OFF (passing raw dry bleed to Host Output ${outBlk.blockKey}).`
+            `${pLabel} wet block (${targetFx[0].slots[0]?.modelId}, 1:${targetFx[0].blockKey}) is currently OFF (passing raw dry bleed to Host Output 1:${outBlk.blockKey}).`
           )
         }
         for (const wb of activeTarget) {
           if (isTimeAmbienceBlock(wb) && !isBlockKillDry(wb)) {
             const mixVal = wb.slots[0]?.params?.Mix
+            const pLabel = `Path 2${wb.path === 0 ? 'A' : 'B'}`
             wdwImprovementHints.push(
-              `${wb.slots[0]?.modelId} (Flow 2 ${wb.blockKey}) has Mix=${typeof mixVal === 'number' ? Number(mixVal.toFixed(2)) : '?'} (< 1.0), leaking dry signal alongside the Flow 1 Dry bus.`
+              `${wb.slots[0]?.modelId} (${pLabel}, 1:${wb.blockKey}) has Mix=${typeof mixVal === 'number' ? Number(mixVal.toFixed(2)) : '?'} (< 1.0), leaking dry signal alongside the Path 1A Dry bus.`
             )
           }
         }
@@ -324,7 +326,7 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
           : 'True Wet/Dry/Wet (3-Bus Stereo Kill-Dry)',
         shortBadge: 'True Wet/Dry/Wet (3-Bus Kill-Dry)',
         description:
-          'Flow 1 sends untouched Dry amp+cab tone straight to Host while bridging Path 1B into Flow 2 for two active 100%-wet (Mix=1.0 kill-dry) parallel ambience buses.',
+          'Path 1A (flow[0]) sends untouched Dry amp+cab tone straight to Host while bridging Path 1B into Path 2 (flow[1]) for two active 100%-wet (Mix=1.0 kill-dry) parallel ambience buses (Path 2A & Path 2B).',
         crossFlowBridge,
         hostOutputBusCount,
         isWdwFamily: true,
@@ -338,7 +340,7 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       label: '3-Bus Parallel Dry + Semi-Wet (Hybrid W/D/W)',
       shortBadge: '3-Bus Dry + Semi-Wet (Hybrid W/D/W)',
       description:
-        'Flow 1 sends Dry amp+cab to Host and bridges Path 1B into Flow 2 for two parallel wet branches, but Flow 2 wet FX pass dry bleed (Mix < 1.0) or have a bypassed branch.',
+        'Path 1A (flow[0]) sends Dry amp+cab to Host and bridges Path 1B into Path 2 (flow[1]) for two parallel wet branches (Path 2A & Path 2B), but Path 2 wet FX pass dry bleed (Mix < 1.0) or have a bypassed branch.',
       crossFlowBridge,
       hostOutputBusCount,
       isWdwFamily: true,
@@ -367,10 +369,10 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
   if (crossFlowBridge && (f0PathAMutedBySplit || hostOutputBusCount <= 2)) {
     return {
       kind: 'dual_flow_series',
-      label: 'Dual-Flow Series Chain (Flow 1 -> Flow 2)',
-      shortBadge: 'Dual-Flow Series (1 -> 2)',
+      label: 'Dual-Path Series Chain (Path 1 -> Path 2)',
+      shortBadge: 'Dual-Path Series (Path 1 -> Path 2)',
       description:
-        'Flow 1 feeds 100% of its signal into Flow 2 via internal cross-flow routing.',
+        'Path 1 (flow[0]) feeds 100% of its signal into Path 2 (flow[1]) via internal cross-path routing.',
       crossFlowBridge,
       hostOutputBusCount,
       isWdwFamily: false,

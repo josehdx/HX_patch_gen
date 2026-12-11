@@ -3,7 +3,7 @@ import path from 'path'
 import { decodeHspString } from '../lib/server/hsp-decoder'
 import { summarizeToolOutputForLog } from '../lib/server/debug-logger'
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
-import { validateHspDocument } from '../lib/server/helix-schema'
+import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
 import {
   getCatalogStats,
   getCountsByVersion,
@@ -749,9 +749,21 @@ function main() {
   )
   assert(
     splitCtxLine.includes('P35_AppDSPSplitY') &&
+      splitCtxLine.includes('Path 1A@12') &&
       splitCtxLine.includes('BalA:0.5') &&
       splitCtxLine.includes('BalB:0.5'),
-    `Expected 0:b11 Split Y template block to expose BalA:0.5,BalB:0.5 in Turn-0 context, got: ${splitCtxLine}`
+    `Expected 0:b11 Split Y template block to expose Path 1A@12 and BalA:0.5,BalB:0.5 in Turn-0 context, got: ${splitCtxLine}`
+  )
+  const compactBuses = (compactCtx.buses as string[]) ?? []
+  assert(
+    HSP_MAX_PROCESSING_BLOCKS === 48 &&
+      String(compactCtx.coordinateSystem ?? '').includes('Path 1A=path 0') &&
+      compactBuses.some((b) => b.includes('Path 1A 0:b10')) &&
+      compactBuses.some((b) => b.includes('Path 1B 0:b07')) &&
+      compactBuses.some((b) => b.includes('Path 2A 1:b11')) &&
+      compactBuses.some((b) => b.includes('Path 2B 1:b05')) &&
+      compactBlocks.some((line) => line.startsWith('1:b14(') && line.includes('Path 2B@12')),
+    `Expected unified Path 1A/1B/2A/2B coordinateSystem, 48-block cap, & exact bus map in Turn-0 context, got buses=${JSON.stringify(compactBuses)}`
   )
 
   // Verify locked Split Y blocks bypass=false & BalanceA=0 edits and silently absorbs redundant RouteTo:0.5

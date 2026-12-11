@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.11] — 2026-12-11
+### Changed
+- Automated pre-commit version bump covering `CLAUDE.md`, `app/api/chat/route.ts`, `app/components/SignalChainCard.tsx`, `lib/preset-topology.ts`, `lib/server/ai-tools.ts`, `lib/server/helix-schema.ts` (+1 more).
+
 ## [1.9.10] — 2026-12-11
 ### Changed
 - Automated pre-commit version bump covering `.cursorrules`, `AGENTS.md`, `CLAUDE.md`.
