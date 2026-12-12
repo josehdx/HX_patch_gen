@@ -5,12 +5,28 @@ import {
   type FunctionDeclaration,
   type Part,
 } from '@google/genai'
+import fs from 'fs'
+import path from 'path'
 import type { AiProvider, WebSearchMode } from '../types'
 import {
   areChannelSiblingModels,
+  detectPresetInstrumentRole,
+  isModernHighGainAmpModel,
+  isOverdriveTightenerPedal,
+  isUnsupportedHardwareLoopOrLooperModel,
+  userExplicitlyRequestsDelayOscillation,
+  isBassAmpModel,
+  isBassCabModel,
+  isFreeRunningOscillatorModel,
+  isInternalNonSelectableModel,
   isModelRestrictedInIntroLicense,
+  isStrippedAmpPreampModel,
+  resolveFullAmpHeadForPreamp,
   resolveMatchingDefaultCabForAmp,
+  userExplicitlyRequestsDroneGenerator,
+  userExplicitlyRequestsIrBlock,
   userExplicitlyRequestsNoCab,
+  userExplicitlyRequestsPreampBlock,
   userMentionsIntroLicense,
   DELAY_TIME_PARAM_NAMES,
   getDefaultVersion,
@@ -270,7 +286,7 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
                     modelId: { type: 'string' },
                     type: {
                       type: 'string',
-                      enum: ['amp', 'cab', 'fx', 'split', 'join', 'send', 'return', 'looper', 'ir'],
+                      enum: ['amp', 'cab', 'fx', 'split', 'join'],
                     },
                     enabled: { type: 'boolean' },
                     path: { type: 'number', enum: [0, 1] },
@@ -485,6 +501,213 @@ export function sanitizeUnlockedSummaryText(text: string, lockStructure?: boolea
   return cleaned.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
+interface ParsedPlaybookSection {
+  heading: string
+  triggers: string[]
+  templateOnly: boolean
+  body: string
+}
+
+let cachedPlaybookMtimeMs = -1
+let cachedPlaybookSections: ParsedPlaybookSection[] = []
+
+function loadEffectPlaybookSections(): ParsedPlaybookSection[] {
+  try {
+    const mdPath = path.join(process.cwd(), 'docs', 'preset_effect_couplings_and_recipes.md')
+    if (!fs.existsSync(mdPath)) return []
+    const stat = fs.statSync(mdPath)
+    if (stat.mtimeMs === cachedPlaybookMtimeMs && cachedPlaybookSections.length > 0) {
+      return cachedPlaybookSections
+    }
+    const raw = fs.readFileSync(mdPath, 'utf8')
+    const chunks = raw.split(/\n(?=##\s+)/)
+    const parsed: ParsedPlaybookSection[] = []
+    for (const chunk of chunks) {
+      if (!chunk.startsWith('## ')) continue
+      const lines = chunk.split(/\r?\n/)
+      const heading = lines[0].replace(/^##\s+/, '').trim()
+      let triggers: string[] = []
+      let templateOnly = false
+      const bodyLines: string[] = []
+      for (const ln of lines.slice(1)) {
+        const trigMatch = /<!--\s*triggers:\s*([\s\S]*?)-->/i.exec(ln)
+        if (trigMatch) {
+          triggers = trigMatch[1]
+            .split(',')
+            .map((t) => t.trim().toLowerCase())
+            .filter(Boolean)
+          continue
+        }
+        const scopeMatch = /<!--\s*scope:\s*(all|template)\s*-->/i.exec(ln)
+        if (scopeMatch) {
+          templateOnly = scopeMatch[1].toLowerCase() === 'template'
+          continue
+        }
+        bodyLines.push(ln)
+      }
+      const body = bodyLines.join('\n').trim()
+      if (triggers.length > 0 && body) {
+        parsed.push({ heading, triggers, templateOnly, body })
+      }
+    }
+    cachedPlaybookMtimeMs = stat.mtimeMs
+    cachedPlaybookSections = parsed
+    return parsed
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Selectively loads matching `##` sections from `docs/preset_effect_couplings_and_recipes.md`
+ * so specialty effect recipes (Poly Sustain manual freeze, Feedbacker EBow/on-demand) and
+ * `000_Like a Stone` couplings guide the LLM at runtime with zero extra tokens on unrelated prompts.
+ */
+export function selectRelevantPlaybookGuidance(
+  userText: string,
+  hasActiveTemplate = false
+): string {
+  if (!userText || !userText.trim()) return ''
+  const clean = stripPresetContext(userText).toLowerCase()
+  if (!clean) return ''
+  const sections = loadEffectPlaybookSections()
+  if (sections.length === 0) return ''
+  const matched = sections.filter((sec) => {
+    if (sec.templateOnly && !hasActiveTemplate) return false
+    return sec.triggers.some((trig) => clean.includes(trig))
+  })
+  if (matched.length === 0) return ''
+  return `\n\n## Relevant Effect Playbook & Template Coupling Rules\n${matched
+    .slice(0, 3)
+    .map((s) => `### ${s.heading}\n${s.body}`)
+    .join('\n\n')}`
+}
+
+function userRequestsEbowFeedback(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:e[-\s]*bow|bowed|violin[-\s]*swell|always[-\s]*on\s+dry\s*kill)\b/i.test(userText)
+}
+
+function userExplicitlyRequestsPolySustainOn(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:start\s+with|leave|keep|turn\s+on|enable|activate|engage)\b[^.\n]{0,40}\b(?:poly\s*sustain|polysustain|freeze\s+(?:block|pedal)|b02)\b|\b(?:poly\s*sustain|polysustain)\b[^.\n]{0,30}\b(?:enabled|turned\s+on|active|always\s+on)\b/i.test(
+    userText
+  )
+}
+
+function userExplicitlyRequestsFeedbackerOn(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  if (userRequestsEbowFeedback(userText)) return true
+  if (
+    /\b(?:momentary|on[-\s]*demand|bypassed\s+by\s+default|off\s+by\s+default|trigger\s+manually)\b/i.test(
+      userText
+    )
+  ) {
+    return false
+  }
+  return /\b(?:enable|turn\s+on|activate|engage|leave\s+(?:the\s+)?feedback(?:er)?\s+on|keep\s+(?:the\s+)?feedback(?:er)?\s+on|always\s+on|dynamic(?:ally)?\s+trigger|silence\s+thresh(?:old)?)\b/i.test(
+    userText
+  )
+}
+
+function userMentionsPolySustainOrFreeze(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:poly\s*sustain|polysustain|freeze|hold\s+(?:a\s+)?(?:note|chord)|sustain\s+pad)\b/i.test(
+    userText
+  )
+}
+
+function userMentionsFeedbackerOrEbow(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:e[-\s]*bow|feedbacker|feedbacksim|freakout|freqout|harmonic\s+feedback|feedback\s+on\s+demand|feedback\s+sustain|bowed)\b/i.test(
+    userText
+  )
+}
+
+/**
+ * Builds deterministic player-facing operational notes for manual/momentary blocks
+ * (`VIC_DelayPolySustain` note freeze & `VIC_FeedbackSim` EBow vs. on-demand feedback)
+ * so both local and cloud LLM chat summaries always explain how to trigger and fade them.
+ */
+export function buildPerformanceUsageNotes(
+  summary: DecodedPresetSummary | undefined,
+  userIntentText: string,
+  opts?: { isFreshGenerate?: boolean }
+): string[] {
+  if (!summary || !Array.isArray(summary.flows)) return []
+  const notes: string[] = []
+  const wantsPolyNote = Boolean(opts?.isFreshGenerate) || userMentionsPolySustainOrFreeze(userIntentText)
+  const wantsFbNote = Boolean(opts?.isFreshGenerate) || userMentionsFeedbackerOrEbow(userIntentText)
+
+  for (const flow of summary.flows) {
+    for (const blk of flow.blocks) {
+      const s0 = blk.slots[0]
+      if (!s0) continue
+      const coord = `Path ${flow.flowIndex + 1}${blk.path === 0 ? 'A' : 'B'} (${flow.flowIndex}:${blk.blockKey})`
+
+      if (s0.modelId === 'VIC_DelayPolySustain' && wantsPolyNote) {
+        if (!blk.enabled) {
+          notes.push(
+            `**Poly Sustain (${coord} — OFF by default)**: Strike your note or chord first, then manually turn Poly Sustain ON (or assign a footswitch) to freeze and sustain it. Deactivating/bypassing Poly Sustain smoothly fades out the frozen note (\`Trails: On\`).`
+          )
+        } else {
+          notes.push(
+            `**Poly Sustain (${coord} — ON)**: Currently enabled; strike your note/chord and toggle Poly Sustain OFF when you want the frozen sustain to fade out smoothly (\`Trails: On\`).`
+          )
+        }
+      }
+
+      if (s0.modelId === 'VIC_FeedbackSim' && wantsFbNote) {
+        const dryCtrl = typeof s0.params?.DryCtrl === 'number' ? Math.round(s0.params.DryCtrl) : 0
+        if (blk.enabled && dryCtrl === 2) {
+          notes.push(
+            `**Feedbacker (${coord} — Always ON, Swelling EBow Mode)**: Left ON with Always-On Dry Kill (\`DryCtrl: Always\`) so notes swell continuously like an EBow without dry pick attack.`
+          )
+        } else if (!blk.enabled) {
+          notes.push(
+            `**Feedbacker (${coord} — OFF by default, On-Demand Mode)**: Loaded bypassed so you can strike notes or chords first and engage it manually (ideally via a Momentary footswitch, with optional Momentary \`Re-Trigger\` to shift harmonics). If you prefer hands-free dynamic feedback, leave it ON and raise \`SilenceThresh\` (\`-60\` to \`-50 dB\`).`
+          )
+        } else {
+          notes.push(
+            `**Feedbacker (${coord} — ON, Dynamic Feedback Mode)**: Kept ON so feedback blooms after hitting notes; you can toggle it OFF/ON (or assign a Momentary footswitch) for manual on-demand triggering, or adjust \`SilenceThresh\` to tune pick-dynamics sensitivity.`
+          )
+        }
+      }
+    }
+  }
+  return notes
+}
+
+export function ensureUsageNotesInAssistantMessage(
+  message: string,
+  summary: DecodedPresetSummary | undefined,
+  userIntentText: string,
+  opts?: { isFreshGenerate?: boolean }
+): string {
+  const notes = buildPerformanceUsageNotes(summary, userIntentText, opts)
+  if (notes.length === 0) return message
+  const lowerMsg = message.toLowerCase()
+  const missingNotes = notes.filter((note) => {
+    if (note.startsWith('**Poly Sustain')) {
+      const mentionsManualTrigger =
+        /(?:bypassed|off\s+by\s+default|manually|footswitch|fade\s+out)/i.test(lowerMsg) &&
+        /poly\s*sustain|freeze/i.test(lowerMsg)
+      return !mentionsManualTrigger
+    }
+    if (note.startsWith('**Feedbacker')) {
+      const mentionsFbControl =
+        /(?:always[-\s]*on|dry\s*kill|momentary|footswitch|on[-\s]*demand|silence\s*thresh|toggle\s+it|off\s+by\s+default)/i.test(
+          lowerMsg
+        ) && /feedbacker|e[-\s]*bow/i.test(lowerMsg)
+      return !mentionsFbControl
+    }
+    return true
+  })
+  if (missingNotes.length === 0) return message
+  const section = `\n\n### Performance & Triggering Notes\n${missingNotes.map((n) => `- ${n}`).join('\n')}`
+  return `${message.trimEnd()}${section}`
+}
+
 export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
 
 Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\` presets using the provided tools.
@@ -525,6 +748,15 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
   - **Built-In Input Gate & Trim + Default Cab Pairing**: Use \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` (or \`updates[]\` on \`b00\`) for high-gain noise gating without spending an FX block slot, and always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\`) unless the user explicitly asks for amp-only / external IR.
   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
+  - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
+    - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
+    - Match instrument roles strictly: pair dedicated bass heads (\`Agua\`, \`Ampeg\`, \`SVT\`, \`SVBeast\`, \`TucknGo\`, \`CaliBass\`, \`Cali400\`, \`GCougar\`, \`DelSol\`, \`MandarinPlus200\`, \`WoodyBlue\`) with bass cabs (\`8x10SVTAV\`, \`4x10AmpegPro\`, \`4x10Garden\`, \`6x10CaliPower\`, \`1x15AmpegB15\`, \`1x12Epicenter\`, \`2x15Brute\`, keeping \`LowCut <= 45 Hz\`), and never put bass heads/cabs on electric guitar rigs unless explicitly named.
+    - Never use \`HD2_Synth3NoteGenerator*\` or \`HD2_Synth4OSCGenerator*\` for guitar synth pads/swells—they are continuous free-running drone oscillators! Use guitar-tracked \`HD2_SynthSubtractiveStereo\`, \`HD2_FM4SynthString\`, or \`HX2_CompressorAutoSwell*\` + \`VIC_DelayPolySustain\` / shimmer reverb instead.
+    - Always prefer built-in \`HD2_CabMicIr_*WithPan\` cabs over \`HX2_ImpulseResponseWithPan\` (which requires the user to load an external \`.wav\` IR file in the plugin) unless an external IR loader block was explicitly requested.
+  - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
+    - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
+    - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
+    - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab.
   - **Never** place a \`*Mono\`, Poly, Preamp, Amp, or Clone block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
 
 ## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
@@ -964,6 +1196,23 @@ function formatSingleSlotStateMeta(
     if (p.TempoSync1 === true && typeof p.SyncSelect1 === 'number') {
       parts.push(`Sync1:${HELIX_SYNC_INDEX_LABELS[Math.round(p.SyncSelect1)] ?? p.SyncSelect1}`)
     }
+  } else if (slot.modelId === 'VIC_FeedbackSim') {
+    if (p.Enable === false) {
+      parts.push('Enable:false')
+    } else if (blockEnabled) {
+      if (typeof p.Gain === 'number') parts.push(`Gain:${round2(p.Gain)}`)
+      if (typeof p.FeedbackType === 'number') parts.push(`Type:${Math.round(p.FeedbackType)}`)
+      if (typeof p.Attack === 'number') parts.push(`Atk:${round2(p.Attack)}s`)
+      if (typeof p.DryCtrl === 'number') {
+        const dk = ['Off', 'On', 'Always'][Math.round(p.DryCtrl)] ?? String(p.DryCtrl)
+        parts.push(`DryKill:${dk}`)
+      }
+    }
+  } else if (slot.modelId === 'VIC_DelayPolySustain') {
+    if (typeof p.Attack === 'number') parts.push(`Atk:${round2(p.Attack)}s`)
+    if (typeof p.Decay === 'number') parts.push(`Dec:${round2(p.Decay)}s`)
+    if (typeof p.Interval === 'number' && p.Interval !== 0) parts.push(`Int:${Math.round(p.Interval)}`)
+    if (typeof blockTrails === 'boolean') parts.push(`Trails:${blockTrails}`)
   } else if (blockEnabled && (slot.category === 'dynamics' || slot.category === 'eq')) {
     if (typeof p.Threshold === 'number') parts.push(`Thresh:${round2(p.Threshold)}dB`)
     if (typeof p.LowCut === 'number') parts.push(`LoCut:${Math.round(p.LowCut)}Hz`)
@@ -1005,8 +1254,6 @@ function formatSingleSlotStateMeta(
       if (typeof p.HighCut === 'number') parts.push(`HiCut:${Math.round(p.HighCut)}Hz`)
     }
     if (typeof blockTrails === 'boolean') parts.push(`Trails:${blockTrails}`)
-  } else if (slot.modelId === 'VIC_FeedbackSim' && p.Enable === false) {
-    parts.push('Enable:false')
   }
 
   return parts.length > 0 ? `(${parts.join(',')})` : ''
@@ -1219,6 +1466,31 @@ export function resolveVerifiedModelMatches(
       suggestions: [exactStemHits[0].model],
     }
   }
+  if (exactStemHits.length === 0 && !/(?:mono|stereo)$/i.test(stemLower)) {
+    const channelStemHits = verifiedPool.filter((m) => {
+      const candStem = m.model.replace(VENDOR_PREFIX_RE, '').toLowerCase()
+      return candStem === `${stemLower}mono` || candStem === `${stemLower}stereo`
+    })
+    if (channelStemHits.length === 1) {
+      return {
+        exactStemModel: channelStemHits[0],
+        suggestions: [channelStemHits[0].model],
+      }
+    }
+    if (channelStemHits.length >= 2) {
+      const preAmpCats = new Set<HelixModelCategory>(['wah', 'distortion', 'dynamics', 'pitch'])
+      const sampleCat = channelStemHits[0].category
+      const preferMono = preAmpCats.has(sampleCat)
+      const chosen =
+        channelStemHits.find((m) =>
+          preferMono ? /mono$/i.test(m.model) : /stereo$/i.test(m.model)
+        ) ?? channelStemHits[0]
+      return {
+        exactStemModel: chosen,
+        suggestions: channelStemHits.map((m) => m.model),
+      }
+    }
+  }
 
   const camelTokens = (
     rawStem.match(/[A-Z]+(?=[A-Z][a-z]|$)|[A-Z]?[a-z]+|[0-9]+/g) ?? []
@@ -1325,7 +1597,7 @@ export function findDuplicateCategoryGroups(
       }
       const primary = b.slots[0]
       if (!primary) continue
-      if (primary.modelId === 'VIC_DelayPolySustain') continue
+      if (primary.modelId === 'VIC_DelayPolySustain' || primary.modelId === 'VIC_FeedbackSim') continue
       const cat = primary.category as HelixModelCategory
       if (!cat || cat === 'other' || (cat as string) === 'routing') continue
       const list = byCategory.get(cat) ?? []
@@ -1417,9 +1689,14 @@ export function analyzeDuplicateTargetIntent(
     modelLower: b.modelId.toLowerCase(),
     modelCompact: b.modelId.toLowerCase().replace(/[^a-z0-9]/g, ''),
     parts: b.modelId
+      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((p) => p.length >= 3),
+      .filter(
+        (p) =>
+          p.length >= 3 &&
+          !['hd2', 'hx2', 'vic', 'l6spb', 'pitch', 'delay', 'reverb', 'dist'].includes(p)
+      ),
   }))
 
   const suffixCandidates = ['mono', 'poly', 'polyphonic', 'stereo', 'dual']
@@ -2190,7 +2467,7 @@ export function applyModifyHelixTemplate(
         )
         continue
       }
-      const normModelId = normalizeRoutingModelAlias(rawModel)
+      let normModelId = normalizeRoutingModelAlias(rawModel)
       let bType: HspBlock['type'] = 'fx'
       let targetPath: 0 | 1 = ins.path === 1 ? 1 : 0
       if (ALLOC_SPLIT_MODELS.has(normModelId)) {
@@ -2200,6 +2477,57 @@ export function applyModifyHelixTemplate(
         bType = 'join'
         targetPath = 0
       } else {
+        if (isInternalNonSelectableModel(normModelId)) {
+          skippedStructuralEdits.push(
+            `Skipped internal harness/placeholder "${normModelId}" in insertBlocks`
+          )
+          warnings.push(
+            `Omitted internal harness/placeholder "${normModelId}" from insertBlocks.`
+          )
+          continue
+        }
+        if (isUnsupportedHardwareLoopOrLooperModel(normModelId)) {
+          skippedStructuralEdits.push(
+            `Skipped unsupported hardware FX Loop / Looper "${normModelId}" in insertBlocks`
+          )
+          warnings.push(
+            `Omitted "${normModelId}" — Helix Stadium Native is a DAW plugin; handle external hardware FX loops or loopers on your DAW track.`
+          )
+          continue
+        }
+        if (
+          isStrippedAmpPreampModel(normModelId) &&
+          !userExplicitlyRequestsPreampBlock(joinUserIntentText)
+        ) {
+          const promotedAmp = resolveFullAmpHeadForPreamp(normModelId, targetVersion)
+          if (promotedAmp) {
+            warnings.push(
+              `Promoted stripped preamp "${normModelId}" to full amp head "${promotedAmp}" in insertBlocks.`
+            )
+            normModelId = promotedAmp
+          }
+        }
+        if (
+          isFreeRunningOscillatorModel(normModelId) &&
+          !userExplicitlyRequestsDroneGenerator(joinUserIntentText)
+        ) {
+          const replacementSynth = 'HD2_SynthSubtractiveStereo'
+          if (getModel(replacementSynth)) {
+            warnings.push(
+              `Replaced free-running drone oscillator "${normModelId}" with guitar-tracked "${replacementSynth}" in insertBlocks.`
+            )
+            normModelId = replacementSynth
+          }
+        }
+        if (
+          normModelId === 'HX2_ImpulseResponseWithPan' &&
+          !userExplicitlyRequestsIrBlock(joinUserIntentText)
+        ) {
+          warnings.push(
+            'Replaced unrequested external IR loader "HX2_ImpulseResponseWithPan" with built-in "HD2_CabMicIr_4x12BritV30WithPan" in insertBlocks.'
+          )
+          normModelId = 'HD2_CabMicIr_4x12BritV30WithPan'
+        }
         const mEntry = getModel(normModelId)
         if (!mEntry || !isModelAllowedForVersion(mEntry, targetVersion)) {
           skippedStructuralEdits.push(
@@ -3354,6 +3682,33 @@ export function applyModifyHelixTemplate(
   const touchedFxBlockKeys = new Set<string>(preInsertedFxBlockKeys)
   const explicitlySetParamKeysByBlock = new Map<string, Set<string>>()
 
+  const setSyncedHarnessTrails = (blk: HspBlock, trailsVal: boolean) => {
+    const prevHarness = (blk.harness ?? {}) as {
+      params?: Record<string, HspParamValue>
+      [key: string]: unknown
+    }
+    const prevHarnessParams = prevHarness.params ?? {}
+    const prevTrails = prevHarnessParams.Trails
+    const nextTrails: HspParamValue = { ...(prevTrails ?? {}), value: trailsVal }
+    if (
+      prevTrails &&
+      Array.isArray(prevTrails.snapshots) &&
+      activeSnap >= 0 &&
+      activeSnap < prevTrails.snapshots.length
+    ) {
+      const snaps = [...prevTrails.snapshots]
+      snaps[activeSnap] = trailsVal
+      nextTrails.snapshots = snaps
+    }
+    ;(blk as unknown as { harness: Record<string, unknown> }).harness = {
+      ...prevHarness,
+      params: {
+        ...prevHarnessParams,
+        Trails: nextTrails,
+      },
+    }
+  }
+
   for (let updIdx = 0; updIdx < rawUpdates.length; updIdx++) {
     if (blockedUpdateIndices.has(updIdx)) continue
     const upd = rawUpdates[updIdx]
@@ -3470,11 +3825,32 @@ export function applyModifyHelixTemplate(
     }
 
     // Scenario 3a: Update @enabled.value and sync @enabled.snapshots[activeSnap] when present
-    if (typeof u.enabled === 'boolean' && !skipEnabledChangeOnLockedSplitJoin) {
-      const prevEnabled = block['@enabled'] ?? { value: u.enabled }
+    const primarySlotForEnable = Array.isArray(block.slot) ? block.slot[0] : undefined
+    let effectiveEnabledUpdate = u.enabled
+    if (
+      effectiveEnabledUpdate === true &&
+      primarySlotForEnable?.model === 'VIC_DelayPolySustain' &&
+      !userExplicitlyRequestsPolySustainOn(recentUserIntentText)
+    ) {
+      effectiveEnabledUpdate = false
+      warnings.push(
+        `Kept VIC_DelayPolySustain (${flowIdx}:${blockKey}) bypassed (OFF) by default so you can strike a note/chord first and trigger freeze manually (deactivating fades out via Trails=true).`
+      )
+    } else if (
+      effectiveEnabledUpdate === true &&
+      primarySlotForEnable?.model === 'VIC_FeedbackSim' &&
+      !userExplicitlyRequestsFeedbackerOn(recentUserIntentText)
+    ) {
+      effectiveEnabledUpdate = false
+      warnings.push(
+        `Kept VIC_FeedbackSim (${flowIdx}:${blockKey}) bypassed (OFF) by default for on-demand/momentary feedback after hitting notes (specify EBow or "turn Feedbacker on" to start active).`
+      )
+    }
+    if (typeof effectiveEnabledUpdate === 'boolean' && !skipEnabledChangeOnLockedSplitJoin) {
+      const prevEnabled = block['@enabled'] ?? { value: effectiveEnabledUpdate }
       const nextEnabled: HspBlock['@enabled'] = {
         ...prevEnabled,
-        value: u.enabled,
+        value: effectiveEnabledUpdate,
       }
       if (
         Array.isArray(prevEnabled.snapshots) &&
@@ -3482,38 +3858,43 @@ export function applyModifyHelixTemplate(
         activeSnap < prevEnabled.snapshots.length
       ) {
         const nextSnaps = [...prevEnabled.snapshots]
-        nextSnaps[activeSnap] = u.enabled
+        nextSnaps[activeSnap] = effectiveEnabledUpdate
         nextEnabled.snapshots = nextSnaps
       }
       block['@enabled'] = nextEnabled
 
-      // Double-switch safeguard for VIC_FeedbackSim: enabling the block also enables its internal `Enable` parameter unless explicitly set false
-      const primarySlot = Array.isArray(block.slot) ? block.slot[0] : undefined
+      // Double-switch safeguard for VIC_FeedbackSim: sync internal `Enable` with effective block enabled state
       const explicitInternalEnableFalse =
         u.params &&
         typeof u.params === 'object' &&
         !Array.isArray(u.params) &&
         (u.params as Record<string, unknown>).Enable === false
       if (
-        u.enabled === true &&
-        primarySlot?.model === 'VIC_FeedbackSim' &&
-        primarySlot.params?.Enable?.value === false &&
-        !explicitInternalEnableFalse
+        primarySlotForEnable?.model === 'VIC_FeedbackSim' &&
+        primarySlotForEnable.params?.Enable
       ) {
-        const prevInternal = primarySlot.params.Enable
-        const nextInternal: HspParamValue = { ...prevInternal, value: true }
         if (
-          Array.isArray(prevInternal.snapshots) &&
-          activeSnap >= 0 &&
-          activeSnap < prevInternal.snapshots.length
+          effectiveEnabledUpdate === true &&
+          primarySlotForEnable.params.Enable.value === false &&
+          !explicitInternalEnableFalse
         ) {
-          const snaps = [...prevInternal.snapshots]
-          snaps[activeSnap] = true
-          nextInternal.snapshots = snaps
+          const prevInternal = primarySlotForEnable.params.Enable
+          const nextInternal: HspParamValue = { ...prevInternal, value: true }
+          if (
+            Array.isArray(prevInternal.snapshots) &&
+            activeSnap >= 0 &&
+            activeSnap < prevInternal.snapshots.length
+          ) {
+            const snaps = [...prevInternal.snapshots]
+            snaps[activeSnap] = true
+            nextInternal.snapshots = snaps
+          }
+          primarySlotForEnable.params.Enable = nextInternal
+        } else if (effectiveEnabledUpdate === false && primarySlotForEnable.params.Enable.value === true) {
+          primarySlotForEnable.params.Enable = { ...primarySlotForEnable.params.Enable, value: false }
         }
-        primarySlot.params.Enable = nextInternal
       }
-      if (!isRoutingBlock && u.enabled === true) {
+      if (!isRoutingBlock && (effectiveEnabledUpdate === true || u.enabled === true)) {
         touchedFxBlockKeys.add(`${flowIdx}:${blockKey}`)
       }
     }
@@ -3579,11 +3960,72 @@ export function applyModifyHelixTemplate(
             continue
           }
         }
+        if (isInternalNonSelectableModel(resolvedNextModelId)) {
+          skippedStructuralEdits.push(
+            `Rejected internal harness/placeholder "${resolvedNextModelId}" on ${flowIdx}:${blockKey}`
+          )
+          warnings.push(
+            `Kept "${targetSlot.model}" on ${flowIdx}:${blockKey} because "${resolvedNextModelId}" is an internal harness/placeholder.`
+          )
+          continue
+        }
+        if (isUnsupportedHardwareLoopOrLooperModel(resolvedNextModelId)) {
+          skippedStructuralEdits.push(
+            `Rejected unsupported hardware FX Loop / Looper "${resolvedNextModelId}" on ${flowIdx}:${blockKey}`
+          )
+          warnings.push(
+            `Kept "${targetSlot.model}" on ${flowIdx}:${blockKey} because "${resolvedNextModelId}" is a hardware FX Loop / Looper not supported in Stadium Native .hsp generation.`
+          )
+          continue
+        }
         if (newModelEntry && !isModelAllowedForVersion(newModelEntry, targetVersion)) {
           skippedStructuralEdits.push(
             `Rejected model "${resolvedNextModelId}" on ${flowIdx}:${blockKey}: requires v${newModelEntry.minVersion} (targetVersion is v${targetVersion})`
           )
           continue
+        }
+        if (
+          isStrippedAmpPreampModel(resolvedNextModelId) &&
+          !userExplicitlyRequestsPreampBlock(recentUserIntentText)
+        ) {
+          const promotedAmp = resolveFullAmpHeadForPreamp(resolvedNextModelId, targetVersion)
+          if (promotedAmp) {
+            warnings.push(
+              `Promoted stripped preamp "${resolvedNextModelId}" to full amp head "${promotedAmp}" on ${flowIdx}:${blockKey}.`
+            )
+            resolvedNextModelId = promotedAmp
+            newModelEntry = getModel(resolvedNextModelId)
+          }
+        }
+        if (
+          isFreeRunningOscillatorModel(resolvedNextModelId) &&
+          !userExplicitlyRequestsDroneGenerator(recentUserIntentText)
+        ) {
+          const replacementSynth = 'HD2_SynthSubtractiveStereo'
+          const synthEntry = getModel(replacementSynth)
+          if (synthEntry && isModelAllowedForVersion(synthEntry, targetVersion)) {
+            warnings.push(
+              `Replaced free-running drone oscillator "${resolvedNextModelId}" with guitar-tracked "${replacementSynth}" on ${flowIdx}:${blockKey}.`
+            )
+            resolvedNextModelId = replacementSynth
+            newModelEntry = synthEntry
+          }
+        }
+        if (
+          resolvedNextModelId === 'HX2_ImpulseResponseWithPan' &&
+          !userExplicitlyRequestsIrBlock(recentUserIntentText)
+        ) {
+          const flowAmpModel = Object.values(doc.preset.flow[flowIdx] ?? {}).find(
+            (b) => b.type === 'amp'
+          )?.slot?.[0]?.model
+          const fallbackCab = flowAmpModel
+            ? resolveMatchingDefaultCabForAmp(flowAmpModel, targetVersion)
+            : 'HD2_CabMicIr_4x12BritV30WithPan'
+          warnings.push(
+            `Replaced unrequested external IR loader "HX2_ImpulseResponseWithPan" with built-in cab "${fallbackCab}" on ${flowIdx}:${blockKey}.`
+          )
+          resolvedNextModelId = fallbackCab
+          newModelEntry = getModel(resolvedNextModelId)
         }
         if (
           userMentionsIntroLicense(recentUserIntentText) &&
@@ -3709,9 +4151,16 @@ export function applyModifyHelixTemplate(
     const hasInputParams = Boolean(
       u.params && typeof u.params === 'object' && !Array.isArray(u.params)
     )
-    const enablingWhammyWithoutParams =
-      !hasInputParams && !modelChanged && u.enabled === true && Boolean(getWhammyPitchSpec(targetSlot.model))
-    if (hasInputParams || modelChanged || enablingWhammyWithoutParams) {
+    const enablingCoupledWithoutParams =
+      !hasInputParams &&
+      !modelChanged &&
+      u.enabled === true &&
+      (Boolean(getWhammyPitchSpec(targetSlot.model)) ||
+        targetSlot.model === 'VIC_FeedbackSim' ||
+        targetSlot.model === 'VIC_DelayPolySustain' ||
+        targetSlot.model === 'HD2_DelayCrissCrossStereo' ||
+        (userMentionsWah && targetSlot.model.startsWith('HD2_Wah')))
+    if (hasInputParams || modelChanged || enablingCoupledWithoutParams) {
       const effectiveInputParams =
         hasInputParams && block.type === 'join'
           ? sanitizeUnrequestedJoinHardPan(
@@ -3869,6 +4318,35 @@ export function applyModifyHelixTemplate(
             }
           }
         }
+        // Rotary 122 float `Speed` guard: `Speed` on HD2_Rotary122* is boolean (false=Slow, true=Fast),
+        // while continuous rotor rates live on `SlowSpeed` and `FastSpeed`.
+        if (
+          /^HD2_Rotary122Rotary/i.test(targetSlot.model) &&
+          typeof filteredParams.Speed === 'number' &&
+          Number.isFinite(filteredParams.Speed)
+        ) {
+          const rawSpd = filteredParams.Speed
+          const normSpd =
+            rawSpd > 10 && rawSpd <= 100
+              ? Number((rawSpd / 100).toFixed(4))
+              : rawSpd > 1 && rawSpd <= 10
+                ? Number((rawSpd / 10).toFixed(4))
+                : Math.max(0, Math.min(1, rawSpd))
+          const isFast = normSpd >= 0.5
+          if (isFast && filteredParams.FastSpeed === undefined) {
+            filteredParams.FastSpeed = normSpd
+          } else if (!isFast && filteredParams.SlowSpeed === undefined) {
+            filteredParams.SlowSpeed = normSpd
+          }
+          filteredParams.Speed = isFast
+          if (filteredParams.TempoSync1 === undefined && filteredParams.SyncSelect1 === undefined) {
+            filteredParams.TempoSync1 = false
+            if ('TempoSync2' in modelEntry.params && filteredParams.TempoSync2 === undefined) {
+              filteredParams.TempoSync2 = false
+            }
+          }
+        }
+
         const reconciled = reconcileTimeEffectParams(modelEntry, filteredParams)
         for (const k of Object.keys(filteredParams)) delete filteredParams[k]
         Object.assign(filteredParams, reconciled)
@@ -4024,16 +4502,206 @@ export function applyModifyHelixTemplate(
           }
         }
 
-        // Sync VIC_FeedbackSim internal `Enable` when tuning valid params without explicit `Enable: false`
+        // Coupling 1: VIC_FeedbackSim (`0:b03`) — Swelling EBow Always-ON vs. On-Demand/Dynamic un-parking
+        if (targetSlot.model === 'VIC_FeedbackSim') {
+          const wantsEbow = userRequestsEbowFeedback(recentUserIntentText)
+          const wantsFbOn = userExplicitlyRequestsFeedbackerOn(recentUserIntentText)
+          const wantsMaxFbGain =
+            /\b(?:max(?:imum)?\s+feedback|(?:feedback\s+)?gain\s*(?:at|to|:|=)\s*(?:1\.0\b|10\b|100%)|out\s+of\s+control)\b/i.test(
+              recentUserIntentText
+            )
+          const isEffectiveOn =
+            typeof effectiveEnabledUpdate === 'boolean'
+              ? effectiveEnabledUpdate
+              : (block['@enabled']?.value ?? false) === true || wantsFbOn
+
+          if ('Enable' in modelEntry.params && filteredParams.Enable === undefined) {
+            if (isEffectiveOn && existingFlat.Enable === false) {
+              filteredParams.Enable = true
+            } else if (!isEffectiveOn && existingFlat.Enable === true) {
+              filteredParams.Enable = false
+            }
+          }
+
+          if (wantsEbow) {
+            if (filteredParams.DryCtrl === undefined) filteredParams.DryCtrl = 2
+            if (filteredParams.FeedbackType === undefined) {
+              if (
+                /\boctave\b/i.test(recentUserIntentText) &&
+                !/\b(?:-octave|below|sub)\b/i.test(recentUserIntentText)
+              ) {
+                filteredParams.FeedbackType = 2
+              } else if (existingFlat.FeedbackType === undefined || existingFlat.FeedbackType === 11) {
+                filteredParams.FeedbackType = 1
+              }
+            }
+            if (
+              filteredParams.Attack === undefined &&
+              (typeof existingFlat.Attack !== 'number' || (existingFlat.Attack as number) >= 3.5)
+            ) {
+              filteredParams.Attack = 0.55
+            }
+            if (
+              filteredParams.ReleaseTime === undefined &&
+              (typeof existingFlat.ReleaseTime !== 'number' ||
+                (existingFlat.ReleaseTime as number) <= 0.25)
+            ) {
+              filteredParams.ReleaseTime = 1.5
+            }
+            if (
+              filteredParams.Gain === undefined &&
+              !wantsMaxFbGain &&
+              typeof existingFlat.Gain === 'number' &&
+              (existingFlat.Gain as number) >= 0.95
+            ) {
+              filteredParams.Gain = 0.72
+            }
+            if (filteredParams.Trails === undefined) filteredParams.Trails = true
+          } else if (u.enabled !== false || Object.keys(filteredParams).length > 0) {
+            if (
+              filteredParams.Attack === undefined &&
+              typeof existingFlat.Attack === 'number' &&
+              (existingFlat.Attack as number) >= 5.5 &&
+              !/\b6(?:\.0)?\s*s(?:ec)?\b|\bslow\s+6/i.test(recentUserIntentText)
+            ) {
+              filteredParams.Attack = 0.55
+            }
+            if (
+              filteredParams.Gain === undefined &&
+              !wantsMaxFbGain &&
+              typeof existingFlat.Gain === 'number' &&
+              (existingFlat.Gain as number) >= 0.98
+            ) {
+              filteredParams.Gain = 0.68
+            }
+            if (filteredParams.Trails === undefined) filteredParams.Trails = true
+          }
+        }
+
+        // Coupling 2: VIC_DelayPolySustain (`0:b02`) — Always initialize harness Trails=true so bypass fades out smoothly
+        if (targetSlot.model === 'VIC_DelayPolySustain') {
+          const curTrailsVal = (
+            block.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+          )?.params?.Trails?.value
+          if (typeof curTrailsVal !== 'boolean') {
+            setSyncedHarnessTrails(block, true)
+            harnessParamChanged = true
+          }
+          if (
+            effectiveEnabledUpdate === true &&
+            'FreezeSwitch' in modelEntry.params &&
+            filteredParams.FreezeSwitch === undefined &&
+            existingFlat.FreezeSwitch === false
+          ) {
+            filteredParams.FreezeSwitch = true
+          }
+        }
+
+        // Coupling 3: Un-park subtle tone-filter Wah (`0:b05` FcHigh=500, Mix=0.17, Level=-12.7dB) when Wah is explicitly requested
+        if (modelEntry.category === 'wah' && userMentionsWah && u.enabled !== false) {
+          const isParkedSubtleFilter =
+            typeof existingFlat.FcHigh === 'number' &&
+            (existingFlat.FcHigh as number) <= 600 &&
+            typeof existingFlat.Mix === 'number' &&
+            (existingFlat.Mix as number) < 0.35 &&
+            typeof existingFlat.Level === 'number' &&
+            (existingFlat.Level as number) < -8
+          if (isParkedSubtleFilter) {
+            if (filteredParams.FcHigh === undefined) filteredParams.FcHigh = 2100
+            if (filteredParams.Mix === undefined) filteredParams.Mix = 1.0
+            if (filteredParams.Level === undefined) filteredParams.Level = 0
+          }
+        }
+
+        // Coupling 4: Grammatico GSG (`HD2_AmpGSG100`) ODSwitch auto-enable & PAB tone-stack guard
         if (
-          targetSlot.model === 'VIC_FeedbackSim' &&
-          'Enable' in modelEntry.params &&
-          u.enabled !== false &&
-          filteredParams.Enable === undefined &&
-          existingFlat.Enable === false &&
-          Object.keys(filteredParams).length > 0
+          'ODSwitch' in modelEntry.params &&
+          ('ODDrive' in filteredParams || 'ODLevel' in filteredParams) &&
+          filteredParams.ODSwitch === undefined &&
+          existingFlat.ODSwitch === false
         ) {
-          filteredParams.Enable = true
+          filteredParams.ODSwitch = true
+        }
+        if (
+          'PAB' in modelEntry.params &&
+          ('Bass' in filteredParams || 'Mid' in filteredParams || 'Treble' in filteredParams) &&
+          filteredParams.PAB === undefined &&
+          existingFlat.PAB === true &&
+          !/\bpab\b|\bpreamp\s+boost\b/i.test(recentUserIntentText)
+        ) {
+          filteredParams.PAB = false
+        }
+
+        // Coupling 5: Modulation manual float Speed/Rate flips TempoSync1 -> false when SyncSelect1 was not passed
+        if (
+          modelEntry.category === 'modulation' &&
+          'TempoSync1' in modelEntry.params &&
+          (('Speed' in filteredParams && typeof filteredParams.Speed === 'number') ||
+            ('Rate' in filteredParams && typeof filteredParams.Rate === 'number')) &&
+          filteredParams.TempoSync1 === undefined &&
+          filteredParams.SyncSelect1 === undefined &&
+          existingFlat.TempoSync1 === true
+        ) {
+          filteredParams.TempoSync1 = false
+        }
+
+        // Coupling 6: Always un-park stored negative Headroom (-11.62 dB), sub-25Hz LowCut, & Trails=false on CrissCross Delay (`1:b14`)
+        if (targetSlot.model === 'HD2_DelayCrissCrossStereo' && u.enabled !== false) {
+          if (
+            filteredParams.Headroom === undefined &&
+            typeof existingFlat.Headroom === 'number' &&
+            (existingFlat.Headroom as number) < 0
+          ) {
+            filteredParams.Headroom = 0
+          }
+          if (
+            filteredParams.LowCut === undefined &&
+            typeof existingFlat.LowCut === 'number' &&
+            (existingFlat.LowCut as number) < 25
+          ) {
+            filteredParams.LowCut = 100
+          }
+          const curDlyTrails = (
+            block.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+          )?.params?.Trails?.value
+          if (curDlyTrails === false && filteredParams.Trails === undefined) {
+            setSyncedHarnessTrails(block, true)
+            harnessParamChanged = true
+          }
+          const nextSyncOff =
+            filteredParams.TempoSync1 === false ||
+            (filteredParams.TempoSync1 === undefined && existingFlat.TempoSync1 === false)
+          if (nextSyncOff && filteredParams.TimeA === undefined && existingFlat.TimeA === 0) {
+            filteredParams.TimeA = 0.375
+            if (filteredParams.TimeB === undefined && existingFlat.TimeB === 0) {
+              filteredParams.TimeB = 0.5
+            }
+          }
+        }
+
+        // Coupling 7: Dynamic Hall (`1:b07`) 29.5s extreme Decay & -14.3 dB Level trim on rhythm/W/D/W edits
+        if (targetSlot.model === 'VIC_ReverbRotatingStereo' && u.enabled !== false) {
+          const wantsTightOrWdw =
+            userExplicitlyWantsWdw ||
+            /\b(?:rhythm|tight(?:er)?|short|room|subtle|clean\s+up|less\s+wash)\b/i.test(
+              recentUserIntentText
+            )
+          if (
+            wantsTightOrWdw &&
+            filteredParams.Decay === undefined &&
+            typeof existingFlat.Decay === 'number' &&
+            (existingFlat.Decay as number) >= 20
+          ) {
+            filteredParams.Decay = 3.2
+          }
+          if (
+            wantsTightOrWdw &&
+            filteredParams.Level === undefined &&
+            typeof existingFlat.Level === 'number' &&
+            (existingFlat.Level as number) <= -12
+          ) {
+            filteredParams.Level = -6
+          }
         }
       }
 
@@ -4047,6 +4715,21 @@ export function applyModifyHelixTemplate(
         })
       }
       const clamped = validateAndClampParams(targetSlot.model, merged)
+      if (
+        modelEntry?.category === 'delay' &&
+        !userExplicitlyRequestsDelayOscillation(recentUserIntentText)
+      ) {
+        for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB']) {
+          if (!(fbKey in filteredParams)) continue
+          const fbVal = clamped[fbKey]
+          if (typeof fbVal === 'number' && fbVal > 0.88 && fbVal <= 1) {
+            clamped[fbKey] = 0.85
+            warnings.push(
+              `Capped delay ${fbKey} to 0.85 (85%) on ${flowIdx}:${blockKey} to prevent runaway self-oscillation (specify "self-oscillating / 100% feedback" to override).`
+            )
+          }
+        }
+      }
       if (!targetSlot.params) targetSlot.params = {}
       // Scenario 3b: Update param.value and sync param.snapshots[activeSnap] when present
       for (const [k, v] of Object.entries(clamped)) {
@@ -4096,8 +4779,14 @@ export function applyModifyHelixTemplate(
       if (isSplitOrJoinBlock && appliedMeaningfulEdit) {
         touchedSplitJoinKeys.add(blockCompositeKey)
       }
+      const keepBypassedByDefault =
+        (targetSlot.model === 'VIC_DelayPolySustain' &&
+          !userExplicitlyRequestsPolySustainOn(recentUserIntentText)) ||
+        (targetSlot.model === 'VIC_FeedbackSim' &&
+          !userExplicitlyRequestsFeedbackerOn(recentUserIntentText))
       if (
         !isRoutingBlock &&
+        !keepBypassedByDefault &&
         appliedMeaningfulEdit &&
         typeof u.enabled !== 'boolean' &&
         !hasLaterExplicitDisable &&
@@ -4195,33 +4884,6 @@ export function applyModifyHelixTemplate(
       next.snapshots = snaps
     }
     slot.params[key] = next
-  }
-
-  const setSyncedHarnessTrails = (blk: HspBlock, trailsVal: boolean) => {
-    const prevHarness = (blk.harness ?? {}) as {
-      params?: Record<string, HspParamValue>
-      [key: string]: unknown
-    }
-    const prevHarnessParams = prevHarness.params ?? {}
-    const prevTrails = prevHarnessParams.Trails
-    const nextTrails: HspParamValue = { ...(prevTrails ?? {}), value: trailsVal }
-    if (
-      prevTrails &&
-      Array.isArray(prevTrails.snapshots) &&
-      activeSnap >= 0 &&
-      activeSnap < prevTrails.snapshots.length
-    ) {
-      const snaps = [...prevTrails.snapshots]
-      snaps[activeSnap] = trailsVal
-      nextTrails.snapshots = snaps
-    }
-    ;(blk as unknown as { harness: Record<string, unknown> }).harness = {
-      ...prevHarness,
-      params: {
-        ...prevHarnessParams,
-        Trails: nextTrails,
-      },
-    }
   }
 
   if (wetDelayIntent.bypassAllModulation) {
@@ -4371,6 +5033,65 @@ export function applyModifyHelixTemplate(
     }
   })
 
+  // Coupling 8: Acoustic Sim (`0:b01` L6SPB_AcousGtrSim*) <-> Electric Core Mutual Exclusion
+  const wantsLayeredElectricAcoustic =
+    /\b(?:blend|layer|parallel|both|mix)\b[\s\S]{0,40}\b(?:electric|amp|overdrive)\b/i.test(
+      recentUserIntentText
+    )
+  if (!wantsLayeredElectricAcoustic) {
+    const explicitEnableKeys = new Set<string>()
+    rawUpdates.forEach((ru, idx) => {
+      if (blockedUpdateIndices.has(idx) || !ru || typeof ru !== 'object') return
+      const uObj = ru as { flowIndex?: number; blockKey?: string; enabled?: boolean }
+      if (uObj.enabled === true && uObj.blockKey) {
+        const fI = typeof uObj.flowIndex === 'number' ? uObj.flowIndex : 0
+        explicitEnableKeys.add(`${fI}:${String(uObj.blockKey).replace(/^\d+:/, '')}`)
+      }
+    })
+    doc.preset.flow.forEach((flObj, fIdx) => {
+      const acousEntry = Object.entries(flObj ?? {}).find(
+        ([bKey, blk]) =>
+          blk.type === 'fx' &&
+          (blk['@enabled']?.value ?? false) === true &&
+          /^L6SPB_AcousGtrSim/i.test(blk.slot?.[0]?.model ?? '') &&
+          touchedFxBlockKeys.has(`${fIdx}:${bKey}`)
+      )
+      if (!acousEntry) return
+      const [, acousBlk] = acousEntry
+      for (const [bKey, blk] of Object.entries(flObj ?? {})) {
+        if (blk === acousBlk || blk.path !== acousBlk.path || blk.position <= acousBlk.position) {
+          continue
+        }
+        const compKey = `${fIdx}:${bKey}`
+        if (explicitEnableKeys.has(compKey)) continue
+        const sModel = blk.slot?.[0]?.model ?? ''
+        const mCat = getModel(sModel)?.category
+        const isElectricCore =
+          blk.type === 'amp' ||
+          blk.type === 'cab' ||
+          mCat === 'wah' ||
+          mCat === 'distortion'
+        if (isElectricCore && (blk['@enabled']?.value ?? true) === true) {
+          const prevEn = blk['@enabled'] ?? { value: false }
+          const nextEn: HspBlock['@enabled'] = { ...prevEn, value: false }
+          if (
+            Array.isArray(prevEn.snapshots) &&
+            activeSnap >= 0 &&
+            activeSnap < prevEn.snapshots.length
+          ) {
+            const snaps = [...prevEn.snapshots]
+            snaps[activeSnap] = false
+            nextEn.snapshots = snaps
+          }
+          blk['@enabled'] = nextEn
+          warnings.push(
+            `Auto-bypassed electric block ${compKey} (${sModel}) because Acoustic Sim is active on Path ${fIdx + 1}${acousBlk.path === 0 ? 'A' : 'B'}.`
+          )
+        }
+      }
+    })
+  }
+
   const validation = validateHspDocument(doc)
   if (!validation.valid) {
     return {
@@ -4408,6 +5129,9 @@ export function applyModifyHelixTemplate(
       enabled: b.enabled,
     }))
   )
+  const usageNotes = buildPerformanceUsageNotes(decoded.summary, recentUserIntentText, {
+    isFreshGenerate: false,
+  })
 
   if (isLocal) {
     const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
@@ -4440,11 +5164,12 @@ export function applyModifyHelixTemplate(
       ...(skippedUnrequestedSiblings.length > 0 ? { skippedUnrequestedSiblings } : {}),
       ...(droppedParams.length > 0 ? { droppedParams } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
+      ...(usageNotes.length > 0 ? { usageNotes } : {}),
       ...(decoded.summary.topology ? { topology: decoded.summary.topology.shortBadge } : {}),
       finalBlocks: compactFinalBlocks,
       note: lockStructure
-        ? 'Preset saved (lockStructure=true). STOP calling tools and write your concise preset summary now using ONLY finalBlocks.'
-        : 'Preset saved (lockStructure=false, unlocked). STOP calling tools and write your concise preset summary now using ONLY finalBlocks (nothing is locked—never tell the user to uncheck Lock Structure).',
+        ? `Preset saved (lockStructure=true). STOP calling tools and write your concise preset summary now using ONLY finalBlocks${usageNotes.length > 0 ? ' and clearly relay usageNotes to the user' : ''}.`
+        : `Preset saved (lockStructure=false, unlocked). STOP calling tools and write your concise preset summary now using ONLY finalBlocks${usageNotes.length > 0 ? ' and clearly relay usageNotes to the user' : ''} (nothing is locked—never tell the user to uncheck Lock Structure).`,
     }
   }
 
@@ -4458,6 +5183,7 @@ export function applyModifyHelixTemplate(
     ...(skippedUnrequestedSiblings.length > 0 ? { skippedUnrequestedSiblings } : {}),
     ...(droppedParams.length > 0 ? { droppedParams } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(usageNotes.length > 0 ? { usageNotes } : {}),
     finalBlocks,
   }
 }
@@ -4482,6 +5208,202 @@ type ExecuteHelixToolOpts = Pick<
  * explicitly disables cab pairing ("no cab", "amp only", "external IR") or already placed a cab/IR.
  * Also filters Intro-restricted categories when the user states they run Helix Stadium Native Intro.
  */
+/**
+ * Stage 3A-3D Pre-Encode Enforcement:
+ * - 3A: Promotes stripped `HD2_Preamp*` blocks to full `HD2_Amp*` heads unless preamp-only was requested.
+ * - 3B: Enforces Guitar vs. Bass amp/cab role matching and preserves low-end bass cab LowCut (<= 45 Hz).
+ * - 3C: Replaces unrequested free-running `3 Note Generator` / `4 OSC Generator` drone synths with guitar-tracked synths.
+ * - 3D: Replaces unrequested empty `HX2_ImpulseResponseWithPan` IR blocks with built-in `HD2_CabMicIr_*WithPan` cabs
+ *       (or emits a `.wav` IR reminder warning when an external IR loader was explicitly requested).
+ */
+export function enforceStage3BlockReadinessOnFlows(
+  spec: HighLevelPresetSpec,
+  userIntentText: string,
+  targetVersion: string,
+  warnings: string[]
+): void {
+  if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
+
+  const allowPreampOnly = userExplicitlyRequestsPreampBlock(userIntentText)
+  const allowDroneOsc = userExplicitlyRequestsDroneGenerator(userIntentText)
+  const allowIrBlock = userExplicitlyRequestsIrBlock(userIntentText)
+  const instrumentRole = detectPresetInstrumentRole(userIntentText)
+  const userExplicitlySetHzCut = /\b(?:low\s*cut|high[-\s]*pass|hpf)\s*(?:at|to|:|=)?\s*\d+\s*hz\b/i.test(
+    userIntentText
+  )
+  const userNamedGuitarCabOnBass = /\b(?:4x12|2x12|1x12\s*(?:us|blue|cali|open|fullerton|grammatico)|greenback|brit\s*v30|uber\s*v30)\b/i.test(
+    userIntentText
+  )
+  const userNamedBassCabOnGuitar = /\b(?:8x10|1x15|6x10|4x10\s*(?:ampeg|garden)|svt|epifani|epicenter|calipower|2x15\s*brute)\b/i.test(
+    userIntentText
+  )
+
+  for (const fl of spec.flows) {
+    if (!fl || !Array.isArray(fl.blocks)) continue
+
+    // Pass 1: 3A (Preamp -> Full Amp), 3C (Free-running Drone -> Guitar-tracked Synth), & Guitar WoodyBlue fix
+    for (let i = 0; i < fl.blocks.length; i++) {
+      const blk = fl.blocks[i]
+      if (!blk || typeof blk.modelId !== 'string') continue
+
+      if (!allowPreampOnly && isStrippedAmpPreampModel(blk.modelId)) {
+        const fullAmpId = resolveFullAmpHeadForPreamp(blk.modelId, targetVersion)
+        if (fullAmpId) {
+          warnings.push(
+            `Promoted stripped preamp "${blk.modelId}" to full amp head "${fullAmpId}" (specify "preamp block only" to omit power-amp modeling).`
+          )
+          blk.modelId = fullAmpId
+          blk.type = 'amp'
+        }
+      }
+
+      if (
+        instrumentRole === 'guitar' &&
+        /^HD2_(?:Amp|Preamp)WoodyBlue$/i.test(blk.modelId) &&
+        !/\b(?:woody|acoustic\s*360)\b/i.test(userIntentText)
+      ) {
+        if (/\bacoustic\b/i.test(userIntentText)) {
+          warnings.push(
+            `Replaced Acoustic 360 bass amp "${blk.modelId}" with direct "L6SPB_AcousGtrSimStereo" for acoustic guitar.`
+          )
+          blk.modelId = 'L6SPB_AcousGtrSimStereo'
+          blk.type = 'fx'
+          blk.params = { Mode: 1, Body: 0.55, Top: 0.65, Shimmer: 0.35 }
+        } else {
+          warnings.push(
+            `Replaced Acoustic 360 bass amp "${blk.modelId}" with clean guitar amp "Agoura_AmpUSDoubleBlack".`
+          )
+          blk.modelId = 'Agoura_AmpUSDoubleBlack'
+          blk.type = 'amp'
+          blk.params = {}
+        }
+      }
+
+      if (!allowDroneOsc && isFreeRunningOscillatorModel(blk.modelId)) {
+        const hasDownstreamAmp = fl.blocks
+          .slice(i + 1)
+          .some((later) => later && (later.type === 'amp' || getModel(later.modelId)?.category === 'amp'))
+        const replacementSynth = hasDownstreamAmp
+          ? 'HD2_FM4SynthString'
+          : 'HD2_SynthSubtractiveStereo'
+        if (getModel(replacementSynth)) {
+          warnings.push(
+            `Replaced free-running drone oscillator "${blk.modelId}" with guitar-tracked "${replacementSynth}" (specify "3 Note Generator" or "4 OSC Generator" if a continuous drone is desired).`
+          )
+          blk.modelId = replacementSynth
+          blk.type = 'fx'
+          blk.params = { Mix: 0.45 }
+        }
+      }
+    }
+
+    // Collect post-promotion amps on this flow
+    const flowAmps = fl.blocks.filter((b) => {
+      if (!b || typeof b.modelId !== 'string') return false
+      const m = getModel(b.modelId)
+      return b.type === 'amp' || m?.category === 'amp'
+    })
+    const primaryFlowAmpId = flowAmps[0]?.modelId
+    const flowIsDedicatedBass =
+      flowAmps.length > 0 && flowAmps.every((a) => isBassAmpModel(a.modelId))
+    const flowIsDedicatedGuitar =
+      instrumentRole === 'guitar' &&
+      flowAmps.length > 0 &&
+      flowAmps.every((a) => !isBassAmpModel(a.modelId))
+
+    // Pass 2: 3D (IR loader handling) & 3B (Cab instrument-role + Bass LowCut protection)
+    for (const blk of fl.blocks) {
+      if (!blk || typeof blk.modelId !== 'string') continue
+
+      if (blk.modelId === 'HX2_ImpulseResponseWithPan') {
+        if (allowIrBlock) {
+          warnings.push(
+            'HX2_ImpulseResponseWithPan requires importing and selecting your external .wav IR file inside Helix Stadium Native.'
+          )
+          continue
+        }
+        const replacementCab = primaryFlowAmpId
+          ? resolveMatchingDefaultCabForAmp(primaryFlowAmpId, targetVersion)
+          : 'HD2_CabMicIr_4x12BritV30WithPan'
+        const prevParams = (blk.params ?? {}) as Record<string, unknown>
+        const nextCabParams: Record<string, number | boolean | string> = {
+          Pan: typeof prevParams.Pan === 'number' ? prevParams.Pan : 0.5,
+          LowCut:
+            typeof prevParams.LowCut === 'number' && prevParams.LowCut >= 20
+              ? prevParams.LowCut
+              : flowIsDedicatedBass
+                ? 40
+                : 80,
+          HighCut:
+            typeof prevParams.HighCut === 'number' && prevParams.HighCut >= 1000
+              ? Math.min(12000, prevParams.HighCut)
+              : flowIsDedicatedBass
+                ? 7500
+                : 8500,
+        }
+        if (typeof prevParams.Delay === 'number' && prevParams.Delay >= 0) {
+          nextCabParams.Delay = prevParams.Delay
+        }
+        warnings.push(
+          `Replaced unrequested external IR loader "HX2_ImpulseResponseWithPan" with built-in cab "${replacementCab}" (specify "external IR block" to keep HX2_ImpulseResponseWithPan).`
+        )
+        blk.modelId = replacementCab
+        blk.type = 'cab'
+        blk.params = nextCabParams
+      }
+
+      const isCabBlk =
+        blk.type === 'cab' ||
+        getModel(blk.modelId)?.category === 'cab' ||
+        blk.modelId.startsWith('HD2_CabMicIr_')
+      if (!isCabBlk) continue
+
+      if (flowIsDedicatedBass && !userNamedGuitarCabOnBass) {
+        if (!isBassCabModel(blk.modelId)) {
+          const matchedBassCab = resolveMatchingDefaultCabForAmp(primaryFlowAmpId!, targetVersion)
+          warnings.push(
+            `Replaced guitar cab "${blk.modelId}" with matching bass cab "${matchedBassCab}" for bass amp "${primaryFlowAmpId}".`
+          )
+          blk.modelId = matchedBassCab
+        }
+        if (blk.dualCabSlot && !isBassCabModel(blk.dualCabSlot.modelId)) {
+          const secondBassAmpId = flowAmps[1]?.modelId ?? primaryFlowAmpId!
+          const matchedBassCab2 = resolveMatchingDefaultCabForAmp(secondBassAmpId, targetVersion)
+          blk.dualCabSlot.modelId = matchedBassCab2
+        }
+        if (!userExplicitlySetHzCut && blk.params && typeof blk.params === 'object') {
+          const cp = blk.params as Record<string, unknown>
+          if (typeof cp.LowCut === 'number' && cp.LowCut > 50) {
+            cp.LowCut = 40
+          }
+        }
+        if (
+          !userExplicitlySetHzCut &&
+          blk.dualCabSlot?.params &&
+          typeof blk.dualCabSlot.params === 'object'
+        ) {
+          const dcp = blk.dualCabSlot.params as Record<string, unknown>
+          if (typeof dcp.LowCut === 'number' && dcp.LowCut > 50) {
+            dcp.LowCut = 40
+          }
+        }
+      } else if (flowIsDedicatedGuitar && !userNamedBassCabOnGuitar) {
+        if (isBassCabModel(blk.modelId)) {
+          const matchedGtrCab = resolveMatchingDefaultCabForAmp(primaryFlowAmpId!, targetVersion)
+          warnings.push(
+            `Replaced bass cab "${blk.modelId}" with matching guitar cab "${matchedGtrCab}" for guitar amp "${primaryFlowAmpId}".`
+          )
+          blk.modelId = matchedGtrCab
+        }
+        if (blk.dualCabSlot && isBassCabModel(blk.dualCabSlot.modelId)) {
+          const secondGtrAmpId = flowAmps[1]?.modelId ?? primaryFlowAmpId!
+          blk.dualCabSlot.modelId = resolveMatchingDefaultCabForAmp(secondGtrAmpId, targetVersion)
+        }
+      }
+    }
+  }
+}
+
 export function ensureMatchingCabForGeneratedFlows(
   spec: HighLevelPresetSpec,
   userIntentText: string,
@@ -4592,6 +5514,7 @@ export function ensureMatchingCabForGeneratedFlows(
     const primaryAmpIdx = ampIndices[0]
     const ampBlk = fl.blocks[primaryAmpIdx]
     const matchedCab = resolveMatchingDefaultCabForAmp(ampBlk.modelId, targetVersion)
+    const isBassHead = isBassAmpModel(ampBlk.modelId)
     const targetPath: 0 | 1 = ampBlk.path === 1 ? 1 : 0
     const ampPos = ampBlk.position
     const cabSpec: HighLevelPresetSpec['flows'][number]['blocks'][number] = {
@@ -4599,7 +5522,7 @@ export function ensureMatchingCabForGeneratedFlows(
       type: 'cab',
       enabled: true,
       path: targetPath,
-      params: { Pan: 0.5, LowCut: 80, HighCut: 8500 },
+      params: { Pan: 0.5, LowCut: isBassHead ? 40 : 80, HighCut: isBassHead ? 7500 : 8500 },
     }
     if (typeof ampPos === 'number') {
       for (let k = primaryAmpIdx + 1; k < fl.blocks.length; k++) {
@@ -4624,6 +5547,360 @@ export function ensureMatchingCabForGeneratedFlows(
  * (`scripts/replay-chat-log.ts`) so replay runs the exact same Join Level/Pan, Delay SyncSelect2,
  * Whammy, Auto-Cab, and Intro-license guards as live generation.
  */
+/**
+ * Stage 4B & 4D Tone-Safety Pre-Encode Enforcement:
+ * - 4B: Auto-engages `C63_InputHost` `noiseGate: true` (`threshold: -48 dB`) on modern high-gain rigs and
+ *       stages pre-amp overdrive tighteners (`Gain: 0.15`, `Level >= 0.75`, amp `Drive <= 0.75`) when maxed out.
+ * - 4D: Caps runaway delay `Feedback` (`> 0.88` -> `0.85`) unless self-oscillation is requested, removes or
+ *       populates empty raw-DI parallel branches across electric guitar Amps, and enforces `Mix: 1.0` kill-dry
+ *       on parallel Path B wet loops when Path A is a dry pass-through wire.
+ */
+export function enforceStage4ToneSafetyOnFlows(
+  spec: HighLevelPresetSpec,
+  userIntentText: string,
+  targetVersion: string,
+  warnings: string[]
+): void {
+  if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
+
+  const toNormKnob = (raw: unknown): number | undefined => {
+    const n = typeof raw === 'number' ? raw : Number(raw)
+    if (!Number.isFinite(n) || n < 0) return undefined
+    if (n > 10 && n <= 100) return n / 100
+    if (n > 1 && n <= 10) return n / 10
+    return n
+  }
+
+  const allowDelayOsc = userExplicitlyRequestsDelayOscillation(userIntentText)
+  const userDisabledGate =
+    /\b(?:no\s+(?:noise\s+)?gate|without\s+(?:a\s+)?(?:noise\s+)?gate|(?:noise\s+)?gate\s+(?:off|disabled|false))\b/i.test(
+      userIntentText
+    )
+  const userExplicitPedalGain =
+    /\b(?:scream(?:er)?|808|overdrive|ts[-\s]*[89]|boost|minotaur|horizon|pillars|plumes|sd[-\s]*1)\b[^.\n]{0,45}\b(?:gain|drive)\s*(?:at|to|:|=)\s*(?:0\.[4-9]|1(?:\.0)?\b|[4-9](?:\.\d)?\b|10\b|[4-9]\d%|100%)/i.test(
+      userIntentText
+    )
+  const userExplicitMaxAmpDrive =
+    /\b(?:amp|5150|panama|revv|rectif|diezel|benzin|ubersonic|omega|granophyre|vitriol|placater|slo|lead)\b[^.\n]{0,45}\b(?:gain|drive|pregain)\s*(?:at|to|:|=)\s*(?:0\.9\d*|1(?:\.0)?\b|9(?:\.\d)?\b|10\b|9\d%|100%)/i.test(
+      userIntentText
+    )
+  const instrumentRole = detectPresetInstrumentRole(userIntentText)
+  const wantsRawDi = /\b(?:dry\s+di|raw\s+di|direct\s+di|clean\s+di|unprocessed\s+dry)\b/i.test(
+    userIntentText
+  )
+  const wantsParallelClean =
+    /\b(?:parallel\s+clean|clean\s+(?:and|&|\+|with|in\s+parallel)\s+(?:dirty|high[-\s]*gain|distort|crunch|overdrive)|blend\s+(?:a\s+)?clean)\b/i.test(
+      userIntentText
+    )
+  const wantsPartialParallelMix =
+    /\b(?:path\s*b|parallel)\b[^.\n]{0,40}\bmix\s*(?:at|to|:|=)?\s*(?:[1-8]?\d%|0\.[1-8])/i.test(
+      userIntentText
+    )
+
+  const wantsEbowGen = userRequestsEbowFeedback(userIntentText)
+  const wantsFbOnGen = userExplicitlyRequestsFeedbackerOn(userIntentText)
+  const wantsPolyOnGen = userExplicitlyRequestsPolySustainOn(userIntentText)
+  const wantsMaxFbGainGen =
+    /\b(?:max(?:imum)?\s+feedback|(?:feedback\s+)?gain\s*(?:at|to|:|=)\s*(?:1\.0\b|10\b|100%)|out\s+of\s+control)\b/i.test(
+      userIntentText
+    )
+
+  spec.flows.forEach((fl, flowIdx) => {
+    if (!fl || !Array.isArray(fl.blocks)) return
+
+    // Stage B Playbook Couplings on fresh generation:
+    // - VIC_DelayPolySustain: bypassed (OFF) by default with Trails=true unless explicitly requested ON
+    // - VIC_FeedbackSim: Always ON + DryCtrl=2 for EBow; OFF by default for on-demand feedback unless explicitly requested ON
+    // - HD2_AmpGSG100: ODDrive/ODLevel auto-enables ODSwitch=true
+    for (const blk of fl.blocks) {
+      if (!blk || typeof blk.modelId !== 'string') continue
+      if (blk.modelId === 'VIC_DelayPolySustain') {
+        const pp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        if (!wantsPolyOnGen) {
+          if (blk.enabled !== false) {
+            warnings.push(
+              'Loaded VIC_DelayPolySustain bypassed (OFF) by default so you can strike a note/chord first and manually engage freeze (deactivating fades out via Trails=true).'
+            )
+          }
+          blk.enabled = false
+        } else {
+          blk.enabled = true
+          if (pp.FreezeSwitch === undefined) pp.FreezeSwitch = true
+        }
+        if (pp.Operation === undefined) pp.Operation = 2
+        if (pp.Attack === undefined) pp.Attack = 0.35
+        if (pp.Decay === undefined) pp.Decay = 1.8
+        if (pp.Trails === undefined) pp.Trails = true
+        blk.params = pp
+      } else if (blk.modelId === 'VIC_FeedbackSim') {
+        const fp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        if (wantsEbowGen) {
+          blk.enabled = true
+          fp.Enable = true
+          if (fp.DryCtrl === undefined) fp.DryCtrl = 2
+          if (fp.FeedbackType === undefined || fp.FeedbackType === 11) {
+            fp.FeedbackType =
+              /\boctave\b/i.test(userIntentText) && !/\b(?:-octave|below|sub)\b/i.test(userIntentText)
+                ? 2
+                : 1
+          }
+          if (fp.Attack === undefined || Number(fp.Attack) >= 3.5) fp.Attack = 0.55
+          if (fp.ReleaseTime === undefined) fp.ReleaseTime = 1.5
+          if (fp.Gain === undefined || (!wantsMaxFbGainGen && Number(fp.Gain) >= 0.95)) {
+            fp.Gain = 0.72
+          }
+          if (fp.Trails === undefined) fp.Trails = true
+        } else if (wantsFbOnGen) {
+          blk.enabled = true
+          if (fp.Enable === undefined) fp.Enable = true
+          if (fp.Attack === undefined) fp.Attack = 0.55
+          if (fp.ReleaseTime === undefined) fp.ReleaseTime = 1.2
+          if (!wantsMaxFbGainGen && typeof fp.Gain === 'number' && fp.Gain >= 0.98) {
+            fp.Gain = 0.68
+          }
+          if (fp.Trails === undefined) fp.Trails = true
+        } else {
+          if (blk.enabled !== false) {
+            warnings.push(
+              'Loaded VIC_FeedbackSim bypassed (OFF) by default for on-demand/momentary feedback after hitting notes (specify EBow or "turn Feedbacker on" to start active).'
+            )
+          }
+          blk.enabled = false
+          fp.Enable = false
+          if (fp.DryCtrl === undefined) fp.DryCtrl = 0
+          if (fp.Attack === undefined) fp.Attack = 0.55
+          if (fp.ReleaseTime === undefined) fp.ReleaseTime = 1.2
+          if (fp.Gain === undefined || (!wantsMaxFbGainGen && Number(fp.Gain) >= 0.98)) {
+            fp.Gain = 0.68
+          }
+          if (fp.Trails === undefined) fp.Trails = true
+        }
+        blk.params = fp
+      } else if (blk.modelId === 'HD2_AmpGSG100' && blk.params) {
+        const gp: Record<string, number | boolean | string> = { ...blk.params }
+        if (('ODDrive' in gp || 'ODLevel' in gp) && gp.ODSwitch === undefined) {
+          gp.ODSwitch = true
+        }
+        blk.params = gp
+      }
+    }
+
+    // 4B-1: Auto-engage C63_InputHost noiseGate on modern high-gain guitar flows
+    const highGainAmps = fl.blocks.filter(
+      (b) => b && b.enabled !== false && isModernHighGainAmpModel(b.modelId)
+    )
+    const hasDedicatedGateFx = fl.blocks.some(
+      (b) => b && b.enabled !== false && /(?:gate|horizondrive)/i.test(b.modelId)
+    )
+    const usesHostInput =
+      !fl.inputModelId || normalizeRoutingModelAlias(fl.inputModelId) === 'C63_InputHost'
+    if (
+      highGainAmps.length > 0 &&
+      usesHostInput &&
+      (flowIdx === 0 || fl.inputModelId === 'C63_InputHost') &&
+      !userDisabledGate &&
+      !hasDedicatedGateFx &&
+      fl.inputParams?.noiseGate === undefined
+    ) {
+      fl.inputParams = {
+        noiseGate: true,
+        threshold: -48,
+        decay: 0.1,
+        ...(fl.inputParams ?? {}),
+      }
+      warnings.push(
+        `Auto-enabled C63_InputHost noiseGate (-48 dB, 100 ms decay) on Path ${flowIdx + 1}A for high-gain amp "${highGainAmps[0].modelId}".`
+      )
+    }
+
+    // 4B-2: High-gain pre-amp overdrive clean-boost staging & amp Drive mush ceiling
+    if (highGainAmps.length > 0) {
+      const firstHgIdx = fl.blocks.findIndex(
+        (b) => b && b.enabled !== false && isModernHighGainAmpModel(b.modelId)
+      )
+      for (const ampBlk of highGainAmps) {
+        const ampEntry = getModel(ampBlk.modelId)
+        if (!ampEntry || !ampBlk.params || typeof ampBlk.params !== 'object') continue
+        const ap = ampBlk.params as Record<string, number | boolean | string>
+        for (const dKey of ['Drive', 'Gain', 'LeadDrive', 'PreGain']) {
+          if (!(dKey in ampEntry.params) || !(dKey in ap)) continue
+          const normAmpDrv = toNormKnob(ap[dKey])
+          if (normAmpDrv !== undefined && normAmpDrv > 0.85 && !userExplicitMaxAmpDrive) {
+            ap[dKey] = 0.75
+            warnings.push(
+              `Trimmed high-gain amp "${ampBlk.modelId}" ${dKey} to 0.75 to prevent blocking fizz and low-end mud.`
+            )
+          }
+        }
+      }
+      if (firstHgIdx > 0) {
+        for (let i = 0; i < firstHgIdx; i++) {
+          const odBlk = fl.blocks[i]
+          if (!odBlk || odBlk.enabled === false || !isOverdriveTightenerPedal(odBlk.modelId)) {
+            continue
+          }
+          const odEntry = getModel(odBlk.modelId)
+          if (!odEntry) continue
+          const op: Record<string, number | boolean | string> = { ...(odBlk.params ?? {}) }
+          let restaged = false
+          for (const gKey of ['Gain', 'Drive']) {
+            if (!(gKey in odEntry.params) || !(gKey in op)) continue
+            const normOdGain = toNormKnob(op[gKey])
+            if (normOdGain !== undefined && normOdGain > 0.3 && !userExplicitPedalGain) {
+              op[gKey] = 0.15
+              restaged = true
+            }
+          }
+          if (restaged) {
+            for (const lKey of ['Level', 'Output']) {
+              if (!(lKey in odEntry.params)) continue
+              const normLvl = op[lKey] !== undefined ? toNormKnob(op[lKey]) : undefined
+              if (normLvl === undefined || normLvl < 0.65) {
+                op[lKey] = 0.75
+              }
+            }
+            odBlk.params = op
+            warnings.push(
+              `Staged overdrive "${odBlk.modelId}" as a clean tightener boost (Gain=0.15, Level>=0.75) into high-gain amp "${highGainAmps[0].modelId}".`
+            )
+          }
+        }
+      }
+    }
+
+    // 4D-1: Cap runaway delay self-oscillation (Feedback > 0.88 -> 0.85) unless explicitly requested
+    if (!allowDelayOsc) {
+      for (const blk of fl.blocks) {
+        if (!blk || typeof blk.modelId !== 'string' || !blk.params) continue
+        const dlyEntry = getModel(blk.modelId)
+        if (!dlyEntry || dlyEntry.category !== 'delay') continue
+        const dp = blk.params as Record<string, number | boolean | string>
+        for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB']) {
+          if (!(fbKey in dlyEntry.params) || !(fbKey in dp)) continue
+          const normFb = toNormKnob(dp[fbKey])
+          if (normFb !== undefined && normFb > 0.88) {
+            dp[fbKey] = 0.85
+            warnings.push(
+              `Capped "${blk.modelId}" ${fbKey} to 0.85 (85%) to prevent runaway self-oscillation (specify "self-oscillating / 100% feedback" to override).`
+            )
+          }
+        }
+      }
+    }
+
+    // 4D-2: Parallel Split..Join dry-DI guitar comb-filter & parallel wet-loop kill-dry hygiene
+    if (spec.topology !== 'wdw') {
+      const isSplitBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) &&
+        (b.type === 'split' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+      const isJoinBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) &&
+        (b.type === 'join' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+
+      let idx = 0
+      while (idx < fl.blocks.length) {
+        if (!isSplitBlk(fl.blocks[idx])) {
+          idx++
+          continue
+        }
+        const sIdx = idx
+        let jIdx = -1
+        for (let k = sIdx + 1; k < fl.blocks.length; k++) {
+          if (isSplitBlk(fl.blocks[k])) break
+          if (isJoinBlk(fl.blocks[k])) {
+            jIdx = k
+            break
+          }
+        }
+        if (jIdx < 0) break
+
+        const spanBlocks = fl.blocks.slice(sIdx + 1, jIdx)
+        const spanP0 = spanBlocks.filter((b) => (b.path ?? 0) === 0)
+        const spanP1 = spanBlocks.filter((b) => b.path === 1)
+        const spanP0HasAmp = spanP0.some(
+          (b) => b.type === 'amp' || getModel(b.modelId)?.category === 'amp'
+        )
+        const spanP0HasCab = spanP0.some(
+          (b) => b.type === 'cab' || getModel(b.modelId)?.category === 'cab'
+        )
+        const flowHasBassAmp = fl.blocks.some((b) => isBassAmpModel(b.modelId))
+
+        if (
+          spanP1.length === 0 &&
+          spanP0HasAmp &&
+          instrumentRole === 'guitar' &&
+          !flowHasBassAmp &&
+          !wantsRawDi
+        ) {
+          if (wantsParallelClean && fl.blocks.length <= 10) {
+            const cleanAdditions: HighLevelPresetSpec['flows'][number]['blocks'] = [
+              { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 1, enabled: true },
+              ...(spanP0HasCab && fl.blocks.length <= 10
+                ? [
+                    {
+                      modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan',
+                      type: 'cab' as const,
+                      path: 1 as const,
+                      enabled: true,
+                    },
+                  ]
+                : []),
+            ]
+            fl.blocks.splice(jIdx, 0, ...cleanAdditions)
+            warnings.push(
+              'Populated empty parallel Path B with clean guitar amp "Agoura_AmpUSDoubleBlack" to prevent raw un-cabbed DI comb filtering against Path A.'
+            )
+            idx = jIdx + cleanAdditions.length + 1
+            continue
+          } else {
+            fl.blocks.splice(jIdx, 1)
+            fl.blocks.splice(sIdx, 1)
+            warnings.push(
+              'Removed degenerate Split/Merge wrapper with an empty parallel Path B around the guitar amp to prevent raw-DI phase comb cancellation.'
+            )
+            idx = sIdx
+            continue
+          }
+        }
+
+        if (
+          spanP0.length === 0 &&
+          spanP1.length > 0 &&
+          !wantsPartialParallelMix &&
+          spanP1.every((b) => {
+            const cat = getModel(b.modelId)?.category
+            return cat === 'delay' || cat === 'reverb'
+          })
+        ) {
+          const joinParams = (fl.blocks[jIdx].params ?? {}) as Record<string, unknown>
+          const hasAttenuatedJoinB =
+            typeof joinParams['B Level'] === 'number' && joinParams['B Level'] < 0
+          for (const wb of spanP1) {
+            const wm = getModel(wb.modelId)
+            if (!wm || !('Mix' in wm.params)) continue
+            const wp: Record<string, number | boolean | string> = { ...(wb.params ?? {}) }
+            const curMix = wp.Mix !== undefined ? toNormKnob(wp.Mix) : undefined
+            if (curMix === undefined || curMix < 0.99) {
+              wp.Mix = 1.0
+              if ('Level' in wm.params && wp.Level === undefined && !hasAttenuatedJoinB) {
+                wp.Level = -3
+              }
+              wb.params = wp
+              warnings.push(
+                `Enforced Mix=1.0 (100% kill-dry) on parallel Path B "${wb.modelId}" so dry signal does not double against Path A.`
+              )
+            }
+          }
+        }
+
+        idx = jIdx + 1
+      }
+    }
+  })
+}
+
 export function applyGenerateHelixPreset(
   input: Record<string, unknown>,
   opts: ModifyHelixTemplateOptions,
@@ -4735,7 +6012,23 @@ export function applyGenerateHelixPreset(
             if (dcp[dk] === null || dcp[dk] === undefined) delete dcp[dk]
           }
         }
-        const mEntry = getModel(blk.modelId)
+        let mEntry = getModel(blk.modelId)
+        if (
+          (!mEntry || !mEntry.verifiedParams) &&
+          blk.type !== 'split' &&
+          blk.type !== 'join' &&
+          !isInternalNonSelectableModel(blk.modelId) &&
+          !isUnsupportedHardwareLoopOrLooperModel(blk.modelId, blk.type)
+        ) {
+          const resolvedBlk = resolveVerifiedModelMatches(blk.modelId, targetVersion)
+          if (resolvedBlk.exactStemModel) {
+            whammyPreWarnings.push(
+              `Auto-resolved model "${blk.modelId}" to verified "${resolvedBlk.exactStemModel.model}".`
+            )
+            blk.modelId = resolvedBlk.exactStemModel.model
+            mEntry = resolvedBlk.exactStemModel
+          }
+        }
         if (blk.params && typeof blk.params === 'object' && !Array.isArray(blk.params)) {
           const bp = blk.params as Record<string, unknown>
           for (const k of Object.keys(bp)) {
@@ -4803,7 +6096,9 @@ export function applyGenerateHelixPreset(
       }
     }
   }
+  enforceStage3BlockReadinessOnFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
   ensureMatchingCabForGeneratedFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
+  enforceStage4ToneSafetyOnFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
   const encoded = encodeHspPreset(spec, targetVersion)
   if (whammyPreWarnings.length > 0) {
     encoded.warnings = [...whammyPreWarnings, ...(encoded.warnings ?? [])]
@@ -4828,6 +6123,10 @@ export function applyGenerateHelixPreset(
     hspString: encoded.hspString,
     summary: decoded.summary,
     document: encoded.document,
+  })
+
+  const genUsageNotes = buildPerformanceUsageNotes(decoded.summary, genUserIntentText, {
+    isFreshGenerate: true,
   })
 
   if (isLocal) {
@@ -4860,9 +6159,10 @@ export function applyGenerateHelixPreset(
       tempo: decoded.summary.tempo,
       blockCount,
       ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+      ...(genUsageNotes.length > 0 ? { usageNotes: genUsageNotes } : {}),
       ...(decoded.summary.topology ? { topology: decoded.summary.topology.shortBadge } : {}),
       finalBlocks: compactFinalBlocks,
-      note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
+      note: `Preset generated and saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks${genUsageNotes.length > 0 ? ' and clearly relay usageNotes to the user' : ''}.`,
     }
   }
 
@@ -4872,6 +6172,7 @@ export function applyGenerateHelixPreset(
     summary: decoded.summary,
     validation: { valid: true, errors: [] },
     ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+    ...(genUsageNotes.length > 0 ? { usageNotes: genUsageNotes } : {}),
   }
 }
 
@@ -4935,7 +6236,9 @@ async function executeHelixToolCore(
       }
     }
     const category = String(input.category ?? 'other') as HelixModelCategory
-    const models = listModelsByCategory(category, true, targetVersion)
+    const models = listModelsByCategory(category, true, targetVersion).filter(
+      (m) => !isInternalNonSelectableModel(m.model)
+    )
     if (isLocal) {
       const prioritized = [...models].sort((a, b) => {
         const aScore = a.model.startsWith('Agoura_') || a.model.endsWith('WithPan') ? 0 : 1
@@ -4980,16 +6283,22 @@ async function executeHelixToolCore(
     }
     const query = String(input.query ?? '')
     const category = input.category ? (String(input.category) as HelixModelCategory) : undefined
-    let models = searchModels(query, category, true, targetVersion)
+    let models = searchModels(query, category, true, targetVersion).filter(
+      (m) => !isInternalNonSelectableModel(m.model)
+    )
     let searchNote: string | undefined
     let fallbackModels: string[] | undefined
     if (models.length === 0 && category) {
-      const crossCategory = searchModels(query, undefined, true, targetVersion)
+      const crossCategory = searchModels(query, undefined, true, targetVersion).filter(
+        (m) => !isInternalNonSelectableModel(m.model)
+      )
       if (crossCategory.length > 0) {
         models = crossCategory
         searchNote = `No verified matches in category "${category}"; returning cross-category matches.`
       } else {
-        const catModels = listModelsByCategory(category, true, targetVersion)
+        const catModels = listModelsByCategory(category, true, targetVersion).filter(
+          (m) => !isInternalNonSelectableModel(m.model)
+        )
         const prioritized = [...catModels].sort((a, b) => {
           const aScore = a.model.startsWith('Agoura_') || a.model.endsWith('WithPan') ? 0 : 1
           const bScore = b.model.startsWith('Agoura_') || b.model.endsWith('WithPan') ? 0 : 1
@@ -5017,18 +6326,46 @@ async function executeHelixToolCore(
           'Note: L6SPB_AcousGtrSimStereo / L6SPB_AcousGtrSimMono are direct Acoustic Guitar Sim FX blocks (no amp/cab needed); HD2_AmpWoodyBlue is an Acoustic 360 bass amp.'
       }
     }
+    if (
+      !/\bpreamp\b/i.test(query) &&
+      !userExplicitlyRequestsPreampBlock(opts.latestUserMessage ?? '')
+    ) {
+      const fullAmpIdsInResults = new Set(
+        models.filter((m) => !isStrippedAmpPreampModel(m.model)).map((m) => m.model)
+      )
+      models = models.filter((m) => {
+        if (!isStrippedAmpPreampModel(m.model)) return true
+        const fullHead = resolveFullAmpHeadForPreamp(m.model, targetVersion)
+        return !(fullHead && fullAmpIdsInResults.has(fullHead))
+      })
+    }
+    if (/\b(?:clone|flexnet|nam|neural\s+capture)\b/i.test(query)) {
+      searchNote =
+        'Note: Amp/Distortion Clone blocks require importing a local .clone file inside Helix Stadium Native. Select a verified built-in Agoura_Amp*, HD2_Amp*, or HD2_Dist* model instead.'
+    }
+    if (/\b(?:4cm|4[-\s]*cable|fx\s*loop|fxloop|send\s*\/?\s*return|looper)\b/i.test(query)) {
+      searchNote =
+        'Note: Helix Stadium Native is a DAW plugin and does not use hardware FX Loop (Send/Return) or verified Looper blocks in .hsp generation. Omit Send/Return/Looper blocks and route external hardware inserts or looping on your DAW track.'
+    }
+    const formatModelTag = (m: HelixCatalogModel): string => {
+      const base =
+        m.basedOn && m.basedOn !== m.displayName && m.basedOn !== 'Line 6 Original'
+          ? `${m.model} (${m.displayName ?? m.model} — ${m.basedOn}) [${m.category}]`
+          : `${m.model} (${m.displayName ?? m.model}) [${m.category}]`
+      if (isFreeRunningOscillatorModel(m.model)) {
+        return `${base} [FREE-RUNNING DRONE — NOT guitar-tracked]`
+      }
+      if (m.model === 'HX2_ImpulseResponseWithPan') {
+        return `${base} [REQUIRES EXTERNAL .WAV IR FILE — prefer HD2_CabMicIr_*WithPan]`
+      }
+      return base
+    }
     if (isLocal) {
       return {
         query,
         targetVersion,
         count: models.length,
-        models: models
-          .slice(0, 15)
-          .map((m) =>
-            m.basedOn && m.basedOn !== m.displayName && m.basedOn !== 'Line 6 Original'
-              ? `${m.model} (${m.displayName ?? m.model} — ${m.basedOn}) [${m.category}]`
-              : `${m.model} (${m.displayName ?? m.model}) [${m.category}]`
-          ),
+        models: models.slice(0, 15).map(formatModelTag),
         ...(searchNote ? { note: searchNote } : {}),
         ...(fallbackModels ? { fallbackModels } : {}),
       }
@@ -5054,6 +6391,18 @@ async function executeHelixToolCore(
     const modelIds = normalizeRequestedParamModelIds(input.modelIds)
     const result: Record<string, unknown> = {}
     for (const id of modelIds) {
+      if (isInternalNonSelectableModel(id)) {
+        result[id] = {
+          error: `"${id}" is an internal Helix engine harness or empty-cab placeholder and cannot be placed in a preset. Omit it and search for a verified audio model instead.`,
+        }
+        continue
+      }
+      if (isUnsupportedHardwareLoopOrLooperModel(id)) {
+        result[id] = {
+          error: `"${id}" is a hardware FX Loop or Looper block not supported in Helix Stadium Native .hsp generation. Omit it and route external hardware loops or loopers on your DAW track.`,
+        }
+        continue
+      }
       const m = getModel(id)
       if (!m || !m.verifiedParams) {
         const resolved = resolveVerifiedModelMatches(id, targetVersion)
@@ -6070,8 +7419,17 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     const savedTopoLine = generatedHsp?.summary.topology
       ? `Topology: ${generatedHsp.summary.topology.shortBadge} (${generatedHsp.summary.topology.description})\n`
       : ''
+    const savedUsageNotes = generatedHsp
+      ? buildPerformanceUsageNotes(generatedHsp.summary, latestUserMessage, {
+          isFreshGenerate: !opts.currentPresetDocument,
+        })
+      : []
+    const savedUsageSection =
+      savedUsageNotes.length > 0
+        ? `\nPerformance/Triggering Notes (MUST include clearly in your summary):\n${savedUsageNotes.map((n) => `- ${n}`).join('\n')}`
+        : ''
     const summaryPrompt = generatedHsp
-      ? `Provide a concise summary (under 220 words) of the actual saved preset "${generatedHsp.summary.name}" (${generatedHsp.summary.tempo} BPM). CRITICAL: Describe ONLY the exact topology, models, parameter tags, and ENABLED/BYPASSED states listed below—do NOT claim any parameter was skipped if it appears in the tags below, and do NOT claim any model was swapped unless it appears in this list:\n${savedTopoLine}${savedBlocksGroundTruth}`
+      ? `Provide a concise summary (under 240 words) of the actual saved preset "${generatedHsp.summary.name}" (${generatedHsp.summary.tempo} BPM). CRITICAL: Describe ONLY the exact topology, models, parameter tags, and ENABLED/BYPASSED states listed below—do NOT claim any parameter was skipped if it appears in the tags below, and do NOT claim any model was swapped unless it appears in this list:\n${savedTopoLine}${savedBlocksGroundTruth}${savedUsageSection}`
       : 'Summarize what you found so far and note clearly that preset generation did not complete within the turn limit.'
 
     // For local Qwen/LM Studio: keep `tools` in the request body and wrap the prompt in
@@ -6190,11 +7548,20 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 }
 
 export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
-  if (opts.provider === 'anthropic') {
-    return runAnthropicChat(opts)
+  const res =
+    opts.provider === 'anthropic'
+      ? await runAnthropicChat(opts)
+      : opts.provider === 'openai' || opts.provider === 'local'
+        ? await runOpenAIChat(opts)
+        : await runGeminiChat(opts)
+
+  if (res.hsp?.summary) {
+    const latestUserText = stripPresetContext(
+      [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
+    )
+    res.message = ensureUsageNotesInAssistantMessage(res.message, res.hsp.summary, latestUserText, {
+      isFreshGenerate: !opts.currentPresetDocument,
+    })
   }
-  if (opts.provider === 'openai' || opts.provider === 'local') {
-    return runOpenAIChat(opts)
-  }
-  return runGeminiChat(opts)
+  return res
 }

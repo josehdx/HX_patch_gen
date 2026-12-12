@@ -8,7 +8,18 @@ import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
 import {
   areChannelSiblingModels,
+  detectPresetInstrumentRole,
+  isModernHighGainAmpModel,
+  isOverdriveTightenerPedal,
+  isUnsupportedHardwareLoopOrLooperModel,
+  userExplicitlyRequestsDelayOscillation,
   getCatalogStats,
+  isBassAmpModel,
+  isBassCabModel,
+  isFreeRunningOscillatorModel,
+  isInternalNonSelectableModel,
+  isStrippedAmpPreampModel,
+  resolveFullAmpHeadForPreamp,
   getCountsByVersion,
   getModel,
   isModelRestrictedInIntroLicense,
@@ -28,6 +39,12 @@ import {
   applyGenerateHelixPreset,
   applyModifyHelixTemplate,
   buildCompactLocalParams,
+  enforceStage3BlockReadinessOnFlows,
+  enforceStage4ToneSafetyOnFlows,
+  HELIX_FUNCTION_DECLARATIONS,
+  buildPerformanceUsageNotes,
+  ensureUsageNotesInAssistantMessage,
+  selectRelevantPlaybookGuidance,
   ensureMatchingCabForGeneratedFlows,
   extractFallbackLocalToolCalls,
   stripLocalReasoningTags,
@@ -2172,6 +2189,7 @@ function main() {
     '000_Like a Stone.hsp',
     'helix_native_preset_configuration_000_like_a_stone.md',
     'physics_layer_override_user_prompts.md',
+    'preset_effect_couplings_and_recipes.md',
     'doctor.mjs',
     'ensure-deps.mjs',
     'bump_version.py',
@@ -3314,6 +3332,642 @@ function main() {
     `Expected applyGenerateHelixPreset replay parity (SyncSelect2=8, Headroom=0, Join A/B Pan=0/1, Join Level=0), got dly=${JSON.stringify(r1Dly?.slot?.[0]?.params)} join=${JSON.stringify(r1Join?.slot?.[0]?.params)}`
   )
   console.log('[PASS] Acoustic Sim discovery/direct preset & applyGenerateHelixPreset offline replay parity')
+
+  // Verify Stage 1 & Stage 2 Block-Readiness Guards:
+  // (1A) Canonical Cab basedOn repair, (1B) Mono/Stereo pedal & amp basedOn repair,
+  // (1C) Internal P35_App*Harness* + HD2_CabMicIr_NoCab suppression & stripping,
+  // (2A/2B) Non-silent occ=0 pedal Level & multi-channel amp Ch Vol/Master/Drive defaults + float precision,
+  // (2C) Canonical 'cab'/'amp' block types overriding erroneous LLM type='fx'.
+  assert(
+    getModel('HD2_CabMicIr_4x12BritV30WithPan')?.basedOn === '4x12" Marshall 1960AV V30' &&
+      getModel('HD2_CabMicIr_1x10USPrincessWithPan')?.basedOn === '1x10" Fender Princeton Reverb' &&
+      getModel('HD2_CabMicIr_8x10SVTAVWithPan')?.basedOn === '8x10" Ampeg SVT 810AV Heritage Bass' &&
+      searchModels('Fender Twin', 'cab', true, '1.3.3.1')[0]?.model === 'HD2_CabMicIr_2x12DoubleC12NWithPan' &&
+      searchModels('Bogner Uberkab', 'cab', true, '1.3.3.1').every((m) => m.model.includes('Uber')),
+    'Expected Stage 1A canonical cab basedOn repair to steer Fender Twin and Bogner Uberkab cab searches accurately'
+  )
+
+  assert(
+    (getModel('HD2_FilterAshevillePattrnMono')?.basedOn ?? '').includes('Moog') &&
+      searchModels('King of Tone', 'filter', true, '1.3.3.1').length === 0 &&
+      (getModel('HD2_DistRatatouilleDistMono')?.basedOn ?? '').includes('Pro Co RAT') &&
+      (getModel('HD2_DistDhyanaDriveMono')?.basedOn ?? '').includes('Zendrive') &&
+      (getModel('HD2_WahUKWah846Mono')?.basedOn ?? '').includes('Vox V846') &&
+      (getModel('HD2_AmpUSDripmanNorm')?.basedOn ?? '').includes('Fender Silverface Bassman') &&
+      getModel('HD2_PreampVintagePre')?.displayName === 'Studio Tube Pre',
+    'Expected Stage 1B *Mono pedal and amp metadata repair to match canonical real-world hardware'
+  )
+
+  assert(
+    isInternalNonSelectableModel('P35_AppFXHarnessLooper') === true &&
+      isInternalNonSelectableModel('HD2_CabMicIr_NoCab') === true &&
+      searchModels('Looper', undefined, true, '1.3.3.1').every((m) => !isInternalNonSelectableModel(m.model)) &&
+      searchModels('NoCab', undefined, true, '1.3.3.1').length === 0,
+    'Expected Stage 1C to hide P35_App*Harness* and HD2_CabMicIr_NoCab from keyword model searches'
+  )
+
+  const arbFuzzDefaults = validateAndClampParams('HD2_DistArbitratorFuzzMono', {})
+  const ramsHeadDefaults = validateAndClampParams('HD2_DistRamsHeadMono', {})
+  const pillarsDefaults = validateAndClampParams('HD2_DistPillarsMono', {})
+  const aguaSledgeDefaults = validateAndClampParams('HD2_AmpAguaSledge', {})
+  const sl100Clamped = validateAndClampParams('Agoura_AmpBritSL100', { BrightDrv: 0.65, NormDrv: 0.45 })
+  assert(
+    Number(arbFuzzDefaults.Level ?? 0) > 0.4 &&
+      Number(ramsHeadDefaults.Level ?? 0) > 0.4 &&
+      Number(pillarsDefaults.Level ?? 0) > 0.4 &&
+      Number(aguaSledgeDefaults['Ch Vol'] ?? 0) > 0.5 &&
+      Number(aguaSledgeDefaults.Master ?? 0) > 0.5 &&
+      Number(aguaSledgeDefaults.Drive ?? 0) > 0.3 &&
+      Number(sl100Clamped.Master ?? 0) > 0.5 &&
+      Math.abs(Number(sl100Clamped.BrightDrv ?? 0) - 0.65) < 1e-4 &&
+      Math.abs(Number(sl100Clamped.NormDrv ?? 0) - 0.45) < 1e-4,
+    `Expected Stage 2A/2B non-silent defaults & float precision, got arb=${arbFuzzDefaults.Level} agua=${JSON.stringify(aguaSledgeDefaults)} sl100=${JSON.stringify(sl100Clamped)}`
+  )
+
+  const stage2cEnc = encodeHspPreset(
+    {
+      name: 'Stage 1C 2C Type & Harness Guard',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppFXHarnessLooper', type: 'fx' },
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'fx' },
+            {
+              modelId: 'HD2_CabMicIr_2x12JazzRivetWithPan',
+              type: 'fx',
+              dualCabSlot: { modelId: 'HD2_CabMicIr_NoCab' },
+            },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1'
+  )
+  const s2cFlow0 = stage2cEnc.document?.preset.flow[0] ?? {}
+  const s2cAmp = Object.values(s2cFlow0).find((b) => b.slot?.[0]?.model === 'Agoura_AmpBrit2203MV')
+  const s2cCab = Object.values(s2cFlow0).find((b) => b.slot?.[0]?.model === 'HD2_CabMicIr_2x12JazzRivetWithPan')
+  const s2cHarness = Object.values(s2cFlow0).find((b) => b.slot?.[0]?.model === 'P35_AppFXHarnessLooper')
+  assert(
+    stage2cEnc.ok &&
+      !s2cHarness &&
+      s2cAmp?.type === 'amp' &&
+      s2cCab?.type === 'cab' &&
+      s2cCab?.slot?.length === 1 &&
+      getModel('HD2_CabMicIr_2x12JazzRivetWithPan')?.type === 'cab' &&
+      getModel('HD2_PreampBrit2203')?.type === 'amp',
+    `Expected Stage 1C/2C to strip harness & NoCab slot and heal amp/cab block types, got amp=${s2cAmp?.type} cab=${s2cCab?.type} slots=${s2cCab?.slot?.length}`
+  )
+  console.log('[PASS] Stage 1 & Stage 2 block-readiness guards (cab/pedal basedOn repair, harness/NoCab isolation, non-silent defaults, & canonical amp/cab types)')
+
+  // Verify Stage 3 Gear-Role, Preamp Promotion, Free-Running Drone Synth, & File-Dependent IR Guards:
+  // (3A) HD2_Preamp* ranks behind HD2_Amp* and auto-promotes to full amp + matching cab unless preamp-only requested
+  assert(
+    isStrippedAmpPreampModel('HD2_PreampBrit2203') === true &&
+      isStrippedAmpPreampModel('HD2_PreampVintagePre') === false &&
+      resolveFullAmpHeadForPreamp('HD2_PreampBrit2203', '1.3.3.1') === 'HD2_AmpBrit2203',
+    'Expected Stage 3A helpers to distinguish stripped HD2_Preamp* heads from Studio Tube Pre'
+  )
+
+  let s3PreampPromotedHsp: HspResult | undefined
+  const s3PreampPromotedRes = applyGenerateHelixPreset(
+    {
+      name: 'Stage 3A Preamp Promotion',
+      flows: [{ blocks: [{ modelId: 'HD2_PreampBrit2203', type: 'amp', params: { Drive: 0.65 } }] }],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a punchy 80s Marshall JCM800 rock rhythm preset.',
+    },
+    (hsp) => {
+      s3PreampPromotedHsp = hsp
+    }
+  )
+  const s3PromFl0 = Object.values(s3PreampPromotedHsp?.document?.preset.flow[0] ?? {})
+  assert(
+    s3PreampPromotedRes.ok === true &&
+      s3PromFl0.some((b) => b.type === 'amp' && b.slot?.[0]?.model === 'HD2_AmpBrit2203') &&
+      s3PromFl0.some((b) => b.type === 'cab' && b.slot?.[0]?.model === 'HD2_CabMicIr_4x12BritV30WithPan'),
+    `Expected Stage 3A to promote HD2_PreampBrit2203 -> HD2_AmpBrit2203 and auto-pair 4x12BritV30WithPan`
+  )
+
+  let s3ExplicitPreampHsp: HspResult | undefined
+  const s3ExplicitPreampRes = applyGenerateHelixPreset(
+    {
+      name: 'Stage 3A Explicit Preamp Only',
+      flows: [{ blocks: [{ modelId: 'HD2_PreampBrit2203', type: 'amp' }] }],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a preamp-only JCM800 patch feeding into my external tube power amp FX return with no cab.',
+    },
+    (hsp) => {
+      s3ExplicitPreampHsp = hsp
+    }
+  )
+  const s3ExpPreFl0 = Object.values(s3ExplicitPreampHsp?.document?.preset.flow[0] ?? {})
+  assert(
+    s3ExplicitPreampRes.ok === true &&
+      s3ExpPreFl0.some((b) => b.slot?.[0]?.model === 'HD2_PreampBrit2203') &&
+      !s3ExpPreFl0.some((b) => b.type === 'cab'),
+    'Expected explicit preamp-only FX-return prompt to preserve HD2_PreampBrit2203 with no cab'
+  )
+
+  // (3B) Bass vs. Guitar amp/cab role matching + bass LowCut <= 45 Hz protection
+  assert(
+    isBassAmpModel('HD2_AmpCaliBass') === true &&
+      isBassAmpModel('HD2_AmpTucknGo') === true &&
+      isBassAmpModel('Agoura_AmpUSTweedman') === false &&
+      isBassCabModel('HD2_CabMicIr_6x10CaliPowerWithPan') === true &&
+      isBassCabModel('HD2_CabMicIr_4x12CaliV30WithPan') === false &&
+      resolveMatchingDefaultCabForAmp('HD2_AmpCaliBass', '1.3.3.1') === 'HD2_CabMicIr_6x10CaliPowerWithPan' &&
+      resolveMatchingDefaultCabForAmp('HD2_AmpTucknGo', '1.3.3.1') === 'HD2_CabMicIr_1x15AmpegB15WithPan' &&
+      detectPresetInstrumentRole('Build a modern slap bass preset') === 'bass' &&
+      detectPresetInstrumentRole('Build a thick bass-heavy doom metal guitar tone') === 'guitar',
+    'Expected Stage 3B bass/guitar role classifiers and bass amp->cab defaults to be accurate'
+  )
+
+  let s3BassRigHsp: HspResult | undefined
+  const s3BassRigRes = applyGenerateHelixPreset(
+    {
+      name: 'Stage 3B Bass Cab Fix',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HD2_AmpCaliBass', type: 'amp' },
+            { modelId: 'HD2_CabMicIr_4x12CaliV30WithPan', type: 'cab', params: { LowCut: 95 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a punchy modern rock bass guitar preset using Mesa Cali Bass.',
+    },
+    (hsp) => {
+      s3BassRigHsp = hsp
+    }
+  )
+  const s3BassCabBlk = Object.values(s3BassRigHsp?.document?.preset.flow[0] ?? {}).find((b) => b.type === 'cab')
+  assert(
+    s3BassRigRes.ok === true &&
+      s3BassCabBlk?.slot?.[0]?.model === 'HD2_CabMicIr_6x10CaliPowerWithPan' &&
+      Number(s3BassCabBlk?.slot?.[0]?.params?.LowCut?.value ?? 99) <= 45,
+    `Expected Stage 3B bass rig to swap mismatched 4x12CaliV30 guitar cab -> 6x10CaliPowerWithPan with LowCut<=45Hz, got ${JSON.stringify(s3BassCabBlk)}`
+  )
+
+  // (3C & 3D) Free-running drone synth -> guitar-tracked synth, and unrequested IR loader -> built-in cab
+  assert(isFreeRunningOscillatorModel('HD2_Synth4OSCGeneratorStereo') === true, 'Expected 4OSCGenerator flagged as drone')
+  let s3SynthIrHsp: HspResult | undefined
+  const s3SynthIrRes = applyGenerateHelixPreset(
+    {
+      name: 'Stage 3C 3D Synth & IR Guard',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpUSPrincess76', type: 'amp' },
+            { modelId: 'HX2_ImpulseResponseWithPan', type: 'fx' },
+            { modelId: 'HD2_Synth4OSCGeneratorStereo', type: 'fx' },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Create a dreamy clean Princeton guitar preset with an ambient synth pad.',
+    },
+    (hsp) => {
+      s3SynthIrHsp = hsp
+    }
+  )
+  const s3SiBlocks = Object.values(s3SynthIrHsp?.document?.preset.flow[0] ?? {})
+  assert(
+    s3SynthIrRes.ok === true &&
+      s3SiBlocks.some((b) => b.type === 'cab' && b.slot?.[0]?.model === 'HD2_CabMicIr_1x10USPrincessWithPan') &&
+      s3SiBlocks.some((b) => b.type === 'fx' && b.slot?.[0]?.model === 'HD2_SynthSubtractiveStereo') &&
+      !s3SiBlocks.some((b) => b.slot?.[0]?.model === 'HX2_ImpulseResponseWithPan') &&
+      !s3SiBlocks.some((b) => isFreeRunningOscillatorModel(b.slot?.[0]?.model ?? '')),
+    `Expected Stage 3C/3D to swap unrequested IR block -> 1x10USPrincessWithPan and 4OSC drone -> HD2_SynthSubtractiveStereo`
+  )
+
+  const irExplicitDefaults = validateAndClampParams('HX2_ImpulseResponseWithPan', {})
+  assert(
+    irExplicitDefaults.Pan === 0.5 &&
+      irExplicitDefaults.Mix === 1 &&
+      irExplicitDefaults.HighCut === 20100 &&
+      irExplicitDefaults.LowCut === 80,
+    `Expected explicit HX2_ImpulseResponseWithPan safe defaults (Pan=0.5, Mix=1, LowCut=80, HighCut=20100), got ${JSON.stringify(irExplicitDefaults)}`
+  )
+  console.log('[PASS] Stage 3 guards (Preamp->Amp promotion, Bass/Guitar role matching, Drone-Synth guard, & IR/Clone handling)')
+
+  // Verify Stage 4 Final Anti-Hallucination & Tone-Engineering Enforcements (4A, 4B, 4C, & 4D):
+  // (4A) Tightened generate_helix_preset block type enum + graceful 4CM/FXLoop/Looper stripping
+  const genDecl = HELIX_FUNCTION_DECLARATIONS.find((d) => d.name === 'generate_helix_preset')
+  const genBlockEnum = (
+    genDecl?.parametersJsonSchema as {
+      properties?: {
+        flows?: {
+          items?: {
+            properties?: {
+              blocks?: { items?: { properties?: { type?: { enum?: string[] } } } }
+            }
+          }
+        }
+      }
+    }
+  )?.properties?.flows?.items?.properties?.blocks?.items?.properties?.type?.enum ?? []
+  assert(
+    genBlockEnum.length === 5 &&
+      !genBlockEnum.includes('send') &&
+      !genBlockEnum.includes('return') &&
+      !genBlockEnum.includes('looper') &&
+      !genBlockEnum.includes('ir') &&
+      isUnsupportedHardwareLoopOrLooperModel('HD2_FXLoopMono1') === true &&
+      isUnsupportedHardwareLoopOrLooperModel('P35_LooperHelixStereo') === true,
+    `Expected Stage 4A tightened block type enum ['amp','cab','fx','split','join'], got ${JSON.stringify(genBlockEnum)}`
+  )
+
+  // (4B & 4D) High-gain boost staging + auto Input Gate + un-suffixed stem resolution + runaway delay Feedback<=0.85 + parallel kill-dry
+  assert(
+    isModernHighGainAmpModel('Agoura_AmpRevvCh4Red') === true &&
+      isModernHighGainAmpModel('Agoura_AmpBrit2203MV') === false &&
+      isOverdriveTightenerPedal('HD2_DistScream808Mono') === true &&
+      userExplicitlyRequestsDelayOscillation('self-oscillating delay spaceship outro') === true,
+    'Expected Stage 4B/4D classifiers to identify modern high-gain heads, overdrive tighteners, & oscillation intent'
+  )
+
+  let s4HighGainHsp: HspResult | undefined
+  const s4HighGainRes = applyGenerateHelixPreset(
+    {
+      name: 'Stage 4B 4D Brutal Metal Safety',
+      tempo: 140,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HD2_FXLoopMono1', type: 'fx' },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', params: { Gain: 1.0, Level: 0.4 } },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'Agoura_AmpRevvCh4Red', type: 'amp', path: 0, params: { Drive: 1.0 } },
+            { modelId: 'HD2_CabMicIr_4x12UberV30WithPan', type: 'cab', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            {
+              modelId: 'HD2_DelaySimpleDelay',
+              type: 'fx',
+              path: 1,
+              params: { Feedback: 1.0, Mix: 0.35 },
+            },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'P35_LooperHelixStereo', type: 'fx' },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Give me the heaviest brutal modern metal guitar tone possible with a Tube Screamer into a Revv Red amp, endless ambient delay repeats in parallel, and a looper.',
+    },
+    (hsp) => {
+      s4HighGainHsp = hsp
+    }
+  )
+  const s4Fl0 = s4HighGainHsp?.document?.preset.flow[0] ?? {}
+  const s4Blocks = Object.values(s4Fl0)
+  const s4In0 = s4Fl0.b00
+  const s4Ts = s4Blocks.find((b) => b.slot?.[0]?.model === 'HD2_DistScream808Mono')
+  const s4Amp = s4Blocks.find((b) => b.slot?.[0]?.model === 'Agoura_AmpRevvCh4Red')
+  const s4Dly = s4Blocks.find((b) => b.slot?.[0]?.model?.startsWith('HD2_DelaySimpleDelay'))
+  const s4Splits = s4Blocks.filter((b) => b.type === 'split')
+  assert(
+    s4HighGainRes.ok === true &&
+      s4In0?.slot?.[0]?.params?.noiseGate?.value === true &&
+      s4In0?.slot?.[0]?.params?.threshold?.value === -48 &&
+      Math.abs(Number(s4Ts?.slot?.[0]?.params?.Gain?.value ?? 1) - 0.15) < 1e-4 &&
+      Number(s4Ts?.slot?.[0]?.params?.Level?.value ?? 0) >= 0.74 &&
+      Math.abs(Number(s4Amp?.slot?.[0]?.params?.Drive?.value ?? 1) - 0.75) < 1e-4 &&
+      s4Dly?.slot?.[0]?.model === 'HD2_DelaySimpleDelayStereo' &&
+      Math.abs(Number(s4Dly?.slot?.[0]?.params?.Feedback?.value ?? 1) - 0.85) < 1e-4 &&
+      s4Dly?.slot?.[0]?.params?.Mix?.value === 1 &&
+      s4Splits.length === 1 &&
+      !s4Blocks.some((b) => /FXLoop|Looper/i.test(b.slot?.[0]?.model ?? '')),
+    `Expected Stage 4A/4B/4D guards; got gate=${s4In0?.slot?.[0]?.params?.noiseGate?.value} ts=${JSON.stringify(s4Ts?.slot?.[0]?.params)} ampDrv=${s4Amp?.slot?.[0]?.params?.Drive?.value} dly=${s4Dly?.slot?.[0]?.model}:${JSON.stringify(s4Dly?.slot?.[0]?.params)} splits=${s4Splits.length}`
+  )
+
+  // (4C) >12-block single-flow kitchen-sink serial chain auto-bridges across Path 1A -> Path 2A with stereo preservation
+  const fourteenBlockEnc = encodeHspPreset(
+    {
+      name: 'Stage 4C 14-Block Kitchen Sink AutoBridge',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HD2_WahFasselMono', type: 'fx' },
+            { modelId: 'HX2_CompressorKinkyCompMono', type: 'fx' },
+            { modelId: 'HD2_PhaserScriptModPhaseMono', type: 'fx' },
+            { modelId: 'HD2_DistMinotaurMono', type: 'fx' },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx' },
+            { modelId: 'HD2_CaliQMono', type: 'fx' },
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp' },
+            {
+              modelId: 'HD2_CabMicIr_4x12BritV30WithPan',
+              type: 'cab',
+              params: { Pan: 0 },
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                params: { Pan: 1, Delay: 0.014 },
+              },
+            },
+            { modelId: 'HX2_EQParametricMono', type: 'fx' },
+            { modelId: 'HD2_Chorus70sChorusMono', type: 'fx' },
+            { modelId: 'HD2_FlangerGrayFlangerMono', type: 'fx' },
+            { modelId: 'HD2_TremoloOpticalTremMono', type: 'fx' },
+            { modelId: 'HD2_DelayCosmosEchoMono', type: 'fx' },
+            { modelId: 'VIC_DynPlateMono', type: 'fx' },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1'
+  )
+  assert(
+    fourteenBlockEnc.ok && !!fourteenBlockEnc.document && !!fourteenBlockEnc.hspString,
+    `Expected 14-block 1-flow chain to auto-bridge cleanly into 2 flows, got ${fourteenBlockEnc.errors.join('; ')}`
+  )
+  const fbVal = validateHspDocument(fourteenBlockEnc.document!)
+  const fbDec = decodeHspString(fourteenBlockEnc.hspString!)
+  const fbFlow1Fx = (fbDec.summary?.flows[1]?.blocks ?? []).filter((b) => b.type === 'fx')
+  assert(
+    fbVal.valid &&
+      fbDec.ok &&
+      fbDec.summary?.flows.length === 2 &&
+      fourteenBlockEnc.document!.preset.flow[0].b01.slot[0].model === 'P35_OutputPath2A' &&
+      fourteenBlockEnc.document!.preset.flow[1].b00.slot[0].model === 'C63_InputNone' &&
+      fbFlow1Fx.length === 6 &&
+      fbFlow1Fx.every((b) => b.slots[0]?.modelId.endsWith('Stereo')),
+    `Expected 14-block chain to split 8 core blocks on Path 1A -> 6 upgraded *Stereo post-FX on Path 2A, got flow1=${JSON.stringify(fbFlow1Fx.map((b) => b.slots[0]?.modelId))}`
+  )
+  console.log('[PASS] Stage 4 guards (4CM/Looper stripping, High-Gain Boost+Gate staging, >12-block Path 2 auto-bridge, & Feedback/Parallel-Phase safety)')
+
+  // Verify Stage A: Runtime Markdown Playbook (`docs/preset_effect_couplings_and_recipes.md`),
+  // Feedbacker/PolySustain discovery & aliases, and hsp-encoder harness Trails serialization.
+  const ebowGuidance = selectRelevantPlaybookGuidance('Dial in a swelling EBow lead tone with Feedbacker', false)
+  const freezeGuidance = selectRelevantPlaybookGuidance('Add a note freeze effect so I can hold a chord', false)
+  const neutralGuidance = selectRelevantPlaybookGuidance('Build a clean Fender Deluxe blues tone', false)
+  assert(
+    ebowGuidance.includes('VIC_FeedbackSim') &&
+      ebowGuidance.includes('DryCtrl: 2') &&
+      !ebowGuidance.includes('3.70') &&
+      freezeGuidance.includes('VIC_DelayPolySustain') &&
+      freezeGuidance.includes('OFF (`enabled: false`) by default') &&
+      neutralGuidance === '',
+    'Expected selective Markdown playbook loader to inject Feedbacker/EBow & Poly Sustain rules only on matching prompts (with zero legacy Firmware 3.70 text)'
+  )
+
+  const ebowSearchHits = searchModels('EBow', 'dynamics', true, '1.3.3.1').map((m) => m.model)
+  const freakoutHits = searchModels('DigiTech Freakout', undefined, true, '1.3.3.1').map((m) => m.model)
+  const freezeHits = searchModels('note freeze', undefined, true, '1.3.3.1').map((m) => m.model)
+  const fbAliasClamped = validateAndClampParams('VIC_FeedbackSim', {
+    'Feedback Gain': 6.5,
+    'Feedback Type': 'Mid-Lo',
+    'Dry Kill': 'Always On',
+    'Silence Threshold': -60,
+    'Offset Threshold': -4,
+    'Re-Trigger': 'Trigger',
+  })
+  assert(
+    getModel('VIC_FeedbackSim')?.category === 'dynamics' &&
+      ebowSearchHits.includes('VIC_FeedbackSim') &&
+      freakoutHits.includes('VIC_FeedbackSim') &&
+      freezeHits.includes('VIC_DelayPolySustain') &&
+      Math.abs(Number(fbAliasClamped.Gain) - 0.65) < 1e-4 &&
+      fbAliasClamped.FeedbackType === 8 &&
+      fbAliasClamped.DryCtrl === 2 &&
+      fbAliasClamped.SilenceThresh === -60 &&
+      fbAliasClamped.OffsetThresh === -4 &&
+      fbAliasClamped.Retrigger === 1,
+    `Expected VIC_FeedbackSim in dynamics with EBow/Freakout/Freeze synonyms & Mid-Lo/Always-On aliases, got ${JSON.stringify(fbAliasClamped)}`
+  )
+
+  const polyTrailsEnc = encodeHspPreset(
+    {
+      name: 'Poly Sustain Trails Harness Test',
+      flows: [
+        {
+          blocks: [
+            {
+              modelId: 'VIC_DelayPolySustain',
+              type: 'fx',
+              enabled: false,
+              params: { Attack: 0.35, Decay: 1.8, Operation: 2, Trails: true },
+            },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1'
+  )
+  const polyBlk0 = Object.values(polyTrailsEnc.document?.preset.flow[0] ?? {}).find(
+    (b) => b.slot?.[0]?.model === 'VIC_DelayPolySustain'
+  )
+  assert(
+    polyTrailsEnc.ok &&
+      polyBlk0?.['@enabled']?.value === false &&
+      (polyBlk0?.harness as { params?: { Trails?: { value?: unknown } } })?.params?.Trails?.value === true,
+    'Expected hsp-encoder to serialize VIC_DelayPolySustain bypassed with harness.params.Trails=true'
+  )
+  console.log('[PASS] Playbook Stage A (Markdown playbook, Feedbacker/PolySustain aliases, & harness Trails serialization)')
+
+  // Verify Playbook Stage B:
+  // (1) Poly Sustain defaults OFF with Trails=true on freeze requests + chat usage note,
+  // (2) Feedbacker Always-ON in EBow mode vs. OFF-by-default in on-demand mode + chat usage notes,
+  // (3) All 000_Like a Stone couplings (Acoustic exclusion, Wah un-park, GSG100 ODSwitch/PAB, Rotary Speed, Trem TempoSync, CrissCross Headroom/Trails, Hall 29.5s trim).
+  let polyFreezeGenHsp: HspResult | undefined
+  const polyFreezeGenRes = applyGenerateHelixPreset(
+    {
+      name: 'Manual Note Freeze Ambient',
+      tempo: 92,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'VIC_DelayPolySustain', type: 'fx', enabled: true, params: { Attack: 0.4, Decay: 2.0 } },
+            { modelId: 'Agoura_AmpUSLuxeBlack', type: 'amp' },
+            { modelId: 'HD2_CabMicIr_1x12USDeluxeWithPan', type: 'cab' },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Create a clean preset with a note freeze effect so I can strike a chord and hold it.',
+    },
+    (hsp) => {
+      polyFreezeGenHsp = hsp
+    }
+  )
+  const pfPolyBlk = Object.values(polyFreezeGenHsp?.document?.preset.flow[0] ?? {}).find(
+    (b) => b.slot?.[0]?.model === 'VIC_DelayPolySustain'
+  )
+  const pfUsage = (polyFreezeGenRes.usageNotes as string[] | undefined) ?? []
+  const pfEnrichedMsg = ensureUsageNotesInAssistantMessage(
+    'Created Manual Note Freeze Ambient.',
+    polyFreezeGenHsp?.summary,
+    'Create a clean preset with a note freeze effect so I can strike a chord and hold it.',
+    { isFreshGenerate: true }
+  )
+  assert(
+    polyFreezeGenRes.ok === true &&
+      pfPolyBlk?.['@enabled']?.value === false &&
+      (pfPolyBlk?.harness as { params?: { Trails?: { value?: unknown } } })?.params?.Trails?.value === true &&
+      pfUsage.some((n) => n.includes('OFF by default') && n.includes('fades out')) &&
+      pfEnrichedMsg.includes('Performance & Triggering Notes') &&
+      pfEnrichedMsg.includes('Poly Sustain'),
+    'Expected Poly Sustain freeze preset to load OFF by default with Trails=true and emit manual-trigger chat note'
+  )
+
+  // Feedbacker on-demand mode -> OFF by default; EBow mode -> Always ON with DryCtrl=2
+  let fbOnDemandHsp: HspResult | undefined
+  const fbOnDemandRes = applyGenerateHelixPreset(
+    {
+      name: 'On Demand Feedback Rock',
+      tempo: 118,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'VIC_FeedbackSim', type: 'fx', enabled: true, params: { Gain: 1.0 } },
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp' },
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab' },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a rock rig with a Feedbacker pedal for momentary on-demand feedback after hitting notes.',
+    },
+    (hsp) => {
+      fbOnDemandHsp = hsp
+    }
+  )
+  const fbOdBlk = Object.values(fbOnDemandHsp?.document?.preset.flow[0] ?? {}).find(
+    (b) => b.slot?.[0]?.model === 'VIC_FeedbackSim'
+  )
+  const fbOdNotes = buildPerformanceUsageNotes(
+    fbOnDemandHsp?.summary,
+    'Build a rock rig with a Feedbacker pedal for momentary on-demand feedback after hitting notes.',
+    { isFreshGenerate: true }
+  )
+  assert(
+    fbOnDemandRes.ok === true &&
+      fbOdBlk?.['@enabled']?.value === false &&
+      fbOdBlk?.slot?.[0]?.params?.Enable?.value === false &&
+      Number(fbOdBlk?.slot?.[0]?.params?.Gain?.value ?? 1) < 0.85 &&
+      fbOdNotes.some((n) => n.includes('OFF by default') && n.includes('Momentary')),
+    'Expected on-demand Feedbacker preset to load OFF by default with moderate Gain and Momentary usage note'
+  )
+
+  // Verify Swelling EBow (Always ON) + Poly Sustain (OFF by default) + all 000_Like a Stone couplings
+  let ebowTemplateHsp: HspResult | undefined
+  const ebowTemplateRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: 'b03', enabled: true },
+        { flowIndex: 0, blockKey: 'b02', enabled: true, params: { Attack: 0.4, Decay: 1.8 } },
+        { flowIndex: 0, blockKey: 'b05', enabled: true, params: { Pedal: 0.45 } },
+        { flowIndex: 0, blockKey: 'b08', params: { ODDrive: 0.52, Mid: 0.65 } },
+        { flowIndex: 1, blockKey: 'b06', enabled: true, params: { Speed: 0.68, SlowSpeed: 0.25 } },
+        { flowIndex: 1, blockKey: 'b13', params: { Speed: 0.35 } },
+        { flowIndex: 1, blockKey: 'b14', enabled: true },
+        { flowIndex: 1, blockKey: 'b07', enabled: true, params: { Mix: 0.4 } },
+      ],
+    },
+    {
+      currentPresetDocument: (() => {
+        const d = structuredClone(likeAStoneDec.document!)
+        d.preset.flow[0].b08.slot[0].params.ODSwitch = { value: false }
+        d.preset.flow[0].b08.slot[0].params.PAB = { value: true }
+        return d
+      })(),
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Dial in a swelling EBow octave feedback lead with a note freeze pedal, cocked wah sweep, warm amp overdrive, rotary, tremolo, stereo delay, and tighter rhythm hall reverb.',
+    },
+    (hsp) => {
+      ebowTemplateHsp = hsp
+    }
+  )
+  const ebF0 = ebowTemplateHsp?.document?.preset.flow[0] ?? {}
+  const ebF1 = ebowTemplateHsp?.document?.preset.flow[1] ?? {}
+  const ebNotes = (ebowTemplateRes.usageNotes as string[] | undefined) ?? []
+  assert(
+    ebowTemplateRes.ok === true &&
+      ebF0.b03?.['@enabled']?.value === true &&
+      ebF0.b03?.slot?.[0]?.params?.Enable?.value === true &&
+      ebF0.b03?.slot?.[0]?.params?.DryCtrl?.value === 2 &&
+      ebF0.b03?.slot?.[0]?.params?.FeedbackType?.value === 2 &&
+      Math.abs(Number(ebF0.b03?.slot?.[0]?.params?.Attack?.value ?? 6) - 0.55) < 1e-4 &&
+      Number(ebF0.b03?.slot?.[0]?.params?.Gain?.value ?? 1) < 0.85 &&
+      ebF0.b02?.['@enabled']?.value === false &&
+      (ebF0.b02?.harness as { params?: { Trails?: { value?: unknown } } })?.params?.Trails?.value === true &&
+      Number(ebF0.b05?.slot?.[0]?.params?.FcHigh?.value ?? 500) >= 2000 &&
+      ebF0.b05?.slot?.[0]?.params?.Mix?.value === 1 &&
+      ebF0.b08?.slot?.[0]?.params?.ODSwitch?.value === true &&
+      ebF0.b08?.slot?.[0]?.params?.PAB?.value === false &&
+      ebF1.b06?.slot?.[0]?.params?.Speed?.value === true &&
+      Math.abs(Number(ebF1.b06?.slot?.[0]?.params?.FastSpeed?.value ?? 0) - 0.68) < 1e-4 &&
+      ebF1.b13?.slot?.[0]?.params?.TempoSync1?.value === false &&
+      ebF1.b14?.slot?.[0]?.params?.Headroom?.value === 0 &&
+      Number(ebF1.b14?.slot?.[0]?.params?.LowCut?.value ?? 0) >= 80 &&
+      (ebF1.b14?.harness as { params?: { Trails?: { value?: unknown } } })?.params?.Trails?.value === true &&
+      Number(ebF1.b07?.slot?.[0]?.params?.Decay?.value ?? 29.5) < 5 &&
+      ebNotes.some((n) => n.includes('Swelling EBow Mode')) &&
+      ebNotes.some((n) => n.includes('Poly Sustain') && n.includes('OFF by default')),
+    'Expected Stage B couplings (EBow ON/DryCtrl=2, PolySustain OFF/Trails=true, Wah un-park, GSG ODSwitch=true/PAB=false, Rotary FastSpeed=0.68, Trem TempoSync=false, CrissCross Headroom=0/Trails=true, Hall Decay<5s, & usageNotes)'
+  )
+
+  // Verify 0:b01 Acoustic Sim <-> Electric Core mutual exclusion on 000_Like a Stone
+  let acousToggleHsp: HspResult | undefined
+  const acousToggleRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: 'b01', enabled: true, params: { Mode: 'Jumbo' } }],
+    },
+    {
+      currentPresetDocument: likeAStoneDec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Switch this preset to a clean Jumbo acoustic guitar tone using Acoustic Sim.',
+    },
+    (hsp) => {
+      acousToggleHsp = hsp
+    }
+  )
+  const acF0 = acousToggleHsp?.document?.preset.flow[0] ?? {}
+  assert(
+    acousToggleRes.ok === true &&
+      acF0.b01?.['@enabled']?.value === true &&
+      acF0.b05?.['@enabled']?.value === false &&
+      acF0.b06?.['@enabled']?.value === false &&
+      acF0.b08?.['@enabled']?.value === false &&
+      acF0.b09?.['@enabled']?.value === false,
+    'Expected enabling 0:b01 Acoustic Sim to auto-bypass electric Wah/Drive/Amp/Cab blocks'
+  )
+  console.log('[PASS] Playbook Stage B (Poly Sustain OFF-by-default freeze, Feedbacker EBow/On-Demand, chat usage notes, & all 000_Like a Stone couplings)')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

@@ -152,7 +152,7 @@ function inferCategory(modelId: string, blockType: string): HelixModelCategory {
   if (lower.includes('delay') || lower.includes('echo') || lower.includes('dly')) return 'delay'
   if (lower.includes('reverb') || lower.includes('verb') || lower.includes('hall') || lower.includes('plate') || lower.includes('spring') || lower.includes('room')) return 'reverb'
   if (lower.includes('chorus') || lower.includes('flang') || lower.includes('phas') || lower.includes('trem') || lower.includes('vib') || lower.includes('rotary') || lower.includes('mod')) return 'modulation'
-  if (lower.includes('dyn') || lower.includes('comp') || lower.includes('gate') || lower.includes('limit')) return 'dynamics'
+  if (lower.includes('dyn') || lower.includes('comp') || lower.includes('gate') || lower.includes('limit') || lower.includes('feedbacksim')) return 'dynamics'
   if (lower.includes('eq') || lower.includes('shelf') || lower.includes('graphic') || lower.includes('parametric')) return 'eq'
   if (lower.includes('filter') || lower.includes('tron') || lower.includes('autofilter')) return 'filter'
   if (lower.includes('pitch') || lower.includes('wham') || lower.includes('octav') || lower.includes('poly')) return 'pitch'
@@ -339,6 +339,109 @@ function loadCatalog(): {
     }
   }
 
+  // Stage 1A/1B/2C catalog integrity healing:
+  // 1) Restore canonical real-world `basedOn` metadata across all 46 HD2_CabMicIr_*WithPan cabs
+  // 2) Repair shifted `*Mono` pedal `basedOn` labels from their verified `*Stereo` siblings + explicit amp fixes
+  // 3) Normalize canonical `type` ('cab' on HD2_CabMicIr_*WithPan, 'amp' on HD2_Preamp*)
+  const canonicalCabBasedOn: Record<string, string> = {
+    HD2_CabMicIr_1x8SmallTweedWithPan: '1x8" Fender Tweed Champ',
+    HD2_CabMicIr_1x10USPrincessWithPan: '1x10" Fender Princeton Reverb',
+    HD2_CabMicIr_1x12BlueBellWithPan: '1x12" Vox AC-15 Blue Alnico',
+    HD2_CabMicIr_1x12CaliEXTWithPan: '1x12" MESA/Boogie Extension Cab EVM12L',
+    HD2_CabMicIr_1x12CaliIVWithPan: '1x12" MESA/Boogie Mark IV',
+    HD2_CabMicIr_1x12EpicenterWithPan: '1x12" Epifani Ultralight Bass',
+    HD2_CabMicIr_1x12FullertonWithPan: '1x12" Fender Tweed Deluxe',
+    HD2_CabMicIr_1x12GrammaticoWithPan: '1x12" Grammatico LaGrange',
+    HD2_CabMicIr_1x12OpenCastWithPan: 'Custom 1x12" Open-Back EVM12L',
+    HD2_CabMicIr_1x12OpenCreamWithPan: 'Custom 1x12" Open-Back Celestion G12M-65 Creamback',
+    HD2_CabMicIr_1x12USDeluxeWithPan: '1x12" Fender Deluxe Oxford',
+    HD2_CabMicIr_1x15AmpegB15WithPan: '1x15" Ampeg B-15 Bass',
+    HD2_CabMicIr_2x12BlueBellWithPan: '2x12" Vox AC-30 Fawn Blue Alnico',
+    HD2_CabMicIr_2x12DoubleC12NWithPan: '2x12" Fender Twin Reverb C12N',
+    HD2_CabMicIr_2x12InterstateWithPan: '2x12" Dr. Z Z-Best V30',
+    HD2_CabMicIr_2x12JazzRivetWithPan: '2x12" Roland JC-120 Jazz Chorus',
+    HD2_CabMicIr_2x12MailC12QWithPan: '2x12" Silvertone 1484',
+    HD2_CabMicIr_2x12MandarinWithPan: '2x12" Orange PPC212 V30',
+    HD2_CabMicIr_2x12MatchG25WithPan: '2x12" Matchless DC-30 G12M-25',
+    HD2_CabMicIr_2x12MatchH30WithPan: '2x12" Matchless DC-30 G12H-30',
+    HD2_CabMicIr_2x12SilverBellWithPan: '2x12" Vox AC-30TB Silver Alnico',
+    HD2_CabMicIr_2x15BruteWithPan: '2x15" MESA/Boogie 2x15 EV Bass',
+    HD2_CabMicIr_2x15USDripmanWithPan: '2x15" Fender Silverface Bassman',
+    HD2_CabMicIr_4x10AmpegProWithPan: '4x10" Ampeg PR-410HLF Bass',
+    HD2_CabMicIr_4x10GardenWithPan: '4x10" Eden D410XLT Bass',
+    HD2_CabMicIr_4x10TweedP10RWithPan: '4x10" Fender Bassman Tweed P10R',
+    HD2_CabMicIr_4x10USSuperWithPan: '4x10" Fender Super Reverb',
+    HD2_CabMicIr_4x121960AT75WithPan: '4x12" Marshall 1960A G12T-75',
+    HD2_CabMicIr_4x12BlackbackH30WithPan: '4x12" Park 75 G12H-30 Blackback',
+    HD2_CabMicIr_4x12BritV30WithPan: '4x12" Marshall 1960AV V30',
+    HD2_CabMicIr_4x12CaliV30WithPan: '4x12" MESA/Boogie 4FB Rectifier V30',
+    HD2_CabMicIr_4x12CartogC90WithPan: '4x12" Cartographer Mesa C90 Black Shadow',
+    HD2_CabMicIr_4x12CartogGuvWithPan: '4x12" Cartographer Eminence Governor',
+    HD2_CabMicIr_4x12Greenback20WithPan: '4x12" Marshall Basketweave G12M-20 Greenback',
+    HD2_CabMicIr_4x12Greenback25WithPan: '4x12" Marshall Basketweave G12M-25 Greenback',
+    HD2_CabMicIr_4x12Greenback30WithPan: '4x12" Marshall Basketweave G12H-30',
+    HD2_CabMicIr_4x12MOONT75WithPan: '4x12" Sunn Model T G75T',
+    HD2_CabMicIr_4x12MandarinWithPan: '4x12" Orange PPC412 Eminence',
+    HD2_CabMicIr_4x12SoloLeadEMWithPan: '4x12" Soldano SLO Eminence',
+    HD2_CabMicIr_4x12UberT75WithPan: '4x12" Bogner Uberkab T75',
+    HD2_CabMicIr_4x12UberV30WithPan: '4x12" Bogner Uberkab V30',
+    HD2_CabMicIr_4x12WhoWatt100WithPan: '4x12" Hiwatt SE4123 Fane',
+    HD2_CabMicIr_4x12XXLV30WithPan: '4x12" ENGL XXL V30',
+    HD2_CabMicIr_6x10CaliPowerWithPan: '6x10" MESA/Boogie PowerHouse Bass',
+    HD2_CabMicIr_8x10SVTAVWithPan: '8x10" Ampeg SVT 810AV Heritage Bass',
+    HD2_CabMicIr_SoupProEllipseWithPan: '1x6x9" Supro S6616',
+  }
+
+  const explicitModelMetaFixes: Record<string, { displayName?: string; basedOn?: string }> = {
+    Agoura_AmpBritSL100: { basedOn: 'Marshall Super Lead 100' },
+    Agoura_AmpOmegaGrano: { basedOn: 'Omega Ampworks Granophyre' },
+    Agoura_AmpLine6Prosecutor: { basedOn: 'Line 6 Original' },
+    HD2_AmpUSDripmanNorm: { basedOn: 'Fender Silverface Bassman (Normal channel)' },
+    HD2_PreampUSDripmanNorm: { basedOn: 'Fender Silverface Bassman (Normal channel)' },
+    HD2_PreampVintagePre: {
+      displayName: 'Studio Tube Pre',
+      basedOn: 'Requisite Y7 Mic Preamp',
+    },
+  }
+
+  const localMonoRe = /Mono(?=$|_|V\d)/
+  const cleanMojibake = (s: string): string =>
+    s
+      .replace(/â\x84¢/g, '')
+      .replace(/Ã·13/g, 'Divided by 13')
+      .replace(/Ã\x9cerschall/g, 'Uberschall')
+      .replace(/â\x80\x98|â\x80\x99/g, "'")
+      .trim()
+
+  for (const [id, m] of models.entries()) {
+    if (id === 'HD2_CabMicIr_NoCab') {
+      delete m.basedOn
+    } else if (id in canonicalCabBasedOn) {
+      m.basedOn = canonicalCabBasedOn[id]
+      if (m.verifiedParams) m.type = 'cab'
+    }
+    if (id.startsWith('HD2_Preamp') && m.verifiedParams) {
+      m.type = 'amp'
+    }
+    const metaFix = explicitModelMetaFixes[id]
+    if (metaFix) {
+      if (metaFix.displayName) m.displayName = metaFix.displayName
+      if (metaFix.basedOn) m.basedOn = metaFix.basedOn
+    }
+    if (m.basedOn) {
+      m.basedOn = cleanMojibake(m.basedOn)
+    }
+  }
+
+  for (const [id, m] of models.entries()) {
+    if (!localMonoRe.test(id)) continue
+    const stereoId = id.replace(localMonoRe, 'Stereo')
+    const stereoEntry = models.get(stereoId)
+    if (stereoEntry?.basedOn && m.basedOn !== stereoEntry.basedOn) {
+      m.basedOn = stereoEntry.basedOn
+    }
+  }
+
   const registryPath = path.join(DATA_DIR, '04_binary_registry_slice.txt')
   const registryNames = fs.existsSync(registryPath)
     ? fs.readFileSync(registryPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
@@ -505,6 +608,15 @@ export function isKnownMonoCollapseFxModel(modelId: string): boolean {
 /**
  * Resolves the verified `*Mono` or `*Stereo` sibling of an FX model when available for `targetVersion`.
  */
+/**
+ * Returns true for internal Helix engine harness wrappers (`P35_App*Harness*`) and the empty
+ * `HD2_CabMicIr_NoCab` slot placeholder, which must never be exposed or inserted as user FX/cab blocks.
+ */
+export function isInternalNonSelectableModel(modelId: string): boolean {
+  if (!modelId) return false
+  return /^P35_App.*Harness/i.test(modelId) || modelId === 'HD2_CabMicIr_NoCab'
+}
+
 export function resolveChannelSiblingModel(
   modelId: string,
   desired: 'mono' | 'stereo',
@@ -569,6 +681,178 @@ export function userExplicitlyRequestsNoCab(userText: string): boolean {
 }
 
 /**
+ * Stage 3A: Returns true for stripped guitar/bass amp-preamp blocks (`HD2_Preamp*` excluding
+ * the standalone `HD2_PreampVintagePre` Studio Tube Pre mic/DI preamp).
+ */
+export function isStrippedAmpPreampModel(modelId: string): boolean {
+  return modelId.startsWith('HD2_Preamp') && modelId !== 'HD2_PreampVintagePre'
+}
+
+/**
+ * Stage 3A: Resolves the verified full `HD2_Amp*` head corresponding to a stripped `HD2_Preamp*` model.
+ */
+export function resolveFullAmpHeadForPreamp(
+  preampModelId: string,
+  targetVersion?: string
+): string | undefined {
+  if (!isStrippedAmpPreampModel(preampModelId)) return undefined
+  const candidateId =
+    preampModelId === 'HD2_PreampLine62204ModV2'
+      ? 'HD2_AmpLine62204Mod'
+      : `HD2_Amp${preampModelId.slice('HD2_Preamp'.length)}`
+  const entry = catalogState.models.get(candidateId)
+  if (!entry || !entry.verifiedParams) return undefined
+  if (targetVersion && !isModelAllowedForVersion(entry, targetVersion)) return undefined
+  return entry.model
+}
+
+/**
+ * Stage 3A: True only when the user explicitly requests a preamp-only block (e.g. for an external
+ * tube power amp, FX return, 4-cable method, or explicitly names `HD2_Preamp*`).
+ */
+export function userExplicitlyRequestsPreampBlock(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:hd2_preamp\w*|preamp[-\s]+(?:block|model|only)|only\s+a\s+preamp|(?:into|feed(?:ing)?)\s+(?:my\s+|an?\s+|external\s+)?(?:tube\s+)?power\s*amp|fx\s+return|effects\s+return|4[-\s]*cable|4cm)\b/i.test(
+    userText
+  )
+}
+
+/**
+ * Stage 3B: True for dedicated bass guitar amp/preamp models (excludes dual-use Fender Bassman heads).
+ */
+export function isBassAmpModel(modelId: string): boolean {
+  if (!modelId) return false
+  const low = modelId.toLowerCase()
+  if (!low.includes('amp')) return false
+  return /(?:agua|ampeg|svt|svbeast|tuckngo|woodyblue|calibass|cali400|gcougar|delsol|mandarinbass|mandarinplus200|megabass|busyone)/i.test(
+    low
+  )
+}
+
+/**
+ * Stage 3B: True for dedicated bass speaker cabinets (8x10, 6x10, 4x10 bass, 2x15 EV, 1x15 B-15, 1x12 Epifani).
+ */
+export function isBassCabModel(modelId: string): boolean {
+  if (!modelId || !modelId.startsWith('HD2_CabMicIr_')) return false
+  return /(?:8x10svt|1x15ampeg|4x10ampeg|4x10garden|1x12epicenter|6x10calipower|2x15brute)/i.test(
+    modelId
+  )
+}
+
+/**
+ * Stage 3B: Classifies whether a user prompt targets a dedicated bass guitar rig, an electric/acoustic
+ * guitar rig, or a multi-instrument / neutral rig.
+ */
+export function detectPresetInstrumentRole(
+  userText: string
+): 'bass' | 'guitar' | 'multi_or_neutral' {
+  if (!userText || !userText.trim()) return 'multi_or_neutral'
+  const text = userText.trim()
+  if (
+    /\b(?:guitar\s+and\s+bass|bass\s+and\s+guitar|4[-\s]*(?:input|path)|gig\s*performer|guitar\s*1)\b/i.test(
+      text
+    )
+  ) {
+    return 'multi_or_neutral'
+  }
+  const mentionsBassGearOrRole =
+    /\b(?:bass\s+(?:guitar|rig|preset|patch|tone|player|amp|cab|line|solo|di)|slap\s+bass|fingerstyle\s+bass|pick(?:ed)?\s+bass|fretless\s+bass|[45][-\s]*string\s+bass|for\s+bass\b|ampeg\s+svt|b[-\s]*15|aguilar|gk\s*800|800rb|gallien|darkglass|b7k|sansamp\s+bass|acoustic\s*360|woody\s*blue)\b/i.test(
+      text
+    ) && !/\b(?:fender\s+bassman|tweed\s+bassman|bass[-\s]+heavy\s+guitar)\b/i.test(text)
+  if (mentionsBassGearOrRole) {
+    return 'bass'
+  }
+  const mentionsExplicitBassCabOrAmp =
+    /\b(?:svt|ampeg|aguilar|woody\s*blue|800rb|cali\s*bass|cali\s*400|megabass|8x10|1x15|6x10|epifani|epicenter|eden\s+d410)\b/i.test(
+      text
+    )
+  if (
+    !mentionsExplicitBassCabOrAmp &&
+    /\b(?:guitar|strat(?:ocaster)?|tele(?:caster)?|les\s+paul|humbucker|single[-\s]*coil|metal|djent|shoegaze|blues|country|rock|punk|jazz|lead|rhythm|clean|crunch|overdrive|plexi|jcm\s*800|2203|rectifier|5150|ac30|princeton|deluxe\s+reverb|twin\s+reverb|matchless)\b/i.test(
+      text
+    )
+  ) {
+    return 'guitar'
+  }
+  return 'multi_or_neutral'
+}
+
+/**
+ * Stage 3C: True for free-running continuous oscillator synths (`3 Note Generator` and `4 OSC Generator`)
+ * that drone nonstop without guitar pitch/envelope input.
+ */
+export function isFreeRunningOscillatorModel(modelId: string): boolean {
+  return /^HD2_Synth(?:3NoteGenerator|4OSCGenerator)(?:Mono|Stereo)$/i.test(modelId)
+}
+
+/**
+ * Stage 3C: True only when the user explicitly asks for a continuous drone / test oscillator generator.
+ */
+export function userExplicitlyRequestsDroneGenerator(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:3[-\s]*note\s+gen(?:erator)?|4[-\s]*osc\s+gen(?:erator)?|synth3notegenerator|synth4oscgenerator|tone\s+generator|oscillator\s+drone|continuous\s+drone|drone\s+generator|self[-\s]*oscillat(?:ing\s+synth|or))\b/i.test(
+    userText
+  )
+}
+
+/**
+ * Stage 3D: True only when the user explicitly asks for an external `.wav` Impulse Response (IR) loader block.
+ */
+export function userExplicitlyRequestsIrBlock(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:hx2_impulseresponse\w*|ir\s+(?:block|loader)|impulse\s+response\s+(?:block|loader)|external\s+irs?|own\s+irs?|custom\s+irs?|3rd[-\s]*party\s+irs?|third[-\s]*party\s+irs?|\.wav\s+irs?)\b/i.test(
+    userText
+  )
+}
+
+/**
+ * Stage 4A: True for hardware-only FX Loop (Send/Return) or unverified Looper models/block types
+ * that are not part of the verified Helix Stadium Native `.hsp` generator catalog.
+ */
+export function isUnsupportedHardwareLoopOrLooperModel(
+  modelId: string,
+  explicitType?: string
+): boolean {
+  if (explicitType === 'send' || explicitType === 'return' || explicitType === 'looper') {
+    return true
+  }
+  if (!modelId) return false
+  return /^(?:HD2_(?:FXLoop|Send|Return|Looper)|P35_Looper|VIC_Looper)/i.test(modelId.trim())
+}
+
+/**
+ * Stage 4B: True for dedicated modern high-gain / metal amp heads where un-gated input noise and
+ * cranked pre-amp overdrive Gain cause severe mud, fizz, and noise-floor collapse.
+ */
+export function isModernHighGainAmpModel(modelId: string): boolean {
+  if (!modelId) return false
+  return /^(?:Agoura_Amp(?:EVPanama(?:Red|Blue)|RevvCh(?:4Red|3Purple)|GermanXtraRed|OmegaGrano|Line6Prosecutor|Solid100|Cali2CPlus)|HD2_Amp(?:ANGLMeteor|ArchetypeLead|CaliIVLead|CaliRectifire|DasBenzin(?:Lead|Mega)|EVPanama(?:Red|Blue)|GermanUbersonic|GermanXtraRed|Line6(?:Badonk|Doom|Epic|Fatality|Oblivion)|PVPanama|PVVitriol(?:Crunch|Lead)|PlacaterDirty|RevvGen(?:Purple|Red)|SoloLeadOD))$/i.test(
+    modelId.trim()
+  )
+}
+
+/**
+ * Stage 4B: True for classic pre-amp overdrive / boost tightener pedals (TS808, SD-1, Plumes,
+ * Horizon Precision Drive, Klon/Minotaur, Timmy, Prince of Tone, EP Boost, OD-250).
+ */
+export function isOverdriveTightenerPedal(modelId: string): boolean {
+  if (!modelId) return false
+  return /^(?:HD2_Dist(?:Scream808|StuporOD|HorizonDrive|Pillars|Minotaur|Teemah|HeirApparent|KinkyBoost|TopSecretOD)(?:Mono|Stereo)?|HD2_DM4Screamer)$/i.test(
+    modelId.trim()
+  )
+}
+
+/**
+ * Stage 4D: True only when the user explicitly requests runaway delay self-oscillation or 100% feedback.
+ */
+export function userExplicitlyRequestsDelayOscillation(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:self[-\s]*oscillat|oscillat(?:e|ing|ion)|runaway|infinite\s+feedback|100\s*%\s*feedback|feedback\s*(?:at|to|:|=)\s*(?:1\.0\b|100\b))\b/i.test(
+    userText
+  )
+}
+
+/**
  * Maps an `Agoura_Amp*` or `HD2_Amp*` head to its family-matched verified `HD2_CabMicIr_*WithPan` cab.
  */
 export function resolveMatchingDefaultCabForAmp(
@@ -577,11 +861,26 @@ export function resolveMatchingDefaultCabForAmp(
 ): string {
   const low = ampModelId.toLowerCase()
   let candidate = 'HD2_CabMicIr_4x12BritV30WithPan'
-  if (low.includes('b15')) {
+  if (low.includes('b15') || low.includes('tuckngo')) {
     candidate = 'HD2_CabMicIr_1x15AmpegB15WithPan'
+  } else if (low.includes('calibass') || low.includes('cali400')) {
+    candidate = 'HD2_CabMicIr_6x10CaliPowerWithPan'
+  } else if (low.includes('gcougar')) {
+    candidate = 'HD2_CabMicIr_4x10GardenWithPan'
+  } else if (low.includes('busyone')) {
+    candidate = 'HD2_CabMicIr_1x12EpicenterWithPan'
   } else if (low.includes('agua')) {
     candidate = 'HD2_CabMicIr_4x10AmpegProWithPan'
-  } else if (low.includes('svt') || low.includes('svbeast') || low.includes('ampeg')) {
+  } else if (
+    low.includes('svt') ||
+    low.includes('svbeast') ||
+    low.includes('ampeg') ||
+    low.includes('woodyblue') ||
+    low.includes('delsol') ||
+    low.includes('mandarinbass') ||
+    low.includes('mandarinplus200') ||
+    low.includes('megabass')
+  ) {
     candidate = 'HD2_CabMicIr_8x10SVTAVWithPan'
   } else if (low.includes('a15') || low.includes('essex15')) {
     candidate = 'HD2_CabMicIr_1x12BlueBellWithPan'
@@ -597,7 +896,7 @@ export function resolveMatchingDefaultCabForAmp(
     candidate = 'HD2_CabMicIr_1x12USDeluxeWithPan'
   } else if (low.includes('ussuper')) {
     candidate = 'HD2_CabMicIr_4x10USSuperWithPan'
-  } else if (low.includes('tweed') || low.includes('dripbass')) {
+  } else if (low.includes('tweed') || low.includes('dripbass') || low.includes('dripman')) {
     candidate = 'HD2_CabMicIr_4x10TweedP10RWithPan'
   } else if (low.includes('usdouble') || low.includes('jazz')) {
     candidate = 'HD2_CabMicIr_2x12DoubleC12NWithPan'
@@ -619,7 +918,7 @@ export function resolveMatchingDefaultCabForAmp(
     low.includes('prosecutor')
   ) {
     candidate = 'HD2_CabMicIr_4x12UberV30WithPan'
-  } else if (low.includes('plexi') || low.includes('sl100') || low.includes('megabass')) {
+  } else if (low.includes('plexi') || low.includes('sl100')) {
     candidate = 'HD2_CabMicIr_4x12Greenback25WithPan'
   }
 
@@ -631,16 +930,28 @@ export function resolveMatchingDefaultCabForAmp(
 }
 
 function compareCatalogModels(a: HelixCatalogModel, b: HelixCatalogModel): number {
+  const aInternal = isInternalNonSelectableModel(a.model) ? 1 : 0
+  const bInternal = isInternalNonSelectableModel(b.model) ? 1 : 0
+  if (aInternal !== bInternal) return aInternal - bInternal
+
+  const aDrone = isFreeRunningOscillatorModel(a.model) ? 1 : 0
+  const bDrone = isFreeRunningOscillatorModel(b.model) ? 1 : 0
+  if (aDrone !== bDrone) return aDrone - bDrone
+
   const aPreferred =
     ((a.type === 'amp' || a.category === 'amp') && a.model.startsWith('Agoura_')) ||
     ((a.type === 'cab' || a.category === 'cab') && a.model.endsWith('WithPan'))
       ? 0
-      : 1
+      : isStrippedAmpPreampModel(a.model)
+        ? 2
+        : 1
   const bPreferred =
     ((b.type === 'amp' || b.category === 'amp') && b.model.startsWith('Agoura_')) ||
     ((b.type === 'cab' || b.category === 'cab') && b.model.endsWith('WithPan'))
       ? 0
-      : 1
+      : isStrippedAmpPreampModel(b.model)
+        ? 2
+        : 1
   if (aPreferred !== bPreferred) return aPreferred - bPreferred
 
   const aOcc = a.occurrences ?? 0
@@ -711,6 +1022,8 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['spring', 'flint'], ['spring']],
   [['la-2a', 'dynacomp'], ['lastudio', 'redsqueeze', 'rochester']],
   [['acoustic sim', 'acoustic guitar', 'acoustic simulator', 'piezo', 'jumbo'], ['acousgtrsim']],
+  [['ebow', 'e-bow', 'freakout', 'freqout', 'feedbacker', 'feedback on demand', 'harmonic feedback'], ['feedbacksim']],
+  [['freeze', 'note freeze', 'chord freeze', 'poly sustain', 'polysustain', 'hold chord'], ['polysustain']],
 ]
 
 const NORMALIZED_AMP_KNOB_NAMES = new Set([
@@ -814,6 +1127,34 @@ const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'threshold',
   'q',
   'spring count',
+  'ch vol',
+  'leadmaster',
+  'leaddrive',
+  'normdrv',
+  'brightdrv',
+  'ch1drive',
+  'ch2drive',
+  'oddrive',
+  'odlevel',
+  'mastervol',
+  'volume',
+  'volume1',
+  'sag',
+  'ripple',
+  'hum',
+  'bias',
+  'biasx',
+  'hype',
+  'body',
+  'top',
+  'shimmer',
+  'sensitivity',
+  'peakreduction',
+  'sustain',
+  'blend',
+  'spread',
+  'crossfeed',
+  'wowflutter',
 ])
 
 export function isNormalizedContinuousParam(
@@ -1040,24 +1381,48 @@ export function getSafeDefaultParamValue(
       ? schema.sampleValue
       : undefined
 
+  const lowerParam = paramName.toLowerCase()
   const isAmp = model.type === 'amp' || model.category === 'amp'
   const isCab = model.type === 'cab' || model.category === 'cab'
   const isDelay = model.type === 'delay' || model.category === 'delay'
   const isZeroOcc = (model.occurrences ?? 0) === 0
+  const isNormalizedZeroToOne = minBound === 0 && maxBound === 1
+  const hasPositiveRawDefault =
+    typeof schema.rawDefault === 'number' &&
+    Number.isFinite(schema.rawDefault) &&
+    schema.rawDefault > 0
 
-  if (isAmp && paramName === 'ChVol' && (num === undefined || num === 0)) {
+  if (model.model === 'HX2_ImpulseResponseWithPan') {
+    if (paramName === 'Pan') return 0.5
+    if (paramName === 'Mix') return 1
+    if (paramName === 'LowCut') return 80
+    if (paramName === 'HighCut') return 20100
+    if (paramName === 'Level') return -18
+    if (paramName === 'Delay') return 0
+  }
+
+  if (
+    isAmp &&
+    (lowerParam === 'chvol' || lowerParam === 'ch vol') &&
+    (num === undefined || num === 0)
+  ) {
     num = 0.7
   } else if (isCab && paramName === 'Pan') {
     num = 0.5
   } else if (isCab && paramName === 'Delay' && (num === undefined || num < 0)) {
     num = 0
   } else if (isZeroOcc && (num === undefined || num === 0)) {
-    if (isAmp && paramName === 'Master') {
+    if (
+      isAmp &&
+      (lowerParam === 'master' || lowerParam === 'leadmaster' || lowerParam === 'mastervol')
+    ) {
       num = 0.7
     } else if (
       ['Bass', 'Mid', 'Treble', 'Presence', 'Bias', 'Drive', 'Gain', 'Tone', 'Output'].includes(
         paramName
-      )
+      ) ||
+      (isAmp &&
+        (lowerParam === 'leaddrive' || lowerParam === 'normdrv' || lowerParam === 'brightdrv'))
     ) {
       num = 0.5
     } else if (paramName === 'Mix') {
@@ -1072,6 +1437,17 @@ export function getSafeDefaultParamValue(
       num = 80
     } else if (isCab && paramName === 'HighCut') {
       num = 8500
+    } else if (isNormalizedZeroToOne && NORMALIZED_VOLUME_KNOB_NAMES.has(lowerParam)) {
+      num =
+        hasPositiveRawDefault && (schema.rawDefault as number) >= 0.35
+          ? (schema.rawDefault as number)
+          : 0.65
+    } else if (
+      isNormalizedZeroToOne &&
+      hasPositiveRawDefault &&
+      !(Array.isArray(schema.options) && schema.options.length >= 2)
+    ) {
+      num = schema.rawDefault as number
     }
   }
 
@@ -1112,6 +1488,11 @@ const SEARCH_TOKEN_SYNONYMS: Record<string, string[]> = {
   acousticsim: ['acousgtrsim', 'acoustic'],
   sim: ['sim', 'acousgtrsim', 'feedbacksim'],
   piezo: ['piezo', 'acousgtrsim'],
+  ebow: ['feedbacksim', 'ebow'],
+  feedbacker: ['feedbacksim', 'feedbacker'],
+  freakout: ['feedbacksim', 'freakout'],
+  freqout: ['feedbacksim', 'freqout'],
+  freeze: ['polysustain', 'freeze'],
 }
 
 const VENDOR_PREFIX_SEARCH_TOKENS = new Set([
@@ -1167,9 +1548,11 @@ export function searchModels(
 
   const eligible: Array<{ model: HelixCatalogModel; haystack: string }> = []
   const seenIds = new Set<string>()
+  const directMatchIds = new Set<string>()
   const results: HelixCatalogModel[] = []
 
   for (const m of catalogState.models.values()) {
+    if (q && isInternalNonSelectableModel(m.model)) continue
     if (category && m.category !== category) continue
     if (verifiedOnly && !m.verifiedParams) continue
     if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
@@ -1179,16 +1562,18 @@ export function searchModels(
     const haystack = `${modelLower} ${nameLower} ${basedOnLower} ${m.category.toLowerCase()}`
     eligible.push({ model: m, haystack })
 
+    const isDirectSubstring = Boolean(
+      q && (modelLower.includes(q) || nameLower.includes(q) || basedOnLower.includes(q))
+    )
     if (
       !q ||
-      modelLower.includes(q) ||
-      nameLower.includes(q) ||
-      basedOnLower.includes(q) ||
+      isDirectSubstring ||
       extraTerms.some(
         (term) =>
           modelLower.includes(term) || nameLower.includes(term) || basedOnLower.includes(term)
       )
     ) {
+      if (isDirectSubstring) directMatchIds.add(m.model)
       seenIds.add(m.model)
       results.push(m)
     }
@@ -1229,7 +1614,28 @@ export function searchModels(
     }
   }
 
-  return results.sort(compareCatalogModels)
+  const queryWantsBass =
+    Boolean(q) &&
+    /\b(?:bass|svt|ampeg|aguilar|agua|b[-\s]*15|tuckngo|woody|cougar|800rb|delsol|epicenter|epifani|garden|eden|calipower|cali\s*400)\b/i.test(
+      q
+    ) &&
+    !/\bbassman\b/i.test(q)
+
+  return results.sort((a, b) => {
+    if (directMatchIds.size > 0) {
+      const aDirect = directMatchIds.has(a.model) ? 0 : 1
+      const bDirect = directMatchIds.has(b.model) ? 0 : 1
+      if (aDirect !== bDirect) return aDirect - bDirect
+    }
+    if (q && (category === 'amp' || category === 'cab')) {
+      const aIsBass = category === 'amp' ? isBassAmpModel(a.model) : isBassCabModel(a.model)
+      const bIsBass = category === 'amp' ? isBassAmpModel(b.model) : isBassCabModel(b.model)
+      if (aIsBass !== bIsBass) {
+        return queryWantsBass ? (aIsBass ? -1 : 1) : aIsBass ? 1 : -1
+      }
+    }
+    return compareCatalogModels(a, b)
+  })
 }
 
 export const HELIX_NOTE_SYNC_HINT =
@@ -1407,6 +1813,46 @@ export function resolveSemanticOptionValue(
       }
       if (codeHits.length === 1) {
         matchedIdx = codeHits[0]
+      }
+    }
+  }
+  if (matchedIdx < 0 && model?.model === 'VIC_FeedbackSim') {
+    const cleanTarget = rawVal.toLowerCase().replace(/[^a-z0-9]/g, '')
+    if (paramName === 'FeedbackType') {
+      const fbTypeAlias: Record<string, number> = {
+        octavebelow: 0,
+        suboctave: 0,
+        '1octavebelow': 0,
+        fundamental: 1,
+        octaveup: 2,
+        '1octaveup': 2,
+        octaveandafifth: 3,
+        octaveandafifthup: 3,
+        octave5th: 3,
+        twooctavesup: 4,
+        '2octavesup': 4,
+        midlo: 8,
+        midtolow: 8,
+        hilo: 9,
+        hightolow: 9,
+        fromhightolow: 9,
+        randomtrigger: 10,
+        rndmtrigger: 10,
+        randomonset: 11,
+        rndmonset: 11,
+      }
+      if (cleanTarget in fbTypeAlias) matchedIdx = fbTypeAlias[cleanTarget]
+    } else if (paramName === 'DryCtrl') {
+      if (cleanTarget === 'alwayson' || cleanTarget === 'alwayskill' || cleanTarget === 'ebow') {
+        matchedIdx = 2
+      } else if (cleanTarget === 'onwhenengaged' || cleanTarget === 'engaged') {
+        matchedIdx = 1
+      }
+    } else if (paramName === 'Retrigger') {
+      if (cleanTarget === 'retrigger' || cleanTarget === 'on' || cleanTarget === 'trigger') {
+        matchedIdx = 1
+      } else if (cleanTarget === 'off' || cleanTarget === 'none') {
+        matchedIdx = 0
       }
     }
   }
@@ -1785,6 +2231,32 @@ export function reconcileTimeEffectParams(
       ['Room Size', 'RoomSize'],
     ]
     for (const [fromKey, toKey] of reverbAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+  }
+
+  if (model.model === 'VIC_FeedbackSim') {
+    const fbAliases: Array<[string, string]> = [
+      ['FeedbackGain', 'Gain'],
+      ['Feedback Gain', 'Gain'],
+      ['Feedback Type', 'FeedbackType'],
+      ['Dry Kill', 'DryCtrl'],
+      ['DryKill', 'DryCtrl'],
+      ['Dry Level', 'DryLevel'],
+      ['Silence Threshold', 'SilenceThresh'],
+      ['SilenceThreshold', 'SilenceThresh'],
+      ['Onset Threshold', 'OnsetThresh'],
+      ['OnsetThreshold', 'OnsetThresh'],
+      ['Offset Threshold', 'OffsetThresh'],
+      ['OffsetThreshold', 'OffsetThresh'],
+      ['Re-Trigger', 'Retrigger'],
+      ['ReTrigger', 'Retrigger'],
+      ['Release', 'ReleaseTime'],
+    ]
+    for (const [fromKey, toKey] of fbAliases) {
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
         out[toKey] = out[fromKey]
         delete out[fromKey]

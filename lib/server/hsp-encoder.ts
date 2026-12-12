@@ -10,6 +10,8 @@ import {
   validateHspDocument,
 } from './helix-schema'
 import {
+  isUnsupportedHardwareLoopOrLooperModel,
+  isInternalNonSelectableModel,
   getModel,
   isKnownMonoCollapseFxModel,
   isModelAllowedForVersion,
@@ -208,19 +210,19 @@ const VALID_EXPLICIT_BLOCK_TYPES = new Set<HspBlockType>([
 ])
 
 function inferBlockType(modelId: string, explicit?: HspBlockType): HspBlockType {
-  if (explicit && VALID_EXPLICIT_BLOCK_TYPES.has(explicit)) return explicit
   const entry = getModel(modelId)
   if (entry) {
-    if (entry.type === 'amp' || entry.category === 'amp') return 'amp'
-    if (entry.type === 'cab' || entry.category === 'cab') return 'cab'
     if (entry.type === 'split') return 'split'
     if (entry.type === 'join') return 'join'
+    if (entry.type === 'cab' || entry.category === 'cab') return 'cab'
+    if (entry.type === 'amp' || entry.category === 'amp') return 'amp'
   }
   const lower = modelId.toLowerCase()
-  if (lower.includes('amp') || lower.includes('preamp')) return 'amp'
-  if (lower.includes('cabmicir') || lower.includes('cab')) return 'cab'
   if (lower.includes('split')) return 'split'
   if (lower.includes('join')) return 'join'
+  if (lower.includes('cabmicir') || lower.startsWith('hd2_cab')) return 'cab'
+  if (/(?:^|_)(?:amp|preamp)/i.test(modelId)) return 'amp'
+  if (explicit && VALID_EXPLICIT_BLOCK_TYPES.has(explicit)) return explicit
   return 'fx'
 }
 
@@ -426,6 +428,24 @@ function normalizeIncomingFlowsSpec(
           `Hoisted endpoint model "${blk.modelId}" out of processing blocks[] onto flow ${ep.kind} config.`
         )
         continue
+      }
+      if (isInternalNonSelectableModel(blk.modelId)) {
+        warnings.push(
+          `Omitted internal harness/placeholder block "${blk.modelId}" from signal chain.`
+        )
+        continue
+      }
+      if (isUnsupportedHardwareLoopOrLooperModel(blk.modelId, blk.type)) {
+        warnings.push(
+          `Omitted hardware FX Loop / Looper block "${blk.modelId}" — Helix Stadium Native is a DAW plugin; route external hardware loops or loopers on your DAW track.`
+        )
+        continue
+      }
+      if (blk.dualCabSlot && isInternalNonSelectableModel(blk.dualCabSlot.modelId)) {
+        delete blk.dualCabSlot
+        warnings.push(
+          'Cleared HD2_CabMicIr_NoCab placeholder from dualCabSlot to encode a clean Single Cab.'
+        )
       }
       keptBlocks.push(blk)
     }
@@ -861,6 +881,130 @@ export function encodeHspPreset(
     flowsSpec[fIdx].blocks = cleaned
   }
 
+  // Stage 4C: Auto-bridge >12-column single-flow chains across Path 1A -> Path 2A (`P35_OutputPath2A` -> `C63_InputNone`)
+  // so kitchen-sink prompts never collide at position 12 or fail validateHspDocument.
+  if (spec.topology !== 'wdw' && flowsSpec.length === 1) {
+    const f0 = flowsSpec[0]
+    const f0Blocks = f0.blocks ?? []
+    const normOut0 = f0.outputModelId ? normalizeRoutingModelAlias(f0.outputModelId) : ''
+    const canAutoBridgeToPath2 =
+      !normOut0.startsWith('P35_OutputPath2') &&
+      !f0.path1InputModelId &&
+      !f0.path1OutputModelId
+
+    if (canAutoBridgeToPath2 && f0Blocks.length > 0) {
+      let splitCount0 = 0
+      let joinCount0 = 0
+      let lastJoinIdx = -1
+      let lastSplitIdx = -1
+      f0Blocks.forEach((b, idx) => {
+        const bt = inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type)
+        if (bt === 'split') {
+          splitCount0++
+          lastSplitIdx = idx
+        } else if (bt === 'join') {
+          joinCount0++
+          lastJoinIdx = idx
+        }
+      })
+
+      let bridgeSplitAt = -1
+      if (splitCount0 === 0 && joinCount0 === 0 && f0Blocks.length > 12) {
+        let lastCabIdx = -1
+        let lastAmpIdx = -1
+        f0Blocks.forEach((b, idx) => {
+          const bt = inferBlockType(b.modelId, b.type)
+          if (bt === 'cab') lastCabIdx = idx
+          else if (bt === 'amp') lastAmpIdx = idx
+        })
+        const preferredPivot =
+          lastCabIdx >= 0 ? lastCabIdx + 1 : lastAmpIdx >= 0 ? lastAmpIdx + 1 : 12
+        bridgeSplitAt =
+          preferredPivot >= 1 &&
+          preferredPivot <= 12 &&
+          f0Blocks.length - preferredPivot >= 1 &&
+          f0Blocks.length - preferredPivot <= 12
+            ? preferredPivot
+            : 12
+      } else if (
+        splitCount0 > 0 &&
+        splitCount0 === joinCount0 &&
+        lastJoinIdx > lastSplitIdx
+      ) {
+        let prefixCols = 0
+        let inSpan = false
+        let spanP0 = 0
+        let spanP1 = 0
+        for (let i = 0; i <= lastJoinIdx; i++) {
+          const bt = inferBlockType(
+            normalizeRoutingModelAlias(f0Blocks[i].modelId),
+            f0Blocks[i].type
+          )
+          if (bt === 'split') {
+            inSpan = true
+            spanP0 = 0
+            spanP1 = 0
+            prefixCols += 1
+          } else if (bt === 'join') {
+            if (inSpan) {
+              prefixCols += Math.max(spanP0, spanP1)
+              inSpan = false
+            }
+            prefixCols += 1
+          } else if (inSpan) {
+            if (f0Blocks[i].path === 1) spanP1++
+            else spanP0++
+          } else {
+            prefixCols += 1
+          }
+        }
+        const trailingCount = f0Blocks.length - (lastJoinIdx + 1)
+        if (prefixCols <= 12 && trailingCount > 0 && prefixCols + trailingCount > 12) {
+          const nextAfterJoin = f0Blocks[lastJoinIdx + 1]
+          const nextIsCab =
+            Boolean(nextAfterJoin) &&
+            inferBlockType(nextAfterJoin.modelId, nextAfterJoin.type) === 'cab'
+          if (nextIsCab && prefixCols + 1 <= 12 && trailingCount - 1 <= 12) {
+            bridgeSplitAt = lastJoinIdx + 2
+          } else {
+            const maxKeep = Math.max(0, 12 - prefixCols)
+            const minKeep = Math.max(0, trailingCount - 12)
+            bridgeSplitAt = lastJoinIdx + 1 + Math.min(maxKeep, Math.max(minKeep, maxKeep))
+          }
+        }
+      }
+
+      if (bridgeSplitAt >= 1 && bridgeSplitAt < f0Blocks.length) {
+        const path1Blocks = f0Blocks.slice(0, bridgeSplitAt)
+        const rawOverflow = f0Blocks.slice(bridgeSplitAt)
+        if (rawOverflow.length > 12) {
+          warnings.push(
+            `Trimmed ${rawOverflow.length - 12} excess serial block(s) beyond the 24-block Path 1A -> Path 2A serial ceiling.`
+          )
+        }
+        const path2Blocks = rawOverflow.slice(0, 12).map((b) => ({
+          ...b,
+          path: 0 as const,
+          position: undefined,
+        }))
+        const prevOutModel = f0.outputModelId ?? 'C63_OutputHost'
+        const prevOutParams = f0.outputParams
+        f0.blocks = path1Blocks
+        f0.outputModelId = 'P35_OutputPath2A'
+        f0.outputParams = { gain: 0, pan: 0.5 }
+        flowsSpec.push({
+          inputModelId: 'C63_InputNone',
+          outputModelId: prevOutModel,
+          ...(prevOutParams ? { outputParams: prevOutParams } : {}),
+          blocks: path2Blocks,
+        })
+        warnings.push(
+          `Auto-bridged ${path2Blocks.length} overflow block(s) onto Path 2A (P35_OutputPath2A -> C63_InputNone) to stay within the 12-slot per-path grid limit and balance DSP.`
+        )
+      }
+    }
+  }
+
   if (targetVersion) {
     const versionErrors: string[] = []
     for (const f of flowsSpec) {
@@ -905,6 +1049,8 @@ export function encodeHspPreset(
 
   let resolvedFlow0OutModel = ''
   let resolvedFlow0Path1OutModel = ''
+  let flow0EndStereoPath0 = false
+  let flow0EndStereoPath1 = false
 
   const builtFlows: HspFlow[] = flowsSpec.map((flowSpec, flowIdx) => {
     const flow: HspFlow = {}
@@ -1297,7 +1443,21 @@ export function encodeHspPreset(
         )
       }
 
-      let stereoActive = false
+      let stereoActive =
+        flowIdx === 1 &&
+        (activePath === 0
+          ? ((resolvedFlow0OutModel === 'P35_OutputPath2A' ||
+              resolvedFlow0OutModel === 'P35_OutputPath2A_B') &&
+              flow0EndStereoPath0) ||
+            ((resolvedFlow0Path1OutModel === 'P35_OutputPath2A' ||
+              resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B') &&
+              flow0EndStereoPath1)
+          : ((resolvedFlow0OutModel === 'P35_OutputPath2B' ||
+              resolvedFlow0OutModel === 'P35_OutputPath2A_B') &&
+              flow0EndStereoPath0) ||
+            ((resolvedFlow0Path1OutModel === 'P35_OutputPath2B' ||
+              resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B') &&
+              flow0EndStereoPath1))
       let lastInheritedSplitIdx = -1
       for (const sb of pathBlocks) {
         if (activePath === 1 && splitStereoStates.length > 0) {
@@ -1390,6 +1550,10 @@ export function encodeHspPreset(
           }
         }
       }
+      if (flowIdx === 0) {
+        if (activePath === 0) flow0EndStereoPath0 = stereoActive
+        else flow0EndStereoPath1 = stereoActive
+      }
     }
 
     // Pass 3: Serialize blocks into HspFlow with native dual-cab harness and L/R default pans
@@ -1405,6 +1569,20 @@ export function encodeHspPreset(
         buildHspSlot(effectiveModelId, toParamMap(effectiveModelId, primaryRawParams), isDualCab),
       ]
 
+      const effModelEntry = getModel(effectiveModelId)
+      const rawTrailsKey =
+        !isDualCab && primaryRawParams && typeof primaryRawParams === 'object'
+          ? Object.keys(primaryRawParams).find((k) => k.toLowerCase() === 'trails')
+          : undefined
+      const wantsHarnessTrails =
+        Boolean(rawTrailsKey) &&
+        !(effModelEntry && rawTrailsKey! in effModelEntry.params) &&
+        Boolean(
+          effModelEntry?.harnessParams?.includes('Trails') ||
+            effModelEntry?.category === 'delay' ||
+            effModelEntry?.category === 'reverb' ||
+            effectiveModelId === 'VIC_DelayPolySustain'
+        )
       const harness: HspBlock['harness'] = isDualCab
         ? {
             '@enabled': { value: true },
@@ -1416,9 +1594,16 @@ export function encodeHspPreset(
               upper: { value: true },
             },
           }
-        : {
-            '@enabled': { value: true },
-          }
+        : wantsHarnessTrails
+          ? {
+              '@enabled': { value: true },
+              params: {
+                Trails: { value: Boolean((primaryRawParams as Record<string, unknown>)[rawTrailsKey!]) },
+              },
+            }
+          : {
+              '@enabled': { value: true },
+            }
 
       if (isDualCab && blk.dualCabSlot) {
         const secondaryRawParams = {

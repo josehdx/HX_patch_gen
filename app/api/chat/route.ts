@@ -4,6 +4,7 @@ import {
   formatCompactPresetContextForLocal,
   resolveClarificationFollowUp,
   runChat,
+  selectRelevantPlaybookGuidance,
   stripPresetContext,
   SYSTEM_PROMPT_FULL,
 } from '@/lib/server/ai-tools'
@@ -318,7 +319,7 @@ export async function POST(request: NextRequest) {
       localBaseUrl,
       webSearchMode,
       searxngUrl,
-      systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}`,
+      systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}`,
       currentPresetDocument: currentPresetDocument ?? undefined,
       lockStructure: Boolean(lockStructure),
       targetVersion,

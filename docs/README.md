@@ -20,5 +20,6 @@ When inspecting or modifying `docs/000_Like a Stone.hsp` (or designing new prese
 ## Other Files in `docs/`
 
 - `physics_layer_override_user_prompts.md` — Verification prompts testing soft guitar-physics overrides (`[PHYS-03..09]`) while preserving hard Haas (`0 ms`) and Mono/Stereo channel rules (`[PHYS-01..02]`).
+- `preset_effect_couplings_and_recipes.md` — Runtime-loaded Markdown playbook of `000_Like a Stone` effect couplings, Poly Sustain manual-freeze rules, and Feedbacker/EBow recipes.
 - `jinha_template_for_LM_studio` — Reference Jinja chat template for local LM Studio inference.
 - `test-presets/` — Generated `.hsp` fixtures written and validated by `npm run verify` (`01_Agoura_Rock_SinglePath.hsp`, `02_DualCab_Ambient_Stereo.hsp`, `03_Parallel_Split_Rig.hsp`).
