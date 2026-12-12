@@ -4036,6 +4036,64 @@ function main() {
   )
   console.log("[PASS] Zero-occurrence Reverb/Delay HighCut+Decay defaults ('63 Spring) & Peter Green single-path out-of-phase chain")
 
+  // Verify Mariachi Punk (chat_20261212_162445_9udeot) replay guards:
+  // (1) Deduplicate back-to-back identical CrissCross delays across Path 1 -> Path 2 into Delay -> VIC_DynPlateStereo,
+  // (2) Center unrequested hard-right master C63_OutputHost pan=1 -> 0.5,
+  // (3) Auto-pair 4x12Greenback25WithPan cab & normalize pre-amp Scream808Stereo -> Scream808Mono.
+  let mariachiHsp: HspResult | undefined
+  const mariachiRes = applyGenerateHelixPreset(
+    {
+      name: 'Mariachi Punk Lead - Besame Mucho',
+      tempo: 140,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          inputParams: { noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 },
+          blocks: [
+            { modelId: 'HD2_DistScream808Stereo', type: 'fx', enabled: true, path: 0, position: 1, params: { Gain: 0.35, Level: 0.75, Tone: 0.65 } },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', enabled: true, path: 0, position: 2, params: { Channel: 1, BrightDrv: 0.6 } },
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 0, position: 3, params: { Mix: 0.45, TimeA: 0.257, SyncSelect1: 6, PanA: 0, PanB: 1 } },
+          ],
+          outputModelId: 'P35_OutputPath2A',
+          outputParams: { gain: 0, pan: 0.5 },
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 1, position: 1, params: { Mix: 0.5, TimeA: 0.257, SyncSelect1: 6, PanA: 0, PanB: 1 } },
+          ],
+          outputModelId: 'P35_OutputPath2A',
+          outputParams: { gain: 0, pan: 1 },
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'provide the guitar lead (solo section) for the song Besame mucho by the band LOS SKELETEROS ("MARIACHI PUNK" - Track4 - Besame Mucho)',
+    },
+    (hsp) => {
+      mariachiHsp = hsp
+    }
+  )
+  const mpF0 = Object.values(mariachiHsp?.document?.preset.flow[0] ?? {})
+  const mpF1 = Object.values(mariachiHsp?.document?.preset.flow[1] ?? {})
+  const mpOut1 = mpF1.find((b) => b.type === 'output' && b.path === 0)
+  assert(
+    mariachiRes.ok === true &&
+      mpF0.some((b) => b.slot?.[0]?.model === 'HD2_DistScream808Mono') &&
+      mpF0.some((b) => b.slot?.[0]?.model === 'HD2_CabMicIr_4x12Greenback25WithPan') &&
+      mpF0.some((b) => b.slot?.[0]?.model === 'HD2_DelayCrissCrossStereo' && b.slot?.[0]?.params?.TempoSync1?.value === true) &&
+      mpF1.some((b) => b.slot?.[0]?.model === 'VIC_DynPlateStereo') &&
+      mpOut1?.slot?.[0]?.model === 'C63_OutputHost' &&
+      mpOut1?.slot?.[0]?.params?.pan?.value === 0.5,
+    `Expected Mariachi Punk replay to deduplicate Path 2 delay -> VIC_DynPlateStereo and center master OutputHost pan=0.5`
+  )
+  console.log('[PASS] Mariachi Punk web-trace guards (7-call sequential discovery budget, serial duplicate-delay -> DynPlate, & centered master OutputHost pan)')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 

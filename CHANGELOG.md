@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.28] — 2026-12-12
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.27] — 2026-12-12
 ### Changed
 - Automated pre-commit version bump covering `lib/server/helix-catalog.ts`, `scripts/verify-helix-e2e.ts`.

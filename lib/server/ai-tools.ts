@@ -5899,6 +5899,70 @@ export function enforceStage4ToneSafetyOnFlows(
       }
     }
   })
+
+  // 4D-3: Center unrequested hard-panned single-bus master C63_OutputHost (e.g. flow[1] outputParams.pan=1 on serial Path 1 -> Path 2)
+  const userExplicitlyRequestsOutputPan =
+    /\b(?:hard[-\s]*(?:left|right)|pan(?:ned)?\s+(?:output|host|path|bus|left|right)|l\/r\s+output|dual\s+output)\b/i.test(
+      userIntentText
+    )
+  if (spec.topology !== 'wdw' && !userExplicitlyRequestsOutputPan) {
+    const isSerialTwoFlow =
+      spec.flows.length === 2 &&
+      !spec.flows[0].path1OutputModelId &&
+      !spec.flows[1].path1OutputModelId &&
+      normalizeRoutingModelAlias(spec.flows[0].outputModelId ?? '') === 'P35_OutputPath2A'
+    const singleHostFlow =
+      spec.flows.length === 1 && !spec.flows[0].path1OutputModelId
+        ? spec.flows[0]
+        : isSerialTwoFlow
+          ? spec.flows[1]
+          : undefined
+    if (
+      singleHostFlow?.outputParams &&
+      typeof singleHostFlow.outputParams.pan === 'number' &&
+      Math.abs(singleHostFlow.outputParams.pan - 0.5) >= 0.45
+    ) {
+      singleHostFlow.outputParams = { ...singleHostFlow.outputParams, pan: 0.5 }
+      warnings.push(
+        'Centered master C63_OutputHost pan to 0.5 (was hard-panned on a single stereo output bus without an explicit output-pan request).'
+      )
+    }
+  }
+
+  // 4D-4: Deduplicate identical back-to-back Delay blocks across a serial Path 1 -> Path 2 bridge when Reverb is missing
+  if (spec.topology !== 'wdw' && spec.flows.length === 2) {
+    const [f0, f1] = spec.flows
+    const f0Blocks = f0.blocks ?? []
+    const f1Blocks = f1.blocks ?? []
+    const f0BridgesSerial =
+      !f0.path1OutputModelId &&
+      (normalizeRoutingModelAlias(f0.outputModelId ?? '') === 'P35_OutputPath2A' ||
+        (!f0.outputModelId &&
+          (!f1.inputModelId || normalizeRoutingModelAlias(f1.inputModelId) === 'C63_InputNone')))
+    const presetHasReverb = [...f0Blocks, ...f1Blocks].some(
+      (b) => b && getModel(b.modelId)?.category === 'reverb'
+    )
+    const lastF0 = f0Blocks[f0Blocks.length - 1]
+    const firstF1 = f1Blocks[0]
+    if (
+      f0BridgesSerial &&
+      !presetHasReverb &&
+      lastF0 &&
+      firstF1 &&
+      f1Blocks.length === 1 &&
+      lastF0.modelId === firstF1.modelId &&
+      getModel(lastF0.modelId)?.category === 'delay'
+    ) {
+      const prevModel = firstF1.modelId
+      firstF1.modelId = 'VIC_DynPlateStereo'
+      firstF1.type = 'fx'
+      firstF1.path = 0
+      firstF1.params = { Mix: 0.28, Decay: 1.8, LowCut: 120, HighCut: 6500, Trails: true }
+      warnings.push(
+        `Replaced duplicate cascaded "${prevModel}" on Path 2A with "VIC_DynPlateStereo" (deduplicated serial cross-flow delay into Delay -> Plate Reverb).`
+      )
+    }
+  }
 }
 
 export function applyGenerateHelixPreset(
@@ -6943,6 +7007,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const maxTurns = opts.provider === 'local' ? 16 : 12
   let localWebSearchCalls = 0
   let localDiscoveryTurns = 0
+  let localDiscoveryCalls = 0
   const seenLocalDiscoveryKeys = new Set<string>()
   let localParamTurns = 0
   const seenLocalParamModelIds = new Set<string>()
@@ -7167,7 +7232,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       } else if (
         opts.provider === 'local' &&
         isDiscoveryCall &&
-        (localDiscoveryTurns > 4 ||
+        (localDiscoveryCalls >= 7 ||
           seenLocalDiscoveryKeys.has(`${tc.function.name}:${JSON.stringify(args).toLowerCase()}`))
       ) {
         const dupKey = `${tc.function.name}:${JSON.stringify(args).toLowerCase()}`
@@ -7175,7 +7240,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         output = {
           note: isDuplicateSearch
             ? 'Duplicate model search already executed above—reuse those results and proceed immediately to get_helix_model_params and modify_helix_template / generate_helix_preset.'
-            : 'Model search turn limit reached (4 discovery turns). STOP calling search_helix_models—call get_helix_model_params (if needed) and execute modify_helix_template or generate_helix_preset immediately using the verified models already found.',
+            : 'Model search budget reached (7 searches). STOP calling search_helix_models/list_helix_models—call get_helix_model_params (if needed) and execute modify_helix_template or generate_helix_preset immediately using the verified models already found.',
           models: [],
         }
       } else if (opts.provider === 'local' && tc.function.name === 'get_helix_model_params') {
@@ -7238,6 +7303,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         }
       } else {
         if (opts.provider === 'local' && isDiscoveryCall) {
+          localDiscoveryCalls++
           seenLocalDiscoveryKeys.add(`${tc.function.name}:${JSON.stringify(args).toLowerCase()}`)
         }
         const isSaveTool =
@@ -7344,11 +7410,11 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             finalText = ''
             stopLocalToolLoop = true
           }
-          if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryTurns >= 3) {
+          if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryCalls >= 6) {
             output = {
               ...output,
               budgetNotice:
-                'Discovery budget nearly full—stop searching and proceed immediately to get_helix_model_params and modify_helix_template / generate_helix_preset.',
+                'Discovery budget nearly full (6/7 searches used)—batch any remaining model lookups into get_helix_model_params and call modify_helix_template / generate_helix_preset next.',
             }
           }
         }
