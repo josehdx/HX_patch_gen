@@ -94,7 +94,77 @@ function toParamMap(
   modelId: string,
   rawParams?: Record<string, number | boolean | string>
 ): Record<string, HspParamValue> {
-  const safeInput: Record<string, number | boolean | string> = { ...(rawParams ?? {}) }
+  const routingDefaults: Record<string, number | boolean | string> =
+    modelId === 'P35_AppDSPSplitY'
+      ? { BalanceA: 0.5, BalanceB: 0.5, enable: true }
+      : modelId === 'P35_AppDSPSplitAB'
+        ? { RouteTo: 0.5, enable: true }
+        : modelId === 'P35_AppDSPSplitXOver'
+          ? { Frequency: 650, Reverse: false, enable: true }
+          : modelId === 'P35_AppDSPSplitDyn'
+            ? { Threshold: -30, Attack: 0.01, Decay: 0.2, Reverse: false, enable: true }
+            : modelId === 'P35_AppDSPJoin'
+              ? {
+                  'A Level': 0,
+                  'B Level': 0,
+                  'A Pan': 0.5,
+                  'B Pan': 0.5,
+                  'B Polarity': false,
+                  Level: 0,
+                  enable: true,
+                }
+              : {}
+  const cleanedRaw: Record<string, number | boolean | string> = {}
+  for (const [k, v] of Object.entries(rawParams ?? {})) {
+    if ((v as unknown) === null || v === undefined) continue
+    cleanedRaw[k] = v
+  }
+  if (
+    modelId === 'P35_AppDSPSplitAB' &&
+    cleanedRaw.RouteTo === undefined &&
+    typeof cleanedRaw.BalanceA === 'number' &&
+    typeof cleanedRaw.BalanceB === 'number'
+  ) {
+    const sum = cleanedRaw.BalanceA + cleanedRaw.BalanceB
+    cleanedRaw.RouteTo = sum > 0 ? Number((cleanedRaw.BalanceB / sum).toFixed(4)) : 0.5
+    delete cleanedRaw.BalanceA
+    delete cleanedRaw.BalanceB
+  }
+  const safeInput: Record<string, number | boolean | string> = {
+    ...routingDefaults,
+    ...cleanedRaw,
+  }
+  const mEntry = getModel(modelId)
+  if (mEntry) {
+    const canonByLower = new Map(
+      Object.keys(mEntry.params).map((pk) => [pk.toLowerCase(), pk] as const)
+    )
+    for (const k of Object.keys(safeInput)) {
+      if (k in mEntry.params) continue
+      const kl = k.toLowerCase()
+      if (kl === 'feedback' && 'FeedbackA' in mEntry.params && 'FeedbackB' in mEntry.params) {
+        if (safeInput.FeedbackA === undefined) safeInput.FeedbackA = safeInput[k]
+        if (safeInput.FeedbackB === undefined) safeInput.FeedbackB = safeInput[k]
+        delete safeInput[k]
+        continue
+      }
+      if (kl === 'gate' && 'noiseGate' in mEntry.params && safeInput.noiseGate === undefined) {
+        safeInput.noiseGate = safeInput[k]
+        delete safeInput[k]
+        continue
+      }
+      if (kl === 'level' && 'gain' in mEntry.params && !('Level' in mEntry.params) && safeInput.gain === undefined) {
+        safeInput.gain = safeInput[k]
+        delete safeInput[k]
+        continue
+      }
+      const canonKey = canonByLower.get(kl)
+      if (canonKey && !(canonKey in safeInput)) {
+        safeInput[canonKey] = safeInput[k]
+        delete safeInput[k]
+      }
+    }
+  }
   if (modelId === 'HD2_AmpMatchstickJump' || modelId === 'HD2_AmpMatchstickCh1') {
     if (safeInput.Ch1Drive === 0 && (safeInput.Ch2Drive === undefined || safeInput.Ch2Drive === 0)) {
       safeInput.Ch1Drive = 0.55
@@ -104,6 +174,9 @@ function toParamMap(
     safeInput.Headroom = 0
   }
   const clamped = validateAndClampParams(modelId, safeInput)
+  if (modelId.includes('Delay') && typeof clamped.Headroom === 'number' && clamped.Headroom < 0) {
+    clamped.Headroom = 0
+  }
   const out: Record<string, HspParamValue> = {}
   for (const [k, v] of Object.entries(clamped)) {
     out[k] = { value: v }
@@ -357,6 +430,21 @@ function normalizeIncomingFlowsSpec(
       keptBlocks.push(blk)
     }
     cloned.blocks = keptBlocks
+    const firstRoutingBlk = keptBlocks.find((b) => {
+      const bt = inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type)
+      return bt === 'split' || bt === 'join'
+    })
+    if (
+      firstRoutingBlk &&
+      inferBlockType(normalizeRoutingModelAlias(firstRoutingBlk.modelId), firstRoutingBlk.type) ===
+        'split' &&
+      cloned.path1InputModelId === 'C63_InputHost'
+    ) {
+      delete cloned.path1InputModelId
+      warnings.push(
+        'Cleared redundant path1InputModelId="C63_InputHost" because Path B is fed by an internal Split block.'
+      )
+    }
     flows.push(cloned)
   }
 

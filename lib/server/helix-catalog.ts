@@ -198,6 +198,21 @@ function loadCatalog(): {
       })
       verifiedCount++
     }
+    for (const inputId of ['C63_InputHost', 'C63_InputNone']) {
+      const inp = models.get(inputId)
+      if (inp) {
+        if (inp.params.Trim) {
+          inp.params.Trim.min = -24
+          inp.params.Trim.max = 24
+          inp.params.Trim.unit = 'dB'
+        }
+        if (inp.params.threshold) {
+          inp.params.threshold.min = -96
+          inp.params.threshold.max = 0
+          inp.params.threshold.unit = 'dB'
+        }
+      }
+    }
   }
 
   const semanticsPath = path.join(DATA_DIR, 'stadium-param-semantics.json')
@@ -506,6 +521,113 @@ export function resolveChannelSiblingModel(
   if (!entry || !entry.verifiedParams) return undefined
   if (targetVersion && !isModelAllowedForVersion(entry, targetVersion)) return undefined
   return entry
+}
+
+/**
+ * Returns true when two FX model IDs are direct `*Mono` <-> `*Stereo` channel siblings
+ * (e.g. `HD2_DelayCosmosEchoMono` and `HD2_DelayCosmosEchoStereo`), allowing parameter
+ * values and snapshot/controller assignments to carry across channel-width changes.
+ */
+export function areChannelSiblingModels(modelA: string, modelB: string): boolean {
+  if (!modelA || !modelB || modelA === modelB) return false
+  const toStem = (id: string) =>
+    id.replace(MONO_TOKEN_RE, '__CH__').replace(STEREO_TOKEN_RE, '__CH__')
+  const stemA = toStem(modelA)
+  if (!stemA.includes('__CH__')) return false
+  return stemA === toStem(modelB)
+}
+
+/**
+ * Detects explicit user mentions of the free Helix Stadium Native Intro license tier.
+ */
+export function userMentionsIntroLicense(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:stadium\s+native\s+intro|helix\s+(?:stadium\s+)?intro|intro\s+(?:version|edition|license|tier))\b/i.test(
+    userText
+  )
+}
+
+/**
+ * Official v1.4 manual rule: Helix Stadium Native Intro omits Pitch/Synth, Wah/Filter, and Volume/Pan.
+ */
+export function isModelRestrictedInIntroLicense(modelId: string): boolean {
+  if (!modelId) return false
+  if (/^(?:HD2_VolPan|HD2_DL4AutoVol|HD2_MM4Panner)/i.test(modelId)) return true
+  const entry = catalogState.models.get(modelId)
+  const cat = entry ? entry.category : inferCategory(modelId, 'fx')
+  return cat === 'pitch' || cat === 'synth' || cat === 'wah' || cat === 'filter'
+}
+
+/**
+ * Returns true only when the user explicitly asks to omit a Cab block (e.g. "no cab", "amp only", "external IR").
+ */
+export function userExplicitlyRequestsNoCab(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:no\s+cab(?:inet)?s?|without\s+(?:a\s+)?cab(?:inet)?|amp[-\s]+only|preamp[-\s]+only|add\s+cab\s+block\s*(?:off|disabled|false)|external\s+irs?|own\s+irs?|cabless)\b/i.test(
+    userText
+  )
+}
+
+/**
+ * Maps an `Agoura_Amp*` or `HD2_Amp*` head to its family-matched verified `HD2_CabMicIr_*WithPan` cab.
+ */
+export function resolveMatchingDefaultCabForAmp(
+  ampModelId: string,
+  targetVersion?: string
+): string {
+  const low = ampModelId.toLowerCase()
+  let candidate = 'HD2_CabMicIr_4x12BritV30WithPan'
+  if (low.includes('b15')) {
+    candidate = 'HD2_CabMicIr_1x15AmpegB15WithPan'
+  } else if (low.includes('agua')) {
+    candidate = 'HD2_CabMicIr_4x10AmpegProWithPan'
+  } else if (low.includes('svt') || low.includes('svbeast') || low.includes('ampeg')) {
+    candidate = 'HD2_CabMicIr_8x10SVTAVWithPan'
+  } else if (low.includes('a15') || low.includes('essex15')) {
+    candidate = 'HD2_CabMicIr_1x12BlueBellWithPan'
+  } else if (low.includes('essex') || low.includes('a30') || low.includes('fawn')) {
+    candidate = 'HD2_CabMicIr_2x12SilverBellWithPan'
+  } else if (low.includes('match')) {
+    candidate = 'HD2_CabMicIr_2x12MatchG25WithPan'
+  } else if (low.includes('princess')) {
+    candidate = 'HD2_CabMicIr_1x10USPrincessWithPan'
+  } else if (low.includes('5wtweed') || low.includes('smalltweed') || low.includes('champ')) {
+    candidate = 'HD2_CabMicIr_1x8SmallTweedWithPan'
+  } else if (low.includes('usluxe') || low.includes('usdeluxe') || low.includes('grammatico') || low.includes('fullerton')) {
+    candidate = 'HD2_CabMicIr_1x12USDeluxeWithPan'
+  } else if (low.includes('ussuper')) {
+    candidate = 'HD2_CabMicIr_4x10USSuperWithPan'
+  } else if (low.includes('tweed') || low.includes('dripbass')) {
+    candidate = 'HD2_CabMicIr_4x10TweedP10RWithPan'
+  } else if (low.includes('usdouble') || low.includes('jazz')) {
+    candidate = 'HD2_CabMicIr_2x12DoubleC12NWithPan'
+  } else if (low.includes('whowatt')) {
+    candidate = 'HD2_CabMicIr_4x12WhoWatt100WithPan'
+  } else if (low.includes('mandarin')) {
+    candidate = 'HD2_CabMicIr_4x12MandarinWithPan'
+  } else if (low.includes('solid') || low.includes('solo')) {
+    candidate = 'HD2_CabMicIr_4x12SoloLeadEMWithPan'
+  } else if (low.includes('cali') || low.includes('rectif') || low.includes('2cplus')) {
+    candidate = 'HD2_CabMicIr_4x12CaliV30WithPan'
+  } else if (
+    low.includes('german') ||
+    low.includes('uber') ||
+    low.includes('revv') ||
+    low.includes('panama') ||
+    low.includes('omega') ||
+    low.includes('angl') ||
+    low.includes('prosecutor')
+  ) {
+    candidate = 'HD2_CabMicIr_4x12UberV30WithPan'
+  } else if (low.includes('plexi') || low.includes('sl100') || low.includes('megabass')) {
+    candidate = 'HD2_CabMicIr_4x12Greenback25WithPan'
+  }
+
+  const entry = catalogState.models.get(candidate)
+  if (entry && entry.verifiedParams && (!targetVersion || isModelAllowedForVersion(entry, targetVersion))) {
+    return candidate
+  }
+  return 'HD2_CabMicIr_4x12BritV30WithPan'
 }
 
 function compareCatalogModels(a: HelixCatalogModel, b: HelixCatalogModel): number {

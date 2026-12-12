@@ -7,9 +7,14 @@ import { summarizeToolOutputForLog, writeReplayDebugLog } from '../lib/server/de
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
 import {
+  areChannelSiblingModels,
   getCatalogStats,
   getCountsByVersion,
   getModel,
+  isModelRestrictedInIntroLicense,
+  resolveMatchingDefaultCabForAmp,
+  userExplicitlyRequestsNoCab,
+  userMentionsIntroLicense,
   isNormalizedLevelNegativeDbMistake,
   normalizeRoutingModelAlias,
   reconcileWhammyPitchParams,
@@ -22,6 +27,7 @@ import {
   analyzeDuplicateTargetIntent,
   applyModifyHelixTemplate,
   buildCompactLocalParams,
+  ensureMatchingCabForGeneratedFlows,
   extractFallbackLocalToolCalls,
   stripLocalReasoningTags,
   filterLocalStageToolCalls,
@@ -2928,6 +2934,267 @@ function main() {
     `Expected duplicate slotIndex:1 cab to be dropped leaving 1 dual-cab block, got ${cabBlocksAfterDup.length}`
   )
   console.log('[PASS] v1.9.23 0: blockKey prefix strip & duplicate slotIndex:1 cab guard')
+
+  // Verify v1.9.24 Run 1 & Run 2 log fixes (12-call discovery batching, unrequested EQ/reverb bypass guard,
+  // Join master Level=0 normalization, Join "merge ... hard left and right" pan intent, & Delay Headroom>=0)
+  const nineDiscoveryBatch = filterLocalStageToolCalls(
+    Array.from({ length: 9 }, (_, i) => ({
+      name: 'search_helix_models',
+      arguments: { query: `Model${i}`, category: 'fx' },
+    }))
+  )
+  assert(
+    nineDiscoveryBatch.kept.length === 9 && nineDiscoveryBatch.skipped.length === 0,
+    `Expected 9 parallel search_helix_models calls to execute in 1 batch, got kept=${nineDiscoveryBatch.kept.length}`
+  )
+  assert(
+    userRequestsExplicitJoinPan('merge both wet paths hard left and right into the main stereo output') === true &&
+      userRequestsExplicitJoinPan('Dual cabs panned hard left and hard right, merged before reverb') === false,
+    'Expected userRequestsExplicitJoinPan to allow "merge both wet paths hard left and right" without matching dual-cab panning'
+  )
+
+  let run2ReplayHsp: HspResult | undefined
+  const run2ReplayRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, afterBlockKey: 'b04', model: 'P35_AppDSPSplitY', params: { BalanceA: 0.5, BalanceB: 0.5 } },
+        {
+          flowIndex: 0,
+          path: 1,
+          position: 2,
+          model: 'HD2_DelayCrissCrossStereo',
+          params: { Mix: 1, Level: -4.5, SyncSelect1: 9, TempoSync1: true, PanA: 0, PanB: 1 },
+        },
+        {
+          flowIndex: 0,
+          beforeBlockKey: 'b07',
+          model: 'P35_AppDSPJoin',
+          params: { 'A Level': 0, 'B Level': -3, Level: -6 },
+        },
+      ],
+      updates: [
+        { flowIndex: 0, blockKey: 'b05', enabled: false },
+        { flowIndex: 0, blockKey: 'b06', enabled: false },
+        { flowIndex: 0, blockKey: 'b07', enabled: false },
+      ],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Keep the existing amp and cab untouched, and insert a Y-split right after the cab. Add a stereo delay in parallel on Path B set to 100% wet (kill-dry) at -4.5 dB, and merge Path A and Path B back together (with Path B blended at -3 dB) right before the reverb.',
+    },
+    (hsp) => {
+      run2ReplayHsp = hsp
+    }
+  )
+  const r2Flow0 = run2ReplayHsp?.document?.preset.flow[0] ?? {}
+  const r2Join = Object.values(r2Flow0).find((b) => b.type === 'join')
+  const r2Delay = Object.values(r2Flow0).find(
+    (b) => b.path === 1 && b.slot?.[0]?.model === 'HD2_DelayCrissCrossStereo'
+  )
+  assert(
+    run2ReplayRes.ok === true &&
+      r2Flow0.b05?.['@enabled']?.value === true &&
+      r2Flow0.b06?.['@enabled']?.value === false &&
+      r2Flow0.b07?.['@enabled']?.value === true &&
+      r2Join?.slot?.[0]?.params?.['B Level']?.value === -3 &&
+      r2Join?.slot?.[0]?.params?.Level?.value === 0 &&
+      (Number(r2Delay?.slot?.[0]?.params?.Headroom?.value ?? -1) >= 0),
+    `Expected Run 2 replay to keep b05(EQ) & b07(Reverb) ON, disable b06(old Delay), normalize Join Level=0, & clamp Delay Headroom>=0; got b05=${r2Flow0.b05?.['@enabled']?.value} b06=${r2Flow0.b06?.['@enabled']?.value} b07=${r2Flow0.b07?.['@enabled']?.value} joinLvl=${r2Join?.slot?.[0]?.params?.Level?.value} hdrm=${r2Delay?.slot?.[0]?.params?.Headroom?.value}`
+  )
+  console.log('[PASS] v1.9.24 Run 1 & Run 2 log guards (batching, EQ/reverb bypass protection, Join Level=0, & Delay Headroom>=0)')
+
+  // Verify v1.4 Manual Tone-Building Improvements:
+  // (1) Mono <-> Stereo channel-sibling swap retains tweaked params + snapshots + controller assignments,
+  // (2) Input Gate/Trim exposure, compact context tags, & locked non-structural I/O tuning,
+  // (3) Auto-Cab matching safety net (+ "no cab" opt-out),
+  // (4) Pre-amp *Mono modulation + multi-position EQ encoding, &
+  // (5) Helix Stadium Native Intro license category restriction guard.
+  assert(
+    areChannelSiblingModels('HD2_DelayCosmosEchoMono', 'HD2_DelayCosmosEchoStereo') === true &&
+      areChannelSiblingModels('HD2_DelayCosmosEchoMono', 'HD2_DelayCrissCrossStereo') === false,
+    'Expected areChannelSiblingModels to match only true *Mono <-> *Stereo pairs'
+  )
+
+  // Place HD2_DelayCosmosEchoMono immediately after the single mono Cab (before HX2_EQParametricStereo)
+  // so Pass 2 keeps it Mono prior to testing in-place Mono -> Stereo sibling switching.
+  const monoEchoEnc = encodeHspPreset(
+    {
+      name: 'Mono To Stereo Retention Test',
+      tempo: 120,
+      flows: [
+        {
+          inputParams: { noiseGate: true, threshold: -48, decay: 0.12, Trim: -2.5 },
+          blocks: [
+            { modelId: 'HD2_PhaserScriptModPhaseMono', type: 'fx', params: { Speed: 0.32 } },
+            { modelId: 'HD2_CaliQMono', type: 'fx', params: { Level: 1.5 } },
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', params: { Drive: 0.65 } },
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', params: { Pan: 0.5 } },
+            {
+              modelId: 'HD2_DelayCosmosEchoMono',
+              type: 'fx',
+              params: { Feedback: 0.44, Mix: 0.31, WowFlutter: 0.27 },
+            },
+            { modelId: 'HX2_EQParametricStereo', type: 'fx', params: { LowCut: 85, HighCut: 8200 } },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1'
+  )
+  assert(monoEchoEnc.ok && !!monoEchoEnc.hspString && !!monoEchoEnc.document, 'Expected Mono->Stereo fixture preset to encode')
+  const monoEchoDec = decodeHspString(monoEchoEnc.hspString!)
+  const compactWithGate = formatCompactPresetContextForLocal(monoEchoDec.summary!)
+  const compactGateBlocks = (compactWithGate.blocks as string[]) ?? []
+  assert(
+    compactGateBlocks.some((l) => l.includes('C63_InputHost(') && l.includes('Gate:ON') && l.includes('Thresh:-48dB') && l.includes('Trim:-2.5dB')),
+    `Expected compact preset context to expose active Input Gate & Trim, got ${JSON.stringify(compactGateBlocks[0])}`
+  )
+
+  // Attach snapshot & MIDI controller metadata on HD2_DelayCosmosEchoMono and verify retention when switching to Stereo
+  const echoDoc = structuredClone(monoEchoEnc.document!)
+  const echoBlkEntry = Object.entries(echoDoc.preset.flow[0]).find(
+    ([, b]) => b.slot?.[0]?.model === 'HD2_DelayCosmosEchoMono'
+  )
+  assert(Boolean(echoBlkEntry), 'Expected HD2_DelayCosmosEchoMono block right after single cab')
+  const echoKey = echoBlkEntry![0]
+  echoDoc.preset.flow[0][echoKey].slot[0].params.Feedback = {
+    value: 0.44,
+    controller: { midiCC: 21 },
+    snapshots: [0.44, 0.55, 0.3, 0.6, 0.44, 0.44, 0.44, 0.44],
+  }
+
+  let stereoSwapHsp: HspResult | undefined
+  const stereoSwapRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: echoKey, model: 'HD2_DelayCosmosEchoStereo' }],
+    },
+    {
+      currentPresetDocument: echoDoc,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Switch the Cosmos Echo delay to its stereo version without losing my settings.',
+    },
+    (hsp) => {
+      stereoSwapHsp = hsp
+    }
+  )
+  const swappedEchoSlot = stereoSwapHsp?.document?.preset.flow[0]?.[echoKey]?.slot?.[0]
+  assert(
+    stereoSwapRes.ok === true &&
+      swappedEchoSlot?.model === 'HD2_DelayCosmosEchoStereo' &&
+      Math.abs(Number(swappedEchoSlot?.params?.Feedback?.value ?? 0) - 0.44) < 1e-4 &&
+      Math.abs(Number(swappedEchoSlot?.params?.Mix?.value ?? 0) - 0.31) < 1e-4 &&
+      Math.abs(Number(swappedEchoSlot?.params?.WowFlutter?.value ?? 0) - 0.27) < 1e-4 &&
+      (swappedEchoSlot?.params?.Feedback?.controller as { midiCC?: number } | undefined)?.midiCC === 21 &&
+      Array.isArray(swappedEchoSlot?.params?.Feedback?.snapshots),
+    `Expected Mono->Stereo Cosmos Echo switch to retain Feedback/Mix/WowFlutter + MIDI controller + snapshots, got ${JSON.stringify(swappedEchoSlot)}`
+  )
+
+  // Verify locked non-structural Input Gate/Trim & Output gain tuning succeeds while blocking bypass/pan edits
+  let lockedIoHsp: HspResult | undefined
+  const lockedIoRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: 'b00', enabled: false, params: { Gate: true, Threshold: -42, Trim: -3 } },
+        { flowIndex: 0, blockKey: 'b01', enabled: false, params: { Level: -2.5, pan: 0.0 } },
+      ],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Tighten the input noise gate at -42 dB with -3 dB input trim and lower output level to -2.5 dB.',
+    },
+    (hsp) => {
+      lockedIoHsp = hsp
+    }
+  )
+  const lockedIn0 = lockedIoHsp?.document?.preset.flow[0]?.b00
+  const lockedOut0 = lockedIoHsp?.document?.preset.flow[0]?.b01
+  assert(
+    lockedIoRes.ok === true &&
+      lockedIn0?.['@enabled']?.value === true &&
+      lockedIn0?.slot?.[0]?.params?.noiseGate?.value === true &&
+      lockedIn0?.slot?.[0]?.params?.threshold?.value === -42 &&
+      lockedIn0?.slot?.[0]?.params?.Trim?.value === -3 &&
+      lockedOut0?.['@enabled']?.value === true &&
+      lockedOut0?.slot?.[0]?.params?.gain?.value === -2.5 &&
+      lockedOut0?.slot?.[0]?.params?.pan?.value === 0.5,
+    `Expected locked I/O non-structural Gate/Trim/gain tuning to apply while blocking bypass & pan, got in=${JSON.stringify(lockedIn0)} out=${JSON.stringify(lockedOut0)}`
+  )
+
+  // Verify Auto-Cab matching safety net & "no cab" opt-out
+  const autoCabWarnings: string[] = []
+  const ampOnlySpec = {
+    name: 'Princess Clean AutoCab',
+    flows: [{ blocks: [{ modelId: 'Agoura_AmpUSPrincess76', type: 'amp' as const }] }],
+  }
+  ensureMatchingCabForGeneratedFlows(
+    ampOnlySpec,
+    'Build a clean Princeton Reverb tone',
+    '1.3.3.1',
+    autoCabWarnings
+  )
+  assert(
+    ampOnlySpec.flows[0].blocks.length === 2 &&
+      ampOnlySpec.flows[0].blocks[1].modelId === 'HD2_CabMicIr_1x10USPrincessWithPan' &&
+      resolveMatchingDefaultCabForAmp('Agoura_AmpBritPlexi', '1.3.3.1') === 'HD2_CabMicIr_4x12Greenback25WithPan',
+    `Expected ensureMatchingCabForGeneratedFlows to pair Agoura_AmpUSPrincess76 with 1x10USPrincessWithPan, got ${JSON.stringify(ampOnlySpec.flows[0].blocks)}`
+  )
+
+  const noCabSpec = {
+    name: 'External IR Direct Head',
+    flows: [{ blocks: [{ modelId: 'Agoura_AmpBrit2203MV', type: 'amp' as const }] }],
+  }
+  ensureMatchingCabForGeneratedFlows(
+    noCabSpec,
+    'Build a JCM800 amp only preset with no cab for my external IR loader',
+    '1.3.3.1',
+    autoCabWarnings
+  )
+  assert(
+    userExplicitlyRequestsNoCab('amp only preset with no cab') === true &&
+      noCabSpec.flows[0].blocks.length === 1,
+    'Expected explicit "no cab / amp only" prompt to skip auto-Cab insertion'
+  )
+
+  // Verify Helix Stadium Native Intro license restriction guard
+  assert(
+    userMentionsIntroLicense('I am using the Helix Stadium Native Intro version') === true &&
+      isModelRestrictedInIntroLicense('L6SPB_PolyWham') === true &&
+      isModelRestrictedInIntroLicense('HD2_WahChromeMono') === true &&
+      isModelRestrictedInIntroLicense('HD2_VolPanVolStereo') === true &&
+      isModelRestrictedInIntroLicense('Agoura_AmpBrit2203MV') === false,
+    'Expected Intro license helpers to flag Pitch/Synth, Wah/Filter, and Volume/Pan while allowing Amps/Delays/Reverbs'
+  )
+  let introEditHsp: HspResult | undefined
+  const introEditRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: 'b02', model: 'HD2_WahChromeMono' }],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Adapt this preset for Helix Stadium Native Intro version.',
+    },
+    (hsp) => {
+      introEditHsp = hsp
+    }
+  )
+  assert(
+    introEditRes.ok === true &&
+      introEditHsp?.document?.preset.flow[0]?.b02?.slot?.[0]?.model === 'HD2_DistMinotaurMono',
+    `Expected Intro license guard to block restricted HD2_WahChromeMono model swap, got ${introEditHsp?.document?.preset.flow[0]?.b02?.slot?.[0]?.model}`
+  )
+  console.log('[PASS] v1.4 manual rules (Mono<->Stereo param/snapshot retention, Input Gate/Trim, Auto-Cab, Pre-Mod/Multi-EQ, & Intro license guard)')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
