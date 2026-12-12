@@ -2027,7 +2027,9 @@ export function applyModifyHelixTemplate(
       if (!rawRem || typeof rawRem !== 'object' || Array.isArray(rawRem)) continue
       const rem = rawRem as { flowIndex?: number; blockKey?: string }
       const fIdx = typeof rem.flowIndex === 'number' ? rem.flowIndex : 0
-      const bKey = String(rem.blockKey ?? '').trim()
+      const bKey = String(rem.blockKey ?? '')
+        .trim()
+        .replace(/^\d+:/, '')
       if (lockStructure) {
         skippedStructuralEdits.push(
           `Skipped removing block ${fIdx}:${bKey} while lockStructure=true`
@@ -2108,11 +2110,15 @@ export function applyModifyHelixTemplate(
       const pathBlocks = Object.values(fl)
         .filter((b) => b.path === targetPath && b.position >= 1 && b.position <= 12)
         .sort((a, b) => a.position - b.position)
+      const normAfterKey =
+        typeof ins.afterBlockKey === 'string' ? ins.afterBlockKey.trim().replace(/^\d+:/, '') : ''
+      const normBeforeKey =
+        typeof ins.beforeBlockKey === 'string' ? ins.beforeBlockKey.trim().replace(/^\d+:/, '') : ''
       let insertPos: number
-      if (typeof ins.afterBlockKey === 'string' && fl[ins.afterBlockKey]) {
-        insertPos = Math.max(1, Math.min(12, fl[ins.afterBlockKey].position + 1))
-      } else if (typeof ins.beforeBlockKey === 'string' && fl[ins.beforeBlockKey]) {
-        insertPos = Math.max(1, Math.min(12, fl[ins.beforeBlockKey].position))
+      if (normAfterKey && fl[normAfterKey]) {
+        insertPos = Math.max(1, Math.min(12, fl[normAfterKey].position + 1))
+      } else if (normBeforeKey && fl[normBeforeKey]) {
+        insertPos = Math.max(1, Math.min(12, fl[normBeforeKey].position))
       } else if (typeof ins.position === 'number' && Number.isFinite(ins.position)) {
         insertPos = Math.max(1, Math.min(12, Math.round(ins.position)))
       } else {
@@ -2374,6 +2380,9 @@ export function applyModifyHelixTemplate(
       const clone = { ...(upd as Record<string, unknown>) }
       const flowIdx = typeof clone.flowIndex === 'number' ? clone.flowIndex : 0
       const blockKey = String(clone.blockKey ?? '')
+        .trim()
+        .replace(/^\d+:/, '')
+      clone.blockKey = blockKey
       const targetBlock = doc.preset.flow[flowIdx]?.[blockKey]
       const isDualCab =
         targetBlock?.type === 'cab' &&
@@ -4426,6 +4435,20 @@ async function executeHelixToolCore(
         : stripPresetContext(opts.latestUserMessage ?? '')
     if (!spec.topology && userRequestsWdwTopology(genUserIntentText)) {
       spec.topology = 'wdw'
+    }
+    const wantsPath1IntoPath2 =
+      /\b(?:path\s*1|flow\s*1)\b[\s\S]{0,60}\b(?:into|to|feeds?)\b[\s\S]{0,40}\b(?:path\s*2|flow\s*2)\b/i.test(
+        genUserIntentText
+      )
+    if (wantsPath1IntoPath2 && Array.isArray(spec.flows) && spec.flows.length >= 2) {
+      const f0Rec = spec.flows[0] as unknown as Record<string, unknown>
+      const f1Rec = spec.flows[1] as unknown as Record<string, unknown>
+      if (!f0Rec.outputModelId || String(f0Rec.outputModelId) === 'C63_OutputHost') {
+        f0Rec.outputModelId = 'P35_OutputPath2A'
+      }
+      if (String(f1Rec.inputModelId ?? '') === 'C63_InputHost') {
+        f1Rec.inputModelId = 'C63_InputNone'
+      }
     }
     if (spec.topology === 'wdw') {
       const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)

@@ -94,7 +94,16 @@ function toParamMap(
   modelId: string,
   rawParams?: Record<string, number | boolean | string>
 ): Record<string, HspParamValue> {
-  const clamped = validateAndClampParams(modelId, rawParams ?? {})
+  const safeInput: Record<string, number | boolean | string> = { ...(rawParams ?? {}) }
+  if (modelId === 'HD2_AmpMatchstickJump' || modelId === 'HD2_AmpMatchstickCh1') {
+    if (safeInput.Ch1Drive === 0 && (safeInput.Ch2Drive === undefined || safeInput.Ch2Drive === 0)) {
+      safeInput.Ch1Drive = 0.55
+    }
+  }
+  if (modelId.includes('Delay') && typeof safeInput.Headroom === 'number' && safeInput.Headroom < 0) {
+    safeInput.Headroom = 0
+  }
+  const clamped = validateAndClampParams(modelId, safeInput)
   const out: Record<string, HspParamValue> = {}
   for (const [k, v] of Object.entries(clamped)) {
     out[k] = { value: v }
@@ -719,6 +728,20 @@ export function encodeHspPreset(
       if (bType === 'cab' && !blk.dualCabSlot && cleaned.length > 0) {
         const blkPath = blk.path === 1 ? 1 : 0
         const rawSlotIdx = (blk as unknown as { slotIndex?: unknown }).slotIndex
+        if (rawSlotIdx === 1 || rawSlotIdx === '1') {
+          const prevWithDual = [...cleaned]
+            .reverse()
+            .find((prev) => inferBlockType(prev.modelId, prev.type) === 'cab' && Boolean(prev.dualCabSlot))
+          if (
+            prevWithDual &&
+            (prevWithDual.dualCabSlot?.modelId === blk.modelId || prevWithDual.modelId === blk.modelId)
+          ) {
+            warnings.push(
+              `Dropped duplicate slotIndex:1 cab "${blk.modelId}" already attached as dualCabSlot on "${prevWithDual.modelId}".`
+            )
+            continue
+          }
+        }
         let mateIdx = -1
         for (let k = cleaned.length - 1; k >= 0; k--) {
           const prev = cleaned[k]

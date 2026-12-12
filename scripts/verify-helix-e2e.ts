@@ -2881,6 +2881,54 @@ function main() {
     `[PASS] v${versionTxt} starter-template suite (CHANGELOG, .env.example, debug-logger, doctor, replay, 4-path I/O, physics prompts, UI badge/resize, & HX_dir_structure.txt)`
   )
 
+  // Verify v1.9.23 guards: strip "0:" blockKey prefixes in modify_helix_template & drop duplicate slotIndex:1 cab
+  let v1923ModHsp: HspResult | undefined
+  const v1923ModRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, afterBlockKey: '0:b04', model: 'P35_AppDSPSplitY', enabled: true },
+        { flowIndex: 0, path: 1, position: 5, model: 'HD2_DelayCosmosEchoStereo', enabled: true, params: { Mix: 1, Level: -4.5 } },
+        { flowIndex: 0, beforeBlockKey: '0:b07', model: 'P35_AppDSPJoin', enabled: true, params: { 'A Level': 0, 'B Level': -3 } },
+      ],
+      updates: [{ flowIndex: 0, blockKey: '0:b06', enabled: false }],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Keep amp and cab untouched, insert Y-split after cab, parallel 100% wet delay at -4.5 dB, merge at -3 dB before reverb.',
+    },
+    (hsp) => {
+      v1923ModHsp = hsp
+    }
+  )
+  assert(
+    v1923ModRes.ok === true && v1923ModHsp?.document?.preset.flow[0]?.b06?.['@enabled']?.value === false,
+    `Expected prefixed "0:b06" update to disable b06 cleanly, got ${v1923ModHsp?.document?.preset.flow[0]?.b06?.['@enabled']?.value}`
+  )
+
+  const dupCabEnc = encodeHspPreset(
+    {
+      name: 'Dup Cab Guard Test',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', params: { Pan: 0 }, dualCabSlot: { modelId: 'HD2_CabMicIr_2x12MatchG25WithPan', params: { Pan: 1, Delay: 0.014 } } },
+            { modelId: 'HD2_CabMicIr_2x12MatchG25WithPan', type: 'cab', params: { Pan: 1, Delay: 0.014 }, ...({ slotIndex: 1 } as Record<string, unknown>) },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1'
+  )
+  const cabBlocksAfterDup = (dupCabEnc.document?.preset.flow[0] ? Object.values(dupCabEnc.document.preset.flow[0]) : []).filter((b) => b.type === 'cab')
+  assert(
+    dupCabEnc.ok && cabBlocksAfterDup.length === 1 && cabBlocksAfterDup[0].slot.length === 2,
+    `Expected duplicate slotIndex:1 cab to be dropped leaving 1 dual-cab block, got ${cabBlocksAfterDup.length}`
+  )
+  console.log('[PASS] v1.9.23 0: blockKey prefix strip & duplicate slotIndex:1 cab guard')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
