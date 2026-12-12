@@ -2768,8 +2768,113 @@ function main() {
     `Expected explicit Merge A/B hard pan request to preserve A Pan=0 & B Pan=1, got ${JSON.stringify(expJoin?.slot?.[0]?.params)}`
   )
 
+  // Verify v1.9.22 guards: (1) block orphan P35_OutputPath2* on 1-flow presets (005916_xelrr4 replay)
+  // and (2) split interleaved [Amp1, Cab1, Amp2, Cab2] all placed on path: 1 across Path 1A/1B (005657 replay)
+  const orphanBridgeDoc = structuredClone(p01Dec.document!)
+  orphanBridgeDoc.preset.flow[0].b01.slot[0].model = 'P35_OutputPath2A'
+  const orphanBridgeVal = validateHspDocument(orphanBridgeDoc)
+  assert(
+    !orphanBridgeVal.valid &&
+      orphanBridgeVal.errors.some((e) => /cross-flow bridge output/i.test(e)),
+    `Expected validateHspDocument to reject P35_OutputPath2A on a 1-flow preset, got ${JSON.stringify(orphanBridgeVal)}`
+  )
+
+  let guarded1FlowOutHsp: HspResult | undefined
+  const guarded1FlowOutRes = applyModifyHelixTemplate(
+    {
+      insertBlocks: [
+        { flowIndex: 0, afterBlockKey: 'b04', model: 'P35_AppDSPSplitY', enabled: true },
+        {
+          flowIndex: 0,
+          path: 1,
+          position: 2,
+          model: 'HD2_DelayCosmosEchoStereo',
+          enabled: true,
+          params: { Mix: 1, Level: -4.5 },
+        },
+        {
+          flowIndex: 0,
+          beforeBlockKey: 'b07',
+          model: 'P35_AppDSPJoin',
+          enabled: true,
+          params: { 'A Level': 0, 'B Level': -3 },
+        },
+      ],
+      updates: [{ flowIndex: 0, blockKey: 'b01', model: 'P35_OutputPath2A' }],
+    },
+    {
+      currentPresetDocument: p01Dec.document,
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Insert a Y-split after the cab, add a 100% wet stereo delay on Path B at -4.5 dB, and merge Path B at -3 dB before reverb.',
+    },
+    (hsp) => {
+      guarded1FlowOutHsp = hsp
+    }
+  )
+  assert(
+    guarded1FlowOutRes.ok === true &&
+      guarded1FlowOutHsp?.document?.preset.flow[0]?.b01?.slot?.[0]?.model === 'C63_OutputHost',
+    `Expected 1-flow b01 output to remain C63_OutputHost (blocking P35_OutputPath2A), got ${guarded1FlowOutHsp?.document?.preset.flow[0]?.b01?.slot?.[0]?.model}`
+  )
+
+  const interleavedDualAmpEnc = encodeHspPreset(
+    {
+      name: 'Two-Path Interleaved AmpCab Replay',
+      tempo: 116,
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          blocks: [
+            { modelId: 'HX2_CompressorKinkyCompMono', type: 'fx', path: 0, position: 1 },
+            { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0, position: 2 },
+            { modelId: 'P35_AppDSPSplitAB', type: 'split', path: 0, position: 3 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputHost',
+          blocks: [
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 1, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', path: 1, position: 2 },
+            { modelId: 'HD2_AmpMatchstickCh1', type: 'amp', path: 1, position: 3 },
+            { modelId: 'HD2_CabMicIr_2x12MatchG25WithPan', type: 'cab', path: 1, position: 4 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 1, position: 5 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 0, position: 1 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 2 },
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 0, position: 3 },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 1, position: 4 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 5 },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1'
+  )
+  assert(
+    interleavedDualAmpEnc.ok && !!interleavedDualAmpEnc.hspString && !!interleavedDualAmpEnc.document,
+    `Expected interleaved Amp+Cab 3-flow rig to encode cleanly, got ${interleavedDualAmpEnc.errors.join('; ')}`
+  )
+  const ilDec = decodeHspString(interleavedDualAmpEnc.hspString!)
+  const ilFlow0Blocks = ilDec.summary?.flows[0]?.blocks ?? []
+  assert(
+    ilDec.ok &&
+      ilDec.summary?.flows.length === 2 &&
+      ilFlow0Blocks.some((b) => b.path === 0 && b.slots[0]?.modelId === 'Agoura_AmpBrit2203MV') &&
+      ilFlow0Blocks.some((b) => b.path === 0 && b.slots[0]?.modelId === 'HD2_CabMicIr_4x12BritV30WithPan') &&
+      ilFlow0Blocks.some((b) => b.path === 1 && b.slots[0]?.modelId === 'HD2_AmpMatchstickCh1') &&
+      ilFlow0Blocks.some((b) => b.path === 1 && b.slots[0]?.modelId === 'HD2_CabMicIr_2x12MatchG25WithPan'),
+    `Expected interleaved [Amp1, Cab1, Amp2, Cab2] on path:1 to split cleanly into Path 1A (Brit2203+4x12V30) and Path 1B (Matchstick+2x12Match), got ${JSON.stringify(ilFlow0Blocks.map((b) => `${b.path}:${b.slots[0]?.modelId}`))}`
+  )
+
   console.log(
-    '[PASS] Qwen 3.5-9B live-trace guards (multi-word search, stringified 4-flow coalescing, trailing-brace flows repair, Path B span clamp, Join centered-pan guard, I/O hoist, Turn-1 insertBlocks, & web gate)'
+    '[PASS] Qwen 3.5-9B live-trace guards (multi-word search, stringified 4-flow coalescing, trailing-brace flows repair, Path B span clamp, Join centered-pan guard, 1-flow bridge output guard, interleaved dual Amp+Cab split, I/O hoist, Turn-1 insertBlocks, & web gate)'
   )
 
   console.log(

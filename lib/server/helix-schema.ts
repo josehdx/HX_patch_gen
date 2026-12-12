@@ -243,6 +243,16 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
         if (block.position !== 13) {
           errors.push(`flow[${flowIdx}].${blockKey} output block must be at position 13`)
         }
+        const outModel = Array.isArray(block.slot) ? block.slot[0]?.model : undefined
+        if (
+          typeof outModel === 'string' &&
+          /^P35_OutputPath2(?:A|B|A_B)$/.test(outModel) &&
+          (p.flow.length < 2 || flowIdx !== 0)
+        ) {
+          errors.push(
+            `flow[${flowIdx}].${blockKey} uses cross-flow bridge output "${outModel}" without a target flow[1] (Path 2)`
+          )
+        }
       } else {
         if (block.position < 1 || block.position > 12) {
           errors.push(`flow[${flowIdx}].${blockKey} (${block.type}) must be at position 1..12`)

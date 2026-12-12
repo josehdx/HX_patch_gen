@@ -254,16 +254,26 @@ function rebalanceClosedDualAmpSpans(blocks: HighLevelBlockSpec[], warnings: str
           if (blocks[k].path === 1) spanP1.push(k)
           else spanP0.push(k)
         }
-        if (
-          spanP0.length === 0 &&
-          spanP1.length >= 2 &&
-          inferBlockType(blocks[spanP1[0]].modelId, blocks[spanP1[0]].type) === 'amp' &&
-          inferBlockType(blocks[spanP1[1]].modelId, blocks[spanP1[1]].type) === 'amp'
-        ) {
-          blocks[spanP1[0]].path = 0
-          warnings.push(
-            `Moved parallel amp "${blocks[spanP1[0]].modelId}" to Path A (path: 0) opposite "${blocks[spanP1[1]].modelId}" on Path B (path: 1).`
-          )
+        if (spanP0.length === 0 && spanP1.length >= 2) {
+          const p1AmpOffsets: number[] = []
+          for (let pos = 0; pos < spanP1.length; pos++) {
+            if (inferBlockType(blocks[spanP1[pos]].modelId, blocks[spanP1[pos]].type) === 'amp') {
+              p1AmpOffsets.push(pos)
+            }
+          }
+          if (p1AmpOffsets.length >= 2) {
+            const splitBeforeOffset = p1AmpOffsets[1]
+            const movedModels: string[] = []
+            for (let pos = 0; pos < splitBeforeOffset; pos++) {
+              const blkIdx = spanP1[pos]
+              blocks[blkIdx].path = 0
+              movedModels.push(blocks[blkIdx].modelId)
+            }
+            const secondAmpModel = blocks[spanP1[splitBeforeOffset]].modelId
+            warnings.push(
+              `Moved parallel branch (${movedModels.join(' -> ')}) to Path A (path: 0) opposite "${secondAmpModel}" on Path B (path: 1).`
+            )
+          }
         }
       }
       splitIdx = -1
@@ -831,8 +841,14 @@ export function encodeHspPreset(
         : 'C63_InputNone'
     const inputModel =
       flowSpec.inputModelId ?? (flowIdx === 0 ? 'C63_InputHost' : defaultFlow1Path0Input)
-    const outputModel =
+    let outputModel =
       flowSpec.outputModelId ?? (bridgesSerialToFlow2 ? 'P35_OutputPath2A' : 'C63_OutputHost')
+    if (/^P35_OutputPath2(?:A|B|A_B)$/.test(outputModel) && (flowsSpec.length < 2 || flowIdx !== 0)) {
+      warnings.push(
+        `Replaced orphan cross-flow output "${outputModel}" on flow[${flowIdx}] with "C63_OutputHost" (no target flow[1]).`
+      )
+      outputModel = 'C63_OutputHost'
+    }
 
     if (flowIdx === 0) {
       resolvedFlow0OutModel = outputModel
@@ -1456,9 +1472,18 @@ export function encodeHspPreset(
         (!flowsSpec[1].inputModelId ||
           flowsSpec[1].inputModelId === 'C63_InputNone' ||
           flowsSpec[1].path1InputModelId === 'C63_InputNone')
-      const resolvedPath1OutModel =
+      let resolvedPath1OutModel =
         flowSpec.path1OutputModelId ??
         (nextFlowUsesBridgeInput && !path1HasBlocks ? 'P35_OutputPath2A' : 'C63_OutputHost')
+      if (
+        /^P35_OutputPath2(?:A|B|A_B)$/.test(resolvedPath1OutModel) &&
+        (flowsSpec.length < 2 || flowIdx !== 0)
+      ) {
+        warnings.push(
+          `Replaced orphan cross-flow path1 output "${resolvedPath1OutModel}" on flow[${flowIdx}] with "C63_OutputHost" (no target flow[1]).`
+        )
+        resolvedPath1OutModel = 'C63_OutputHost'
+      }
 
       if (flowIdx === 0) {
         resolvedFlow0Path1OutModel = resolvedPath1OutModel

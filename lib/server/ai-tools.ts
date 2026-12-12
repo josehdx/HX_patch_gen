@@ -3345,6 +3345,17 @@ export function applyModifyHelixTemplate(
           continue
         }
 
+        if (
+          block.type === 'output' &&
+          /^P35_OutputPath2(?:A|B|A_B)$/.test(resolvedNextModelId) &&
+          (doc.preset.flow.length < 2 || flowIdx !== 0)
+        ) {
+          skippedStructuralEdits.push(
+            `Rejected cross-flow output "${resolvedNextModelId}" on ${flowIdx}:${blockKey} (preset has ${doc.preset.flow.length} flow${doc.preset.flow.length === 1 ? '' : 's'}; kept "${targetSlot.model}")`
+          )
+          continue
+        }
+
         if (block.type === 'fx') {
           const hasDownstreamAmp = Object.values(flow).some(
             (b) => b.path === block.path && b.position > block.position && b.type === 'amp'
