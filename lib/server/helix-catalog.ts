@@ -402,6 +402,18 @@ function loadCatalog(): {
       displayName: 'Studio Tube Pre',
       basedOn: 'Requisite Y7 Mic Preamp',
     },
+    HD2_Reverb63SpringStereo: { displayName: "'63 Spring", basedOn: '1963 Fender Spring Reverb' },
+    HD2_ReverbSpringStereo: { displayName: 'Spring', basedOn: 'Studio Spring Reverb' },
+    HD2_ReverbPlateStereo: { displayName: 'Plate', basedOn: 'Studio Plate Reverb' },
+    HD2_ReverbHallStereo: { displayName: 'Hall', basedOn: 'Concert Hall Reverb' },
+    HD2_ReverbRoomStereo: { displayName: 'Room', basedOn: 'Studio Room Reverb' },
+    HD2_ReverbChamberStereo: { displayName: 'Chamber', basedOn: 'Echo Chamber Reverb' },
+    HD2_ReverbCaveStereo: { displayName: 'Cave', basedOn: 'Cavernous Reverb' },
+    HD2_ReverbDuckingStereo: { displayName: 'Ducking', basedOn: 'Dynamic Ducking Reverb' },
+    HD2_ReverbEchoStereo: { displayName: 'Echo', basedOn: 'Echo Space Reverb' },
+    HD2_ReverbOctoStereo: { displayName: 'Octo', basedOn: 'Octave Shimmer Reverb' },
+    HD2_ReverbParticleStereo: { displayName: 'Particle Verb', basedOn: 'Line 6 Original' },
+    HD2_ReverbTileStereo: { displayName: 'Tile', basedOn: 'Tiled Room Reverb' },
   }
 
   const localMonoRe = /Mono(?=$|_|V\d)/
@@ -614,7 +626,11 @@ export function isKnownMonoCollapseFxModel(modelId: string): boolean {
  */
 export function isInternalNonSelectableModel(modelId: string): boolean {
   if (!modelId) return false
-  return /^P35_App.*Harness/i.test(modelId) || modelId === 'HD2_CabMicIr_NoCab'
+  return (
+    /^P35_App.*Harness/i.test(modelId) ||
+    /^HD2_AppNullModel/i.test(modelId) ||
+    modelId === 'HD2_CabMicIr_NoCab'
+  )
 }
 
 export function resolveChannelSiblingModel(
@@ -1385,6 +1401,7 @@ export function getSafeDefaultParamValue(
   const isAmp = model.type === 'amp' || model.category === 'amp'
   const isCab = model.type === 'cab' || model.category === 'cab'
   const isDelay = model.type === 'delay' || model.category === 'delay'
+  const isReverb = model.type === 'reverb' || model.category === 'reverb'
   const isZeroOcc = (model.occurrences ?? 0) === 0
   const isNormalizedZeroToOne = minBound === 0 && maxBound === 1
   const hasPositiveRawDefault =
@@ -1429,14 +1446,41 @@ export function getSafeDefaultParamValue(
       num = 0.35
     } else if (paramName === 'Feedback') {
       num = 0.3
-    } else if (isDelay && paramName === 'Time') {
-      num = 0.4
+    } else if (isDelay && (paramName === 'Time' || paramName === 'TimeA' || paramName === 'TimeB')) {
+      num = hasPositiveRawDefault
+        ? (schema.rawDefault as number)
+        : paramName === 'TimeB'
+          ? 0.5
+          : 0.4
+    } else if (isReverb && (paramName === 'Decay' || paramName === 'Dwell')) {
+      num = hasPositiveRawDefault
+        ? (schema.rawDefault as number)
+        : typeof maxBound === 'number' && maxBound > 1
+          ? 2.2
+          : 0.5
     } else if (isCab && paramName === 'Distance') {
       num = 2.5
     } else if (isCab && paramName === 'LowCut') {
       num = 80
     } else if (isCab && paramName === 'HighCut') {
       num = 8500
+    } else if (
+      (isReverb || isDelay) &&
+      paramName === 'LowCut' &&
+      typeof maxBound === 'number' &&
+      maxBound >= 200
+    ) {
+      num =
+        hasPositiveRawDefault && (schema.rawDefault as number) >= 20
+          ? (schema.rawDefault as number)
+          : isReverb
+            ? 100
+            : 80
+    } else if (paramName === 'HighCut' && typeof maxBound === 'number' && maxBound >= 1000) {
+      num =
+        hasPositiveRawDefault && (schema.rawDefault as number) >= 1000
+          ? (schema.rawDefault as number)
+          : 8000
     } else if (isNormalizedZeroToOne && NORMALIZED_VOLUME_KNOB_NAMES.has(lowerParam)) {
       num =
         hasPositiveRawDefault && (schema.rawDefault as number) >= 0.35

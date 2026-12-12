@@ -3969,6 +3969,73 @@ function main() {
   )
   console.log('[PASS] Playbook Stage B (Poly Sustain OFF-by-default freeze, Feedbacker EBow/On-Demand, chat usage notes, & all 000_Like a Stone couplings)')
 
+  // Verify zero-occurrence Reverb/Delay HighCut, LowCut, & Decay defaults (e.g. HD2_Reverb63SpringStereo in Peter Green blues rig)
+  const spring63Defaults = validateAndClampParams('HD2_Reverb63SpringStereo', {})
+  assert(
+    getModel('HD2_Reverb63SpringStereo')?.displayName === "'63 Spring" &&
+      isInternalNonSelectableModel('HD2_AppNullModelMono') === true &&
+      Math.abs(Number(spring63Defaults.Decay ?? 0) - 0.5) < 1e-4 &&
+      Math.abs(Number(spring63Defaults.Mix ?? 0) - 0.35) < 1e-4 &&
+      Number(spring63Defaults.LowCut ?? 0) >= 80 &&
+      Number(spring63Defaults.HighCut ?? 0) >= 6000,
+    `Expected HD2_Reverb63SpringStereo non-muffled defaults (Decay=0.5, Mix=0.35, LowCut=100, HighCut=8000), got ${JSON.stringify(spring63Defaults)}`
+  )
+
+  let peterGreenHsp: HspResult | undefined
+  const peterGreenRes = applyGenerateHelixPreset(
+    {
+      name: 'Peter Green Out-of-Phase Blues',
+      tempo: 88,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HX2_CompressorLAStudioCompMono', type: 'fx', params: { PeakReduction: 0.45, Gain: 0.5 } },
+            { modelId: 'HD2_WahFasselMono', type: 'fx', params: { Pedal: 0.5, Mix: 1.0 } },
+            {
+              modelId: 'HX2_EQParametricMono',
+              type: 'fx',
+              params: { LowFreq: 420, LowGain: -3.5, LowQ: 1.8, MidFreq: 1400, MidGain: 2.5, MidQ: 1.4 },
+            },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', params: { NormDrv: 0.32, BrightDrv: 0.38 } },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              params: { Pan: 0, LowCut: 140, HighCut: 6500 },
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_2x12BlueBellWithPan',
+                params: { Pan: 1, Delay: 12, LowCut: 140, HighCut: 6500 },
+              },
+            },
+            { modelId: 'HD2_Reverb63SpringStereo', type: 'fx', params: { Mix: 0.28 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Create a Peter Green out-of-phase Les Paul style blues preset from scratch in a single serial path (Flow 0, path 0). Do NOT use a parallel split or polarity flip.',
+    },
+    (hsp) => {
+      peterGreenHsp = hsp
+    }
+  )
+  const pgFl0 = Object.values(peterGreenHsp?.document?.preset.flow[0] ?? {})
+  const pgSpring = pgFl0.find((b) => b.slot?.[0]?.model === 'HD2_Reverb63SpringStereo')
+  const pgCab = pgFl0.find((b) => b.type === 'cab')
+  assert(
+    peterGreenRes.ok === true &&
+      peterGreenHsp?.summary.flows.length === 1 &&
+      !pgFl0.some((b) => b.type === 'split' || b.type === 'join') &&
+      Math.abs(Number(pgCab?.slot?.[1]?.params?.Delay?.value ?? 0) - 0.012) < 1e-4 &&
+      Number(pgSpring?.slot?.[0]?.params?.Decay?.value ?? 0) >= 0.45 &&
+      Number(pgSpring?.slot?.[0]?.params?.HighCut?.value ?? 0) >= 6000,
+    `Expected Peter Green single-path preset to encode 12ms Haas cab & open 8kHz '63 Spring reverb, got ${JSON.stringify(pgSpring?.slot?.[0]?.params)}`
+  )
+  console.log("[PASS] Zero-occurrence Reverb/Delay HighCut+Decay defaults ('63 Spring) & Peter Green single-path out-of-phase chain")
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
