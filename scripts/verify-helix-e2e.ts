@@ -25,6 +25,7 @@ import {
 } from '../lib/server/helix-catalog'
 import {
   analyzeDuplicateTargetIntent,
+  applyGenerateHelixPreset,
   applyModifyHelixTemplate,
   buildCompactLocalParams,
   ensureMatchingCabForGeneratedFlows,
@@ -3195,6 +3196,124 @@ function main() {
     `Expected Intro license guard to block restricted HD2_WahChromeMono model swap, got ${introEditHsp?.document?.preset.flow[0]?.b02?.slot?.[0]?.model}`
   )
   console.log('[PASS] v1.4 manual rules (Mono<->Stereo param/snapshot retention, Input Gate/Trim, Auto-Cab, Pre-Mod/Multi-EQ, & Intro license guard)')
+
+  // Verify Acoustic Sim discovery & direct preset generation + applyGenerateHelixPreset replay parity
+  const acousSimHits = searchModels('Acoustic Sim', undefined, true, '1.3.3.1').map((m) => m.model)
+  const acousGtrHits = searchModels('acoustic guitar', undefined, true, '1.3.3.1').map((m) => m.model)
+  assert(
+    acousSimHits.includes('L6SPB_AcousGtrSimStereo') &&
+      acousSimHits.includes('L6SPB_AcousGtrSimMono') &&
+      acousGtrHits[0] === 'L6SPB_AcousGtrSimStereo',
+    `Expected Acoustic Sim searches to surface L6SPB_AcousGtrSimStereo/Mono first, got sim=[${acousSimHits.join(', ')}] gtr=[${acousGtrHits.join(', ')}]`
+  )
+
+  let acousDirectHsp: HspResult | undefined
+  const acousDirectRes = applyGenerateHelixPreset(
+    {
+      name: 'Direct Jumbo Acoustic',
+      tempo: 100,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HX2_CompressorLAStudioCompMono', type: 'fx', params: { PeakReduction: 0.35 } },
+            { modelId: 'L6SPB_AcousGtrSimStereo', type: 'fx', params: { Mode: 'Jumbo', Body: 0.55, Top: 0.65, Shimmer: 0.35 } },
+            { modelId: 'HX2_EQParametricStereo', type: 'fx', params: { LowCut: 90, HighCut: 12000 } },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', params: { Mix: 0.28, Decay: 2.2 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a direct stereo acoustic guitar preset with the Acoustic Sim block in Jumbo mode.',
+    },
+    (hsp) => {
+      acousDirectHsp = hsp
+    }
+  )
+  const acousFl0 = acousDirectHsp?.document?.preset.flow[0] ?? {}
+  const acousSimBlk = Object.values(acousFl0).find((b) => b.slot?.[0]?.model === 'L6SPB_AcousGtrSimStereo')
+  assert(
+    acousDirectRes.ok === true &&
+      acousSimBlk?.slot?.[0]?.params?.Mode?.value === 1 &&
+      !Object.values(acousFl0).some((b) => b.type === 'amp' || b.type === 'cab'),
+    `Expected direct Acoustic Sim preset to resolve Mode="Jumbo"(1) with zero auto-injected amp/cab, got ${JSON.stringify(acousDirectRes)}`
+  )
+
+  // Verify applyGenerateHelixPreset replay parity on Run 1 Flow 2 (SyncSelect2=8 dotted-8th + Join Level=0 while preserving A/B Pan=0/1)
+  let run1ParityHsp: HspResult | undefined
+  const run1ParityRes = applyGenerateHelixPreset(
+    {
+      name: 'Two-Path Replay Parity',
+      tempo: 116,
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', path: 0, position: 2 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'P35_OutputHost',
+          blocks: [
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 0, position: 1 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 2, params: { BalanceA: 0.5, BalanceB: 0.5 } },
+            {
+              modelId: 'HD2_DelayCrissCrossStereo',
+              type: 'fx',
+              path: 0,
+              position: 3,
+              params: { Feedback: 0.35, Mix: 0.35, PanA: 0, PanB: 1, SyncSelect1: 6, TempoSync1: true, TimeA: null },
+            },
+            {
+              modelId: 'VIC_DynPlateStereo',
+              type: 'fx',
+              path: 1,
+              position: 3,
+              params: { Decay: 2.8, Mix: 0.4, Predelay: 0.03 },
+            },
+            {
+              modelId: 'P35_AppDSPJoin',
+              type: 'join',
+              path: 0,
+              position: 4,
+              params: { 'A Level': -6, 'A Pan': 0, 'B Level': -6, 'B Pan': 1, Level: -6 },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Put a stereo ping-pong/criss-cross delay (1/4-note left, dotted-eighth right, 35% mix) on Path A in parallel with a stereo plate reverb (40% mix, 2.8-second decay, 30 ms pre-delay) on Path B, then merge both wet paths hard left and right into the main stereo output.',
+    },
+    (hsp) => {
+      run1ParityHsp = hsp
+    }
+  )
+  const r1Fl1 = run1ParityHsp?.document?.preset.flow[1] ?? {}
+  const r1Dly = Object.values(r1Fl1).find((b) => b.slot?.[0]?.model === 'HD2_DelayCrissCrossStereo')
+  const r1Join = Object.values(r1Fl1).find((b) => b.type === 'join')
+  assert(
+    run1ParityRes.ok === true &&
+      r1Dly?.slot?.[0]?.params?.SyncSelect1?.value === 6 &&
+      r1Dly?.slot?.[0]?.params?.SyncSelect2?.value === 8 &&
+      r1Dly?.slot?.[0]?.params?.TempoSync2?.value === true &&
+      r1Dly?.slot?.[0]?.params?.Headroom?.value === 0 &&
+      r1Join?.slot?.[0]?.params?.['A Pan']?.value === 0 &&
+      r1Join?.slot?.[0]?.params?.['B Pan']?.value === 1 &&
+      r1Join?.slot?.[0]?.params?.Level?.value === 0,
+    `Expected applyGenerateHelixPreset replay parity (SyncSelect2=8, Headroom=0, Join A/B Pan=0/1, Join Level=0), got dly=${JSON.stringify(r1Dly?.slot?.[0]?.params)} join=${JSON.stringify(r1Join?.slot?.[0]?.params)}`
+  )
+  console.log('[PASS] Acoustic Sim discovery/direct preset & applyGenerateHelixPreset offline replay parity')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

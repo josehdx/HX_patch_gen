@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.25] — 2026-12-12
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts`, `scripts/replay-chat-log.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.24] — 2026-12-12
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts`, `lib/server/hsp-encoder.ts`, `scripts/verify-helix-e2e.ts`.

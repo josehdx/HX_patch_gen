@@ -1,7 +1,10 @@
 import fs from 'fs'
 import path from 'path'
-import { applyModifyHelixTemplate, type HspResult } from '../lib/server/ai-tools'
-import { encodeHspPreset, type HighLevelPresetSpec } from '../lib/server/hsp-encoder'
+import {
+  applyGenerateHelixPreset,
+  applyModifyHelixTemplate,
+  type HspResult,
+} from '../lib/server/ai-tools'
 import { decodeHspString } from '../lib/server/hsp-decoder'
 import { validateHspDocument, type HspDocument } from '../lib/server/helix-schema'
 import { writeReplayDebugLog, type RecordedToolCall } from '../lib/server/debug-logger'
@@ -150,37 +153,49 @@ function main() {
 
   for (const tc of mutationCalls) {
     if (tc.name === 'generate_helix_preset') {
-      const spec = structuredClone(tc.input) as unknown as HighLevelPresetSpec
-      const enc = encodeHspPreset(spec, targetVersion)
-      if (!enc.ok || !enc.hspString || !enc.document || !enc.filename) {
-        stepResults.push({ seq: tc.seq, tool: tc.name, ok: false, errors: enc.errors })
-        continue
-      }
-      const dec = decodeHspString(enc.hspString)
-      const val = validateHspDocument(enc.document)
-      if (!dec.ok || !dec.summary || !val.valid) {
+      let capturedGen: HspResult | undefined
+      const genRes = applyGenerateHelixPreset(
+        structuredClone(tc.input),
+        {
+          currentPresetDocument: workingDoc,
+          lockStructure,
+          targetVersion,
+          provider,
+          latestUserMessage: logDoc.userPrompt ?? '',
+        },
+        (hsp) => {
+          capturedGen = hsp
+        }
+      )
+      if (genRes.ok !== true || !capturedGen || !capturedGen.document) {
         stepResults.push({
           seq: tc.seq,
           tool: tc.name,
           ok: false,
-          errors: val.errors.length ? val.errors : [dec.error ?? 'Decode failed'],
+          errors: Array.isArray(genRes.errors) ? genRes.errors : [String(genRes.error ?? 'Generate failed')],
+          ...(Array.isArray(genRes.warnings) && genRes.warnings.length > 0 ? { warnings: genRes.warnings } : {}),
         })
         continue
       }
-      workingDoc = enc.document
-      latestHsp = {
-        filename: enc.filename,
-        hspString: enc.hspString,
-        summary: dec.summary,
-        document: enc.document,
+      const val = validateHspDocument(capturedGen.document)
+      if (!val.valid) {
+        stepResults.push({
+          seq: tc.seq,
+          tool: tc.name,
+          ok: false,
+          errors: val.errors,
+        })
+        continue
       }
+      workingDoc = capturedGen.document
+      latestHsp = capturedGen
       stepResults.push({
         seq: tc.seq,
         tool: tc.name,
         ok: true,
-        presetName: dec.summary.name,
-        topology: dec.summary.topology?.shortBadge ?? 'unknown',
-        warnings: enc.warnings ?? [],
+        presetName: capturedGen.summary.name,
+        topology: capturedGen.summary.topology?.shortBadge ?? 'unknown',
+        warnings: Array.isArray(genRes.warnings) ? genRes.warnings : [],
       })
     } else if (tc.name === 'modify_helix_template') {
       if (!workingDoc) {

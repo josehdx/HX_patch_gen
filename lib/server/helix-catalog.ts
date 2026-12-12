@@ -710,6 +710,7 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['uni-vibe', 'univibe'], ['ubiquitous']],
   [['spring', 'flint'], ['spring']],
   [['la-2a', 'dynacomp'], ['lastudio', 'redsqueeze', 'rochester']],
+  [['acoustic sim', 'acoustic guitar', 'acoustic simulator', 'piezo', 'jumbo'], ['acousgtrsim']],
 ]
 
 const NORMALIZED_AMP_KNOB_NAMES = new Set([
@@ -1107,6 +1108,10 @@ const SEARCH_TOKEN_SYNONYMS: Record<string, string[]> = {
   chorus: ['chorus', 'modulation'],
   plate: ['plate', 'dynplate'],
   crisscross: ['crisscross', 'criss'],
+  acoustic: ['acoustic', 'acousgtrsim', 'acous'],
+  acousticsim: ['acousgtrsim', 'acoustic'],
+  sim: ['sim', 'acousgtrsim', 'feedbacksim'],
+  piezo: ['piezo', 'acousgtrsim'],
 }
 
 const VENDOR_PREFIX_SEARCH_TOKENS = new Set([

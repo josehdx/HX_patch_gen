@@ -1,16 +1,16 @@
-# HX Patch Gen — Project Directory & File Structure (v1.9.24)
+# HX Patch Gen — Project Directory & File Structure (v1.9.25)
 
 /Users/jose/Documents/Git/HX_patch_gen/
-├── VERSION.txt                      # Canonical tool release stamp ("1.9.24") read by Next.js, /api/catalog-meta, logger, and UI
+├── VERSION.txt                      # Canonical tool release stamp ("1.9.25") read by Next.js, /api/catalog-meta, logger, and UI
 ├── HX_dir_structure.txt             # Canonical root project structure map (kept updated on every upcoming release)
-├── CHANGELOG.md                     # Version-by-version release changelog (v1.9.2 through v1.9.24)
+├── CHANGELOG.md                     # Version-by-version release changelog (v1.9.2 through v1.9.25)
 ├── CLAUDE.md                        # Technical architecture, incremental edit contract, .hsp schema, and catalog reference
 ├── AGENTS.md                        # Cross-agent incremental SEARCH/REPLACE & minimal-context rules + check gates
 ├── README.md                        # Setup instructions, multi-provider config, npm scripts, and reference preset overview
 ├── LICENSE                          # Project license
 │
 ├── package.json                     # Dependencies & scripts (`dev`, `dev:raw`, `build`, `start`, `lint`, `typecheck`, `verify`, `replay`, `doctor`, `deps:check`, `deps:sync`, `check`, `lms`, `lms:auto`, `sync-catalog`, `bump`, `bump:hook`)
-├── package-lock.json                # Locked dependency tree (synced to version "1.9.24")
+├── package-lock.json                # Locked dependency tree (synced to version "1.9.25")
 ├── next.config.ts                   # Standalone Next.js + PWA config; injects VERSION.txt into NEXT_PUBLIC_APP_VERSION
 ├── tsconfig.json                    # TypeScript compiler configuration (`@/*` path alias)
 ├── next-env.d.ts                    # Next.js TypeScript ambient declarations
@@ -25,7 +25,7 @@
 │
 ├── app/                             # [Next.js 15 App Router — UI & Local API Routes]
 │   ├── layout.tsx                   # Root HTML layout, early `hx_stadium_theme` hydration, and `<UpdateBanner />`
-│   ├── page.tsx                     # Main chat UI, sidebar library/history, auto-grow + resizable prompt box, v1.9.24 corner badge
+│   ├── page.tsx                     # Main chat UI, sidebar library/history, auto-grow + resizable prompt box, v1.9.25 corner badge
 │   ├── globals.css                  # Multi-theme CSS variables (`dark`, `oled`, `oxblood`, `tweed`, etc.) and prose styles
 │   ├── UpdateBanner.tsx             # PWA service-worker update notification banner
 │   ├── components/

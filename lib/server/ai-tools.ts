@@ -524,6 +524,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
   - **Built-In Input Gate & Trim + Default Cab Pairing**: Use \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` (or \`updates[]\` on \`b00\`) for high-gain noise gating without spending an FX block slot, and always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\`) unless the user explicitly asks for amp-only / external IR.
+  - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
   - **Never** place a \`*Mono\`, Poly, Preamp, Amp, or Clone block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
 
 ## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
@@ -4618,6 +4619,262 @@ export function ensureMatchingCabForGeneratedFlows(
   }
 }
 
+/**
+ * Shared `generate_helix_preset` execution pipeline used by both live chat and offline replay
+ * (`scripts/replay-chat-log.ts`) so replay runs the exact same Join Level/Pan, Delay SyncSelect2,
+ * Whammy, Auto-Cab, and Intro-license guards as live generation.
+ */
+export function applyGenerateHelixPreset(
+  input: Record<string, unknown>,
+  opts: ModifyHelixTemplateOptions,
+  onHspGenerated?: (hsp: HspResult) => void
+): Record<string, unknown> {
+  const lockedGenBlock = guardLockedGenerateHelixPreset(opts)
+  if (lockedGenBlock) {
+    return lockedGenBlock
+  }
+  const isLocal = opts.provider === 'local'
+  const targetVersion = opts.targetVersion || getDefaultVersion()
+  const rawSpec = input as unknown as HighLevelPresetSpec
+  const spec = structuredClone(rawSpec)
+  if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
+    const parsedFlows = parseLenientJsonArray((spec as unknown as { flows?: unknown }).flows)
+    if (Array.isArray(parsedFlows)) {
+      spec.flows = parsedFlows as HighLevelPresetSpec['flows']
+    }
+  }
+  if (Array.isArray(spec.flows)) {
+    for (const fl of spec.flows) {
+      if (!fl || typeof fl !== 'object') continue
+      const flRec = fl as unknown as Record<string, unknown>
+      if (typeof flRec.inputModelId === 'string' && /^(?:C63|P35)_Output/i.test(flRec.inputModelId)) {
+        if (typeof flRec.outputModelId !== 'string' || !flRec.outputModelId.trim()) {
+          flRec.outputModelId = flRec.inputModelId
+        }
+        flRec.inputModelId = 'C63_InputNone'
+      }
+    }
+  }
+  const genUserIntentText =
+    opts.messages && opts.messages.length > 0
+      ? opts.messages
+          .filter((m) => m.role === 'user')
+          .slice(-2)
+          .map((m) => stripPresetContext(m.content))
+          .join('\n')
+      : stripPresetContext(opts.latestUserMessage ?? '')
+  if (!spec.topology && userRequestsWdwTopology(genUserIntentText)) {
+    spec.topology = 'wdw'
+  }
+  const wantsPath1IntoPath2 =
+    /\b(?:path\s*1|flow\s*1)\b[\s\S]{0,60}\b(?:into|to|feeds?)\b[\s\S]{0,40}\b(?:path\s*2|flow\s*2)\b/i.test(
+      genUserIntentText
+    )
+  if (wantsPath1IntoPath2 && Array.isArray(spec.flows) && spec.flows.length >= 2) {
+    const f0Rec = spec.flows[0] as unknown as Record<string, unknown>
+    const f1Rec = spec.flows[1] as unknown as Record<string, unknown>
+    if (!f0Rec.outputModelId || String(f0Rec.outputModelId) === 'C63_OutputHost') {
+      f0Rec.outputModelId = 'P35_OutputPath2A'
+    }
+    if (String(f1Rec.inputModelId ?? '') === 'C63_InputHost') {
+      f1Rec.inputModelId = 'C63_InputNone'
+    }
+  }
+  if (spec.topology === 'wdw') {
+    const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
+    if (!spec.flow0SplitModelId && splitPref.flow0SplitModelId) {
+      spec.flow0SplitModelId = splitPref.flow0SplitModelId
+      if (!spec.flow0SplitParams && splitPref.flow0SplitParams) {
+        spec.flow0SplitParams = splitPref.flow0SplitParams
+      }
+    }
+    if (!spec.flow1SplitModelId && splitPref.flow1SplitModelId) {
+      spec.flow1SplitModelId = splitPref.flow1SplitModelId
+      if (!spec.flow1SplitParams && splitPref.flow1SplitParams) {
+        spec.flow1SplitParams = splitPref.flow1SplitParams
+      }
+    }
+  }
+  const allowSymWhammy = userRequestsSymmetricWhammyBar(genUserIntentText)
+  const allowDryStart = userRequestsWhammyDryStart(genUserIntentText)
+  const allowExplicitJoinPan = userRequestsExplicitJoinPan(genUserIntentText)
+  const allowExplicitJoinMasterLevel = userRequestsExplicitJoinMasterLevel(genUserIntentText)
+  const wantsQuarterTap = /\b(?:1\/4|quarter[-\s]*note)\b/i.test(genUserIntentText)
+  const wantsDottedEighthTap = /\b(?:dotted[-\s]*(?:eighth|8th)|1\/8\s*d|\.8)\b/i.test(
+    genUserIntentText
+  )
+  const whammyPreWarnings: string[] = []
+  if (Array.isArray(spec.flows)) {
+    for (const fl of spec.flows) {
+      if (!fl || !Array.isArray(fl.blocks)) continue
+      for (const blk of fl.blocks) {
+        if (!blk || typeof blk.modelId !== 'string') continue
+        if (
+          normalizeRoutingModelAlias(blk.modelId) === 'P35_AppDSPJoin' &&
+          blk.params &&
+          typeof blk.params === 'object' &&
+          !Array.isArray(blk.params)
+        ) {
+          let joinParams = sanitizeUnrequestedJoinHardPan(
+            blk.params as Record<string, unknown>,
+            allowExplicitJoinPan,
+            whammyPreWarnings,
+            'generate_helix_preset P35_AppDSPJoin'
+          )
+          joinParams = normalizeUnrequestedJoinMasterLevel(
+            joinParams,
+            allowExplicitJoinMasterLevel,
+            whammyPreWarnings,
+            'generate_helix_preset P35_AppDSPJoin'
+          )
+          blk.params = joinParams as Record<string, number | boolean | string>
+        }
+        if (blk.dualCabSlot?.params && typeof blk.dualCabSlot.params === 'object') {
+          const dcp = blk.dualCabSlot.params as Record<string, unknown>
+          for (const dk of Object.keys(dcp)) {
+            if (dcp[dk] === null || dcp[dk] === undefined) delete dcp[dk]
+          }
+        }
+        const mEntry = getModel(blk.modelId)
+        if (blk.params && typeof blk.params === 'object' && !Array.isArray(blk.params)) {
+          const bp = blk.params as Record<string, unknown>
+          for (const k of Object.keys(bp)) {
+            if (bp[k] === null || bp[k] === undefined) {
+              delete bp[k]
+              continue
+            }
+            const kl = k.toLowerCase()
+            if (kl !== '@enabled' && kl !== 'enabled') continue
+            if (mEntry && k in mEntry.params) continue
+            if (typeof bp[k] === 'boolean' && typeof blk.enabled !== 'boolean') {
+              blk.enabled = bp[k] as boolean
+            }
+            delete bp[k]
+          }
+        }
+        if (
+          mEntry &&
+          !getWhammyPitchSpec(blk.modelId) &&
+          (mEntry.category === 'delay' || mEntry.category === 'reverb') &&
+          blk.params &&
+          typeof blk.params === 'object'
+        ) {
+          const reconciled = reconcileTimeEffectParams(
+            mEntry,
+            blk.params as Record<string, unknown>
+          )
+          if (
+            'Feedback' in reconciled &&
+            !('Feedback' in mEntry.params) &&
+            'FeedbackA' in mEntry.params &&
+            'FeedbackB' in mEntry.params
+          ) {
+            if (reconciled.FeedbackA === undefined) reconciled.FeedbackA = reconciled.Feedback
+            if (reconciled.FeedbackB === undefined) reconciled.FeedbackB = reconciled.Feedback
+            delete reconciled.Feedback
+          }
+          if (
+            mEntry.category === 'delay' &&
+            'SyncSelect1' in mEntry.params &&
+            'SyncSelect2' in mEntry.params &&
+            reconciled.TempoSync1 === true &&
+            reconciled.SyncSelect2 === undefined
+          ) {
+            reconciled.TempoSync2 = true
+            if (wantsQuarterTap && wantsDottedEighthTap && reconciled.SyncSelect1 === 6) {
+              reconciled.SyncSelect2 = 8
+            } else if (wantsQuarterTap && wantsDottedEighthTap && reconciled.SyncSelect1 === 8) {
+              reconciled.SyncSelect2 = 6
+            } else if (typeof reconciled.SyncSelect1 === 'number') {
+              reconciled.SyncSelect2 = reconciled.SyncSelect1
+            }
+          }
+          blk.params = reconciled as Record<string, number | boolean | string>
+        }
+        if (mEntry && getWhammyPitchSpec(blk.modelId) && blk.params && typeof blk.params === 'object') {
+          const normalized = reconcileTimeEffectParams(mEntry, blk.params)
+          blk.params = reconcileWhammyPitchParams(blk.modelId, normalized, {
+            allowSymmetricCenter: allowSymWhammy,
+            allowParkedDry: allowDryStart,
+            explicitKeys: new Set(Object.keys(normalized)),
+            warnings: whammyPreWarnings,
+          }) as Record<string, number | boolean | string>
+        }
+      }
+    }
+  }
+  ensureMatchingCabForGeneratedFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
+  const encoded = encodeHspPreset(spec, targetVersion)
+  if (whammyPreWarnings.length > 0) {
+    encoded.warnings = [...whammyPreWarnings, ...(encoded.warnings ?? [])]
+  }
+  if (!encoded.ok || !encoded.hspString || !encoded.filename) {
+    return {
+      ok: false,
+      errors: encoded.errors,
+      ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+    }
+  }
+  const decoded = decodeHspString(encoded.hspString)
+  if (!decoded.ok || !decoded.summary) {
+    return {
+      ok: false,
+      errors: [decoded.error ?? 'Failed to decode generated preset'],
+    }
+  }
+
+  onHspGenerated?.({
+    filename: encoded.filename,
+    hspString: encoded.hspString,
+    summary: decoded.summary,
+    document: encoded.document,
+  })
+
+  if (isLocal) {
+    const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
+    const includeParallelRouting = Boolean(
+      decoded.summary.topology?.isWdwFamily ||
+        decoded.summary.topology?.kind === 'parallel_split_join' ||
+        decoded.summary.topology?.kind === 'parallel_dual_output'
+    )
+    const compactFinalBlocks = decoded.summary.flows.flatMap((f) =>
+      f.blocks
+        .filter(
+          (b) =>
+            b.type !== 'input' &&
+            b.type !== 'output' &&
+            ((b.type !== 'split' && b.type !== 'join') || includeParallelRouting)
+        )
+        .map(
+          (b) =>
+            `${f.flowIndex}:${b.blockKey} (${b.type}, p${b.path}@${b.position}): ${formatBlockSlotsForLocal(
+              b,
+              b.type === 'cab' && b.slots.length > 1
+            )} [${b.enabled ? 'ON' : 'OFF'}]`
+        )
+    )
+    return {
+      ok: true,
+      filename: encoded.filename,
+      name: decoded.summary.name,
+      tempo: decoded.summary.tempo,
+      blockCount,
+      ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+      ...(decoded.summary.topology ? { topology: decoded.summary.topology.shortBadge } : {}),
+      finalBlocks: compactFinalBlocks,
+      note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
+    }
+  }
+
+  return {
+    ok: true,
+    filename: encoded.filename,
+    summary: decoded.summary,
+    validation: { valid: true, errors: [] },
+    ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
+  }
+}
+
 async function executeHelixTool(
   name: string,
   input: Record<string, unknown>,
@@ -4723,18 +4980,42 @@ async function executeHelixToolCore(
     }
     const query = String(input.query ?? '')
     const category = input.category ? (String(input.category) as HelixModelCategory) : undefined
-    const models = searchModels(query, category, true, targetVersion)
+    let models = searchModels(query, category, true, targetVersion)
+    let searchNote: string | undefined
     let fallbackModels: string[] | undefined
     if (models.length === 0 && category) {
-      const catModels = listModelsByCategory(category, true, targetVersion)
-      const prioritized = [...catModels].sort((a, b) => {
-        const aScore = a.model.startsWith('Agoura_') || a.model.endsWith('WithPan') ? 0 : 1
-        const bScore = b.model.startsWith('Agoura_') || b.model.endsWith('WithPan') ? 0 : 1
-        return aScore - bScore
-      })
-      fallbackModels = prioritized
-        .slice(0, 20)
-        .map((m) => `${m.model} (${m.displayName ?? m.model}) [${m.category}]`)
+      const crossCategory = searchModels(query, undefined, true, targetVersion)
+      if (crossCategory.length > 0) {
+        models = crossCategory
+        searchNote = `No verified matches in category "${category}"; returning cross-category matches.`
+      } else {
+        const catModels = listModelsByCategory(category, true, targetVersion)
+        const prioritized = [...catModels].sort((a, b) => {
+          const aScore = a.model.startsWith('Agoura_') || a.model.endsWith('WithPan') ? 0 : 1
+          const bScore = b.model.startsWith('Agoura_') || b.model.endsWith('WithPan') ? 0 : 1
+          return aScore - bScore
+        })
+        fallbackModels = prioritized
+          .slice(0, 20)
+          .map((m) => `${m.model} (${m.displayName ?? m.model}) [${m.category}]`)
+      }
+    }
+    if (/\bacoustic\b/i.test(query) && !/\b(?:bass|360|woody)\b/i.test(query)) {
+      const acousSimIds = ['L6SPB_AcousGtrSimStereo', 'L6SPB_AcousGtrSimMono']
+      const missingSims = acousSimIds
+        .map((id) => getModel(id))
+        .filter(
+          (m): m is HelixCatalogModel =>
+            Boolean(m && m.verifiedParams && isModelAllowedForVersion(m, targetVersion)) &&
+            !models.some((existing) => existing.model === m!.model)
+        )
+      if (missingSims.length > 0) {
+        models = [...missingSims, ...models]
+      }
+      if (models.some((m) => /WoodyBlue/i.test(m.model))) {
+        searchNote =
+          'Note: L6SPB_AcousGtrSimStereo / L6SPB_AcousGtrSimMono are direct Acoustic Guitar Sim FX blocks (no amp/cab needed); HD2_AmpWoodyBlue is an Acoustic 360 bass amp.'
+      }
     }
     if (isLocal) {
       return {
@@ -4748,6 +5029,7 @@ async function executeHelixToolCore(
               ? `${m.model} (${m.displayName ?? m.model} — ${m.basedOn}) [${m.category}]`
               : `${m.model} (${m.displayName ?? m.model}) [${m.category}]`
           ),
+        ...(searchNote ? { note: searchNote } : {}),
         ...(fallbackModels ? { fallbackModels } : {}),
       }
     }
@@ -4763,6 +5045,7 @@ async function executeHelixToolCore(
         type: m.type,
         paramCount: Object.keys(m.params).length,
       })),
+      ...(searchNote ? { note: searchNote } : {}),
       ...(fallbackModels ? { fallbackModels } : {}),
     }
   }
@@ -4829,248 +5112,7 @@ async function executeHelixToolCore(
   }
 
   if (name === 'generate_helix_preset') {
-    const lockedGenBlock = guardLockedGenerateHelixPreset(opts)
-    if (lockedGenBlock) {
-      return lockedGenBlock
-    }
-    const rawSpec = input as unknown as HighLevelPresetSpec
-    const spec = structuredClone(rawSpec)
-    if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
-      const parsedFlows = parseLenientJsonArray((spec as unknown as { flows?: unknown }).flows)
-      if (Array.isArray(parsedFlows)) {
-        spec.flows = parsedFlows as HighLevelPresetSpec['flows']
-      }
-    }
-    if (Array.isArray(spec.flows)) {
-      for (const fl of spec.flows) {
-        if (!fl || typeof fl !== 'object') continue
-        const flRec = fl as unknown as Record<string, unknown>
-        if (typeof flRec.inputModelId === 'string' && /^(?:C63|P35)_Output/i.test(flRec.inputModelId)) {
-          if (typeof flRec.outputModelId !== 'string' || !flRec.outputModelId.trim()) {
-            flRec.outputModelId = flRec.inputModelId
-          }
-          flRec.inputModelId = 'C63_InputNone'
-        }
-      }
-    }
-    const genUserIntentText =
-      opts.messages && opts.messages.length > 0
-        ? opts.messages
-            .filter((m) => m.role === 'user')
-            .slice(-2)
-            .map((m) => stripPresetContext(m.content))
-            .join('\n')
-        : stripPresetContext(opts.latestUserMessage ?? '')
-    if (!spec.topology && userRequestsWdwTopology(genUserIntentText)) {
-      spec.topology = 'wdw'
-    }
-    const wantsPath1IntoPath2 =
-      /\b(?:path\s*1|flow\s*1)\b[\s\S]{0,60}\b(?:into|to|feeds?)\b[\s\S]{0,40}\b(?:path\s*2|flow\s*2)\b/i.test(
-        genUserIntentText
-      )
-    if (wantsPath1IntoPath2 && Array.isArray(spec.flows) && spec.flows.length >= 2) {
-      const f0Rec = spec.flows[0] as unknown as Record<string, unknown>
-      const f1Rec = spec.flows[1] as unknown as Record<string, unknown>
-      if (!f0Rec.outputModelId || String(f0Rec.outputModelId) === 'C63_OutputHost') {
-        f0Rec.outputModelId = 'P35_OutputPath2A'
-      }
-      if (String(f1Rec.inputModelId ?? '') === 'C63_InputHost') {
-        f1Rec.inputModelId = 'C63_InputNone'
-      }
-    }
-    if (spec.topology === 'wdw') {
-      const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
-      if (!spec.flow0SplitModelId && splitPref.flow0SplitModelId) {
-        spec.flow0SplitModelId = splitPref.flow0SplitModelId
-        if (!spec.flow0SplitParams && splitPref.flow0SplitParams) {
-          spec.flow0SplitParams = splitPref.flow0SplitParams
-        }
-      }
-      if (!spec.flow1SplitModelId && splitPref.flow1SplitModelId) {
-        spec.flow1SplitModelId = splitPref.flow1SplitModelId
-        if (!spec.flow1SplitParams && splitPref.flow1SplitParams) {
-          spec.flow1SplitParams = splitPref.flow1SplitParams
-        }
-      }
-    }
-    const allowSymWhammy = userRequestsSymmetricWhammyBar(genUserIntentText)
-    const allowDryStart = userRequestsWhammyDryStart(genUserIntentText)
-    const allowExplicitJoinPan = userRequestsExplicitJoinPan(genUserIntentText)
-    const allowExplicitJoinMasterLevel = userRequestsExplicitJoinMasterLevel(genUserIntentText)
-    const wantsQuarterTap = /\b(?:1\/4|quarter[-\s]*note)\b/i.test(genUserIntentText)
-    const wantsDottedEighthTap = /\b(?:dotted[-\s]*(?:eighth|8th)|1\/8\s*d|\.8)\b/i.test(
-      genUserIntentText
-    )
-    const whammyPreWarnings: string[] = []
-    if (Array.isArray(spec.flows)) {
-      for (const fl of spec.flows) {
-        if (!fl || !Array.isArray(fl.blocks)) continue
-        for (const blk of fl.blocks) {
-          if (!blk || typeof blk.modelId !== 'string') continue
-          if (
-            normalizeRoutingModelAlias(blk.modelId) === 'P35_AppDSPJoin' &&
-            blk.params &&
-            typeof blk.params === 'object' &&
-            !Array.isArray(blk.params)
-          ) {
-            let joinParams = sanitizeUnrequestedJoinHardPan(
-              blk.params as Record<string, unknown>,
-              allowExplicitJoinPan,
-              whammyPreWarnings,
-              'generate_helix_preset P35_AppDSPJoin'
-            )
-            joinParams = normalizeUnrequestedJoinMasterLevel(
-              joinParams,
-              allowExplicitJoinMasterLevel,
-              whammyPreWarnings,
-              'generate_helix_preset P35_AppDSPJoin'
-            )
-            blk.params = joinParams as Record<string, number | boolean | string>
-          }
-          if (blk.dualCabSlot?.params && typeof blk.dualCabSlot.params === 'object') {
-            const dcp = blk.dualCabSlot.params as Record<string, unknown>
-            for (const dk of Object.keys(dcp)) {
-              if (dcp[dk] === null || dcp[dk] === undefined) delete dcp[dk]
-            }
-          }
-          const mEntry = getModel(blk.modelId)
-          if (blk.params && typeof blk.params === 'object' && !Array.isArray(blk.params)) {
-            const bp = blk.params as Record<string, unknown>
-            for (const k of Object.keys(bp)) {
-              if (bp[k] === null || bp[k] === undefined) {
-                delete bp[k]
-                continue
-              }
-              const kl = k.toLowerCase()
-              if (kl !== '@enabled' && kl !== 'enabled') continue
-              if (mEntry && k in mEntry.params) continue
-              if (typeof bp[k] === 'boolean' && typeof blk.enabled !== 'boolean') {
-                blk.enabled = bp[k] as boolean
-              }
-              delete bp[k]
-            }
-          }
-          if (
-            mEntry &&
-            !getWhammyPitchSpec(blk.modelId) &&
-            (mEntry.category === 'delay' || mEntry.category === 'reverb') &&
-            blk.params &&
-            typeof blk.params === 'object'
-          ) {
-            const reconciled = reconcileTimeEffectParams(
-              mEntry,
-              blk.params as Record<string, unknown>
-            )
-            if (
-              'Feedback' in reconciled &&
-              !('Feedback' in mEntry.params) &&
-              'FeedbackA' in mEntry.params &&
-              'FeedbackB' in mEntry.params
-            ) {
-              if (reconciled.FeedbackA === undefined) reconciled.FeedbackA = reconciled.Feedback
-              if (reconciled.FeedbackB === undefined) reconciled.FeedbackB = reconciled.Feedback
-              delete reconciled.Feedback
-            }
-            if (
-              mEntry.category === 'delay' &&
-              'SyncSelect1' in mEntry.params &&
-              'SyncSelect2' in mEntry.params &&
-              reconciled.TempoSync1 === true &&
-              reconciled.SyncSelect2 === undefined
-            ) {
-              reconciled.TempoSync2 = true
-              if (wantsQuarterTap && wantsDottedEighthTap && reconciled.SyncSelect1 === 6) {
-                reconciled.SyncSelect2 = 8
-              } else if (wantsQuarterTap && wantsDottedEighthTap && reconciled.SyncSelect1 === 8) {
-                reconciled.SyncSelect2 = 6
-              } else if (typeof reconciled.SyncSelect1 === 'number') {
-                reconciled.SyncSelect2 = reconciled.SyncSelect1
-              }
-            }
-            blk.params = reconciled as Record<string, number | boolean | string>
-          }
-          if (mEntry && getWhammyPitchSpec(blk.modelId) && blk.params && typeof blk.params === 'object') {
-            const normalized = reconcileTimeEffectParams(mEntry, blk.params)
-            blk.params = reconcileWhammyPitchParams(blk.modelId, normalized, {
-              allowSymmetricCenter: allowSymWhammy,
-              allowParkedDry: allowDryStart,
-              explicitKeys: new Set(Object.keys(normalized)),
-              warnings: whammyPreWarnings,
-            }) as Record<string, number | boolean | string>
-          }
-        }
-      }
-    }
-    ensureMatchingCabForGeneratedFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
-    const encoded = encodeHspPreset(spec, targetVersion)
-    if (whammyPreWarnings.length > 0) {
-      encoded.warnings = [...whammyPreWarnings, ...(encoded.warnings ?? [])]
-    }
-    if (!encoded.ok || !encoded.hspString || !encoded.filename) {
-      return {
-        ok: false,
-        errors: encoded.errors,
-        ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
-      }
-    }
-    const decoded = decodeHspString(encoded.hspString)
-    if (!decoded.ok || !decoded.summary) {
-      return {
-        ok: false,
-        errors: [decoded.error ?? 'Failed to decode generated preset'],
-      }
-    }
-
-    onHspGenerated({
-      filename: encoded.filename,
-      hspString: encoded.hspString,
-      summary: decoded.summary,
-      document: encoded.document,
-    })
-
-    if (isLocal) {
-      const blockCount = decoded.summary.flows.reduce((sum, f) => sum + f.blocks.length, 0)
-      const includeParallelRouting = Boolean(
-        decoded.summary.topology?.isWdwFamily ||
-          decoded.summary.topology?.kind === 'parallel_split_join' ||
-          decoded.summary.topology?.kind === 'parallel_dual_output'
-      )
-      const compactFinalBlocks = decoded.summary.flows.flatMap((f) =>
-        f.blocks
-          .filter(
-            (b) =>
-              b.type !== 'input' &&
-              b.type !== 'output' &&
-              ((b.type !== 'split' && b.type !== 'join') || includeParallelRouting)
-          )
-          .map(
-            (b) =>
-              `${f.flowIndex}:${b.blockKey} (${b.type}, p${b.path}@${b.position}): ${formatBlockSlotsForLocal(
-                b,
-                b.type === 'cab' && b.slots.length > 1
-              )} [${b.enabled ? 'ON' : 'OFF'}]`
-          )
-      )
-      return {
-        ok: true,
-        filename: encoded.filename,
-        name: decoded.summary.name,
-        tempo: decoded.summary.tempo,
-        blockCount,
-        ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
-        ...(decoded.summary.topology ? { topology: decoded.summary.topology.shortBadge } : {}),
-        finalBlocks: compactFinalBlocks,
-        note: 'Preset generated and saved. STOP calling tools and write your concise preset summary now using ONLY finalBlocks.',
-      }
-    }
-
-    return {
-      ok: true,
-      filename: encoded.filename,
-      summary: decoded.summary,
-      validation: { valid: true, errors: [] },
-      ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
-    }
+    return applyGenerateHelixPreset(input, opts, onHspGenerated)
   }
 
   if (name === 'modify_helix_template') {
@@ -5888,10 +5930,19 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                   /(?:^|_)(?:amp|preamp)/i.test(mid)
                 )
               })
+              const hasAcousticSim = allCandBlocks.some((b) =>
+                /AcousGtrSim/i.test(String(b?.modelId ?? ''))
+              )
+              const explicitNoAmpOrDirectAcoustic =
+                hasAcousticSim ||
+                /\b(?:no\s+amp(?:s|lifier)?|without\s+(?:an?\s+)?amp|amp[-\s]*less|acoustic\s+sim)\b/i.test(
+                  latestUserMessage
+                )
               const inspectedAmps = [...seenLocalParamModelIds].filter(
                 (id) => getModel(id)?.category === 'amp'
               )
               const promptWantsAmp =
+                !explicitNoAmpOrDirectAcoustic &&
                 /\b(?:amp(?:s|lifier)?|jcm\s*800|2203|matchless|dc[-\s]*30|plexi|rectifier|fender|vox|ac30|5150)\b/i.test(
                   latestUserMessage
                 )
@@ -5911,7 +5962,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                   (b) => b?.path === 1 || b?.type === 'join' || /join/i.test(String(b?.modelId ?? ''))
                 )
               if (
-                (!hasAnyAmp && (inspectedAmps.length > 0 || promptWantsAmp)) ||
+                (!hasAnyAmp && !explicitNoAmpOrDirectAcoustic && (inspectedAmps.length > 0 || promptWantsAmp)) ||
                 (f0EndsAtDanglingSplit && /\b(?:merge|join)\b/i.test(latestUserMessage))
               ) {
                 localIncompletePresetRetried = true
