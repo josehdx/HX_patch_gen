@@ -4094,6 +4094,39 @@ function main() {
   )
   console.log('[PASS] Mariachi Punk web-trace guards (7-call sequential discovery budget, serial duplicate-delay -> DynPlate, & centered master OutputHost pan)')
 
+  // ── Regression: Auto-insert P35_AppDSPSplitY when Join + path:1 blocks omit Split ──
+  let missingSplitHsp: ReturnType<typeof decodeHspString> | null = null
+  const missingSplitRes = applyGenerateHelixPreset(
+    {
+      name: 'Auto SplitY Guard',
+      tempo: 72,
+      topology: 'standard',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', path: 0, position: 1, enabled: true },
+            { modelId: 'HD2_AmpA30FawnBrt', type: 'amp', path: 1, position: 1, enabled: true },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 2, enabled: true },
+          ],
+        },
+      ],
+    },
+    '1.3.3.1',
+    ({ hspString }) => {
+      missingSplitHsp = decodeHspString(hspString)
+    },
+    'Design a dual-amp lead preset using a parallel Split Y on Path 1.'
+  )
+  const msF0 = Object.values(missingSplitHsp?.document?.preset.flow[0] ?? {})
+  assert(
+    missingSplitRes.ok === true &&
+      missingSplitHsp?.summary.topology?.kind === 'parallel_split_join' &&
+      msF0.some((b) => b.slot?.[0]?.model === 'P35_AppDSPSplitY') &&
+      msF0.filter((b) => b.slot?.[0]?.model === 'C63_InputHost').length === 1,
+    `Expected missingSplitRes to auto-insert P35_AppDSPSplitY and wire parallel_split_join without second C63_InputHost, got ok=${missingSplitRes.ok} error=${missingSplitRes.error} topology=${missingSplitHsp?.summary.topology?.kind}`
+  )
+  console.log('[PASS] Auto-insert P35_AppDSPSplitY when Join + path:1 blocks omit Split')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 

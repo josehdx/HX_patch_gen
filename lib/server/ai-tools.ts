@@ -6045,6 +6045,67 @@ export function applyGenerateHelixPreset(
     genUserIntentText
   )
   const whammyPreWarnings: string[] = []
+  const wantsDualInputs =
+    /\b(?:dual[-\s]*(?:input|guitar|mic|vocal)|two[-\s]*(?:input|guitar|mic)|2[-\s]*input)\b/i.test(
+      genUserIntentText
+    )
+  const wantsExplicitSplit =
+    /\b(?:split\s*y|y[-\s]*split|parallel\s+split|crossover\s+split|split\s*a\/b|split\s*xover)\b/i.test(
+      genUserIntentText
+    )
+  if (Array.isArray(spec.flows)) {
+    for (const fl of spec.flows) {
+      if (!fl || !Array.isArray(fl.blocks)) continue
+      const hasSplit = fl.blocks.some(
+        (b) =>
+          b &&
+          (b.type === 'split' ||
+            normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+      )
+      const joinIdx = fl.blocks.findIndex(
+        (b) =>
+          b &&
+          (b.type === 'join' ||
+            normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+      )
+      const hasPath1BeforeJoin =
+        joinIdx >= 0 && fl.blocks.some((b, idx) => idx < joinIdx && b && b.path === 1)
+      if (!hasSplit && joinIdx >= 0 && hasPath1BeforeJoin && (!wantsDualInputs || wantsExplicitSplit)) {
+        const splitModelId = /\b(?:crossover|xover)\b/i.test(genUserIntentText)
+          ? 'P35_AppDSPSplitXOver'
+          : 'P35_AppDSPSplitY'
+        const firstP1Idx = fl.blocks.findIndex((b, idx) => idx < joinIdx && b && b.path === 1)
+        const firstP1Pos = fl.blocks[firstP1Idx]?.position
+        let insertIdx = firstP1Idx
+        if (typeof firstP1Pos === 'number') {
+          const samePosIdx = fl.blocks.findIndex(
+            (b, idx) => idx <= firstP1Idx && b && b.position === firstP1Pos
+          )
+          if (samePosIdx >= 0) insertIdx = samePosIdx
+          for (let k = insertIdx; k < fl.blocks.length; k++) {
+            const kb = fl.blocks[k]
+            if (kb && typeof kb.position === 'number' && kb.position >= firstP1Pos) {
+              kb.position += 1
+            }
+          }
+        }
+        fl.blocks.splice(insertIdx, 0, {
+          modelId: splitModelId,
+          type: 'split',
+          enabled: true,
+          path: 0,
+          ...(typeof firstP1Pos === 'number' ? { position: firstP1Pos } : {}),
+        })
+        delete fl.path1InputModelId
+        if (!spec.topology || spec.topology === 'standard') {
+          spec.topology = 'parallel_join'
+        }
+        whammyPreWarnings.push(
+          `Auto-inserted ${splitModelId} before parallel branch blocks so P35_AppDSPJoin wires as parallel_split_join.`
+        )
+      }
+    }
+  }
   if (Array.isArray(spec.flows)) {
     for (const fl of spec.flows) {
       if (!fl || !Array.isArray(fl.blocks)) continue
@@ -6985,7 +7046,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps), \`P35_AppDSPJoin\` (when merging), and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B.\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
       : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
