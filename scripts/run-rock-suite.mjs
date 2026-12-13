@@ -260,7 +260,7 @@ async function main() {
 
   const data = await res.json();
   const hspPath = `/tmp/rock_suite_case${caseNum}.hsp`;
-  let doc = data.presetDocument || data.preset || null;
+  let doc = data.hsp?.document || data.presetDocument || data.preset || null;
 
   // Find latest chat_*.json and run replay-chat-log.ts --write-hsp
   const runsDir = path.join(process.cwd(), "logs", "chat", "runs");
@@ -277,13 +277,13 @@ async function main() {
         execSync(`npx tsx scripts/replay-chat-log.ts "${latestLog}" --write-hsp "${hspPath}"`, {
           stdio: "inherit",
         });
-        if (fs.existsSync(hspPath)) {
-          const raw = fs.readFileSync(hspPath, "utf8");
-          doc = JSON.parse(raw.slice(8));
-        }
       } catch {
         console.error("Offline Replay FAILED");
         process.exitCode = 1;
+      }
+      if (fs.existsSync(hspPath)) {
+        const raw = fs.readFileSync(hspPath, "utf8");
+        doc = JSON.parse(raw.slice(8));
       }
     }
   }
@@ -291,8 +291,13 @@ async function main() {
   const flows = doc?.preset?.flow || [];
   const blockCount = flows.reduce((acc, fl) => acc + Object.keys(fl || {}).length, 0);
   const presetName = doc?.meta?.name || "(unknown)";
-  const webSources = Array.isArray(data.webSources) ? data.webSources.length : 0;
-  const assertionErrors = assertCase(caseNum, doc, data.assistantMessage || data.reply || "");
+  const webSources = Array.isArray(data.sources)
+    ? data.sources.length
+    : Array.isArray(data.webSources)
+      ? data.webSources.length
+      : 0;
+  const assistantText = data.message || data.assistantMessage || data.reply || "";
+  const assertionErrors = assertCase(caseNum, doc, assistantText);
 
   console.log(`Preset Name: ${presetName}`);
   console.log(`Flows: ${flows.length}, Blocks: ${blockCount}, Duration: ${durationSec}s, Web Sources: ${webSources}`);

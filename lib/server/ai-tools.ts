@@ -6434,6 +6434,29 @@ export function applyGenerateHelixPreset(
                 normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
             )
         )
+        let keptF1Split = false
+        let removedDuplicateF1Split = false
+        f1.blocks = f1.blocks.filter((b) => {
+          const isF1Split =
+            Boolean(b) &&
+            (b.type === 'split' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+          if (!isF1Split) return true
+          if (!keptF1Split) {
+            keptF1Split = true
+            return true
+          }
+          removedDuplicateF1Split = true
+          return false
+        })
+        if (removedDuplicateF1Split) {
+          for (const b of f1.blocks) {
+            if (b) delete b.position
+          }
+          whammyPreWarnings.push(
+            'Removed duplicate nested Split block on W/D/W Path 2 (kept a single Split feeding Path 2A and Path 2B).'
+          )
+        }
       }
       const f1HasSplit = f1.blocks.some(
         (b) =>

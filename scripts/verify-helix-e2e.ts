@@ -4232,6 +4232,60 @@ function main() {
   )
   console.log('[PASS] XOver bi-amp post-join shared Cab positioning & Top Boost Path 1B channel voicing')
 
+  // ── Regression: Deduplicate nested Split blocks on 3-bus W/D/W Path 2 & center Host pans ──
+  let wdwDupSplitHsp: HspResult | undefined
+  const wdwDupSplitRes = applyGenerateHelixPreset(
+    {
+      name: 'WDW Duplicate Path2 Split',
+      tempo: 63,
+      topology: 'wdw',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          outputParams: { gain: 0, pan: 0.25 },
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1, enabled: true },
+            { modelId: 'HD2_CabMicIr_4x12WhoWatt100WithPan', type: 'cab', path: 0, position: 2, enabled: true },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          path1InputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          outputParams: { gain: 0, pan: 1 },
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1, enabled: true },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 2, enabled: true },
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 0, position: 3, enabled: true, params: { Mix: 0.5 } },
+            { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 1, position: 3, enabled: true, params: { Mix: 0.4 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Create a Pink Floyd solo preset at 63 BPM using a true 3-bus Kill-Dry Wet/Dry/Wet (W/D/W) architecture with a Split Y on Path 2 feeding two 100% wet (Mix 1.0) stereo ambient buses.',
+    },
+    (hsp) => {
+      wdwDupSplitHsp = hsp
+    }
+  )
+  const wdwF0 = Object.values(wdwDupSplitHsp?.document?.preset.flow[0] ?? {})
+  const wdwF1 = Object.values(wdwDupSplitHsp?.document?.preset.flow[1] ?? {})
+  const wdwHostOuts = [...wdwF0, ...wdwF1].filter((b) => b.slot?.[0]?.model === 'C63_OutputHost')
+  assert(
+    wdwDupSplitRes.ok === true &&
+      wdwF1.filter((b) => b.type === 'split').length === 1 &&
+      wdwHostOuts.length === 3 &&
+      wdwHostOuts.every((b) => b.slot?.[0]?.params?.pan?.value === 0.5),
+    `Expected W/D/W flow[1] duplicate Split deduplication & 3 centered Host outputs (ok=${wdwDupSplitRes.ok} err=${wdwDupSplitRes.error})`
+  )
+  console.log('[PASS] W/D/W flow[1] duplicate nested Split deduplication & centered 3-bus Host pans')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
