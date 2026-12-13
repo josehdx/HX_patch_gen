@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import {
+  type CloudFallbackTarget,
   findDuplicateCategoryGroups,
   formatCompactPresetContextForLocal,
+  normalizeCloudModelForProvider,
   resolveClarificationFollowUp,
   runChat,
   selectRelevantPlaybookGuidance,
@@ -27,9 +29,13 @@ export const maxDuration = 300
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
-function resolveProvider(raw?: string): AiProvider {
-  if (raw === 'anthropic' || raw === 'openai' || raw === 'gemini' || raw === 'local') {
-    return raw
+function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
+  const norm = (raw ?? '').trim().toLowerCase()
+  if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
+    return norm
+  }
+  if (hasExplicitLocalUrl) {
+    return 'local'
   }
   return 'gemini'
 }
@@ -67,11 +73,19 @@ function resolveApiKey(provider: AiProvider, clientKey?: string): string {
 
 function resolveModel(provider: AiProvider, clientModel?: string): string {
   const trimmed = (clientModel ?? '').trim()
-  if (trimmed) return trimmed
-  if (provider === 'gemini') return process.env.GEMINI_MODEL || 'gemini-2.5-flash'
-  if (provider === 'anthropic') return process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
-  if (provider === 'local') return 'qwen3.5'
-  return process.env.OPENAI_MODEL || 'gpt-5-mini'
+  if (provider === 'local') return trimmed || 'qwen3.5'
+  const candidate =
+    trimmed ||
+    (provider === 'gemini'
+      ? process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+      : provider === 'anthropic'
+        ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
+        : process.env.OPENAI_MODEL || 'gpt-5-mini')
+  const normalized = normalizeCloudModelForProvider(provider, candidate)
+  if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
+    console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
+  }
+  return normalized
 }
 
 async function resolveLiveLocalTarget(
@@ -155,14 +169,17 @@ export async function POST(request: NextRequest) {
     targetVersion: rawTargetVersion,
     aiConfig: rawAiConfig,
   } = body
-  const aiConfig = rawAiConfig ?? {
-    provider: body.provider,
-    model: body.model,
-    apiKey: body.apiKey,
-    tavilyApiKey: body.tavilyApiKey,
-    localBaseUrl: body.localBaseUrl,
-    webSearchMode: body.webSearchMode,
-    searxngUrl: body.searxngUrl,
+  const aiConfig = {
+    provider: rawAiConfig?.provider ?? body.provider,
+    model: rawAiConfig?.model ?? body.model,
+    apiKey: rawAiConfig?.apiKey ?? body.apiKey,
+    tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
+    localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
+    webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
+    searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
+    enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
+    allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
+    fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
   }
   const currentPresetSummary =
     rawCurrentPresetSummary ??
@@ -246,7 +263,10 @@ export async function POST(request: NextRequest) {
     })
   )
 
-  const provider = resolveProvider(aiConfig?.provider)
+  const provider = resolveProvider(
+    aiConfig?.provider,
+    Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
+  )
   const rawUserPrompt = stripPresetContext(
     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
   )
@@ -381,6 +401,69 @@ export async function POST(request: NextRequest) {
       }
     : null
 
+  const secondaryTargets: CloudFallbackTarget[] = []
+  if (provider !== 'local' && aiConfig.enableFallback !== false) {
+    if (Array.isArray(aiConfig.fallbackTargets)) {
+      for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
+        if (!ft || typeof ft !== 'object') continue
+        const fp = resolveProvider(String(ft.provider ?? ''))
+        const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
+        const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
+        if (fp === 'local') {
+          try {
+            const fbBase = normalizeLocalBaseUrl(
+              typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
+            )
+            const live = await resolveLiveLocalTarget(fbBase, fm)
+            secondaryTargets.push({
+              provider: 'local',
+              model: live.model,
+              apiKey: 'local-llm',
+              localBaseUrl: live.baseUrl,
+            })
+          } catch {
+            // ignore invalid local fallback URL
+          }
+        } else if (fk) {
+          secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
+        }
+      }
+    }
+    for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
+      if (altProv === provider) continue
+      const envKey = resolveApiKey(altProv)
+      if (envKey) {
+        secondaryTargets.push({
+          provider: altProv,
+          model: resolveModel(altProv),
+          apiKey: envKey,
+        })
+      }
+    }
+    if (aiConfig.allowLocalFallback === true) {
+      try {
+        const candLocalBase = normalizeLocalBaseUrl(
+          aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
+        )
+        const probeRes = await fetch(`${candLocalBase}/models`, {
+          method: 'GET',
+          signal: AbortSignal.timeout(1200),
+        }).catch(() => null)
+        if (probeRes && probeRes.ok) {
+          const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
+          secondaryTargets.push({
+            provider: 'local',
+            model: live.model,
+            apiKey: 'local-llm',
+            localBaseUrl: live.baseUrl,
+          })
+        }
+      } catch {
+        // ignore offline local fallback
+      }
+    }
+  }
+
   try {
     const result = await runChat({
       messages: cleanMessages,
@@ -391,6 +474,11 @@ export async function POST(request: NextRequest) {
       localBaseUrl,
       webSearchMode,
       searxngUrl,
+      enableCloudFallback: aiConfig.enableFallback !== false,
+      secondaryTargets,
+      onFallbackAttemptReset: () => {
+        recordedTools.length = 0
+      },
       systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}`,
       currentPresetDocument: currentPresetDocument ?? undefined,
       lockStructure: Boolean(lockStructure),
@@ -408,9 +496,20 @@ export async function POST(request: NextRequest) {
       },
     })
 
+    const effectiveProvider = result.activeProvider ?? provider
+    const effectiveModel = result.activeModel ?? model
+
     writeChatDebugLog({
-      provider,
-      model,
+      provider: effectiveProvider,
+      model: effectiveModel,
+      ...(result.fallbackUsed
+        ? {
+            requestedProvider: provider,
+            requestedModel: model,
+            fallbackUsed: true,
+            fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
+          }
+        : {}),
       targetVersion,
       lockStructure: Boolean(lockStructure),
       webSearchMode,

@@ -75,10 +75,30 @@ export interface HspResult {
   document?: HspDocument
 }
 
+export interface CloudFallbackEvent {
+  fromProvider: AiProvider
+  fromModel: string
+  toProvider: AiProvider
+  toModel: string
+  reason: string
+  statusCode?: number
+}
+
+export interface CloudFallbackTarget {
+  provider: AiProvider
+  model: string
+  apiKey: string
+  localBaseUrl?: string
+}
+
 export interface RunChatResult {
   message: string
   hsp?: HspResult
   sources?: { title: string; url: string }[]
+  activeProvider?: AiProvider
+  activeModel?: string
+  fallbackUsed?: boolean
+  fallbackEvents?: CloudFallbackEvent[]
 }
 
 export interface RunChatOptions {
@@ -94,6 +114,11 @@ export interface RunChatOptions {
   currentPresetDocument?: HspDocument
   lockStructure?: boolean
   targetVersion?: string
+  inspectedModelIds?: string[]
+  enableCloudFallback?: boolean
+  secondaryTargets?: CloudFallbackTarget[]
+  retryDelayMs?: number
+  onFallbackAttemptReset?: () => void
   onToolExecuted?: (entry: {
     name: string
     input: Record<string, unknown>
@@ -6395,15 +6420,21 @@ export function enforceStage4ToneSafetyOnFlows(
 export function extractBalancedJsonArray(raw: unknown): unknown[] | undefined {
   if (Array.isArray(raw)) return raw
   if (typeof raw !== 'string') return undefined
-  const s = raw.trim()
+  let s = raw.trim()
+  const fence = s.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/i)
+  if (fence) s = fence[1].trim()
   const start = s.indexOf('[')
   if (start < 0) return undefined
-  let depth = 0
+
+  const out: string[] = []
+  const stack: Array<'[' | '{'> = []
   let inStr = false
   let esc = false
+
   for (let i = start; i < s.length; i++) {
     const ch = s[i]
     if (inStr) {
+      out.push(ch)
       if (esc) {
         esc = false
       } else if (ch === '\\') {
@@ -6415,20 +6446,55 @@ export function extractBalancedJsonArray(raw: unknown): unknown[] | undefined {
     }
     if (ch === '"') {
       inStr = true
-    } else if (ch === '[') {
-      depth += 1
-    } else if (ch === ']') {
-      depth -= 1
-      if (depth === 0) {
-        try {
-          const parsed = JSON.parse(s.slice(start, i + 1))
-          if (Array.isArray(parsed)) return parsed
-        } catch {
+      out.push(ch)
+      continue
+    }
+    if (ch === '[' || ch === '{') {
+      stack.push(ch)
+      out.push(ch)
+      continue
+    }
+    if (ch === ']' || ch === '}') {
+      if (stack.length === 0) continue
+      const top = stack[stack.length - 1]
+      const expected = top === '[' ? ']' : '}'
+      if (ch === expected) {
+        // Heal premature top-level `], {` between flows[0] and flows[1]
+        if (ch === ']' && stack.length === 1) {
+          const rest = s.slice(i + 1).trimStart()
+          if (rest.startsWith(',') && rest.slice(1).trimStart().startsWith('{')) {
+            continue
+          }
+        }
+        stack.pop()
+        out.push(ch)
+        if (stack.length === 0) {
+          try {
+            const parsed = JSON.parse(out.join(''))
+            if (Array.isArray(parsed)) return parsed
+          } catch {
+            return undefined
+          }
           return undefined
         }
-        return undefined
+      } else {
+        // Stray extra `}` inside an array (e.g. `}}}, {"modelId":...}`) or stray `]` inside an object -> drop it
+        continue
       }
+      continue
     }
+    out.push(ch)
+  }
+
+  while (stack.length > 0) {
+    const top = stack.pop()
+    out.push(top === '[' ? ']' : '}')
+  }
+  try {
+    const parsed = JSON.parse(out.join(''))
+    if (Array.isArray(parsed)) return parsed
+  } catch {
+    return undefined
   }
   return undefined
 }
@@ -8795,6 +8861,70 @@ export function applyGenerateHelixPreset(
     }
   }
 
+  // Sanitize non-cab FX blocks hallucinated as type: "cab" (Case 5 16:52 trace) & hoist unsplit path:1 post-cab FX onto bridged Path 2
+  if (Array.isArray(spec.flows)) {
+    for (const fl of spec.flows) {
+      if (!fl || !Array.isArray(fl.blocks)) continue
+      fl.blocks = fl.blocks.filter((blk) => {
+        if (!blk || typeof blk.modelId !== 'string') return false
+        const m = getModel(blk.modelId)
+        if (blk.type === 'cab' && m && m.category !== 'cab') {
+          delete blk.dualCabSlot
+          blk.type = 'fx'
+          if (blk.enabled === false && fl.blocks.some((other) => other !== blk && other?.modelId === blk.modelId && other?.enabled !== false)) {
+            return false
+          }
+        }
+        return true
+      })
+    }
+    if (wantsPath1IntoPath2 && !userWantsWdw && spec.flows[0] && Array.isArray(spec.flows[0].blocks)) {
+      const f0 = spec.flows[0]
+      const f0HasSplit = f0.blocks.some(
+        (b) =>
+          b &&
+          (b.type === 'split' ||
+            normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+      )
+      if (!f0HasSplit && f0.blocks.some((b) => b?.path === 1)) {
+        const movedToPath2: typeof f0.blocks = []
+        f0.blocks = f0.blocks.filter((b) => {
+          if (!b) return false
+          if (b.path === 1) {
+            const cat = String(getModel(b.modelId)?.category ?? '').toLowerCase()
+            if (cat === 'modulation' || cat === 'delay' || cat === 'reverb') {
+              const cleanB = { ...b, path: 0 as const }
+              delete cleanB.position
+              movedToPath2.push(cleanB)
+              return false
+            }
+            b.path = 0
+          }
+          return true
+        })
+        if (movedToPath2.length > 0) {
+          if (spec.flows.length < 2) {
+            spec.flows.push({
+              inputModelId: 'C63_InputNone',
+              outputModelId: 'C63_OutputHost',
+              blocks: movedToPath2,
+            })
+          } else {
+            spec.flows[1].blocks = [
+              ...(spec.flows[1].blocks ?? []).filter(
+                (b) => !/^(?:C63|P35)_(?:Input|Output)/i.test(normalizeRoutingModelAlias(String(b?.modelId ?? '')))
+              ),
+              ...movedToPath2,
+            ]
+            spec.flows[1].inputModelId = 'C63_InputNone'
+            spec.flows[1].outputModelId = 'C63_OutputHost'
+          }
+          f0.outputModelId = 'P35_OutputPath2A'
+        }
+      }
+    }
+  }
+
   // Fix 4: Deterministic Dual-Cab & Haas Offset Intent
   const wantsDualCabIntent =
     /\bdual\s+(?:\d+x\d+\s+)?[\w\s-]{0,25}?cabs?\b|\bl\/r\s+dual\b/i.test(genUserIntentText)
@@ -10135,7 +10265,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           ) {
             const candFlows = Array.isArray(args.flows)
               ? args.flows
-              : parseLenientJsonArray(args.flows)
+              : (parseLenientJsonArray(args.flows) ?? extractBalancedJsonArray(args.flows))
             if (Array.isArray(candFlows) && candFlows.length > 0) {
               const allCandBlocks = candFlows.flatMap((fl) =>
                 fl && typeof fl === 'object' && Array.isArray((fl as { blocks?: unknown }).blocks)
@@ -10455,13 +10585,283 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 }
 
+const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05])/i
+
+export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: string): string {
+  const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '')
+  if (provider === 'gemini') {
+    if (!cleaned || RETIRED_GEMINI_MODEL_RE.test(cleaned)) {
+      return 'gemini-3.5-flash-lite'
+    }
+    return cleaned
+  }
+  if (provider === 'anthropic') {
+    return cleaned || 'claude-sonnet-4-6'
+  }
+  if (provider === 'openai') {
+    return cleaned || 'gpt-5-mini'
+  }
+  return cleaned || 'qwen3.5'
+}
+
+export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: string): string[] {
+  const normPrimary = normalizeCloudModelForProvider(provider, primaryModel)
+  const defaults: Record<AiProvider, string[]> = {
+    gemini: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'],
+    openai: ['gpt-5-mini', 'gpt-4.1-mini', 'gpt-4.1'],
+    anthropic: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
+    local: [],
+  }
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const cand of [normPrimary, ...defaults[provider]]) {
+    const m = normalizeCloudModelForProvider(provider, cand)
+    if (m && !seen.has(m)) {
+      seen.add(m)
+      out.push(m)
+    }
+  }
+  return out
+}
+
+export interface CloudErrorClassification {
+  shouldRetrySameModel: boolean
+  shouldFallbackModel: boolean
+  shouldFallbackProvider: boolean
+  statusCode?: number
+  reason: string
+}
+
+export function classifyCloudFallbackError(err: unknown): CloudErrorClassification {
+  const errObj = (err && typeof err === 'object' ? err : {}) as Record<string, unknown>
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  let statusCode: number | undefined =
+    typeof errObj.status === 'number'
+      ? errObj.status
+      : typeof errObj.statusCode === 'number'
+        ? errObj.statusCode
+        : undefined
+  if (statusCode === undefined) {
+    const codeMatch =
+      /"code"\s*:\s*(4\d\d|5\d\d)\b/.exec(msg) ??
+      /\bAPI error \((4\d\d|5\d\d)\)/i.exec(msg) ??
+      /\bstatus(?:Code)?[:=\s]+(4\d\d|5\d\d)\b/i.exec(msg)
+    if (codeMatch) statusCode = Number(codeMatch[1])
+  }
+
+  const isRateOrQuotaText =
+    /resource_exhausted|rate[\s_-]*limit|too many requests|quota|overloaded|high demand|capacity|busy|temporarily unavailable|overloaded_error/i.test(
+      msg
+    )
+  const isAuthError =
+    statusCode === 401 ||
+    (statusCode === 403 && !isRateOrQuotaText) ||
+    /api_key_invalid|invalid[\s_-]*(?:x-)?api[\s_-]*key|incorrect api key|authentication_error|api key not valid|unauthorized/i.test(
+      msg
+    )
+  if (isAuthError) {
+    return {
+      shouldRetrySameModel: false,
+      shouldFallbackModel: false,
+      shouldFallbackProvider: true,
+      statusCode,
+      reason: 'auth_error',
+    }
+  }
+
+  const isModelUnavailable =
+    statusCode === 404 ||
+    /not_found|no longer available|model_not_found|does not exist|unsupported model|is not found for api version/i.test(
+      msg
+    )
+  if (isModelUnavailable) {
+    return {
+      shouldRetrySameModel: false,
+      shouldFallbackModel: true,
+      shouldFallbackProvider: true,
+      statusCode: statusCode ?? 404,
+      reason: 'model_unavailable',
+    }
+  }
+
+  const isHardQuota =
+    /exceeded your current quota|insufficient_quota|billing_hard_limit|generaterequestsperday|perday|daily limit/i.test(
+      msg
+    )
+  if (isHardQuota) {
+    return {
+      shouldRetrySameModel: false,
+      shouldFallbackModel: true,
+      shouldFallbackProvider: true,
+      statusCode: statusCode ?? 429,
+      reason: 'quota_exhausted',
+    }
+  }
+
+  const isBusyOrTransient =
+    (statusCode !== undefined && [408, 429, 500, 502, 503, 504, 529].includes(statusCode)) ||
+    isRateOrQuotaText ||
+    /unavailable|internal error|bad gateway|gateway timeout|fetch failed|etimedout|econnreset/i.test(
+      msg
+    )
+  if (isBusyOrTransient) {
+    return {
+      shouldRetrySameModel: true,
+      shouldFallbackModel: true,
+      shouldFallbackProvider: true,
+      statusCode,
+      reason: 'provider_busy',
+    }
+  }
+
+  return {
+    shouldRetrySameModel: false,
+    shouldFallbackModel: false,
+    shouldFallbackProvider: false,
+    statusCode,
+    reason: 'non_retriable',
+  }
+}
+
+async function dispatchSingleProviderChat(opts: RunChatOptions): Promise<RunChatResult> {
+  if (opts.provider === 'anthropic') return runAnthropicChat(opts)
+  if (opts.provider === 'openai' || opts.provider === 'local') return runOpenAIChat(opts)
+  return runGeminiChat(opts)
+}
+
+export async function executeCloudChatWithFallback(
+  opts: RunChatOptions,
+  runnerOverride?: (attemptOpts: RunChatOptions) => Promise<RunChatResult>
+): Promise<RunChatResult> {
+  const runner = runnerOverride ?? dispatchSingleProviderChat
+  const primaryModel = normalizeCloudModelForProvider(opts.provider, opts.model)
+  const normalizedBaseOpts: RunChatOptions = { ...opts, model: primaryModel }
+
+  if (opts.provider === 'local' || opts.enableCloudFallback === false) {
+    const directRes = await runner(normalizedBaseOpts)
+    return {
+      ...directRes,
+      activeProvider: opts.provider,
+      activeModel: primaryModel,
+      fallbackUsed: false,
+    }
+  }
+
+  const candidates: CloudFallbackTarget[] = []
+  const seenKey = new Set<string>()
+  const pushCandidate = (t: CloudFallbackTarget) => {
+    if (t.provider !== 'local' && !t.apiKey?.trim()) return
+    const normM =
+      t.provider === 'local'
+        ? t.model.trim() || 'qwen3.5'
+        : normalizeCloudModelForProvider(t.provider, t.model)
+    const key = `${t.provider}::${normM}`
+    if (!seenKey.has(key)) {
+      seenKey.add(key)
+      candidates.push({ ...t, model: normM })
+    }
+  }
+
+  for (const m of getCloudModelFallbackChain(opts.provider, primaryModel)) {
+    pushCandidate({ provider: opts.provider, model: m, apiKey: opts.apiKey })
+  }
+  for (const sec of opts.secondaryTargets ?? []) {
+    if (sec.provider === 'local') {
+      pushCandidate({
+        provider: 'local',
+        model: sec.model,
+        apiKey: sec.apiKey || 'local-llm',
+        localBaseUrl: sec.localBaseUrl,
+      })
+    } else {
+      for (const m of getCloudModelFallbackChain(sec.provider, sec.model)) {
+        pushCandidate({ provider: sec.provider, model: m, apiKey: sec.apiKey })
+      }
+    }
+  }
+
+  const fallbackEvents: CloudFallbackEvent[] = []
+  const retryDelay = typeof opts.retryDelayMs === 'number' ? Math.max(0, opts.retryDelayMs) : 1200
+  let idx = 0
+  let lastError: unknown
+
+  while (idx < candidates.length) {
+    const cand = candidates[idx]
+    const attemptOpts: RunChatOptions = {
+      ...normalizedBaseOpts,
+      provider: cand.provider,
+      model: cand.model,
+      apiKey: cand.apiKey,
+      ...(cand.provider === 'local' && cand.localBaseUrl ? { localBaseUrl: cand.localBaseUrl } : {}),
+    }
+
+    let retriedSame = false
+    while (true) {
+      try {
+        const res = await runner(attemptOpts)
+        return {
+          ...res,
+          activeProvider: cand.provider,
+          activeModel: cand.model,
+          fallbackUsed: fallbackEvents.length > 0,
+          ...(fallbackEvents.length > 0 ? { fallbackEvents } : {}),
+        }
+      } catch (err) {
+        lastError = err
+        const cls = classifyCloudFallbackError(err)
+        if (cls.shouldRetrySameModel && !retriedSame) {
+          retriedSame = true
+          console.log(
+            `[chat-fallback] ${cand.provider}/${cand.model} busy (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> retrying in ${retryDelay}ms`
+          )
+          if (retryDelay > 0) {
+            await new Promise((r) => setTimeout(r, retryDelay))
+          }
+          opts.onFallbackAttemptReset?.()
+          continue
+        }
+
+        let nextIdx = -1
+        if (cls.shouldFallbackModel) {
+          if (idx + 1 < candidates.length) nextIdx = idx + 1
+        } else if (cls.shouldFallbackProvider) {
+          for (let j = idx + 1; j < candidates.length; j++) {
+            if (candidates[j].provider !== cand.provider) {
+              nextIdx = j
+              break
+            }
+          }
+        }
+
+        if (nextIdx < 0) {
+          throw err
+        }
+
+        const nextCand = candidates[nextIdx]
+        const ev: CloudFallbackEvent = {
+          fromProvider: cand.provider,
+          fromModel: cand.model,
+          toProvider: nextCand.provider,
+          toModel: nextCand.model,
+          reason: cls.reason,
+          ...(cls.statusCode !== undefined ? { statusCode: cls.statusCode } : {}),
+        }
+        fallbackEvents.push(ev)
+        console.log(
+          `[chat-fallback] ${cand.provider}/${cand.model} unavailable (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> switching to ${nextCand.provider}/${nextCand.model}`
+        )
+        opts.onFallbackAttemptReset?.()
+        idx = nextIdx
+        break
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('All configured AI models failed')
+}
+
 export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
-  const res =
-    opts.provider === 'anthropic'
-      ? await runAnthropicChat(opts)
-      : opts.provider === 'openai' || opts.provider === 'local'
-        ? await runOpenAIChat(opts)
-        : await runGeminiChat(opts)
+  const res = await executeCloudChatWithFallback(opts)
 
   if (res.hsp?.summary) {
     const latestUserText = stripPresetContext(

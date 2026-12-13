@@ -8,9 +8,19 @@ const AI_SETTINGS_KEY = 'hx_stadium_ai_settings'
 const MAX_CONVERSATIONS = 50
 const MAX_LIBRARY = 30
 
+export function migrateDeprecatedModelId(provider: string, model?: string): string {
+  const cleaned = (model ?? '').trim().replace(/^models\//i, '')
+  if (provider === 'gemini') {
+    if (!cleaned || /^gemini-(?:1\.|2\.[05])/i.test(cleaned)) {
+      return 'gemini-3.5-flash-lite'
+    }
+  }
+  return cleaned
+}
+
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   provider: 'gemini',
-  model: 'gemini-2.5-flash',
+  model: 'gemini-3.5-flash-lite',
   apiKey: '',
   tavilyApiKey: '',
   localBaseUrl: 'http://127.0.0.1:1234/v1',
@@ -44,7 +54,7 @@ export function getAiSettings(): AiSettings {
       provider,
       model:
         typeof parsed?.model === 'string' && parsed.model.trim()
-          ? parsed.model.trim()
+          ? migrateDeprecatedModelId(provider, parsed.model)
           : DEFAULT_AI_SETTINGS.model,
       apiKey: typeof parsed?.apiKey === 'string' ? parsed.apiKey : '',
       tavilyApiKey: typeof parsed?.tavilyApiKey === 'string' ? parsed.tavilyApiKey : '',

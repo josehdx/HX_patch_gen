@@ -15,6 +15,10 @@ export interface RecordedToolCall {
 export interface ChatDebugLogPayload {
   provider: AiProvider
   model: string
+  requestedProvider?: AiProvider
+  requestedModel?: string
+  fallbackUsed?: boolean
+  fallbackEvents?: Array<Record<string, unknown>>
   targetVersion: string
   lockStructure: boolean
   webSearchMode: WebSearchMode

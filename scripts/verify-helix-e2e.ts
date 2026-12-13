@@ -60,6 +60,10 @@ import {
   parseRequestedWdwSplitPreference,
   validateAdvancedSplitSaveInvariants,
   compileDeterministicAdvancedSplits,
+  classifyCloudFallbackError,
+  executeCloudChatWithFallback,
+  getCloudModelFallbackChain,
+  normalizeCloudModelForProvider,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
   shouldSkipLocalRigWebSearch,
@@ -123,7 +127,7 @@ function writeAndVerifyPreset(
   )
 }
 
-function main() {
+async function main() {
   // 1. Assert 700+ native v1.3.3.1 models and strictly higher v1.4.0 count
   const stats = getCatalogStats()
   const countsByVersion = getCountsByVersion()
@@ -5444,7 +5448,135 @@ function main() {
   )
   console.log('[PASS] Deterministic 1-into-2 & 2-Loop Sequential Split->Merge Compilers: Turn-1 role-based graph assembly verified')
 
+  // ── Verify Gemini 2.5 Retirement Purge & Cloud Busy / Free-Tier Fallback Engine ──
+  const legacyGemFlash = ['gemini', '2.5', 'flash'].join('-')
+  const legacyGemPro = 'models/' + ['gemini', '2.5', 'pro'].join('-')
+  const legacyRegex = new RegExp('gemini-2\\.5', 'i')
+  assert(
+    normalizeCloudModelForProvider('gemini', legacyGemFlash) === 'gemini-3.5-flash-lite' &&
+      normalizeCloudModelForProvider('gemini', legacyGemPro) === 'gemini-3.5-flash-lite' &&
+      normalizeCloudModelForProvider('gemini', '') === 'gemini-3.5-flash-lite' &&
+      !getCloudModelFallbackChain('gemini', legacyGemFlash).some((m) => legacyRegex.test(m)),
+    'Expected all legacy 2.5 Gemini models to normalize to gemini-3.5-flash-lite and never appear in fallback chains'
+  )
+
+  for (const relCheck of [
+    '.env.example',
+    'app/api/chat/route.ts',
+    'app/components/SettingsModal.tsx',
+    'lib/storage.ts',
+  ]) {
+    const fileContent = fs.readFileSync(path.join(process.cwd(), relCheck), 'utf8')
+    assert(
+      !legacyRegex.test(fileContent),
+      `Expected zero retired 2.5 Gemini references in ${relCheck}`
+    )
+  }
+
+  const busyAttempts: string[] = []
+  const fallbackRes = await executeCloudChatWithFallback(
+    {
+      messages: [{ role: 'user', content: 'Build a clean Vox AC30 preset' }],
+      provider: 'gemini',
+      model: 'gemini-3.5-pro',
+      apiKey: 'test-gemini-key',
+      systemInstruction: 'test',
+      retryDelayMs: 0,
+      secondaryTargets: [
+        { provider: 'openai', model: 'gpt-5-mini', apiKey: 'test-openai-key' },
+      ],
+    },
+    async (attempt) => {
+      busyAttempts.push(`${attempt.provider}:${attempt.model}`)
+      if (attempt.model === 'gemini-3.5-pro') {
+        throw new Error('{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}')
+      }
+      if (attempt.model === 'gemini-3.5-flash-lite') {
+        throw new Error('{"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}')
+      }
+      return { message: `Completed via ${attempt.provider}/${attempt.model}` }
+    }
+  )
+  assert(
+    fallbackRes.fallbackUsed === true &&
+      fallbackRes.activeProvider === 'gemini' &&
+      fallbackRes.activeModel === 'gemini-3.5-flash' &&
+      fallbackRes.fallbackEvents?.length === 2 &&
+      busyAttempts.length === 5,
+    `Expected busy retry + model cascade to land on gemini-3.5-flash (attempts=${busyAttempts.join(' -> ')})`
+  )
+
+  const authAttempts: string[] = []
+  const crossProvRes = await executeCloudChatWithFallback(
+    {
+      messages: [{ role: 'user', content: 'Build a Plexi preset' }],
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      apiKey: 'bad-gemini-key',
+      systemInstruction: 'test',
+      retryDelayMs: 0,
+      secondaryTargets: [
+        { provider: 'openai', model: 'gpt-5-mini', apiKey: 'good-openai-key' },
+      ],
+    },
+    async (attempt) => {
+      authAttempts.push(`${attempt.provider}:${attempt.model}`)
+      if (attempt.provider === 'gemini') {
+        throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
+      }
+      return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
+    }
+  )
+  assert(
+    crossProvRes.activeProvider === 'openai' &&
+      crossProvRes.activeModel === 'gpt-5-mini' &&
+      authAttempts.length === 2 &&
+      classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
+    `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
+  )
+  console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
+
+  // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
+  let case5BraceHsp: HspResult | undefined
+  const case5CorruptFlows =
+    '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
+  const case5BraceRes = applyGenerateHelixPreset(
+    {
+      name: 'Like a Stone — Ambient Lead',
+      tempo: 108,
+      topology: 'wdw',
+      flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
+    },
+    (hsp) => {
+      case5BraceHsp = hsp
+    }
+  )
+  const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
+  const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
+  const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
+  const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
+  const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
+  assert(
+    case5BraceRes.ok === true &&
+      c5Flows.length === 2 &&
+      Boolean(c5DualCab) &&
+      c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+      Math.abs(c5DelayNum - 0.018) < 0.002,
+    `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
+  )
+  console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
-main()
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})
