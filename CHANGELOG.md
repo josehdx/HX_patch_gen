@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.29] — 2026-12-13
+### Changed
+- Automated pre-commit version bump covering `scripts/run-rock-suite.mjs`.
+
 ## [1.9.28] — 2026-12-12
 ### Changed
 - Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `scripts/verify-helix-e2e.ts`.
