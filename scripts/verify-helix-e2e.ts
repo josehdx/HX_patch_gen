@@ -58,6 +58,7 @@ import {
   parseExplicitWetAndDelayIntent,
   parseLenientJsonArray,
   parseRequestedWdwSplitPreference,
+  validateAdvancedSplitSaveInvariants,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
   shouldSkipLocalRigWebSearch,
@@ -5005,6 +5006,278 @@ function main() {
     `Expected Main Squeeze 3-Band Comp bass settings (${JSON.stringify(mainSqueezeClamped)}) & 190Hz Reverse:true Bass XOver (${JSON.stringify(activeBassPref)})`
   )
   console.log('[PASS] PDF Patcher 8 (Final): Complete Bass Processing Suite (Main Squeeze, 190Hz XOver, 8-String, Funk/Dancing Highs) & full 35-section playbook audit')
+
+  // ── Regression: Exact live Case 2 9B trace (path1InputModelId + dropped SplitY & 2nd inspected amp + Cab/FX before Join) ──
+  let queenLiveTraceHsp: HspResult | undefined
+  const queenLiveTraceRes = applyGenerateHelixPreset(
+    {
+      name: 'Bohemian Rhapsody Lead — Queen Style',
+      tempo: 72,
+      topology: 'parallel_split_join' as unknown as 'parallel_join',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          inputParams: { noiseGate: false, threshold: -48, decay: 0.1, Trim: 0 },
+          blocks: [
+            {
+              modelId: 'HD2_DistKinkyBoostMono',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              position: 1,
+              params: { Boost: true, Bright: true, Drive: 0.25 },
+            },
+            {
+              modelId: 'HD2_AmpEssexA30',
+              type: 'amp',
+              enabled: true,
+              path: 0,
+              position: 2,
+              params: { Drive: 0.55, Master: 0.75, Cut: 0.82, Treble: 0.65, Presence: 0.55, Bass: 0.45 },
+            },
+            {
+              modelId: 'HD2_CabMicIr_2x12BlueBellWithPan',
+              type: 'cab',
+              enabled: true,
+              path: 0,
+              position: 3,
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_2x12BlueBellWithPan',
+                params: { Angle: 0, Delay: 0, Distance: 1.25, HighCut: 7000, LowCut: 90, Mic: 3, Pan: 1, Position: 0.28 },
+              },
+              params: { Mic: 3, Pan: 0.5, Distance: 1.25, LowCut: 90, HighCut: 7000, Level: -5 },
+            },
+            {
+              modelId: 'HD2_ChorusStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              position: 4,
+              params: { Speed: 0.25, Depth: 0.65, Mix: 0.45, Tone: 0.5, Spread: 1, Level: 0 },
+            },
+            {
+              modelId: 'HD2_DelayCosmosEchoStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              position: 5,
+              params: { Mode: 2, Time: 0.425, Feedback: 0.35, Mix: 0.38, Spread: 1, Headroom: 8, TempoSync1: true, SyncSelect1: 9 },
+            },
+            {
+              modelId: 'P35_AppDSPJoin',
+              type: 'join',
+              enabled: true,
+              path: 0,
+              position: 6,
+              params: { 'A Level': -3, 'B Level': -3, Level: 0, 'A Pan': 0, 'B Pan': 1, 'B Polarity': false },
+            },
+          ],
+          path1InputModelId: 'C63_InputHost',
+          path1InputParams: { noiseGate: false, threshold: -48, decay: 0.1, Trim: 0 },
+          path1OutputModelId: 'P35_OutputPath2A',
+          outputModelId: 'C63_OutputHost',
+          outputParams: { gain: 0, pan: 0.5 },
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      inspectedModelIds: [
+        'HD2_AmpEssexA30',
+        'HD2_AmpA30FawnBrt',
+        'HD2_CabMicIr_2x12BlueBellWithPan',
+        'HD2_DistKinkyBoostMono',
+        'HD2_ChorusStereo',
+        'HD2_DelayCosmosEchoStereo',
+      ],
+      latestUserMessage:
+        'Design a complex Queen "Bohemian Rhapsody" lead guitar preset at 72 BPM using a parallel Split Y on Path 1: Path 1A runs a treble booster into a Vox AC30 Top Boost amp, and Path 1B runs a clean boost into a second Vox AC30 Fawn Bright amp, merging back via P35_AppDSPJoin into a stereo dual 2x12 Blue Bell cab, stereo chorus, and stereo tape delay.',
+    },
+    (hsp) => {
+      queenLiveTraceHsp = hsp
+    }
+  )
+  const qltF0 = Object.values(queenLiveTraceHsp?.document?.preset.flow[0] ?? {})
+  const qltInputs = qltF0.filter((b) => b.slot?.[0]?.model === 'C63_InputHost')
+  const qltSplit = qltF0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPSplitY')
+  const qltJoin = qltF0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+  const qltP0Amp = qltF0.find((b) => b.type === 'amp' && b.path === 0)
+  const qltP1Amp = qltF0.find((b) => b.type === 'amp' && b.path === 1)
+  const qltCab = qltF0.find((b) => b.type === 'cab')
+  const qltChorus = qltF0.find((b) => /chorus/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
+  const qltDelay = qltF0.find((b) => /delay|echo/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
+  assert(
+    queenLiveTraceRes.ok === true &&
+      qltInputs.length === 1 &&
+      Boolean(qltSplit && qltJoin && qltP0Amp && qltP1Amp && qltCab && qltChorus && qltDelay) &&
+      qltP0Amp!.slot?.[0]?.model === 'HD2_AmpEssexA30' &&
+      qltP1Amp!.slot?.[0]?.model === 'HD2_AmpA30FawnBrt' &&
+      qltCab!.position > qltJoin!.position &&
+      qltChorus!.position > qltCab!.position &&
+      qltDelay!.position > qltCab!.position,
+    `Expected canonical Split..Join compiler to fix all 5 Case 2 live assertions (inputs=${qltInputs.length} p0Amp=${qltP0Amp?.slot?.[0]?.model} p1Amp=${qltP1Amp?.slot?.[0]?.model} joinPos=${qltJoin?.position} cabPos=${qltCab?.position})`
+  )
+  console.log('[PASS] Canonical Parallel Split..Join Compiler: single InputHost, recovered inspected 2nd amp (A30 Fawn Brt), & post-join Dual Cab + Stereo Chorus/Delay')
+
+  // ── Verify Pre-Save Retry Invariants for 1-into-2 Unmerged Splits & Multi-Loop Sequential Splits ──
+  const validOneIntoTwoErr = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Stereo 1-into-2 Dual Rig',
+      flows: [
+        {
+          outputModelId: 'C63_OutputHost',
+          path1OutputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', path: 0 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
+            { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
+            { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1 },
+          ],
+        },
+      ],
+    },
+    'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
+  )
+  const badOneIntoTwoWithJoinErr = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Broken 1-into-2 With Join',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+            { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          ],
+        },
+      ],
+    },
+    'Create a 1-into-2 split preset with separate amps on Paths A and B without Merge'
+  )
+  const badOneIntoTwoEmptyP1Err = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Broken 1-into-2 Empty Path B',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+          ],
+        },
+      ],
+    },
+    'Build an unmerged split 1-into-2 rig with separate outputs'
+  )
+  const validMultiLoopErr = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Dual Sequential Split Loops',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0 },
+            { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 1 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          ],
+        },
+      ],
+    },
+    'Build a preset with two sequential Split/Merge loops on Path 1: Split 1 parallel drives into Amp+Cab, then Split 2 parallel Delay and Reverb'
+  )
+  const badMultiLoopMissingSecondErr = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Only One Loop Emitted',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+          ],
+        },
+      ],
+    },
+    'Create multiple splits on Path 1: Split 1 parallel drives into Amp, then Split 2 parallel Delay and Reverb'
+  )
+  const badNestedSplitsErr = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Nested Splits Error',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          ],
+        },
+      ],
+    },
+    'Build two sequential Split/Merge loops on Path 1'
+  )
+  const badStrandedPath1Err = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Path B Stranded Outside Loop Spans',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+            { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 1 },
+          ],
+        },
+      ],
+    },
+    'Build two sequential Split/Merge loops on Path 1'
+  )
+  const singleLoopNoFalsePosErr = validateAdvancedSplitSaveInvariants(
+    {
+      name: 'Single Loop Case 2 Left To Canonical Compiler',
+      topology: 'parallel_split_join',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HD2_DistKinkyBoostMono', type: 'fx', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+          ],
+        },
+      ],
+    },
+    'Design a Queen Bohemian Rhapsody lead preset using a parallel Split Y on Path 1 merging back via P35_AppDSPJoin into a dual cab'
+  )
+  assert(
+    validOneIntoTwoErr === undefined &&
+      Boolean(badOneIntoTwoWithJoinErr?.includes('P35_AppDSPJoin')) &&
+      Boolean(badOneIntoTwoEmptyP1Err?.includes('path:1=0')) &&
+      validMultiLoopErr === undefined &&
+      Boolean(badMultiLoopMissingSecondErr?.includes('1 Split(s)')) &&
+      Boolean(badNestedSplitsErr?.includes('nested Split')) &&
+      Boolean(badStrandedPath1Err?.includes('outside their Split..P35_AppDSPJoin span')) &&
+      singleLoopNoFalsePosErr === undefined,
+    `Expected 1-into-2 & multi-loop pre-save invariants to reject malformed graphs with zero false positives`
+  )
+  console.log('[PASS] Pre-save retry invariants: 1-into-2 unmerged splits & multi-loop sequential Split..Join graphs')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

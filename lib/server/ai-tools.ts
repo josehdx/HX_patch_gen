@@ -2297,6 +2297,7 @@ export type ModifyHelixTemplateOptions = Pick<
   'currentPresetDocument' | 'lockStructure' | 'targetVersion' | 'provider'
 > & {
   latestUserMessage?: string
+  inspectedModelIds?: string[]
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
@@ -5425,6 +5426,7 @@ type ExecuteHelixToolOpts = Pick<
   | 'onToolExecuted'
 > & {
   latestUserMessage?: string
+  inspectedModelIds?: string[]
   messages?: Array<{ role: 'user' | 'assistant'; content: string }>
 }
 
@@ -6380,6 +6382,213 @@ export function enforceStage4ToneSafetyOnFlows(
   }
 }
 
+/**
+ * Pre-save structural invariant check for 1-into-2 unmerged splits and multi-loop sequential
+ * Split -> Merge chains on local models. Returns a targeted retry error string when violated,
+ * or undefined when valid / not applicable (leaving single-loop Split -> Merge to Fix 3-canonical
+ * and W/D/W to the W/D/W compiler).
+ */
+export function validateAdvancedSplitSaveInvariants(
+  rawSpec: Record<string, unknown>,
+  userText: string
+): string | undefined {
+  if (!rawSpec || typeof rawSpec !== 'object') return undefined
+  const flows = rawSpec.flows
+  if (!Array.isArray(flows) || flows.length === 0) return undefined
+  const clean = stripPresetContext(userText || '').trim()
+  if (!clean) return undefined
+
+  const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
+  const isWdw =
+    topo === 'wdw' ||
+    /\b(?:w\/d\/w|wdw|wet\s*\/\s*dry\s*\/\s*wet|3[-\s]*bus\s+(?:kill[-\s]*dry|wet|wdw))\b/i.test(clean)
+  if (isWdw) return undefined
+
+  const wantsMultiInputs =
+    /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
+      clean
+    )
+  if (wantsMultiInputs) return undefined
+
+  const wantsSuperSerial =
+    /\b(?:24[-\s]*blocks?|48[-\s]*blocks?|super[-\s]*serial)\b/i.test(clean)
+  if (wantsSuperSerial) return undefined
+
+  const isSplitBlock = (b: Record<string, unknown> | undefined): boolean => {
+    if (!b || typeof b !== 'object') return false
+    if (String(b.type ?? '').toLowerCase() === 'split') return true
+    return normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')
+  }
+  const isJoinBlock = (b: Record<string, unknown> | undefined): boolean => {
+    if (!b || typeof b !== 'object') return false
+    if (String(b.type ?? '').toLowerCase() === 'join') return true
+    return normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'
+  }
+  const isAmpBlock = (b: Record<string, unknown> | undefined): boolean => {
+    if (!b || typeof b !== 'object') return false
+    if (String(b.type ?? '').toLowerCase() === 'amp') return true
+    return getModel(String(b.modelId ?? ''))?.category === 'amp'
+  }
+
+  const wantsMultiLoop =
+    /\b(?:(?:multiple|two|2|dual)\s+sequential\s+splits?|(?:multiple|two|2|dual)\s+split\s*(?:\/|and|->|to)\s*(?:merge|join)s?(?:\s+loops?|\s+paths?|\s+stages?)?|create\s+multiple\s+splits|more\s+than\s+one\s+split|additional\s+split(?:\/merge)?|split\s*1\b[\s\S]{0,260}\bsplit\s*2|(?:merge|join)\s*1\b[\s\S]{0,260}(?:merge|join)\s*2|first\s+split\b[\s\S]{0,260}(?:second|another|next)\s+split)\b/i.test(
+      clean
+    )
+  const wantsMultiLoopOnFlow0 =
+    wantsMultiLoop &&
+    (!/\b(?:path|flow)\s*2[ab]?\b/i.test(clean) ||
+      /\b(?:on\s+(?:path\s*1|one\s+path|a\s+single\s+path|the\s+same\s+path)|single[-\s]*path)\b/i.test(
+        clean
+      ))
+
+  const wantsOneIntoTwo =
+    /\b(?:1[-\s]*into[-\s]*2|one[-\s]*into[-\s]*two|unmerged\s+(?:parallel\s+)?split|unjoined\s+(?:parallel\s+)?split)\b/i.test(
+      clean
+    ) ||
+    (/\b(?:omit|without|no)\s+(?:a\s+|any\s+|the\s+)?(?:merge|join|mixer|P35_AppDSPJoin)\b/i.test(clean) &&
+      /\b(?:split|parallel|path\s*1?b)\b/i.test(clean)) ||
+    /\bseparate\s+path\s*(?:1?a)\s+(?:and|&)\s+(?:path\s*)?(?:1?b)\s+(?:host\s+)?outputs?\b/i.test(
+      clean
+    )
+
+  // ── A. 1-into-2 Unmerged Parallel Split Invariants ──
+  if (wantsOneIntoTwo && !wantsMultiLoop) {
+    const f0 = (flows[0] && typeof flows[0] === 'object' ? flows[0] : {}) as Record<string, unknown>
+    const f0Blocks = Array.isArray(f0.blocks)
+      ? (f0.blocks.filter((b) => b && typeof b === 'object') as Array<Record<string, unknown>>)
+      : []
+
+    if (f0Blocks.some(isJoinBlock)) {
+      return '1-into-2 split invariant failed: flows[0] includes P35_AppDSPJoin (Merge), which collapses Path A and Path B back into a single bus. Re-call generate_helix_preset omitting P35_AppDSPJoin so Path A (path: 0) and Path B (path: 1) remain independent 1-into-2 chains with separate outputs (outputModelId: "C63_OutputHost" and path1OutputModelId: "C63_OutputHost").'
+    }
+    if (String(f0.path1InputModelId ?? '') === 'C63_InputHost' || !f0Blocks.some(isSplitBlock)) {
+      return '1-into-2 split invariant failed: flows[0] is missing a Split block (e.g. P35_AppDSPSplitY) or set path1InputModelId instead of splitting a single input. Re-call generate_helix_preset placing a P35_AppDSPSplit* block on path: 0, omitting path1InputModelId, populating both Path A (path: 0) and Path B (path: 1) after the Split, and omitting P35_AppDSPJoin.'
+    }
+    const sIdx = f0Blocks.findIndex(isSplitBlock)
+    const postP0 = f0Blocks
+      .slice(sIdx + 1)
+      .filter((b) => Number(b.path ?? 0) === 0 && !isSplitBlock(b) && !isJoinBlock(b))
+    const postP1 = f0Blocks
+      .slice(sIdx + 1)
+      .filter((b) => Number(b.path ?? 0) === 1 && !isSplitBlock(b) && !isJoinBlock(b))
+    if (postP0.length === 0 || postP1.length === 0) {
+      return `1-into-2 split invariant failed: after the Split block on flows[0], both Path A (path: 0) and Path B (path: 1) must contain downstream processing blocks (found path:0=${postP0.length}, path:1=${postP1.length}). Re-call generate_helix_preset populating both path: 0 and path: 1 branches downstream of the Split without P35_AppDSPJoin.`
+    }
+    const wantsDualBranchAmps =
+      /\b(?:(?:two|2|dual|separate|independent)\s+[\w\s-]{0,20}?amps?|amp\s+on\s+each|amp[,\s]+cab[,\s]+and\s+[\w\s-]{0,15}?on\s+paths?\s*a\s+and\s+b)\b/i.test(
+        clean
+      )
+    if (wantsDualBranchAmps && (!postP0.some(isAmpBlock) || !postP1.some(isAmpBlock))) {
+      return '1-into-2 dual-amp invariant failed: expected an amp block on Path A (path: 0) and a second amp block on Path B (path: 1) downstream of the Split on flows[0]. Re-call generate_helix_preset placing both branch amps (and their cabs/FX) on path: 0 and path: 1 without P35_AppDSPJoin.'
+    }
+    const outA = String(f0.outputModelId ?? 'C63_OutputHost')
+    const outB = String(f0.path1OutputModelId ?? '')
+    if (outA === 'P35_OutputNone' || outB === 'P35_OutputNone') {
+      return '1-into-2 split invariant failed: one of the parallel outputs was muted with P35_OutputNone. Re-call generate_helix_preset with outputModelId: "C63_OutputHost" and path1OutputModelId: "C63_OutputHost" so both 1-into-2 outputs remain active.'
+    }
+    if (flows.length === 1 && /^P35_OutputPath2/i.test(outB)) {
+      return `1-into-2 split invariant failed: path1OutputModelId routes to "${outB}" without a flows[1] target. Re-call generate_helix_preset with path1OutputModelId: "C63_OutputHost" for independent 1-into-2 Host outputs.`
+    }
+  }
+
+  // ── B. Multi-Loop Sequential Split -> Merge Invariants ──
+  if (wantsMultiLoopOnFlow0) {
+    const f0 = (flows[0] && typeof flows[0] === 'object' ? flows[0] : {}) as Record<string, unknown>
+    const f0Blocks = Array.isArray(f0.blocks)
+      ? (f0.blocks.filter((b) => b && typeof b === 'object') as Array<Record<string, unknown>>)
+      : []
+    const f0Splits = f0Blocks.filter(isSplitBlock).length
+    const f0Joins = f0Blocks.filter(isJoinBlock).length
+    const minJoins = wantsOneIntoTwo ? 1 : 2
+    if (f0Splits < 2 || f0Joins < minJoins) {
+      return `Multi-loop Split/Merge invariant failed: the prompt requested multiple sequential Split -> Merge loops on Path 1, but flows[0] has ${f0Splits} Split(s) and ${f0Joins} P35_AppDSPJoin block(s). Re-call generate_helix_preset ordering each loop sequentially on flows[0].blocks: Split 1 (path: 0) -> Loop 1 path: 0 & path: 1 blocks -> P35_AppDSPJoin 1 (path: 0) -> [shared blocks] -> Split 2 (path: 0) -> Loop 2 path: 0 & path: 1 blocks -> P35_AppDSPJoin 2 (path: 0).`
+    }
+  }
+
+  for (let fi = 0; fi < flows.length; fi++) {
+    const fl = flows[fi]
+    if (!fl || typeof fl !== 'object') continue
+    const flowRec = fl as Record<string, unknown>
+    const blocks = Array.isArray(flowRec.blocks)
+      ? (flowRec.blocks.filter((b) => b && typeof b === 'object') as Array<Record<string, unknown>>)
+      : []
+    const splitCount = blocks.filter(isSplitBlock).length
+    const joinCount = blocks.filter(isJoinBlock).length
+    if (splitCount < 2 && joinCount < 2) continue
+
+    const f0Rec =
+      flows[0] && typeof flows[0] === 'object' ? (flows[0] as Record<string, unknown>) : undefined
+    const f0BridgesTo2B =
+      fi === 1 &&
+      Boolean(
+        f0Rec &&
+          (/^P35_OutputPath2(?:B|A_?B)$/i.test(String(f0Rec.outputModelId ?? '')) ||
+            /^P35_OutputPath2(?:B|A_?B)$/i.test(String(f0Rec.path1OutputModelId ?? '')))
+      )
+    const allowedExtraJoin = f0BridgesTo2B ? 1 : 0
+    if (joinCount > splitCount + allowedExtraJoin) {
+      return `Multi-loop Split/Merge invariant failed on flows[${fi}]: found ${joinCount} P35_AppDSPJoin blocks but only ${splitCount} Split block(s). Re-call generate_helix_preset pairing every P35_AppDSPJoin with its own upstream P35_AppDSPSplit* block.`
+    }
+
+    let openSplitIdx: number | null = null
+    const closedSpans: Array<[number, number]> = []
+    let usedLeadingCrossJoin = false
+    const outsidePath1Indices: number[] = []
+
+    for (let idx = 0; idx < blocks.length; idx++) {
+      const blk = blocks[idx]
+      if (isSplitBlock(blk)) {
+        if (openSplitIdx !== null) {
+          return `Multi-loop Split/Merge invariant failed on flows[${fi}]: nested Split at block index ${idx} opened before the previous Split (index ${openSplitIdx}) was closed by P35_AppDSPJoin. Helix paths have only two lanes (path: 0 and path: 1)—re-call generate_helix_preset closing Loop 1 with P35_AppDSPJoin on path: 0 BEFORE opening Split 2.`
+        }
+        openSplitIdx = idx
+      } else if (isJoinBlock(blk)) {
+        if (openSplitIdx === null) {
+          if (f0BridgesTo2B && !usedLeadingCrossJoin && closedSpans.length === 0) {
+            usedLeadingCrossJoin = true
+            continue
+          }
+          return `Multi-loop Split/Merge invariant failed on flows[${fi}]: P35_AppDSPJoin at block index ${idx} has no preceding open Split block. Re-call generate_helix_preset ordering each loop strictly left-to-right as Split -> parallel path: 0 / path: 1 blocks -> P35_AppDSPJoin.`
+        }
+        closedSpans.push([openSplitIdx, idx])
+        openSplitIdx = null
+      } else if (
+        Number(blk.path ?? 0) === 1 &&
+        openSplitIdx === null &&
+        !(f0BridgesTo2B && !usedLeadingCrossJoin && closedSpans.length === 0)
+      ) {
+        outsidePath1Indices.push(idx)
+      }
+    }
+
+    if (openSplitIdx !== null) {
+      const allowsTrailingUnclosedSplit =
+        wantsOneIntoTwo ||
+        (fi === 0 && flows.length >= 2) ||
+        /^P35_OutputPath2/i.test(String(flowRec.outputModelId ?? '')) ||
+        /^P35_OutputPath2/i.test(String(flowRec.path1OutputModelId ?? ''))
+      if (!allowsTrailingUnclosedSplit) {
+        return `Multi-loop Split/Merge invariant failed on flows[${fi}]: Split at block index ${openSplitIdx} was left unclosed without a matching P35_AppDSPJoin. Re-call generate_helix_preset adding P35_AppDSPJoin (type: "join", path: 0) after that loop's parallel path: 0 / path: 1 blocks.`
+      }
+    }
+
+    if (outsidePath1Indices.length > 0) {
+      return `Multi-loop Split/Merge invariant failed on flows[${fi}]: Path B (path: 1) block(s) at index ${outsidePath1Indices[0]} sit outside their Split..P35_AppDSPJoin span. Re-call generate_helix_preset placing every path: 1 block strictly between its loop's Split and P35_AppDSPJoin.`
+    }
+
+    for (let loopIdx = 0; loopIdx < closedSpans.length; loopIdx++) {
+      const [sIdx, jIdx] = closedSpans[loopIdx]
+      const span = blocks.slice(sIdx + 1, jIdx)
+      const p1InSpan = span.filter((b) => Number(b.path ?? 0) === 1)
+      if (span.length === 0 || p1InSpan.length === 0) {
+        return `Multi-loop Split/Merge invariant failed on flows[${fi}] Loop ${loopIdx + 1}: no Path B (path: 1) blocks were placed between Split (index ${sIdx}) and P35_AppDSPJoin (index ${jIdx}). Re-call generate_helix_preset placing parallel Branch B blocks (with path: 1) inside every Split -> P35_AppDSPJoin loop.`
+      }
+    }
+  }
+
+  return undefined
+}
+
 export function applyGenerateHelixPreset(
   input: Record<string, unknown>,
   opts: ModifyHelixTemplateOptions,
@@ -6528,11 +6737,31 @@ export function applyGenerateHelixPreset(
     }
   }
 
+  const userExplicitlyWantsDualInputs =
+    /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
+      genUserIntentText
+    )
+  if (
+    !userExplicitlyWantsDualInputs &&
+    !userWantsWdw &&
+    Array.isArray(spec.flows) &&
+    spec.flows[0] &&
+    (wantsExplicitSplit || /^parallel_split_join$/i.test(String(spec.topology ?? '')))
+  ) {
+    if (spec.flows[0].path1InputModelId) {
+      delete spec.flows[0].path1InputModelId
+      delete spec.flows[0].path1InputParams
+      whammyPreWarnings.push(
+        'Stripped unrequested Path 1B Host input on single-input Split preset.'
+      )
+    }
+  }
+
   // Fix 3: Fold misplaced or phantom 2-flow Split Y branches back into flows[0] (Case 2)
   if (
     Array.isArray(spec.flows) &&
     spec.flows.length === 2 &&
-    !wantsDualInputs &&
+    !(wantsDualInputs && userExplicitlyWantsDualInputs) &&
     !userWantsWdw &&
     (wantsExplicitSplit ||
       /^(?:parallel_join|parallel_split_join)$/i.test(String(spec.topology ?? ''))) &&
@@ -6691,11 +6920,346 @@ export function applyGenerateHelixPreset(
     /\b(?:merg(?:e|ed|ing)|join(?:ed|ing)?|P35_AppDSPJoin)\b[^.\n]{0,90}\b(?:into\s+(?:a\s+|an\s+|the\s+)?(?:shared\s+|stereo\s+|dual\s+)*(?:\d+x\d+\s+)?[\w\s-]{0,25}?cabs?\b)|\bshared\s+(?:post[-\s]*(?:join|merge)\s+)?(?:dual\s+)?cabs?\b/i.test(
       genUserIntentText
     )
+
+  // Fix 3-canonical: Deterministic Role-Based Single-Instrument Parallel Split -> Branch A/B -> Join -> Shared Cab -> Post-FX Compiler
   if (
     Array.isArray(spec.flows) &&
     spec.flows.length >= 1 &&
     !userWantsWdw &&
-    !wantsDualInputs &&
+    !userExplicitlyWantsDualInputs &&
+    (wantsExplicitSplit || /^parallel_split_join$/i.test(String(spec.topology ?? ''))) &&
+    wantsExplicitJoin
+  ) {
+    const cf0 = spec.flows[0]
+    if (cf0 && Array.isArray(cf0.blocks)) {
+      const isCSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(
+          b &&
+            (b.type === 'split' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+        )
+      const isCJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(
+          b &&
+            (b.type === 'join' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+        )
+      const getCCat = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        String(getModel(b?.modelId ?? '')?.category ?? b?.type ?? '').toLowerCase()
+      const isCAmp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(b && (b.type === 'amp' || getCCat(b) === 'amp'))
+      const isCCab = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(b && (b.type === 'cab' || getCCat(b) === 'cab'))
+
+      const splitCount = cf0.blocks.filter(isCSplit).length
+      const joinCount = cf0.blocks.filter(isCJoin).length
+      if (splitCount <= 1 && joinCount <= 1) {
+        let mutatedCanonical = false
+        if (cf0.path1InputModelId) {
+          delete cf0.path1InputModelId
+          delete cf0.path1InputParams
+          mutatedCanonical = true
+        }
+        if (spec.flows.length === 1) {
+          if (cf0.path1OutputModelId) {
+            delete cf0.path1OutputModelId
+            delete cf0.path1OutputParams
+            mutatedCanonical = true
+          }
+          cf0.outputModelId = 'C63_OutputHost'
+          if (spec.topology !== 'parallel_join') {
+            spec.topology = 'parallel_join'
+            mutatedCanonical = true
+          }
+        }
+
+        // 1. Guarantee Split block exists before parallel branches (even when path:1 has 0 blocks & only 1 amp was emitted)
+        let csIdx = cf0.blocks.findIndex(isCSplit)
+        if (csIdx < 0) {
+          const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
+          const splitModelId =
+            splitPref.flow0SplitModelId ??
+            (/\b(?:crossover|x-?over)\b/i.test(genUserIntentText)
+              ? 'P35_AppDSPSplitXOver'
+              : /\bsplit\s*a\/b\b/i.test(genUserIntentText)
+                ? 'P35_AppDSPSplitAB'
+                : /\bdynamic\s+split|split\s+dynamic\b/i.test(genUserIntentText)
+                  ? 'P35_AppDSPSplitDyn'
+                  : 'P35_AppDSPSplitY')
+          const firstP1 = cf0.blocks.findIndex((b) => b && b.path === 1)
+          const firstAmp = cf0.blocks.findIndex(isCAmp)
+          let insAt = 0
+          if (firstAmp >= 0) {
+            const prevCat = firstAmp > 0 ? getCCat(cf0.blocks[firstAmp - 1]) : ''
+            const ampBranchStart =
+              firstAmp > 0 && (prevCat === 'distortion' || prevCat === 'dynamics' || prevCat === 'eq')
+                ? firstAmp - 1
+                : firstAmp
+            insAt = firstP1 >= 0 ? Math.min(firstP1, ampBranchStart) : ampBranchStart
+          } else if (firstP1 >= 0) {
+            insAt = firstP1
+          }
+          cf0.blocks.splice(insAt, 0, {
+            modelId: splitModelId,
+            type: 'split',
+            enabled: true,
+            path: 0,
+            ...(splitPref.flow0SplitParams ? { params: splitPref.flow0SplitParams } : {}),
+          })
+          csIdx = insAt
+          mutatedCanonical = true
+          whammyPreWarnings.push(
+            `Auto-inserted missing ${splitModelId} on flows[0] for parallel Split -> Merge routing.`
+          )
+        }
+
+        // 2. If 2+ amps were placed serially on path:0 with 0 amps on path:1, partition the 2nd amp (+ its drive) onto path:1
+        let cjIdx = cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b))
+        const initSpanEnd = cjIdx > csIdx ? cjIdx : cf0.blocks.length
+        const p0AmpIdxs: number[] = []
+        const p1AmpIdxs: number[] = []
+        for (let k = csIdx + 1; k < initSpanEnd; k++) {
+          const kb = cf0.blocks[k]
+          if (!isCAmp(kb)) continue
+          if (kb.path === 1) p1AmpIdxs.push(k)
+          else p0AmpIdxs.push(k)
+        }
+        if (p0AmpIdxs.length >= 2 && p1AmpIdxs.length === 0) {
+          const secondAmpIdx = p0AmpIdxs[1]
+          cf0.blocks[secondAmpIdx] = { ...cf0.blocks[secondAmpIdx], path: 1 }
+          const prevIdx = secondAmpIdx - 1
+          if (prevIdx > p0AmpIdxs[0]) {
+            const prevCat = getCCat(cf0.blocks[prevIdx])
+            if (prevCat === 'distortion' || prevCat === 'dynamics' || prevCat === 'eq') {
+              cf0.blocks[prevIdx] = { ...cf0.blocks[prevIdx], path: 1 }
+            }
+          }
+          mutatedCanonical = true
+        }
+
+        // 3. Guarantee P35_AppDSPJoin exists after parallel branch blocks
+        cjIdx = cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b))
+        if (cjIdx < 0) {
+          let lastBranchIdx = csIdx
+          for (let k = csIdx + 1; k < cf0.blocks.length; k++) {
+            const kb = cf0.blocks[k]
+            if (!kb) continue
+            const kCat = getCCat(kb)
+            if (
+              kb.path === 1 ||
+              isCAmp(kb) ||
+              (!wantsSharedPostJoinCab && isCCab(kb)) ||
+              (kCat === 'distortion' && lastBranchIdx === csIdx)
+            ) {
+              lastBranchIdx = k
+            }
+          }
+          const insJoinAt = lastBranchIdx > csIdx ? lastBranchIdx + 1 : cf0.blocks.length
+          cf0.blocks.splice(insJoinAt, 0, {
+            modelId: 'P35_AppDSPJoin',
+            type: 'join',
+            enabled: true,
+            path: 0,
+          })
+          cjIdx = insJoinAt
+          mutatedCanonical = true
+          whammyPreWarnings.push(
+            'Auto-inserted missing P35_AppDSPJoin on flows[0] to merge parallel Split branches.'
+          )
+        }
+
+        // 4. Consolidate Cabs & hoist post-cab modulation/delay/reverb trapped inside Split..Join
+        csIdx = cf0.blocks.findIndex(isCSplit)
+        cjIdx = csIdx >= 0 ? cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b)) : -1
+        if (wantsSharedPostJoinCab && csIdx >= 0 && cjIdx > csIdx) {
+          const spanCabs = cf0.blocks.slice(csIdx + 1, cjIdx).filter(isCCab)
+          if (spanCabs.length > 0) {
+            const hasPostJoinCab = cf0.blocks.slice(cjIdx + 1).some(isCCab)
+            cf0.blocks = cf0.blocks.filter((b, idx) => !(idx > csIdx && idx < cjIdx && isCCab(b)))
+            cjIdx = cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b))
+            if (!hasPostJoinCab && cjIdx >= 0) {
+              const sharedCab = { ...spanCabs[0], path: 0 as const }
+              delete sharedCab.position
+              if (!sharedCab.dualCabSlot && spanCabs.length >= 2 && spanCabs[1]) {
+                sharedCab.dualCabSlot = {
+                  modelId: spanCabs[1].modelId,
+                  ...(spanCabs[1].params ? { params: spanCabs[1].params } : {}),
+                }
+              }
+              cf0.blocks.splice(cjIdx + 1, 0, sharedCab)
+            }
+            mutatedCanonical = true
+            whammyPreWarnings.push(
+              'Consolidated per-branch cabs inside Split..Join into a shared post-join cab on flows[0].'
+            )
+          }
+          csIdx = cf0.blocks.findIndex(isCSplit)
+          cjIdx = csIdx >= 0 ? cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b)) : -1
+          if (csIdx >= 0 && cjIdx > csIdx) {
+            const postFxCats = new Set(['modulation', 'delay', 'reverb'])
+            const trappedPostFx: HighLevelPresetSpec['flows'][number]['blocks'] = []
+            cf0.blocks = cf0.blocks.filter((b, idx) => {
+              if (idx <= csIdx || idx >= cjIdx || !b) return true
+              if (postFxCats.has(getCCat(b))) {
+                const hoisted = { ...b, path: 0 as const }
+                delete hoisted.position
+                trappedPostFx.push(hoisted)
+                return false
+              }
+              return true
+            })
+            if (trappedPostFx.length > 0) {
+              cjIdx = cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b))
+              let insAfter = cjIdx
+              for (let k = cjIdx + 1; k < cf0.blocks.length; k++) {
+                if (isCCab(cf0.blocks[k])) insAfter = k
+              }
+              if (insAfter >= 0) {
+                cf0.blocks.splice(insAfter + 1, 0, ...trappedPostFx)
+                mutatedCanonical = true
+              }
+            }
+          }
+        }
+
+        // 5. Recover inspected-but-dropped 2nd branch amp (+ branch boost) from get_helix_model_params
+        csIdx = cf0.blocks.findIndex(isCSplit)
+        cjIdx = csIdx >= 0 ? cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b)) : -1
+        const wantsParallelDualAmps =
+          wantsSharedPostJoinCab ||
+          /\b(?:bi-?amp|second\s+[\w\s-]{0,25}?amp|dual[-\s]*amps?|parallel\s+[\w\s-]{0,25}?amps?|path\s*1a\b[\s\S]{0,180}\bpath\s*1b\b)\b/i.test(
+            genUserIntentText
+          )
+        if (wantsParallelDualAmps && csIdx >= 0 && cjIdx > csIdx) {
+          const spanP0Amps = cf0.blocks
+            .slice(csIdx + 1, cjIdx)
+            .filter((b) => b && (b.path ?? 0) === 0 && isCAmp(b))
+          const spanP1Amps = cf0.blocks
+            .slice(csIdx + 1, cjIdx)
+            .filter((b) => b && b.path === 1 && isCAmp(b))
+          if ((spanP0Amps.length === 0) !== (spanP1Amps.length === 0)) {
+            const missingPath: 0 | 1 = spanP1Amps.length === 0 ? 1 : 0
+            const usedIds = new Set<string>()
+            for (const fl of spec.flows) {
+              for (const b of fl?.blocks ?? []) {
+                if (b?.modelId) usedIds.add(b.modelId)
+              }
+            }
+            const inspectedList = Array.isArray(opts.inspectedModelIds) ? opts.inspectedModelIds : []
+            const unusedInspectedAmp = inspectedList.find((mid) => {
+              if (usedIds.has(mid)) return false
+              const m = getModel(mid)
+              return Boolean(m && m.category === 'amp' && isModelAllowedForVersion(m, opts.targetVersion ?? '1.3.3.1'))
+            })
+            let unusedInspectedDist = inspectedList.find((mid) => {
+              if (usedIds.has(mid)) return false
+              const m = getModel(mid)
+              return Boolean(
+                m && m.category === 'distortion' && isModelAllowedForVersion(m, opts.targetVersion ?? '1.3.3.1')
+              )
+            })
+            if (unusedInspectedDist && unusedInspectedDist.endsWith('Stereo')) {
+              const monoDist = `${unusedInspectedDist.slice(0, -6)}Mono`
+              const mm = getModel(monoDist)
+              if (mm && isModelAllowedForVersion(mm, opts.targetVersion ?? '1.3.3.1')) {
+                unusedInspectedDist = monoDist
+              }
+            }
+
+            const toInsertBranch: HighLevelPresetSpec['flows'][number]['blocks'] = []
+            if (unusedInspectedDist) {
+              toInsertBranch.push({
+                modelId: unusedInspectedDist,
+                type: 'fx',
+                enabled: true,
+                path: missingPath,
+              })
+            } else if (
+              missingPath === 1 &&
+              /\bpath\s*1a\b[^.;\n]{0,70}\btreble\s+boost/i.test(genUserIntentText) &&
+              /\bpath\s*1b\b[^.;\n]{0,70}\bclean\s+boost/i.test(genUserIntentText) &&
+              usedIds.has('HD2_DistKinkyBoostMono') &&
+              !usedIds.has('HD2_DistDerangedMasterMono') &&
+              getModel('HD2_DistDerangedMasterMono')
+            ) {
+              for (let k = csIdx + 1; k < cjIdx; k++) {
+                if (cf0.blocks[k]?.modelId === 'HD2_DistKinkyBoostMono') {
+                  cf0.blocks[k] = {
+                    modelId: 'HD2_DistDerangedMasterMono',
+                    type: 'fx',
+                    enabled: true,
+                    path: 0,
+                  }
+                  break
+                }
+              }
+              toInsertBranch.push({
+                modelId: 'HD2_DistKinkyBoostMono',
+                type: 'fx',
+                enabled: true,
+                path: 1,
+                params: { Boost: true, Bright: true, Drive: 0.25 },
+              })
+            }
+
+            if (unusedInspectedAmp) {
+              toInsertBranch.push({
+                modelId: unusedInspectedAmp,
+                type: 'amp',
+                enabled: true,
+                path: missingPath,
+              })
+              cf0.blocks.splice(cjIdx, 0, ...toInsertBranch)
+              mutatedCanonical = true
+              whammyPreWarnings.push(
+                `Recovered inspected parallel branch amp "${unusedInspectedAmp}" onto Path 1${missingPath === 0 ? 'A' : 'B'}.`
+              )
+            } else if (toInsertBranch.length > 0) {
+              cf0.blocks.splice(cjIdx, 0, ...toInsertBranch)
+              mutatedCanonical = true
+            }
+          }
+        }
+
+        // 6. Promote post-join / post-dual-cab *Mono modulation/delay/reverb to *Stereo & reset stale positions
+        csIdx = cf0.blocks.findIndex(isCSplit)
+        cjIdx = csIdx >= 0 ? cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b)) : -1
+        if (cjIdx >= 0) {
+          const hasPostDualCab =
+            cf0.blocks.slice(cjIdx + 1).some((b) => isCCab(b) && Boolean(b?.dualCabSlot)) ||
+            /\bstereo\s+(?:dual\s+)?(?:\d+x\d+\s+)?[\w\s-]{0,20}?(?:cab|chorus|delay|reverb)\b/i.test(
+              genUserIntentText
+            )
+          if (hasPostDualCab) {
+            for (let k = cjIdx + 1; k < cf0.blocks.length; k++) {
+              const kb = cf0.blocks[k]
+              if (!kb || typeof kb.modelId !== 'string' || !kb.modelId.endsWith('Mono')) continue
+              const kCat = getCCat(kb)
+              if (kCat !== 'modulation' && kCat !== 'delay' && kCat !== 'reverb') continue
+              const stId = `${kb.modelId.slice(0, -4)}Stereo`
+              const stModel = getModel(stId)
+              if (stModel && isModelAllowedForVersion(stModel, opts.targetVersion ?? '1.3.3.1')) {
+                kb.modelId = stId
+                mutatedCanonical = true
+              }
+            }
+          }
+        }
+
+        if (mutatedCanonical) {
+          for (const b of cf0.blocks) {
+            if (b) delete b.position
+          }
+        }
+      }
+    }
+  }
+
+  if (
+    Array.isArray(spec.flows) &&
+    spec.flows.length >= 1 &&
+    !userWantsWdw &&
+    !(wantsDualInputs && userExplicitlyWantsDualInputs) &&
     wantsExplicitSplit &&
     wantsExplicitJoin
   ) {
@@ -8408,7 +8972,27 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     function: {
       name: fn.name,
       description: fn.description,
-      parameters: fn.parametersJsonSchema,
+      parameters: (() => {
+        if (
+          opts.provider === 'local' &&
+          fn.name === 'generate_helix_preset' &&
+          !/\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
+            getLatestUserMessage(opts.messages)
+          )
+        ) {
+          const cloned = JSON.parse(JSON.stringify(fn.parametersJsonSchema)) as Record<string, unknown>
+          const flowItemProps = (
+            ((cloned.properties as Record<string, unknown> | undefined)?.flows as Record<string, unknown> | undefined)
+              ?.items as Record<string, unknown> | undefined
+          )?.properties as Record<string, unknown> | undefined
+          if (flowItemProps) {
+            delete flowItemProps.path1InputModelId
+            delete flowItemProps.path1InputParams
+          }
+          return cloned
+        }
+        return fn.parametersJsonSchema
+      })(),
     },
   }))
 
@@ -8820,6 +9404,23 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
               }
             }
           }
+          if (
+            !blockedIncompleteSaveError &&
+            opts.provider === 'local' &&
+            tc.function.name === 'generate_helix_preset' &&
+            !localIncompletePresetRetried &&
+            args &&
+            typeof args === 'object'
+          ) {
+            const advSplitInvariantError = validateAdvancedSplitSaveInvariants(
+              args as Record<string, unknown>,
+              latestUserMessage
+            )
+            if (advSplitInvariantError) {
+              localIncompletePresetRetried = true
+              blockedIncompleteSaveError = advSplitInvariantError
+            }
+          }
           if (blockedIncompleteSaveError) {
             output = { ok: false, error: blockedIncompleteSaveError }
           } else {
@@ -8831,6 +9432,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 currentPresetDocument: activePresetDoc,
                 latestUserMessage,
                 messages: opts.messages,
+                inspectedModelIds: Array.from(seenLocalParamModelIds),
               },
               collectedSources,
               (hsp) => {
