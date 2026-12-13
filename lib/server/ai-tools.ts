@@ -6183,18 +6183,22 @@ export function applyGenerateHelixPreset(
     }
   }
 
-  // Fix 3: Fold misplaced 2-flow Split Y branches back into flows[0] (Case 2)
+  // Fix 3: Fold misplaced or phantom 2-flow Split Y branches back into flows[0] (Case 2)
   if (
     Array.isArray(spec.flows) &&
     spec.flows.length === 2 &&
     !wantsDualInputs &&
     !userWantsWdw &&
-    wantsExplicitSplit &&
+    (wantsExplicitSplit ||
+      /^(?:parallel_join|parallel_split_join)$/i.test(String(spec.topology ?? ''))) &&
     !/\b(?:path|flow)\s*2[ab]?\b/i.test(genUserIntentText)
   ) {
     const f0 = spec.flows[0]
     const f1 = spec.flows[1]
     if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
+      f1.blocks = f1.blocks.filter(
+        (b) => !/^(?:P35|C63)_(?:Output|Input)/.test(String(b?.modelId ?? ''))
+      )
       const f0JoinIdx = f0.blocks.findIndex(
         (b) =>
           b &&
@@ -6264,6 +6268,225 @@ export function applyGenerateHelixPreset(
         whammyPreWarnings.push(
           'Folded misplaced 2-flow Split Y branches back into flows[0] as parallel_split_join.'
         )
+      } else if (f1.blocks.length === 0) {
+        delete f0.path1InputModelId
+        f0.outputModelId = 'C63_OutputHost'
+        spec.flows = [f0]
+        spec.topology = 'parallel_join'
+        whammyPreWarnings.push(
+          'Dropped empty unrequested flows[1] on single-path parallel Split rig.'
+        )
+      } else {
+        const f1HasAmp = f1.blocks.some(
+          (b) => b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+        )
+        if (f1HasAmp) {
+          let lastBranchOnF1 = -1
+          for (let k = 0; k < f1.blocks.length; k++) {
+            const b1 = f1.blocks[k]
+            const cat = String(getModel(b1?.modelId ?? '')?.category ?? b1?.type ?? '').toLowerCase()
+            if (cat === 'amp' || cat === 'cab' || cat === 'distortion' || cat === 'dynamics') {
+              lastBranchOnF1 = k
+            }
+          }
+          for (let k = 0; k < f1.blocks.length; k++) {
+            const nb = { ...f1.blocks[k], path: (k <= lastBranchOnF1 ? 1 : 0) as 0 | 1 }
+            delete nb.position
+            f0.blocks.push(nb)
+          }
+          for (const b of f0.blocks) {
+            if (b) delete b.position
+          }
+          delete f0.path1InputModelId
+          f0.outputModelId = 'C63_OutputHost'
+          spec.flows = [f0]
+          spec.topology = 'parallel_join'
+          whammyPreWarnings.push(
+            'Folded unjoined 2-flow parallel amp branch back into flows[0].'
+          )
+        } else if (f0.blocks.length + f1.blocks.length <= 11) {
+          for (const b1 of f1.blocks) {
+            if (!b1) continue
+            const nb = { ...b1, path: 0 as const }
+            delete nb.position
+            f0.blocks.push(nb)
+          }
+          for (const b of f0.blocks) {
+            if (b) delete b.position
+          }
+          delete f0.path1InputModelId
+          f0.outputModelId = 'C63_OutputHost'
+          spec.flows = [f0]
+          spec.topology = 'parallel_join'
+          whammyPreWarnings.push(
+            'Folded unrequested flows[1] post-FX back onto single-path flows[0].'
+          )
+        }
+      }
+    }
+  }
+
+  // Fix 3a: Auto-complete missing Split / Join & consolidate shared post-join Cab on flows[0] (Cases 2 & 4)
+  const wantsExplicitJoin =
+    !/\b(?:omit|without|no)\s+(?:merge|join)\b|\b1-into-2\b/i.test(genUserIntentText) &&
+    (/\b(?:merg(?:e|ed|ing)\b|join(?:ed|ing)?\b|P35_AppDSPJoin)\b/i.test(genUserIntentText) ||
+      /^(?:parallel_join|parallel_split_join)$/i.test(String(spec.topology ?? '')))
+  const wantsSharedPostJoinCab =
+    /\b(?:merg(?:e|ed|ing)|join(?:ed|ing)?|P35_AppDSPJoin)\b[^.\n]{0,90}\b(?:into\s+(?:a\s+|an\s+|the\s+)?(?:shared\s+|stereo\s+|dual\s+)*(?:\d+x\d+\s+)?[\w\s-]{0,25}?cabs?\b)|\bshared\s+(?:post[-\s]*(?:join|merge)\s+)?(?:dual\s+)?cabs?\b/i.test(
+      genUserIntentText
+    )
+  if (
+    Array.isArray(spec.flows) &&
+    spec.flows.length >= 1 &&
+    !userWantsWdw &&
+    !wantsDualInputs &&
+    wantsExplicitSplit &&
+    wantsExplicitJoin
+  ) {
+    const f0 = spec.flows[0]
+    if (f0 && Array.isArray(f0.blocks)) {
+      const isSplitBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) &&
+        (b.type === 'split' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+      const isJoinBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) &&
+        (b.type === 'join' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+      const isAmpBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+      const isCabBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+
+      // If 2 amps were emitted serially on path: 0 with zero path: 1 blocks, move Amp 2 branch to path: 1
+      if (!f0.blocks.some((b) => b && b.path === 1)) {
+        const ampIdxs: number[] = []
+        f0.blocks.forEach((b, idx) => {
+          if (isAmpBlk(b)) ampIdxs.push(idx)
+        })
+        if (ampIdxs.length === 2) {
+          const [a1, a2] = ampIdxs
+          const prevCat = String(getModel(f0.blocks[a2 - 1]?.modelId ?? '')?.category ?? '').toLowerCase()
+          const bStart = a2 - 1 > a1 && (prevCat === 'distortion' || prevCat === 'dynamics') ? a2 - 1 : a2
+          const bEnd = a2 + 1 < f0.blocks.length && isCabBlk(f0.blocks[a2 + 1]) ? a2 + 1 : a2
+          for (let k = bStart; k <= bEnd; k++) {
+            if (f0.blocks[k]) f0.blocks[k].path = 1
+          }
+          for (const b of f0.blocks) {
+            if (b) delete b.position
+          }
+        }
+      }
+
+      // Insert missing Split before parallel branches
+      if (f0.blocks.some((b) => b && b.path === 1) && !f0.blocks.some(isSplitBlk)) {
+        const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
+        const splitModelId =
+          splitPref.flow0SplitModelId ??
+          (/\b(?:crossover|x-?over|P35_AppDSPSplitXOver)\b/i.test(genUserIntentText)
+            ? 'P35_AppDSPSplitXOver'
+            : 'P35_AppDSPSplitY')
+        const firstP1Idx = f0.blocks.findIndex((b) => b && b.path === 1)
+        const firstP1Pos = f0.blocks[firstP1Idx]?.position
+        let insertAt = firstP1Idx
+        if (typeof firstP1Pos === 'number') {
+          const samePosIdx = f0.blocks.findIndex(
+            (b, idx) => idx <= firstP1Idx && b && (b.path ?? 0) === 0 && b.position === firstP1Pos
+          )
+          if (samePosIdx >= 0) insertAt = samePosIdx
+        } else {
+          const firstAmpIdx = f0.blocks.findIndex((b, idx) => idx < firstP1Idx && isAmpBlk(b))
+          if (firstAmpIdx >= 0) {
+            const preAmpCat = String(
+              getModel(f0.blocks[firstAmpIdx - 1]?.modelId ?? '')?.category ?? ''
+            ).toLowerCase()
+            insertAt =
+              firstAmpIdx > 0 && (preAmpCat === 'distortion' || preAmpCat === 'dynamics')
+                ? firstAmpIdx - 1
+                : firstAmpIdx
+          }
+        }
+        f0.blocks.splice(insertAt, 0, {
+          modelId: splitModelId,
+          type: 'split',
+          enabled: true,
+          path: 0,
+          ...(splitPref.flow0SplitParams ? { params: splitPref.flow0SplitParams } : {}),
+        })
+        delete f0.path1InputModelId
+        whammyPreWarnings.push(
+          `Auto-inserted missing ${splitModelId} on flows[0] before parallel dual-amp branches.`
+        )
+      }
+
+      // Insert missing P35_AppDSPJoin after parallel branches
+      let sIdx = f0.blocks.findIndex(isSplitBlk)
+      let jIdx = sIdx >= 0 ? f0.blocks.findIndex((b, idx) => idx > sIdx && isJoinBlk(b)) : -1
+      if (sIdx >= 0 && jIdx < 0 && f0.blocks.slice(sIdx + 1).some((b) => b && b.path === 1)) {
+        const p1Idxs: number[] = []
+        let maxP1Pos: number | undefined
+        for (let k = sIdx + 1; k < f0.blocks.length; k++) {
+          const kb = f0.blocks[k]
+          if (kb && kb.path === 1) {
+            p1Idxs.push(k)
+            if (typeof kb.position === 'number') {
+              maxP1Pos = maxP1Pos === undefined ? kb.position : Math.max(maxP1Pos, kb.position)
+            }
+          }
+        }
+        const lastP1Idx = p1Idxs[p1Idxs.length - 1]
+        let lastBranchIdx = lastP1Idx
+        for (let k = sIdx + 1; k < f0.blocks.length; k++) {
+          const kb = f0.blocks[k]
+          if (!kb) continue
+          if (
+            kb.path === 1 ||
+            isAmpBlk(kb) ||
+            (maxP1Pos !== undefined && typeof kb.position === 'number' && kb.position <= maxP1Pos) ||
+            k < lastP1Idx
+          ) {
+            if (k > lastBranchIdx) lastBranchIdx = k
+          }
+        }
+        f0.blocks.splice(lastBranchIdx + 1, 0, {
+          modelId: 'P35_AppDSPJoin',
+          type: 'join',
+          enabled: true,
+          path: 0,
+        })
+        for (const b of f0.blocks) {
+          if (b) delete b.position
+        }
+        delete f0.path1InputModelId
+        if (spec.flows.length === 1) {
+          spec.topology = 'parallel_join'
+        }
+        whammyPreWarnings.push(
+          'Auto-inserted missing P35_AppDSPJoin on flows[0] to merge parallel Split branches.'
+        )
+      }
+
+      // Consolidate per-branch Cabs inside Split..Join into one shared post-join Cab
+      sIdx = f0.blocks.findIndex(isSplitBlk)
+      jIdx = sIdx >= 0 ? f0.blocks.findIndex((b, idx) => idx > sIdx && isJoinBlk(b)) : -1
+      if (wantsSharedPostJoinCab && sIdx >= 0 && jIdx > sIdx) {
+        const spanCabs = f0.blocks.slice(sIdx + 1, jIdx).filter(isCabBlk)
+        if (spanCabs.length > 0) {
+          const hasPostJoinCab = f0.blocks.slice(jIdx + 1).some(isCabBlk)
+          f0.blocks = f0.blocks.filter((b, idx) => !(idx > sIdx && idx < jIdx && isCabBlk(b)))
+          const newJIdx = f0.blocks.findIndex((b, idx) => idx > sIdx && isJoinBlk(b))
+          if (!hasPostJoinCab && newJIdx >= 0) {
+            const sharedCab = { ...spanCabs[0], path: 0 as const }
+            delete sharedCab.position
+            f0.blocks.splice(newJIdx + 1, 0, sharedCab)
+          }
+          for (const b of f0.blocks) {
+            if (b) delete b.position
+          }
+          whammyPreWarnings.push(
+            'Consolidated per-branch cabs inside Split..Join into a shared post-join cab on flows[0].'
+          )
+        }
       }
     }
   }
@@ -6563,6 +6786,175 @@ export function applyGenerateHelixPreset(
         (!f1.outputModelId || String(f1.outputModelId) === 'P35_OutputNone')
       ) {
         f1.outputModelId = 'C63_OutputHost'
+      }
+    }
+  }
+
+  // Fix 3c: Create/backfill missing Path 2 bridge & explicitly requested Path 2 stereo FX (Case 4)
+  if (
+    wantsPath1IntoPath2 &&
+    !userWantsWdw &&
+    !wantsDualInputs &&
+    Array.isArray(spec.flows) &&
+    spec.flows.length >= 1
+  ) {
+    const f0 = spec.flows[0]
+    if (f0 && Array.isArray(f0.blocks)) {
+      if (spec.flows.length === 1) {
+        const trailingFx: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        while (f0.blocks.length > 0) {
+          const last = f0.blocks[f0.blocks.length - 1]
+          const cat = String(getModel(last?.modelId ?? '')?.category ?? last?.type ?? '').toLowerCase()
+          if (cat === 'modulation' || cat === 'delay' || cat === 'reverb') {
+            const popped = { ...f0.blocks.pop()!, path: 0 as const }
+            delete popped.position
+            trailingFx.unshift(popped)
+          } else {
+            break
+          }
+        }
+        if (trailingFx.length > 0) {
+          spec.flows.push({
+            inputModelId: 'C63_InputNone',
+            outputModelId: 'C63_OutputHost',
+            blocks: trailingFx,
+          })
+          f0.outputModelId = 'P35_OutputPath2A'
+        }
+      }
+
+      const path2ClauseMatch =
+        /\b(?:bridg(?:e|ed|ing)\s+(?:onto|into|to)\s+path\s*2[ab]?|on\s+path\s*2[ab]?)\b([\s\S]*)$/i.exec(
+          genUserIntentText
+        )
+      if (path2ClauseMatch) {
+        const p2Clause = path2ClauseMatch[1]
+        const f1: HighLevelPresetSpec['flows'][number] =
+          spec.flows.length >= 2
+            ? spec.flows[1]
+            : {
+                inputModelId: 'C63_InputNone',
+                outputModelId: 'C63_OutputHost',
+                blocks: [],
+              }
+        const f1HasCat = (targetCat: string) =>
+          f1.blocks.some(
+            (b) =>
+              String(getModel(b?.modelId ?? '')?.category ?? b?.type ?? '').toLowerCase() ===
+              targetCat
+          )
+        let addedP2 = false
+        if (!f1HasCat('modulation') && /\b(?:optical\s+trem|tremolo)\b/i.test(p2Clause)) {
+          f1.blocks.push({
+            modelId: 'HD2_TremoloOpticalTremStereo',
+            type: 'fx',
+            enabled: true,
+            path: 0,
+          })
+          addedP2 = true
+        }
+        if (!f1HasCat('delay')) {
+          if (/\bcriss[-\s]*cross\b/i.test(p2Clause)) {
+            f1.blocks.push({
+              modelId: 'HD2_DelayCrissCrossStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              params: {
+                TempoSync1: true,
+                SyncSelect1: 8,
+                TempoSync2: true,
+                SyncSelect2: 6,
+                PanA: 0,
+                PanB: 1,
+                Mix: 0.38,
+                FeedbackA: 0.35,
+                FeedbackB: 0.35,
+                Headroom: 0,
+                LowCut: 100,
+                HighCut: 5000,
+                Trails: true,
+              },
+            })
+            addedP2 = true
+          } else if (/\b(?:tape\s+delay|cosmos|space\s+echo)\b/i.test(p2Clause)) {
+            f1.blocks.push({
+              modelId: 'HD2_DelayCosmosEchoStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+            })
+            addedP2 = true
+          }
+        }
+        if (!f1HasCat('reverb')) {
+          if (/\b(?:dynamic\s+plate|dyn\s*plate)\b/i.test(p2Clause)) {
+            f1.blocks.push({
+              modelId: 'VIC_DynPlateStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              params: {
+                Mix: 0.28,
+                Decay: 2.4,
+                Predelay: 0.02,
+                LowCut: 120,
+                HighCut: 6500,
+                Trails: true,
+              },
+            })
+            addedP2 = true
+          } else if (/\bdynamic\s+hall\b/i.test(p2Clause)) {
+            f1.blocks.push({
+              modelId: 'VIC_ReverbRotatingStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              params: {
+                Mix: 0.32,
+                Decay: 3.2,
+                Predelay: 0.03,
+                LowCut: 140,
+                HighCut: 6500,
+                Trails: true,
+              },
+            })
+            addedP2 = true
+          }
+        }
+        if (f1.blocks.length > 0 && spec.flows.length === 1) {
+          spec.flows.push(f1)
+        }
+        if (addedP2 && spec.flows.length >= 2) {
+          f0.outputModelId = 'P35_OutputPath2A'
+          spec.flows[1].inputModelId = 'C63_InputNone'
+          spec.flows[1].outputModelId = 'C63_OutputHost'
+          whammyPreWarnings.push(
+            'Backfilled omitted Path 2A stereo FX chain across P35_OutputPath2A bridge.'
+          )
+        }
+      }
+
+      if (
+        spec.flows.length >= 2 &&
+        /\b(?:1\/8\s*d|dotted[-\s]*eighth)\b/i.test(genUserIntentText) &&
+        /\b(?:1\/4|quarter[-\s]*note)\b/i.test(genUserIntentText)
+      ) {
+        for (const b1 of spec.flows[1].blocks) {
+          if (b1?.modelId === 'HD2_DelayCrissCrossStereo') {
+            const p = { ...(b1.params ?? {}) }
+            const s1 = p.SyncSelect1
+            const s2 = p.SyncSelect2
+            const validPair = (s1 === 6 && s2 === 8) || (s1 === 8 && s2 === 6)
+            p.TempoSync1 = true
+            p.TempoSync2 = true
+            if (!validPair) {
+              p.SyncSelect1 = 8
+              p.SyncSelect2 = 6
+            }
+            b1.params = p
+          }
+        }
       }
     }
   }

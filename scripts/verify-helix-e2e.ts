@@ -4286,6 +4286,109 @@ function main() {
   )
   console.log('[PASS] W/D/W flow[1] duplicate nested Split deduplication & centered 3-bus Host pans')
 
+  // ── Regression: Unjoined dual-amp parallel branches + phantom empty flows[1] (Case 2 9B trace) ──
+  let queenTraceHsp: HspResult | undefined
+  const queenTraceRes = applyGenerateHelixPreset(
+    {
+      name: 'Bohemian Rhapsody Lead - Queen Style Split Y',
+      tempo: 72,
+      topology: 'parallel_split_join' as unknown as 'parallel_join',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'HD2_DistDerangedMasterMono', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0, position: 3 },
+            { modelId: 'HD2_DistKinkyBoostMono', type: 'fx', enabled: true, path: 1, position: 1 },
+            { modelId: 'HD2_AmpA30FawnBrt', type: 'amp', enabled: true, path: 1, position: 2 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 1, position: 3 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', enabled: true, path: 0, position: 4 },
+            { modelId: 'HD2_DelayCosmosEchoStereo', type: 'fx', enabled: true, path: 0, position: 5 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [{ modelId: 'C63_InputNone', type: 'fx', enabled: false, path: 0, position: 1 }],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Design a complex Queen "Bohemian Rhapsody" lead guitar preset at 72 BPM using a parallel Split Y on Path 1: Path 1A runs a treble booster into a Vox AC30 Top Boost amp, and Path 1B runs a clean boost into a second Vox AC30 Fawn Bright amp, merging back via P35_AppDSPJoin into a stereo dual 2x12 Blue Bell cab, stereo chorus, and stereo tape delay.',
+    },
+    (hsp) => {
+      queenTraceHsp = hsp
+    }
+  )
+  const qtFlows = queenTraceHsp?.document?.preset.flow ?? []
+  const qtF0 = Object.values(qtFlows[0] ?? {})
+  const qtSplit = qtF0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPSplitY')
+  const qtJoin = qtF0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+  const qtCabs = qtF0.filter((b) => b.type === 'cab')
+  assert(
+    queenTraceRes.ok === true &&
+      qtFlows.length === 1 &&
+      Boolean(qtSplit && qtJoin) &&
+      qtCabs.length === 1 &&
+      qtCabs[0].slot?.length === 2 &&
+      qtCabs[0].position > (qtJoin?.position ?? 99),
+    `Expected Case 2 trace to collapse phantom flows[1], insert SplitY+Join, & consolidate 1 post-join Dual Cab (ok=${queenTraceRes.ok})`
+  )
+
+  // ── Regression: XOver bi-amp missing Join + truncated Path 2A bridge (Case 4 9B trace) ──
+  let u2TraceHsp: HspResult | undefined
+  const u2TraceRes = applyGenerateHelixPreset(
+    {
+      name: 'Where the Streets Have No Name - U2',
+      tempo: 126,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitXOver', type: 'split', enabled: true, path: 0, position: 1, params: { Frequency: 500 } },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', enabled: true, path: 0, position: 2, params: { Channel: 0 } },
+            { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', type: 'cab', enabled: true, path: 0, position: 3 },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', enabled: true, path: 1, position: 2, params: { Channel: 1 } },
+            { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', type: 'cab', enabled: true, path: 1, position: 3 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a U2 "Where the Streets Have No Name" preset at 126 BPM using a Crossover Split (P35_AppDSPSplitXOver at 500 Hz) on Path 1 to keep low-end chime tight on Path 1A and bright Vox AC30 Top Boost drive on Path 1B, merged into a dual 2x12 Silver Bell cab and bridged onto Path 2A with a stereo Crisscross delay synced to dotted-eighth (1/8D) left and quarter-note (1/4) right repeats plus Dynamic Plate reverb.',
+    },
+    (hsp) => {
+      u2TraceHsp = hsp
+    }
+  )
+  const u2Flows = u2TraceHsp?.document?.preset.flow ?? []
+  const u2F0 = Object.values(u2Flows[0] ?? {})
+  const u2F1 = Object.values(u2Flows[1] ?? {})
+  const u2Join = u2F0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+  const u2Cabs = u2F0.filter((b) => b.type === 'cab')
+  assert(
+    u2TraceRes.ok === true &&
+      u2Flows.length === 2 &&
+      Boolean(u2Join) &&
+      u2Cabs.length === 1 &&
+      u2Cabs[0].position > (u2Join?.position ?? 99) &&
+      u2F1.some((b) => b.slot?.[0]?.model === 'HD2_DelayCrissCrossStereo') &&
+      u2F1.some((b) => b.slot?.[0]?.model === 'VIC_DynPlateStereo'),
+    `Expected Case 4 trace to insert Join, consolidate post-join Cab, & backfill Path 2A Crisscross + DynPlate (ok=${u2TraceRes.ok})`
+  )
+  console.log('[PASS] Case 2 phantom-flow1/missing-Split-Join & Case 4 omitted-Join/Path-2A backfill guards')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
