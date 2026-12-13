@@ -149,12 +149,84 @@ export async function POST(request: NextRequest) {
   const body = await request.json()
   const {
     messages,
-    currentPresetSummary,
+    currentPresetSummary: rawCurrentPresetSummary,
     currentPresetDocument,
     lockStructure,
     targetVersion: rawTargetVersion,
-    aiConfig,
+    aiConfig: rawAiConfig,
   } = body
+  const aiConfig = rawAiConfig ?? {
+    provider: body.provider,
+    model: body.model,
+    apiKey: body.apiKey,
+    tavilyApiKey: body.tavilyApiKey,
+    localBaseUrl: body.localBaseUrl,
+    webSearchMode: body.webSearchMode,
+    searxngUrl: body.searxngUrl,
+  }
+  const currentPresetSummary =
+    rawCurrentPresetSummary ??
+    (currentPresetDocument &&
+    typeof currentPresetDocument === 'object' &&
+    Array.isArray(currentPresetDocument.preset?.flow)
+      ? (() => {
+          const flows = (currentPresetDocument.preset.flow as Array<Record<string, Record<string, unknown>>>).map(
+            (fl, flowIndex) => {
+              const entries = Object.entries(fl ?? {})
+                .filter(([, blk]) => blk && typeof blk === 'object')
+                .map(([blockKey, blk]) => {
+                  const rawSlots = Array.isArray(blk.slot)
+                    ? (blk.slot as Array<Record<string, unknown>>)
+                    : []
+                  const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
+                  const blkEnabled =
+                    typeof enObj === 'boolean'
+                      ? enObj
+                      : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
+                        ? enObj.value
+                        : true
+                  return {
+                    flowIndex,
+                    blockKey,
+                    type: String(blk.type ?? 'fx'),
+                    path: Number(blk.path ?? 0),
+                    position: Number(blk.position ?? 0),
+                    enabled: blkEnabled,
+                    slots: rawSlots.map((s) => {
+                      const rawParams =
+                        s && typeof s.params === 'object' && s.params
+                          ? (s.params as Record<string, unknown>)
+                          : {}
+                      const flatParams: Record<string, number | boolean | string> = {}
+                      for (const [pk, pv] of Object.entries(rawParams)) {
+                        const v =
+                          pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
+                            ? (pv as Record<string, unknown>).value
+                            : pv
+                        if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
+                          flatParams[pk] = v
+                        }
+                      }
+                      return {
+                        modelId: String(s?.model ?? ''),
+                        enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
+                        params: flatParams,
+                      }
+                    }),
+                  }
+                })
+                .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
+              return { flowIndex, blocks: entries }
+            }
+          )
+          return {
+            name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
+            tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
+            flows,
+            topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
+          }
+        })()
+      : null)
 
   const availableVersions = getAvailableVersions()
   const defaultVersion = getDefaultVersion()

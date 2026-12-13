@@ -59,6 +59,7 @@ import {
   parseLenientJsonArray,
   parseRequestedWdwSplitPreference,
   validateAdvancedSplitSaveInvariants,
+  compileDeterministicAdvancedSplits,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
   shouldSkipLocalRigWebSearch,
@@ -5278,6 +5279,170 @@ function main() {
     `Expected 1-into-2 & multi-loop pre-save invariants to reject malformed graphs with zero false positives`
   )
   console.log('[PASS] Pre-save retry invariants: 1-into-2 unmerged splits & multi-loop sequential Split..Join graphs')
+
+  // ── Regression: Exact live Case 3 W/D/W 9B trace (stringified flows w/ trailing tokens + dual P35_OutputPath2A + Path 2 Join/dup-Delay) ──
+  let case3LiveHsp: HspResult | undefined
+  const case3LiveRawFlows =
+    '[{"inputModelId": "C63_InputHost", "inputParams": {"noiseGate": true, "threshold": -48, "decay": 0.1, "Trim": 0}, "blocks": [{"modelId": "HX2_CompressorLAStudioCompMono", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Gain": 0.45, "Mix": 0.6}}, {"modelId": "HD2_DistRamsHeadStereo", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Sustain": 0.75, "Tone": 0.6, "Level": 0.5}}, {"modelId": "Agoura_AmpWhoWatt103", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Channel": 2, "NormDrive": 0.65, "Bass": 0.55, "Mid": 0.45, "Treble": 0.65, "Presence": 0.35}}, {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "dualCabSlot": {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "params": {"Pan": 1, "Delay": 0.015, "Mic": 5, "Distance": 3, "Level": -2}}, "params": {"Pan": 0.5, "Mic": 5, "Distance": 3, "Level": -2}}, {"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 5}], "outputModelId": "P35_OutputPath2A", "path1OutputModelId": "P35_OutputPath2A"}, {"inputModelId": "C63_InputNone", "blocks": [{"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 1, "params": {"BalanceA": 0.5, "BalanceB": 0.5}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 0, "PanB": 1}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 0, "position": 3, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 1, "PanB": 0}}, {"modelId": "P35_AppDSPJoin", "type": "join", "enabled": true, "path": 0, "position": 4, "params": {"A Level": -3, "B Level": -3, "Level": 0, "A Pan": 0.5, "B Pan": 0.5}}, {"modelId": "VIC_ReverbDynAmbienceStereo", "type": "fx", "enabled": true, "path": 0, "position": 5, "params": {"Mix": 0.6, "PreDelay": 0.045, "Decay": 2.8, "RoomSize": 1, "Level": -4}}, {"modelId": "P35_OutputHost", "type": "amp", "enabled": true, "path": 0, "position": 6}], "inputModelId": "C63_InputNone", "outputModelId": "P35_OutputHost"}], "path1OutputModelId": "P35_OutputPath2A", "outputModelId": "P35_OutputHost"}]'
+  const case3LiveRes = applyGenerateHelixPreset(
+    {
+      name: 'Comfortably Numb — W/D/W Solo',
+      tempo: 63,
+      topology: 'wdw',
+      flows: case3LiveRawFlows as unknown as HighLevelPresetSpec['flows'],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      inspectedModelIds: [
+        'Agoura_AmpWhoWatt103',
+        'HD2_CabMicIr_4x12WhoWatt100WithPan',
+        'HX2_CompressorLAStudioCompMono',
+        'HD2_DistRamsHeadStereo',
+        'HD2_DelayCrissCrossStereo',
+        'VIC_ReverbDynAmbienceStereo',
+      ],
+      latestUserMessage:
+        'Create a Pink Floyd "Comfortably Numb" solo preset at 63 BPM using a true 3-bus Kill-Dry Wet/Dry/Wet (W/D/W) architecture: Path 1A dry core with a compressor, Big Muff style fuzz, Hiwatt DR-103 amp, and 4x12 Hiwatt Fane cab feeding Host Output, while Path 1B bridges via P35_OutputPath2A into Path 2 with a Split Y feeding two 100% wet (Mix 1.0) stereo ambient buses (quad-tap/modulated stereo delay on Path 2A and lush hall reverb on Path 2B).',
+    },
+    (hsp) => {
+      case3LiveHsp = hsp
+    }
+  )
+  const c3Flows = case3LiveHsp?.document?.preset.flow ?? []
+  const c3AllBlocks = c3Flows.flatMap((fl, fi) =>
+    Object.values(fl ?? {}).map((b) => ({ fi, ...b }))
+  )
+  const c3HostOuts = c3AllBlocks.filter((b) => b.slot?.some((s) => s.model === 'C63_OutputHost'))
+  const c3HasBridge = c3AllBlocks.some(
+    (b) => b.fi === 0 && b.slot?.some((s) => /^P35_OutputPath2A/.test(s.model ?? ''))
+  )
+  const c3F1Blocks = c3AllBlocks.filter((b) => b.fi === 1)
+  const c3F1HasJoin = c3F1Blocks.some((b) => b.slot?.some((s) => s.model === 'P35_AppDSPJoin'))
+  const c3F1Wet = c3F1Blocks.filter(
+    (b) => b.type === 'fx' && b.slot?.some((s) => /Delay|Reverb/i.test(s.model ?? ''))
+  )
+  const c3AllMix1 =
+    c3F1Wet.length === 2 &&
+    c3F1Wet.every((b) =>
+      (b.slot ?? []).every((s) => {
+        const mv = s.params?.Mix
+        const num = mv && typeof mv === 'object' && 'value' in mv ? mv.value : mv
+        return num === 1
+      })
+    )
+  assert(
+    case3LiveRes.ok === true &&
+      c3Flows.length === 2 &&
+      c3HostOuts.length === 3 &&
+      c3HasBridge &&
+      !c3F1HasJoin &&
+      c3AllMix1,
+    `Expected Case 3 live W/D/W trace to compile 3 C63_OutputHost buses + Mix=1.0 dual wet buses (flows=${c3Flows.length} outs=${c3HostOuts.length} bridge=${c3HasBridge} join=${c3F1HasJoin} mix1=${c3AllMix1})`
+  )
+  console.log('[PASS] Canonical 2-Flow 3-Bus Kill-Dry W/D/W Compiler: balanced stringified-flows recovery, 3 Host buses, & Mix=1.0 dual wet buses (Case 3)')
+
+  // ── Verify Deterministic Compilation for 1-into-2 Unmerged Splits & 2-Loop Sequential Splits ──
+  let detOneIntoTwoHsp: HspResult | undefined
+  const detOneIntoTwoPrompt =
+    'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
+  const detOneIntoTwoRes = applyGenerateHelixPreset(
+    {
+      name: 'Deterministic 1-into-2 Rig',
+      tempo: 110,
+      flows: [
+        {
+          path1InputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputNone',
+          blocks: [
+            { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 0 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      inspectedModelIds: [
+        'HX2_CompressorDeluxeCompMono',
+        'HD2_AmpEssexA30',
+        'HD2_CabMicIr_2x12BlueBellWithPan',
+        'HD2_AmpUSDoubleNrm',
+        'HD2_CabMicIr_2x12DoubleC12NWithPan',
+      ],
+      latestUserMessage: detOneIntoTwoPrompt,
+    },
+    (hsp) => {
+      detOneIntoTwoHsp = hsp
+    }
+  )
+  const d12Blocks = Object.values(detOneIntoTwoHsp?.document?.preset.flow[0] ?? {})
+  const d12Outs = d12Blocks.filter((b) => b.slot?.[0]?.model === 'C63_OutputHost')
+  const d12Joins = d12Blocks.filter((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+  const d12Splits = d12Blocks.filter((b) => (b.slot?.[0]?.model ?? '').startsWith('P35_AppDSPSplit'))
+  const d12P0Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 0)
+  const d12P1Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 1)
+  assert(
+    detOneIntoTwoRes.ok === true &&
+      d12Outs.length === 2 &&
+      d12Joins.length === 0 &&
+      d12Splits.length === 1 &&
+      Boolean(d12P0Amp && d12P1Amp),
+    `Expected deterministic 1-into-2 compiler to produce 1 Split, 0 Joins, 2 Host outputs, and both branch amps (outs=${d12Outs.length} joins=${d12Joins.length} splits=${d12Splits.length})`
+  )
+
+  let detTwoLoopHsp: HspResult | undefined
+  const detTwoLoopPrompt =
+    'Build a preset with two sequential Split/Merge loops on Path 1: Split 1 parallel drives into Amp+Cab, then Split 2 parallel Delay and Reverb'
+  const detTwoLoopSpec: Record<string, unknown> = {
+    name: 'Deterministic Dual-Loop Rig',
+    tempo: 120,
+    flows: [
+      {
+        blocks: [
+          { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
+          { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, path: 0 },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
+          { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 0 },
+          { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0 },
+          { modelId: 'HD2_DelaySimpleDelayMono', type: 'fx', enabled: true, path: 0 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
+          { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 1 },
+          { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', enabled: true, path: 1 },
+        ],
+      },
+    ],
+  }
+  compileDeterministicAdvancedSplits(detTwoLoopSpec, detTwoLoopPrompt, { targetVersion: '1.3.3.1' })
+  const postCompileTwoLoopErr = validateAdvancedSplitSaveInvariants(detTwoLoopSpec, detTwoLoopPrompt)
+  const detTwoLoopRes = applyGenerateHelixPreset(
+    detTwoLoopSpec as unknown as HighLevelPresetSpec,
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: detTwoLoopPrompt,
+    },
+    (hsp) => {
+      detTwoLoopHsp = hsp
+    }
+  )
+  const d2lBlocks = Object.values(detTwoLoopHsp?.document?.preset.flow[0] ?? {})
+  const d2lSplits = d2lBlocks.filter((b) => (b.slot?.[0]?.model ?? '').startsWith('P35_AppDSPSplit'))
+  const d2lJoins = d2lBlocks.filter((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+  assert(
+    postCompileTwoLoopErr === undefined &&
+      detTwoLoopRes.ok === true &&
+      d2lSplits.length === 2 &&
+      d2lJoins.length === 2,
+    `Expected deterministic 2-loop compiler to satisfy pre-save invariants and encode 2 Splits + 2 Joins (err=${postCompileTwoLoopErr} splits=${d2lSplits.length} joins=${d2lJoins.length})`
+  )
+  console.log('[PASS] Deterministic 1-into-2 & 2-Loop Sequential Split->Merge Compilers: Turn-1 role-based graph assembly verified')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

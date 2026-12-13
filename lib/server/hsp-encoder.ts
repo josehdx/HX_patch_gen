@@ -773,9 +773,33 @@ export function encodeHspPreset(
       )
     }
     if (!flowsSpec[0].path1OutputModelId) {
-      flowsSpec[0].path1OutputModelId = 'P35_OutputPath2A'
+      flowsSpec[0].path1OutputModelId =
+        flowsSpec[0].outputModelId &&
+        normalizeRoutingModelAlias(flowsSpec[0].outputModelId).startsWith('P35_OutputPath2')
+          ? normalizeRoutingModelAlias(flowsSpec[0].outputModelId)
+          : 'P35_OutputPath2A'
     } else {
       flowsSpec[0].path1OutputModelId = normalizeRoutingModelAlias(flowsSpec[0].path1OutputModelId)
+    }
+    if (
+      !flowsSpec[0].outputModelId ||
+      normalizeRoutingModelAlias(flowsSpec[0].outputModelId).startsWith('P35_OutputPath2') ||
+      normalizeRoutingModelAlias(flowsSpec[0].outputModelId) === 'P35_OutputNone'
+    ) {
+      flowsSpec[0].outputModelId = 'C63_OutputHost'
+    }
+    const f1HasSplitNoJoin =
+      (flowsSpec[1].blocks ?? []).some(
+        (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === 'split'
+      ) &&
+      !(flowsSpec[1].blocks ?? []).some(
+        (b) => inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === 'join'
+      )
+    if (f1HasSplitNoJoin) {
+      flowsSpec[1].outputModelId = 'C63_OutputHost'
+      if (!flowsSpec[1].path1OutputModelId || normalizeRoutingModelAlias(flowsSpec[1].path1OutputModelId) === 'P35_OutputNone') {
+        flowsSpec[1].path1OutputModelId = 'C63_OutputHost'
+      }
     }
     if (flowsSpec[0].path1OutputModelId === 'P35_OutputPath2A_B') {
       flowsSpec[1].path1InputModelId = flowsSpec[1].path1InputModelId ?? 'C63_InputNone'

@@ -6388,6 +6388,576 @@ export function enforceStage4ToneSafetyOnFlows(
  * or undefined when valid / not applicable (leaving single-loop Split -> Merge to Fix 3-canonical
  * and W/D/W to the W/D/W compiler).
  */
+/**
+ * Extracts the first top-level balanced `[...]` JSON array from a stringified LLM tool field,
+ * stripping trailing hallucinated key-value tokens after the array's closing `]` (Case 3 live trace).
+ */
+export function extractBalancedJsonArray(raw: unknown): unknown[] | undefined {
+  if (Array.isArray(raw)) return raw
+  if (typeof raw !== 'string') return undefined
+  const s = raw.trim()
+  const start = s.indexOf('[')
+  if (start < 0) return undefined
+  let depth = 0
+  let inStr = false
+  let esc = false
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i]
+    if (inStr) {
+      if (esc) {
+        esc = false
+      } else if (ch === '\\') {
+        esc = true
+      } else if (ch === '"') {
+        inStr = false
+      }
+      continue
+    }
+    if (ch === '"') {
+      inStr = true
+    } else if (ch === '[') {
+      depth += 1
+    } else if (ch === ']') {
+      depth -= 1
+      if (depth === 0) {
+        try {
+          const parsed = JSON.parse(s.slice(start, i + 1))
+          if (Array.isArray(parsed)) return parsed
+        } catch {
+          return undefined
+        }
+        return undefined
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Deterministically compiles 1-into-2 unmerged parallel splits and 2-loop sequential
+ * `Split 1 -> Merge 1 -> Shared Core -> Split 2 -> Merge 2` graphs by block DSP role so
+ * miswired 9B coordinates heal on Turn 1 without burning a retry turn.
+ */
+export function compileDeterministicAdvancedSplits(
+  rawSpec: Record<string, unknown>,
+  userText: string,
+  opts?: { targetVersion?: string; inspectedModelIds?: string[] }
+): string[] {
+  const warnings: string[] = []
+  if (!rawSpec || typeof rawSpec !== 'object') return warnings
+  if (!Array.isArray(rawSpec.flows)) {
+    const recovered = extractBalancedJsonArray(rawSpec.flows)
+    if (Array.isArray(recovered)) {
+      rawSpec.flows = recovered
+    }
+  }
+  const flows = rawSpec.flows
+  if (!Array.isArray(flows) || flows.length === 0) return warnings
+  const clean = stripPresetContext(userText || '').trim()
+  if (!clean) return warnings
+
+  const targetVer = opts?.targetVersion ?? '1.3.3.1'
+  const inspectedList = Array.isArray(opts?.inspectedModelIds) ? opts!.inspectedModelIds! : []
+
+  const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
+  const isWdw =
+    topo === 'wdw' ||
+    /\b(?:w\/d\/w|wdw|wet\s*\/\s*dry\s*\/\s*wet|3[-\s]*bus\s+(?:kill[-\s]*dry|wet|wdw))\b/i.test(clean)
+  if (isWdw) return warnings
+
+  const wantsMultiInputs =
+    /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
+      clean
+    )
+  if (wantsMultiInputs) return warnings
+
+  const wantsSuperSerial =
+    /\b(?:24[-\s]*blocks?|48[-\s]*blocks?|super[-\s]*serial)\b/i.test(clean)
+  if (wantsSuperSerial) return warnings
+
+  const isEndpointModel = (b: Record<string, unknown> | undefined): boolean => {
+    if (!b || typeof b !== 'object') return false
+    const mid = normalizeRoutingModelAlias(String(b.modelId ?? ''))
+    return /^(?:P35|C63)_(?:Output|Input)/i.test(mid)
+  }
+  const isSplitBlk = (b: Record<string, unknown> | undefined): boolean => {
+    if (!b || typeof b !== 'object') return false
+    if (String(b.type ?? '').toLowerCase() === 'split') return true
+    return normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')
+  }
+  const isJoinBlk = (b: Record<string, unknown> | undefined): boolean => {
+    if (!b || typeof b !== 'object') return false
+    if (String(b.type ?? '').toLowerCase() === 'join') return true
+    return normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'
+  }
+  const getBlkCat = (b: Record<string, unknown> | undefined): string => {
+    if (!b || typeof b !== 'object') return ''
+    return String(getModel(String(b.modelId ?? ''))?.category ?? b.type ?? '').toLowerCase()
+  }
+  const isAmpBlk = (b: Record<string, unknown> | undefined): boolean =>
+    Boolean(b && (String(b.type ?? '').toLowerCase() === 'amp' || getBlkCat(b) === 'amp'))
+  const isCabBlk = (b: Record<string, unknown> | undefined): boolean =>
+    Boolean(b && (String(b.type ?? '').toLowerCase() === 'cab' || getBlkCat(b) === 'cab'))
+
+  const wantsMultiLoop =
+    /\b(?:(?:multiple|two|2|dual)\s+sequential\s+splits?|(?:multiple|two|2|dual)\s+split\s*(?:\/|and|->|to)\s*(?:merge|join)s?(?:\s+loops?|\s+paths?|\s+stages?)?|create\s+multiple\s+splits|more\s+than\s+one\s+split|additional\s+split(?:\/merge)?|split\s*1\b[\s\S]{0,260}\bsplit\s*2|(?:merge|join)\s*1\b[\s\S]{0,260}(?:merge|join)\s*2|first\s+split\b[\s\S]{0,260}(?:second|another|next)\s+split)\b/i.test(
+      clean
+    )
+  const wantsMultiLoopOnFlow0 =
+    wantsMultiLoop &&
+    (!/\b(?:path|flow)\s*2[ab]?\b/i.test(clean) ||
+      /\b(?:on\s+(?:path\s*1|one\s+path|a\s+single\s+path|the\s+same\s+path)|single[-\s]*path)\b/i.test(
+        clean
+      ))
+
+  const wantsOneIntoTwo =
+    /\b(?:1[-\s]*into[-\s]*2|one[-\s]*into[-\s]*two|unmerged\s+(?:parallel\s+)?split|unjoined\s+(?:parallel\s+)?split)\b/i.test(
+      clean
+    ) ||
+    (/\b(?:omit|without|no)\s+(?:a\s+|any\s+|the\s+)?(?:merge|join|mixer|P35_AppDSPJoin)\b/i.test(clean) &&
+      /\b(?:split|parallel|path\s*1?b)\b/i.test(clean)) ||
+    /\bseparate\s+path\s*(?:1?a)\s+(?:and|&)\s+(?:path\s*)?(?:1?b)\s+(?:host\s+)?outputs?\b/i.test(
+      clean
+    )
+
+  const f0 = flows[0] as Record<string, unknown> | undefined
+  if (!f0 || typeof f0 !== 'object' || !Array.isArray(f0.blocks)) return warnings
+
+  const splitPref = parseRequestedWdwSplitPreference(clean)
+  const preferredSplitId =
+    splitPref.flow0SplitModelId ??
+    (/\b(?:crossover|x-?over)\b/i.test(clean)
+      ? 'P35_AppDSPSplitXOver'
+      : /\bsplit\s*a\/b\b/i.test(clean)
+        ? 'P35_AppDSPSplitAB'
+        : /\bdynamic\s+split|split\s+dynamic\b/i.test(clean)
+          ? 'P35_AppDSPSplitDyn'
+          : 'P35_AppDSPSplitY')
+
+  // ── A. Deterministic 1-into-2 Unmerged Parallel Split Compiler ──
+  if (wantsOneIntoTwo && !wantsMultiLoop) {
+    if (validateAdvancedSplitSaveInvariants(rawSpec, clean) === undefined) {
+      return warnings
+    }
+    if (
+      flows.length === 2 &&
+      !/\b(?:path|flow)\s*2[ab]?\b/i.test(clean) &&
+      flows[1] &&
+      typeof flows[1] === 'object' &&
+      Array.isArray((flows[1] as Record<string, unknown>).blocks)
+    ) {
+      const f1Blocks = ((flows[1] as Record<string, unknown>).blocks as Array<Record<string, unknown>>)
+        .filter((b) => b && typeof b === 'object' && !isEndpointModel(b) && !isSplitBlk(b) && !isJoinBlk(b))
+        .map((b) => {
+          const nb: Record<string, unknown> = { ...b, path: 1 }
+          delete nb.position
+          return nb
+        })
+      ;(f0.blocks as Array<Record<string, unknown>>).push(...f1Blocks)
+      rawSpec.flows = [f0]
+    }
+
+    delete f0.path1InputModelId
+    delete f0.path1InputParams
+
+    const cleanedBlocks = (f0.blocks as Array<Record<string, unknown>>).filter(
+      (b) => b && typeof b === 'object' && !isEndpointModel(b) && !isJoinBlk(b)
+    )
+    const firstSplitIdx = cleanedBlocks.findIndex(isSplitBlk)
+    const existingSplit = firstSplitIdx >= 0 ? cleanedBlocks[firstSplitIdx] : undefined
+    const splitBlock: Record<string, unknown> = existingSplit
+      ? { ...existingSplit, type: 'split', enabled: true, path: 0 }
+      : {
+          modelId: preferredSplitId,
+          type: 'split',
+          enabled: true,
+          path: 0,
+          ...(splitPref.flow0SplitParams ? { params: splitPref.flow0SplitParams } : {}),
+        }
+    delete splitBlock.position
+
+    let preSplit: Array<Record<string, unknown>> = []
+    let postPool: Array<Record<string, unknown>> = []
+    if (firstSplitIdx >= 0) {
+      preSplit = cleanedBlocks
+        .slice(0, firstSplitIdx)
+        .filter((b) => !isSplitBlk(b))
+        .map((b) => ({ ...b, path: 0 }))
+      postPool = cleanedBlocks
+        .slice(firstSplitIdx + 1)
+        .filter((b) => !isSplitBlk(b))
+        .map((b) => ({ ...b }))
+    } else {
+      const firstAmp = cleanedBlocks.findIndex(isAmpBlk)
+      let branchStart = 0
+      if (firstAmp > 0) {
+        const prevCat = getBlkCat(cleanedBlocks[firstAmp - 1])
+        branchStart = prevCat === 'distortion' ? firstAmp - 1 : firstAmp
+      }
+      preSplit = cleanedBlocks.slice(0, branchStart).map((b) => ({ ...b, path: 0 }))
+      postPool = cleanedBlocks.slice(branchStart).map((b) => ({ ...b }))
+    }
+
+    let p0Branch = postPool.filter((b) => Number(b.path ?? 0) === 0)
+    let p1Branch = postPool.filter((b) => Number(b.path ?? 0) === 1)
+
+    if (p1Branch.length === 0 && p0Branch.length >= 2) {
+      const ampIdxs: number[] = []
+      p0Branch.forEach((b, i) => {
+        if (isAmpBlk(b)) ampIdxs.push(i)
+      })
+      if (ampIdxs.length >= 2) {
+        let cut = ampIdxs[1]
+        if (cut - 1 > ampIdxs[0]) {
+          const prevCat = getBlkCat(p0Branch[cut - 1])
+          if (prevCat === 'distortion' || prevCat === 'dynamics' || prevCat === 'eq') {
+            cut = cut - 1
+          }
+        }
+        p1Branch = p0Branch.slice(cut)
+        p0Branch = p0Branch.slice(0, cut)
+      } else if (ampIdxs.length === 0) {
+        const midCut = Math.floor(p0Branch.length / 2)
+        p1Branch = p0Branch.slice(midCut)
+        p0Branch = p0Branch.slice(0, midCut)
+      }
+    }
+
+    const usedIds = new Set<string>()
+    for (const b of [...preSplit, ...p0Branch, ...p1Branch]) {
+      if (typeof b.modelId === 'string') usedIds.add(b.modelId)
+    }
+
+    const wantsDualBranchAmps =
+      /\b(?:(?:two|2|dual|separate|independent)\s+[\w\s-]{0,20}?amps?|amp\s+on\s+each|amp[,\s]+cab[,\s]+and\s+[\w\s-]{0,15}?on\s+paths?\s*a\s+and\s+b|path\s*1?a\b[\s\S]{0,140}\bpath\s*1?b\b)\b/i.test(
+        clean
+      )
+    const p0HasAmp = p0Branch.some(isAmpBlk)
+    const p1HasAmp = p1Branch.some(isAmpBlk)
+
+    if ((wantsDualBranchAmps || p0HasAmp || p1HasAmp) && (p0HasAmp !== p1HasAmp)) {
+      const targetBranch = p1HasAmp ? p0Branch : p1Branch
+      const sourceBranch = p1HasAmp ? p1Branch : p0Branch
+      const targetPath = p1HasAmp ? 0 : 1
+      const unusedInspectedDist = inspectedList.find((mid) => {
+        if (usedIds.has(mid)) return false
+        const m = getModel(mid)
+        return Boolean(m && m.category === 'distortion' && isModelAllowedForVersion(m, targetVer))
+      })
+      const unusedInspectedAmp = inspectedList.find((mid) => {
+        if (usedIds.has(mid)) return false
+        const m = getModel(mid)
+        return Boolean(m && m.category === 'amp' && isModelAllowedForVersion(m, targetVer))
+      })
+      const unusedInspectedCab = inspectedList.find((mid) => {
+        if (usedIds.has(mid)) return false
+        const m = getModel(mid)
+        return Boolean(m && m.category === 'cab' && isModelAllowedForVersion(m, targetVer))
+      })
+      const srcAmp = sourceBranch.find(isAmpBlk)
+      const srcCab = sourceBranch.find(isCabBlk)
+      const insertChain: Array<Record<string, unknown>> = []
+      if (unusedInspectedDist) {
+        const monoDist = unusedInspectedDist.endsWith('Stereo')
+          ? `${unusedInspectedDist.slice(0, -6)}Mono`
+          : unusedInspectedDist
+        const distM = getModel(monoDist)
+        const finalDistId =
+          distM && isModelAllowedForVersion(distM, targetVer) ? monoDist : unusedInspectedDist
+        insertChain.push({ modelId: finalDistId, type: 'fx', enabled: true, path: targetPath })
+        usedIds.add(finalDistId)
+      }
+      const chosenAmpId = unusedInspectedAmp ?? (typeof srcAmp?.modelId === 'string' ? srcAmp.modelId : '')
+      if (chosenAmpId) {
+        insertChain.push({ modelId: chosenAmpId, type: 'amp', enabled: true, path: targetPath })
+        usedIds.add(chosenAmpId)
+      }
+      if (!targetBranch.some(isCabBlk)) {
+        const chosenCabId = unusedInspectedCab ?? (typeof srcCab?.modelId === 'string' ? srcCab.modelId : '')
+        if (chosenCabId) {
+          insertChain.push({ modelId: chosenCabId, type: 'cab', enabled: true, path: targetPath })
+          usedIds.add(chosenCabId)
+        }
+      }
+      targetBranch.unshift(...insertChain)
+    }
+
+    if (p1Branch.length === 0 && p0Branch.length === 1) {
+      p1Branch = [{ ...p0Branch[0], path: 1 }]
+    }
+
+    for (const b of preSplit) {
+      b.path = 0
+      delete b.position
+    }
+    for (const b of p0Branch) {
+      b.path = 0
+      delete b.position
+    }
+    for (const b of p1Branch) {
+      b.path = 1
+      delete b.position
+    }
+
+    if (p0Branch.length > 0 && p1Branch.length > 0) {
+      f0.blocks = [...preSplit, splitBlock, ...p0Branch, ...p1Branch]
+      f0.outputModelId = 'C63_OutputHost'
+      const curOutB = String(f0.path1OutputModelId ?? '')
+      const activeFlowsLen = Array.isArray(rawSpec.flows) ? rawSpec.flows.length : 1
+      if (
+        !curOutB ||
+        curOutB === 'P35_OutputNone' ||
+        (activeFlowsLen === 1 && /^P35_OutputPath2/i.test(curOutB))
+      ) {
+        f0.path1OutputModelId = 'C63_OutputHost'
+      }
+      if (rawSpec.topology === 'parallel_join' || rawSpec.topology === 'parallel_split_join') {
+        rawSpec.topology = 'standard'
+      }
+      warnings.push(
+        'Compiled deterministic 1-into-2 unmerged parallel Split topology on flows[0] with dual active outputs.'
+      )
+    }
+    return warnings
+  }
+
+  // ── B. Deterministic 2-Loop Sequential Split 1 -> Merge 1 -> Core -> Split 2 -> Merge 2 Compiler ──
+  const initF0Blocks = (f0.blocks as Array<Record<string, unknown>>).filter(
+    (b) => b && typeof b === 'object' && !isEndpointModel(b)
+  )
+  const initSplitCnt = initF0Blocks.filter(isSplitBlk).length
+  const initJoinCnt = initF0Blocks.filter(isJoinBlk).length
+  const isTrailingBridgeSplit =
+    initSplitCnt === 2 &&
+    initJoinCnt === 1 &&
+    isSplitBlk(initF0Blocks[initF0Blocks.length - 1]) &&
+    (flows.length >= 2 || /^P35_OutputPath2/i.test(String(f0.path1OutputModelId ?? '')))
+
+  if (!(wantsMultiLoopOnFlow0 || ((initSplitCnt >= 2 || initJoinCnt >= 2) && !isTrailingBridgeSplit))) {
+    return warnings
+  }
+
+  if (validateAdvancedSplitSaveInvariants(rawSpec, clean) === undefined && initSplitCnt >= 2 && initJoinCnt >= 2) {
+    f0.blocks = initF0Blocks
+    return warnings
+  }
+
+  const procPool: Array<Record<string, unknown>> = initF0Blocks
+    .filter((b) => !isSplitBlk(b) && !isJoinBlk(b))
+    .map((b) => ({ ...b }))
+
+  if (
+    flows.length === 2 &&
+    wantsMultiLoopOnFlow0 &&
+    !/\b(?:path|flow)\s*2[ab]?\b/i.test(clean) &&
+    flows[1] &&
+    typeof flows[1] === 'object' &&
+    Array.isArray((flows[1] as Record<string, unknown>).blocks)
+  ) {
+    for (const b1 of (flows[1] as Record<string, unknown>).blocks as Array<Record<string, unknown>>) {
+      if (b1 && typeof b1 === 'object' && !isEndpointModel(b1) && !isSplitBlk(b1) && !isJoinBlk(b1)) {
+        procPool.push({ ...b1 })
+      }
+    }
+    rawSpec.flows = [f0]
+  }
+
+  const existingSplits = initF0Blocks.filter(isSplitBlk)
+  const existingJoins = initF0Blocks.filter(isJoinBlk)
+  const buildLoopSplit = (idx: number): Record<string, unknown> => {
+    if (idx < existingSplits.length && existingSplits[idx]) {
+      const sb: Record<string, unknown> = { ...existingSplits[idx], type: 'split', enabled: true, path: 0 }
+      delete sb.position
+      return sb
+    }
+    return {
+      modelId: idx === 0 ? preferredSplitId : 'P35_AppDSPSplitY',
+      type: 'split',
+      enabled: true,
+      path: 0,
+      ...(idx === 0 && splitPref.flow0SplitParams ? { params: splitPref.flow0SplitParams } : {}),
+    }
+  }
+  const buildLoopJoin = (idx: number): Record<string, unknown> => {
+    if (idx < existingJoins.length && existingJoins[idx]) {
+      const jb: Record<string, unknown> = { ...existingJoins[idx], type: 'join', enabled: true, path: 0 }
+      delete jb.position
+      return jb
+    }
+    return { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 }
+  }
+
+  const usedPoolIds = new Set<string>()
+  for (const b of procPool) {
+    if (typeof b.modelId === 'string') usedPoolIds.add(b.modelId)
+  }
+  for (const mid of inspectedList) {
+    if (usedPoolIds.has(mid)) continue
+    const m = getModel(mid)
+    if (!m || !isModelAllowedForVersion(m, targetVer)) continue
+    if (
+      m.category === 'amp' ||
+      m.category === 'distortion' ||
+      m.category === 'modulation' ||
+      m.category === 'delay' ||
+      m.category === 'reverb'
+    ) {
+      procPool.push({
+        modelId: mid,
+        type: m.category === 'amp' ? 'amp' : 'fx',
+        enabled: true,
+        path: 0,
+      })
+      usedPoolIds.add(mid)
+    }
+  }
+
+  const preShared = procPool.filter((b) => {
+    const c = getBlkCat(b)
+    return c === 'wah' || c === 'pitch' || c === 'volume'
+  })
+  const amps = procPool.filter(isAmpBlk)
+  const cabs = procPool.filter(isCabBlk)
+  const drivesDyn = procPool.filter((b) => {
+    const c = getBlkCat(b)
+    return c === 'distortion' || c === 'dynamics' || c === 'filter'
+  })
+  const eqs = procPool.filter((b) => getBlkCat(b) === 'eq')
+  const wets = procPool.filter((b) => {
+    const c = getBlkCat(b)
+    return c === 'modulation' || c === 'delay' || c === 'reverb'
+  })
+
+  const loop1A: Array<Record<string, unknown>> = []
+  const loop1B: Array<Record<string, unknown>> = []
+  const coreShared: Array<Record<string, unknown>> = []
+
+  if (amps.length >= 2) {
+    if (drivesDyn.length >= 2) {
+      const mono0 = String(drivesDyn[0].modelId ?? '').replace(/Stereo$/, 'Mono')
+      const mono1 = String(drivesDyn[1].modelId ?? '').replace(/Stereo$/, 'Mono')
+      if (getModel(mono0)) drivesDyn[0].modelId = mono0
+      if (getModel(mono1)) drivesDyn[1].modelId = mono1
+      loop1A.push(drivesDyn[0])
+      loop1B.push(drivesDyn[1])
+      for (const extra of drivesDyn.slice(2)) preShared.push(extra)
+    } else if (drivesDyn.length === 1) {
+      loop1A.push(drivesDyn[0])
+    }
+    loop1A.push(amps[0])
+    loop1B.push(amps[1])
+    if (cabs.length >= 1) {
+      const sharedCab = { ...cabs[0] }
+      if (!sharedCab.dualCabSlot && cabs.length >= 2 && cabs[1]) {
+        sharedCab.dualCabSlot = {
+          modelId: cabs[1].modelId,
+          ...(cabs[1].params ? { params: cabs[1].params } : {}),
+        }
+      }
+      coreShared.push(sharedCab)
+    }
+    coreShared.push(...eqs)
+  } else {
+    if (drivesDyn.length >= 2) {
+      for (const d of drivesDyn) {
+        const monoD = String(d.modelId ?? '').replace(/Stereo$/, 'Mono')
+        if (amps.length > 0 && getModel(monoD)) d.modelId = monoD
+      }
+      const cutD = Math.ceil(drivesDyn.length / 2)
+      loop1A.push(...drivesDyn.slice(0, cutD))
+      loop1B.push(...drivesDyn.slice(cutD))
+    } else if (drivesDyn.length === 1 && eqs.length >= 1) {
+      loop1A.push(drivesDyn[0])
+      loop1B.push(eqs.shift()!)
+    }
+    coreShared.push(...amps)
+    if (cabs.length >= 1) coreShared.push(cabs[0])
+    coreShared.push(...eqs)
+  }
+
+  const loop2A: Array<Record<string, unknown>> = []
+  const loop2B: Array<Record<string, unknown>> = []
+  if (wets.length >= 2) {
+    const delays = wets.filter((w) => getBlkCat(w) === 'delay')
+    const reverbs = wets.filter((w) => getBlkCat(w) === 'reverb')
+    const mods = wets.filter((w) => getBlkCat(w) === 'modulation')
+    if (delays.length > 0 && reverbs.length > 0) {
+      loop2A.push(...delays)
+      loop2B.push(...mods, ...reverbs)
+    } else {
+      const cutW = Math.ceil(wets.length / 2)
+      loop2A.push(...wets.slice(0, cutW))
+      loop2B.push(...wets.slice(cutW))
+    }
+  }
+
+  const totalCols =
+    preShared.length +
+    1 +
+    Math.max(loop1A.length, loop1B.length) +
+    1 +
+    coreShared.length +
+    1 +
+    Math.max(loop2A.length, loop2B.length) +
+    1
+
+  if (loop1A.length > 0 && loop1B.length > 0 && loop2A.length > 0 && loop2B.length > 0 && totalCols <= 12) {
+    const hasPostStereoCab = coreShared.some((b) => isCabBlk(b))
+    const assignPath = (arr: Array<Record<string, unknown>>, pVal: 0 | 1) => {
+      for (const b of arr) {
+        b.path = pVal
+        delete b.position
+      }
+    }
+    assignPath(preShared, 0)
+    assignPath(loop1A, 0)
+    assignPath(loop1B, 1)
+    assignPath(coreShared, 0)
+    assignPath(loop2A, 0)
+    assignPath(loop2B, 1)
+
+    if (hasPostStereoCab) {
+      for (const wb of [...loop2A, ...loop2B]) {
+        const wid = String(wb.modelId ?? '')
+        if (wid.endsWith('Mono')) {
+          const stId = `${wid.slice(0, -4)}Stereo`
+          const stM = getModel(stId)
+          if (stM && isModelAllowedForVersion(stM, targetVer)) {
+            wb.modelId = stId
+          }
+        }
+      }
+    }
+
+    delete f0.path1InputModelId
+    delete f0.path1InputParams
+    const activeFlowsLen = Array.isArray(rawSpec.flows) ? rawSpec.flows.length : 1
+    if (activeFlowsLen === 1) {
+      delete f0.path1OutputModelId
+      delete f0.path1OutputParams
+      f0.outputModelId = 'C63_OutputHost'
+      rawSpec.topology = 'parallel_join'
+    }
+    f0.blocks = [
+      ...preShared,
+      buildLoopSplit(0),
+      ...loop1A,
+      ...loop1B,
+      buildLoopJoin(0),
+      ...coreShared,
+      buildLoopSplit(1),
+      ...loop2A,
+      ...loop2B,
+      buildLoopJoin(1),
+    ]
+    warnings.push(
+      'Compiled deterministic 2-loop sequential Split -> Merge -> Core -> Split -> Merge topology on flows[0].'
+    )
+  }
+
+  return warnings
+}
+
 export function validateAdvancedSplitSaveInvariants(
   rawSpec: Record<string, unknown>,
   userText: string
@@ -6603,7 +7173,9 @@ export function applyGenerateHelixPreset(
   const rawSpec = input as unknown as HighLevelPresetSpec
   const spec = structuredClone(rawSpec)
   if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
-    const parsedFlows = parseLenientJsonArray((spec as unknown as { flows?: unknown }).flows)
+    const rawFlowsVal = (spec as unknown as { flows?: unknown }).flows
+    const parsedFlows =
+      parseLenientJsonArray(rawFlowsVal) ?? extractBalancedJsonArray(rawFlowsVal)
     if (Array.isArray(parsedFlows)) {
       spec.flows = parsedFlows as HighLevelPresetSpec['flows']
     }
@@ -6757,12 +7329,53 @@ export function applyGenerateHelixPreset(
     }
   }
 
+  const advCompiledWarnings = compileDeterministicAdvancedSplits(
+    spec as unknown as Record<string, unknown>,
+    genUserIntentText,
+    {
+      targetVersion: opts.targetVersion,
+      inspectedModelIds: opts.inspectedModelIds,
+    }
+  )
+  if (advCompiledWarnings.length > 0) {
+    whammyPreWarnings.push(...advCompiledWarnings)
+  }
+  const isOneIntoTwoPrompt =
+    /\b(?:1[-\s]*into[-\s]*2|one[-\s]*into[-\s]*two|unmerged\s+(?:parallel\s+)?split|unjoined\s+(?:parallel\s+)?split)\b/i.test(
+      genUserIntentText
+    ) ||
+    (/\b(?:omit|without|no)\s+(?:a\s+|any\s+|the\s+)?(?:merge|join|mixer|P35_AppDSPJoin)\b/i.test(
+      genUserIntentText
+    ) &&
+      /\b(?:split|parallel|path\s*1?b)\b/i.test(genUserIntentText)) ||
+    /\bseparate\s+path\s*(?:1?a)\s+(?:and|&)\s+(?:path\s*)?(?:1?b)\s+(?:host\s+)?outputs?\b/i.test(
+      genUserIntentText
+    )
+  const flow0HasMultiSplitLoops =
+    Array.isArray(spec.flows) &&
+    Boolean(spec.flows[0]) &&
+    Array.isArray(spec.flows[0].blocks) &&
+    (spec.flows[0].blocks.filter(
+      (b) =>
+        b &&
+        (b.type === 'split' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+    ).length >= 2 ||
+      spec.flows[0].blocks.filter(
+        (b) =>
+          b &&
+          (b.type === 'join' ||
+            normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+      ).length >= 2)
+
   // Fix 3: Fold misplaced or phantom 2-flow Split Y branches back into flows[0] (Case 2)
   if (
     Array.isArray(spec.flows) &&
     spec.flows.length === 2 &&
     !(wantsDualInputs && userExplicitlyWantsDualInputs) &&
     !userWantsWdw &&
+    !isOneIntoTwoPrompt &&
+    !flow0HasMultiSplitLoops &&
     (wantsExplicitSplit ||
       /^(?:parallel_join|parallel_split_join)$/i.test(String(spec.topology ?? ''))) &&
     !/\b(?:path|flow)\s*2[ab]?\b/i.test(genUserIntentText)
@@ -7259,6 +7872,8 @@ export function applyGenerateHelixPreset(
     Array.isArray(spec.flows) &&
     spec.flows.length >= 1 &&
     !userWantsWdw &&
+    !isOneIntoTwoPrompt &&
+    !flow0HasMultiSplitLoops &&
     !(wantsDualInputs && userExplicitlyWantsDualInputs) &&
     wantsExplicitSplit &&
     wantsExplicitJoin
@@ -7509,7 +8124,13 @@ export function applyGenerateHelixPreset(
   }
 
   // Fix 3b: Single-Flow Parallel Dual-Amp Span Normalization (prevent series re-amping & triple cab/FX duplication)
-  if (Array.isArray(spec.flows) && spec.flows.length === 1 && !userWantsWdw) {
+  if (
+    Array.isArray(spec.flows) &&
+    spec.flows.length === 1 &&
+    !userWantsWdw &&
+    !isOneIntoTwoPrompt &&
+    !flow0HasMultiSplitLoops
+  ) {
     const f0 = spec.flows[0]
     if (f0 && Array.isArray(f0.blocks)) {
       const isSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
@@ -7639,33 +8260,198 @@ export function applyGenerateHelixPreset(
     }
   }
 
-  // Fix 2: 2-Flow True 3-Bus Kill-Dry W/D/W Wiring (Case 3)
+  // Fix 2: Canonical 2-Flow True 3-Bus Kill-Dry W/D/W Compiler (Case 3 live trace)
   if (spec.topology === 'wdw' && userWantsWdw && Array.isArray(spec.flows) && spec.flows.length === 2) {
     const f0 = spec.flows[0]
     const f1 = spec.flows[1]
     if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
-      const f0Out = String(f0.outputModelId ?? '')
-      if (f0Out.startsWith('P35_OutputPath2') && !f0.path1OutputModelId) {
-        f0.outputModelId = 'C63_OutputHost'
-        f0.path1OutputModelId = f0Out === 'P35_OutputPath2A_B' ? 'P35_OutputPath2A_B' : 'P35_OutputPath2A'
-        const hasTrailingSplit = f0.blocks.some(
-          (b) =>
-            b &&
+      const isWdwEndpoint = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(b && /^(?:P35|C63)_(?:Output|Input)/i.test(normalizeRoutingModelAlias(String(b.modelId ?? ''))))
+      const isWdwSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(
+          b &&
             (b.type === 'split' ||
               normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
         )
-        if (!hasTrailingSplit) {
-          f0.blocks.push({
-            modelId: spec.flow0SplitModelId ?? 'P35_AppDSPSplitY',
-            type: 'split',
-            enabled: true,
-            path: 0,
-          })
+      const isWdwJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(
+          b &&
+            (b.type === 'join' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+        )
+
+      f0.blocks = f0.blocks.filter((b) => Boolean(b) && !isWdwEndpoint(b))
+      f1.blocks = f1.blocks.filter((b) => Boolean(b) && !isWdwEndpoint(b))
+
+      const rawF0Out = normalizeRoutingModelAlias(String(f0.outputModelId ?? ''))
+      const rawF0P1Out = normalizeRoutingModelAlias(String(f0.path1OutputModelId ?? ''))
+      const resolvedWdwBridge = rawF0P1Out.startsWith('P35_OutputPath2')
+        ? rawF0P1Out
+        : rawF0Out.startsWith('P35_OutputPath2')
+          ? rawF0Out
+          : 'P35_OutputPath2A'
+      delete f0.path1InputModelId
+      delete f0.path1InputParams
+      f0.outputModelId = 'C63_OutputHost'
+      f0.path1OutputModelId = resolvedWdwBridge
+
+      const f0CabIdx = f0.blocks.findIndex(
+        (b) => b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+      )
+      const f0AmpIdx = f0.blocks.findIndex(
+        (b) => b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+      )
+      const f0Pivot = f0CabIdx >= 0 ? f0CabIdx : f0AmpIdx
+      if (f0Pivot >= 0) {
+        const hoistedDryWet: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        f0.blocks = f0.blocks.filter((b, idx) => {
+          if (idx <= f0Pivot || !b) return true
+          const cat = String(getModel(b.modelId)?.category ?? '').toLowerCase()
+          if ((cat === 'delay' || cat === 'reverb') && b.modelId !== 'VIC_DelayPolySustain') {
+            hoistedDryWet.push({ ...b })
+            return false
+          }
+          return true
+        })
+        if (hoistedDryWet.length > 0) {
+          f1.blocks.push(...hoistedDryWet)
         }
       }
+
+      let hasUnclosedF0Split = false
+      for (const b of f0.blocks) {
+        if (isWdwSplit(b)) hasUnclosedF0Split = true
+        else if (isWdwJoin(b)) hasUnclosedF0Split = false
+      }
+      if (!hasUnclosedF0Split) {
+        f0.blocks.push({
+          modelId: spec.flow0SplitModelId ?? 'P35_AppDSPSplitY',
+          type: 'split',
+          enabled: true,
+          path: 0,
+          ...(spec.flow0SplitParams ? { params: spec.flow0SplitParams } : {}),
+        })
+      }
+      for (const b of f0.blocks) {
+        if (b) delete b.position
+      }
+
       f1.inputModelId = 'C63_InputNone'
+      if (resolvedWdwBridge === 'P35_OutputPath2A_B') {
+        f1.path1InputModelId = 'C63_InputNone'
+      } else {
+        delete f1.path1InputModelId
+        delete f1.path1InputParams
+      }
+
       const wantsJoinOnPath2 = /\b(?:merge|join)\s+(?:path\s*2|2a\s+and\s+2b)\b/i.test(genUserIntentText)
       if (!wantsJoinOnPath2) {
+        f1.outputModelId = 'C63_OutputHost'
+        f1.path1OutputModelId = 'C63_OutputHost'
+
+        const existingF1Split = f1.blocks.find(isWdwSplit)
+        const rawWetFx = f1.blocks.filter((b) => Boolean(b) && !isWdwSplit(b) && !isWdwJoin(b))
+        const targetVer = opts.targetVersion ?? '1.3.3.1'
+        const promoteWetStereo = (
+          blk: HighLevelPresetSpec['flows'][number]['blocks'][number]
+        ): HighLevelPresetSpec['flows'][number]['blocks'][number] => {
+          const nb = { ...blk }
+          delete nb.position
+          if (typeof nb.modelId === 'string' && nb.modelId.endsWith('Mono')) {
+            const stId = `${nb.modelId.slice(0, -4)}Stereo`
+            const stM = getModel(stId)
+            if (stM && isModelAllowedForVersion(stM, targetVer)) {
+              nb.modelId = stId
+            }
+          }
+          return nb
+        }
+
+        let delayWet = rawWetFx
+          .filter((b) => getModel(b.modelId)?.category === 'delay')
+          .map(promoteWetStereo)
+        let reverbWet = rawWetFx
+          .filter((b) => getModel(b.modelId)?.category === 'reverb')
+          .map(promoteWetStereo)
+        const otherWet = rawWetFx
+          .filter((b) => {
+            const c = getModel(b.modelId)?.category
+            return c !== 'delay' && c !== 'reverb'
+          })
+          .map(promoteWetStereo)
+
+        if (delayWet.length > 1 && reverbWet.length > 0) {
+          const seenD = new Set<string>()
+          delayWet = delayWet.filter((d) => {
+            if (seenD.has(d.modelId)) return false
+            seenD.add(d.modelId)
+            return true
+          })
+        }
+        if (reverbWet.length > 1 && delayWet.length > 0) {
+          const seenR = new Set<string>()
+          reverbWet = reverbWet.filter((r) => {
+            if (seenR.has(r.modelId)) return false
+            seenR.add(r.modelId)
+            return true
+          })
+        }
+
+        const inspectedList = Array.isArray(opts.inspectedModelIds) ? opts.inspectedModelIds : []
+        if (delayWet.length === 0) {
+          const inspDelay = inspectedList.find((mid) => {
+            const m = getModel(mid)
+            return Boolean(m && m.category === 'delay' && isModelAllowedForVersion(m, targetVer))
+          })
+          delayWet.push(
+            promoteWetStereo({
+              modelId: inspDelay ?? 'HD2_DelayCrissCrossStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              params: { Mix: 1.0, Level: -4.5, Trails: true },
+            })
+          )
+        }
+        if (reverbWet.length === 0) {
+          const inspRev = inspectedList.find((mid) => {
+            const m = getModel(mid)
+            return Boolean(m && m.category === 'reverb' && isModelAllowedForVersion(m, targetVer))
+          })
+          reverbWet.push(
+            promoteWetStereo({
+              modelId: inspRev ?? 'VIC_ReverbRotatingStereo',
+              type: 'fx',
+              enabled: true,
+              path: 1,
+              params: { Mix: 1.0, Level: -4.5, Trails: true },
+            })
+          )
+        }
+
+        const f1SplitBlock: HighLevelPresetSpec['flows'][number]['blocks'][number] = {
+          modelId: spec.flow1SplitModelId ?? existingF1Split?.modelId ?? 'P35_AppDSPSplitY',
+          type: 'split',
+          enabled: true,
+          path: 0,
+          ...((spec.flow1SplitParams ?? existingF1Split?.params)
+            ? { params: { ...(existingF1Split?.params ?? {}), ...(spec.flow1SplitParams ?? {}) } }
+            : {}),
+        }
+        const bus2A = [
+          ...otherWet.map((b) => ({ ...b, path: 0 as const })),
+          ...delayWet.map((d) => ({
+            ...d,
+            path: 0 as const,
+            params: { ...(d.params ?? {}), Mix: 1.0 },
+          })),
+        ]
+        const bus2B = reverbWet.map((r) => ({
+          ...r,
+          path: 1 as const,
+          params: { ...(r.params ?? {}), Mix: 1.0 },
+        }))
+        f1.blocks = [f1SplitBlock, ...bus2A, ...bus2B]
         f1.blocks = f1.blocks.filter(
           (b) =>
             !(
@@ -9403,6 +10189,25 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 blockedIncompleteSaveError = `Incomplete preset rejected: flows[0] stopped before placing the requested parallel/amp stage${inspectedAmps.length > 0 ? ` (inspected amps missing: ${inspectedAmps.join(', ')})` : ''}. Re-call generate_helix_preset immediately with ALL Path 1 blocks (pre-split FX, Split, Path A Amp [path: 0], Path B Amp [path: 1], P35_AppDSPJoin, and Dual Cab) inside flows[0].blocks PLUS flows[1].blocks, and omit path1InputModelId when using a Split.`
               }
             }
+          }
+          if (
+            opts.provider === 'local' &&
+            tc.function.name === 'generate_helix_preset' &&
+            args &&
+            typeof args === 'object'
+          ) {
+            const argsRec = args as Record<string, unknown>
+            if (!Array.isArray(argsRec.flows)) {
+              const recoveredFlows =
+                parseLenientJsonArray(argsRec.flows) ?? extractBalancedJsonArray(argsRec.flows)
+              if (Array.isArray(recoveredFlows)) {
+                argsRec.flows = recoveredFlows
+              }
+            }
+            compileDeterministicAdvancedSplits(argsRec, latestUserMessage, {
+              targetVersion: opts.targetVersion,
+              inspectedModelIds: Array.from(seenLocalParamModelIds),
+            })
           }
           if (
             !blockedIncompleteSaveError &&
