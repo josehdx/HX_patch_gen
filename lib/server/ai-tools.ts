@@ -5845,6 +5845,119 @@ export function enforceStage4ToneSafetyOnFlows(
           normalizeRoutingModelAlias(String(fl.blocks[sIdx]?.modelId ?? '')) ===
             'P35_AppDSPSplitXOver' ||
           /\b(?:crossover\s*split|P35_AppDSPSplitXOver)\b/i.test(userIntentText)
+        const isFullGuitarAmpInSpan = (
+          b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined
+        ) =>
+          Boolean(b) &&
+          !/^HD2_Preamp/i.test(String(b?.modelId ?? '')) &&
+          (b!.type === 'amp' || getModel(b!.modelId)?.category === 'amp')
+        const isCabInBiAmpSpan = (
+          b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined
+        ) => Boolean(b) && (b!.type === 'cab' || getModel(b!.modelId)?.category === 'cab')
+        const wantsDualParallelAmps =
+          /\b(?:second|two|dual|both|parallel)\s+(?:[\w-]+\s+){0,3}amps?\b|\bpath\s*1a\b[\s\S]{0,160}\bamp\b[\s\S]{0,160}\bpath\s*1b\b[\s\S]{0,160}\bamp\b/i.test(
+            userIntentText
+          )
+        if (
+          (isXOverSplit || (wantsDualParallelAmps && (!wantsParallelClean || spanP1.length > 0))) &&
+          instrumentRole === 'guitar' &&
+          !flowHasBassAmp &&
+          !wantsRawDi &&
+          fl.blocks.length <= 11
+        ) {
+          let curSIdx = sIdx
+          let p0FullAmp = spanP0.find(isFullGuitarAmpInSpan)
+          let p1FullAmp = spanP1.find(isFullGuitarAmpInSpan)
+          if (!p0FullAmp && !p1FullAmp) {
+            const preAmpGlobalIdx = fl.blocks.slice(0, curSIdx).findIndex(isFullGuitarAmpInSpan)
+            if (preAmpGlobalIdx >= 0) {
+              const [movedPreAmp] = fl.blocks.splice(preAmpGlobalIdx, 1)
+              curSIdx -= 1
+              jIdx -= 1
+              const insertedP0 = { ...movedPreAmp, type: 'amp' as const, path: 0 as const }
+              delete insertedP0.position
+              fl.blocks.splice(curSIdx + 1, 0, insertedP0)
+              jIdx += 1
+              p0FullAmp = insertedP0
+            }
+          }
+          if (Boolean(p0FullAmp) !== Boolean(p1FullAmp)) {
+            let firstSpanCab: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined
+            for (let k = jIdx - 1; k > curSIdx; k--) {
+              if (isCabInBiAmpSpan(fl.blocks[k])) {
+                if (!firstSpanCab) firstSpanCab = fl.blocks[k]
+                fl.blocks.splice(k, 1)
+                jIdx -= 1
+              }
+            }
+            if (firstSpanCab) {
+              const hasPostJoinCab = fl.blocks.slice(jIdx + 1).some(isCabInBiAmpSpan)
+              if (!hasPostJoinCab) {
+                const movedCab = { ...firstSpanCab, type: 'cab' as const, path: 0 as const }
+                delete movedCab.position
+                fl.blocks.splice(jIdx + 1, 0, movedCab)
+              }
+            }
+            const missingPath: 0 | 1 = p0FullAmp ? 1 : 0
+            for (let k = jIdx - 1; k > curSIdx; k--) {
+              const kb = fl.blocks[k]
+              if (
+                kb &&
+                (kb.path ?? 0) === missingPath &&
+                /^HD2_Preamp/i.test(String(kb.modelId ?? ''))
+              ) {
+                fl.blocks.splice(k, 1)
+                jIdx -= 1
+              }
+            }
+            const sourceAmp = (p0FullAmp ?? p1FullAmp)!
+            let addedModelId = sourceAmp.modelId
+            let addedParams: Record<string, number | boolean | string> | undefined = sourceAmp.params
+              ? { ...sourceAmp.params }
+              : undefined
+            if (
+              missingPath === 1 &&
+              /\bfawn\s+bright\b/i.test(userIntentText) &&
+              sourceAmp.modelId !== 'HD2_AmpA30FawnBrt' &&
+              getModel('HD2_AmpA30FawnBrt')
+            ) {
+              addedModelId = 'HD2_AmpA30FawnBrt'
+              addedParams = { Drive: 0.65, Cut: 0.55, Treble: 0.65, Presence: 0.65 }
+            } else if (addedModelId === 'Agoura_AmpEssexTB30CC') {
+              const p = { ...(addedParams ?? {}) }
+              if (missingPath === 1 && (/\btop\s*boost\b/i.test(userIntentText) || p.Channel === 0)) {
+                p.Channel = 1
+                p.BrtDrv = 0.45
+                p.NrmDrv = 0
+              } else if (missingPath === 0 && isXOverSplit) {
+                p.Channel = 0
+                p.NrmDrv = 0.45
+                p.BrtDrv = 0.1
+              }
+              addedParams = p
+            }
+            const addedAmp: HighLevelPresetSpec['flows'][number]['blocks'][number] = {
+              ...sourceAmp,
+              modelId: addedModelId,
+              type: 'amp',
+              enabled: true,
+              path: missingPath,
+              params: addedParams && Object.keys(addedParams).length > 0 ? addedParams : undefined,
+            }
+            delete addedAmp.position
+            fl.blocks.splice(jIdx, 0, addedAmp)
+            for (const b of fl.blocks) {
+              if (b) delete b.position
+            }
+            warnings.push(
+              isXOverSplit
+                ? `Preserved P35_AppDSPSplitXOver bi-amp span by cloning "${addedModelId}" onto Path 1${missingPath === 0 ? 'A' : 'B'} with shared post-join cab.`
+                : `Completed parallel dual-amp Split..Join span by adding "${addedModelId}" onto Path 1${missingPath === 0 ? 'A' : 'B'}.`
+            )
+            idx = jIdx + 2
+            continue
+          }
+        }
         if (
           spanP1.length === 0 &&
           spanP0HasAmp &&
@@ -6196,9 +6309,14 @@ export function applyGenerateHelixPreset(
     const f0 = spec.flows[0]
     const f1 = spec.flows[1]
     if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
-      f1.blocks = f1.blocks.filter(
-        (b) => !/^(?:P35|C63)_(?:Output|Input)/.test(String(b?.modelId ?? ''))
-      )
+      f1.blocks = f1.blocks.filter((b) => {
+        const m = normalizeRoutingModelAlias(String(b?.modelId ?? ''))
+        if (/^(?:P35|C63)_(?:Output|Input)/.test(m)) return false
+        if (b?.type === 'split' || b?.type === 'join' || /^P35_AppDSP(?:Split|Join)/.test(m)) {
+          return false
+        }
+        return true
+      })
       const f0JoinIdx = f0.blocks.findIndex(
         (b) =>
           b &&
@@ -6357,6 +6475,38 @@ export function applyGenerateHelixPreset(
         Boolean(b) && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
       const isCabBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
         Boolean(b) && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+
+      // Deduplicate nested Split blocks or stray duplicate Joins on flows[0] to prevent encoder retry loops
+      let openF0Split = false
+      let closedF0Spans = 0
+      let droppedDupRouting = false
+      f0.blocks = f0.blocks.filter((b, idx) => {
+        if (!b) return false
+        if (isSplitBlk(b)) {
+          if (openF0Split) {
+            droppedDupRouting = true
+            return false
+          }
+          openF0Split = true
+          return true
+        }
+        if (isJoinBlk(b)) {
+          if (!openF0Split && closedF0Spans > 0 && !f0.blocks.slice(idx + 1).some((x) => x?.path === 1)) {
+            droppedDupRouting = true
+            return false
+          }
+          openF0Split = false
+          closedF0Spans += 1
+          return true
+        }
+        return true
+      })
+      if (droppedDupRouting) {
+        for (const b of f0.blocks) {
+          if (b) delete b.position
+        }
+        whammyPreWarnings.push('Removed duplicate nested Split/Join routing block on flows[0].')
+      }
 
       // If 2 amps were emitted serially on path: 0 with zero path: 1 blocks, move Amp 2 branch to path: 1
       if (!f0.blocks.some((b) => b && b.path === 1)) {

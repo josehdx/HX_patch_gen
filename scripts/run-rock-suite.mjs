@@ -1,7 +1,43 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { execSync } from "node:child_process";
+
+function postChatJson(urlString, payload, timeoutMs = 900_000) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(urlString);
+    const body = Buffer.from(JSON.stringify(payload), "utf8");
+    const req = http.request(
+      {
+        protocol: u.protocol,
+        hostname: u.hostname,
+        port: u.port || 80,
+        path: `${u.pathname}${u.search}`,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": body.length,
+        },
+      },
+      (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => {
+          const rawText = Buffer.concat(chunks).toString("utf8");
+          const status = res.statusCode || 0;
+          resolve({ status, ok: status >= 200 && status < 300, rawText });
+        });
+      }
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`POST ${urlString} timed out after ${timeoutMs}ms`));
+    });
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+}
 
 const CASES = {
   1: {
@@ -233,32 +269,27 @@ async function main() {
   console.log(`Model: ${model}`);
 
   const t0 = Date.now();
-  const res = await fetch("http://localhost:3000/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      messages: [{ role: "user", content: testCase.prompt }],
-      currentPresetSummary: null,
-      currentPresetDocument: null,
-      lockStructure: false,
-      targetVersion: "1.3.3.1",
-      aiConfig: {
-        provider: "local",
-        model,
-        localBaseUrl: lmsBaseUrl,
-        webSearchMode: "auto",
-      },
-    }),
+  const res = await postChatJson("http://localhost:3000/api/chat", {
+    messages: [{ role: "user", content: testCase.prompt }],
+    currentPresetSummary: null,
+    currentPresetDocument: null,
+    lockStructure: false,
+    targetVersion: "1.3.3.1",
+    aiConfig: {
+      provider: "local",
+      model,
+      localBaseUrl: lmsBaseUrl,
+      webSearchMode: "auto",
+    },
   });
 
   const durationSec = ((Date.now() - t0) / 1000).toFixed(2);
   if (!res.ok) {
-    const errText = await res.text();
-    console.error(`HTTP ${res.status}: ${errText}`);
+    console.error(`HTTP ${res.status}: ${res.rawText}`);
     process.exit(1);
   }
 
-  const data = await res.json();
+  const data = JSON.parse(res.rawText);
   const hspPath = `/tmp/rock_suite_case${caseNum}.hsp`;
   let doc = data.hsp?.document || data.presetDocument || data.preset || null;
 

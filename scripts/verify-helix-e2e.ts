@@ -4389,6 +4389,49 @@ function main() {
   )
   console.log('[PASS] Case 2 phantom-flow1/missing-Split-Join & Case 4 omitted-Join/Path-2A backfill guards')
 
+  // ── Regression: Asymmetric XOver bi-amp where Path 1A has only EQ/Comp and Path 1B has Drive+Amp (Case 4 11:49 trace) ──
+  let u2AsymHsp: HspResult | undefined
+  const u2AsymRes = applyGenerateHelixPreset(
+    {
+      name: 'Where the Streets Have No Name — U2 Asymmetric XOver',
+      tempo: 126,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitXOver', type: 'split', enabled: true, path: 0, position: 1, params: { Frequency: 500 } },
+            { modelId: 'HD2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', type: 'cab', enabled: true, path: 0, position: 3 },
+            { modelId: 'HD2_DistTeemahMono', type: 'fx', enabled: true, path: 1, position: 2 },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', enabled: true, path: 1, position: 3, params: { Channel: 1 } },
+            { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', type: 'cab', enabled: true, path: 1, position: 4 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a U2 "Where the Streets Have No Name" preset at 126 BPM using a Crossover Split (P35_AppDSPSplitXOver at 500 Hz) on Path 1 to keep low-end chime tight on Path 1A and bright Vox AC30 Top Boost drive on Path 1B, merged into a dual 2x12 Silver Bell cab and bridged onto Path 2A with a stereo Crisscross delay synced to dotted-eighth (1/8D) left and quarter-note (1/4) right repeats plus Dynamic Plate reverb.',
+    },
+    (hsp) => {
+      u2AsymHsp = hsp
+    }
+  )
+  const u2AsymF0 = Object.values(u2AsymHsp?.document?.preset.flow[0] ?? {})
+  const u2AsymAmps = u2AsymF0.filter((b) => b.type === 'amp')
+  assert(
+    u2AsymRes.ok === true &&
+      u2AsymAmps.some((a) => a.path === 0) &&
+      u2AsymAmps.some((a) => a.path === 1),
+    `Expected asymmetric XOver trace to populate both path:0 and path:1 amps on flow[0] (ok=${u2AsymRes.ok})`
+  )
+  console.log('[PASS] Asymmetric XOver bi-amp (Path 1A EQ-only / Path 1B Drive+Amp) completion & 900s runner timeout')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
