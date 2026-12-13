@@ -33,26 +33,33 @@ const CASES = {
 
 const val = (x) => (x && typeof x === "object" && "value" in x ? x.value : x);
 
+const DEFAULT_LMS_BASE_URL = process.env.HX_LMS_BASE_URL || "http://127.0.0.1:1235/v1";
+
 function parseArgs(argv) {
   let caseNum = null;
   let modelOverride = null;
+  let lmsBaseUrl = DEFAULT_LMS_BASE_URL;
   for (let i = 2; i < argv.length; i++) {
     if (argv[i] === "--case" && argv[i + 1]) {
       caseNum = Number(argv[++i]);
     } else if (argv[i] === "--model" && argv[i + 1]) {
       modelOverride = argv[++i];
+    } else if (argv[i] === "--base-url" && argv[i + 1]) {
+      lmsBaseUrl = argv[++i];
+    } else if (argv[i] === "--port" && argv[i + 1]) {
+      lmsBaseUrl = `http://127.0.0.1:${argv[++i]}/v1`;
     }
   }
   if (!caseNum || !CASES[caseNum]) {
-    console.error("Usage: node scripts/run-rock-suite.mjs --case <1..5> [--model <id>]");
+    console.error("Usage: node scripts/run-rock-suite.mjs --case <1..5> [--model <id>] [--base-url <url>] [--port <port>]");
     process.exit(1);
   }
-  return { caseNum, modelOverride };
+  return { caseNum, modelOverride, lmsBaseUrl };
 }
 
-async function detectLmsModel() {
+async function detectLmsModel(lmsBaseUrl) {
   try {
-    const res = await fetch("http://127.0.0.1:1234/v1/models");
+    const res = await fetch(`${lmsBaseUrl}/models`);
     if (!res.ok) return "qwen3.5";
     const data = await res.json();
     const models = Array.isArray(data?.data) ? data.data : [];
@@ -71,45 +78,100 @@ function assertCase(caseNum, doc, assistantText) {
   );
   const errors = [];
 
+  // All Cases (1..5): Require at least 1 active C63_OutputHost and zero Output blocks at positions 1..12
+  const hostOutputs = allBlocks.filter((b) => (b.slot || []).some((s) => s.model === "C63_OutputHost"));
+  if (hostOutputs.length === 0) {
+    errors.push("Expected at least 1 active C63_OutputHost output block");
+  }
+  const midFlowOutputs = allBlocks.filter(
+    (b) =>
+      b.position >= 1 &&
+      b.position <= 12 &&
+      (b.slot || []).some((s) => /^(?:P35|C63)_Output/.test(s.model || ""))
+  );
+  if (midFlowOutputs.length > 0) {
+    errors.push(`Found Output blocks at processing positions 1..12: ${midFlowOutputs.map((b) => b.key).join(",")}`);
+  }
+
   if (caseNum === 1) {
     if (flows.length !== 1) errors.push(`Expected flows.length === 1, got ${flows.length}`);
-    const cabs = allBlocks.filter((b) => b.type === "cab" || (b.slot || []).some((s) => s.model?.includes("Cab")));
+    const f0 = allBlocks.filter((b) => b.flowIndex === 0);
+    const ampIdx = f0.find((b) => b.type === "amp")?.position ?? 99;
+    const preAmpNonMono = f0.filter(
+      (b) => b.type === "fx" && b.position < ampIdx && (b.slot || []).some((s) => !String(s.model || "").endsWith("Mono"))
+    );
+    if (preAmpNonMono.length > 0) errors.push("Expected pre-amp FX to end in Mono");
+    const cabs = f0.filter((b) => b.type === "cab" || (b.slot || []).some((s) => s.model?.includes("Cab")));
     const dualCab = cabs.find((c) => Array.isArray(c.slot) && c.slot.length === 2);
     if (!dualCab) errors.push("Expected Dual Cab (slot.length === 2)");
     else {
-      const haas = dualCab.slot.some((s) => {
-        const d = val(s.params?.Delay) ?? val(s.params?.delay);
-        return typeof d === "number" && Math.abs(d - 0.012) < 0.002;
-      });
-      if (!haas) errors.push("Expected ~0.012 s Haas delay on right cab");
+      const p0 = val(dualCab.slot[0]?.params?.Pan);
+      const p1 = val(dualCab.slot[1]?.params?.Pan);
+      const d0 = val(dualCab.slot[0]?.params?.Delay) ?? 0;
+      const d1 = val(dualCab.slot[1]?.params?.Delay);
+      if (p0 !== 0 || p1 !== 1) errors.push(`Expected Dual Cab Pan 0 & 1, got ${p0} & ${p1}`);
+      if (d0 !== 0 || !(typeof d1 === "number" && Math.abs(d1 - 0.012) < 0.002)) {
+        errors.push(`Expected Dual Cab Delay 0 & ~0.012s, got ${d0} & ${d1}`);
+      }
     }
+    const hasStereoReverb = f0.some(
+      (b) => b.type === "fx" && (b.slot || []).some((s) => /Reverb.*Stereo$/i.test(s.model || ""))
+    );
+    if (!hasStereoReverb) errors.push("Expected post-cab *Stereo reverb");
   } else if (caseNum === 2) {
+    if (flows.length !== 1) errors.push(`Expected flows.length === 1, got ${flows.length}`);
     const f0 = allBlocks.filter((b) => b.flowIndex === 0);
+    const inputs = f0.filter((b) => (b.slot || []).some((s) => s.model === "C63_InputHost"));
+    if (inputs.length !== 1) errors.push(`Expected exactly 1 C63_InputHost on flow[0], got ${inputs.length}`);
     const hasSplitY = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPSplitY"));
     const hasJoin = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
     if (!hasSplitY || !hasJoin) errors.push("Expected P35_AppDSPSplitY + P35_AppDSPJoin on flow[0]");
     const amps = f0.filter((b) => b.type === "amp");
-    const hasPath0Amp = amps.some((a) => a.path === 0);
-    const hasPath1Amp = amps.some((a) => a.path === 1);
-    if (!hasPath0Amp || !hasPath1Amp) errors.push("Expected both path: 0 and path: 1 amps on flow[0]");
+    if (!amps.some((a) => a.path === 0) || !amps.some((a) => a.path === 1)) {
+      errors.push("Expected both path: 0 and path: 1 amps on flow[0]");
+    }
+    const dualCab = f0.find((b) => b.type === "cab" && Array.isArray(b.slot) && b.slot.length === 2);
+    if (!dualCab) errors.push("Expected post-join Dual Cab (slot.length === 2)");
+    const hasStereoChorus = f0.some((b) => (b.slot || []).some((s) => /Chorus.*Stereo$/i.test(s.model || "")));
+    const hasStereoDelay = f0.some((b) => (b.slot || []).some((s) => /Delay.*Stereo$/i.test(s.model || "")));
+    if (!hasStereoChorus || !hasStereoDelay) errors.push("Expected post-join *Stereo chorus + *Stereo delay");
   } else if (caseNum === 3) {
-    const hasBridge = allBlocks.some((b) => (b.slot || []).some((s) => s.model === "P35_OutputPath2A"));
-    if (!hasBridge) errors.push("Expected P35_OutputPath2A cross-flow bridge");
-    const f1Wet = allBlocks.filter(
-      (b) =>
-        b.flowIndex === 1 &&
-        b.type === "fx" &&
-        (b.slot || []).some((s) => /Delay|Reverb/i.test(s.model || ""))
+    if (flows.length !== 2) errors.push(`Expected flows.length === 2, got ${flows.length}`);
+    if (hostOutputs.length !== 3) errors.push(`Expected 3 active C63_OutputHost outputs total, got ${hostOutputs.length}`);
+    const hasBridge = allBlocks.some(
+      (b) => b.flowIndex === 0 && (b.slot || []).some((s) => /^P35_OutputPath2A/.test(s.model || ""))
     );
-    const allMix1 =
-      f1Wet.length > 0 && f1Wet.every((b) => (b.slot || []).every((s) => val(s.params?.Mix) === 1));
-    if (!allMix1) errors.push("Expected Mix === 1 on Path 2 wet effects");
+    if (!hasBridge) errors.push("Expected P35_OutputPath2A* bridge on flow[0]");
+    const f1 = allBlocks.filter((b) => b.flowIndex === 1);
+    const f1HasJoin = f1.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
+    if (f1HasJoin) errors.push("Expected no P35_AppDSPJoin on flow[1] for 3-bus W/D/W");
+    const f1Wet = f1.filter(
+      (b) => b.type === "fx" && (b.slot || []).some((s) => /Delay|Reverb/i.test(s.model || ""))
+    );
+    const allMix1 = f1Wet.length > 0 && f1Wet.every((b) => (b.slot || []).every((s) => val(s.params?.Mix) === 1));
+    if (!allMix1) errors.push("Expected Mix === 1 on all Path 2 delay/reverb slots");
   } else if (caseNum === 4) {
     const f0 = allBlocks.filter((b) => b.flowIndex === 0);
     const hasXOver = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPSplitXOver"));
     const hasJoin = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
     if (!hasXOver || !hasJoin) errors.push("Expected P35_AppDSPSplitXOver + P35_AppDSPJoin on flow[0]");
+    const amps = f0.filter((b) => b.type === "amp");
+    if (!amps.some((a) => a.path === 0) || !amps.some((a) => a.path === 1)) {
+      errors.push("Expected both path: 0 and path: 1 amp blocks on flow[0]");
+    }
     if (flows.length < 2) errors.push(`Expected >= 2 flows, got ${flows.length}`);
+    const f1 = allBlocks.filter((b) => b.flowIndex === 1);
+    const hasCrisscross = f1.some((b) =>
+      (b.slot || []).some((s) => {
+        if (s.model !== "HD2_DelayCrissCrossStereo") return false;
+        const s1 = val(s.params?.SyncSelect1);
+        const s2 = val(s.params?.SyncSelect2);
+        return (s1 === 6 && s2 === 8) || (s1 === 8 && s2 === 6);
+      })
+    );
+    const hasDynPlate = f1.some((b) => (b.slot || []).some((s) => s.model === "VIC_DynPlateStereo"));
+    if (!hasCrisscross) errors.push("Expected tempo-synced HD2_DelayCrissCrossStereo (SyncSelect 6 & 8) on flow[1]");
+    if (!hasDynPlate) errors.push("Expected VIC_DynPlateStereo on flow[1]");
   } else if (caseNum === 5) {
     const fb = allBlocks.find((b) => (b.slot || []).some((s) => s.model === "VIC_FeedbackSim"));
     if (!fb) errors.push("Expected VIC_FeedbackSim block");
@@ -121,13 +183,19 @@ function assertCase(caseNum, doc, assistantText) {
       const trails = val(fb?.harness?.params?.Trails) ?? val(s?.params?.Trails);
       if (!enabled) errors.push("Expected VIC_FeedbackSim enabled: true");
       if (dryCtrl !== 2) errors.push(`Expected DryCtrl: 2, got ${dryCtrl}`);
-      if (!(typeof attack === "number" && attack <= 1.0)) {
-        errors.push(`Expected Attack <= 1.0, got ${attack}`);
-      }
+      if (!(typeof attack === "number" && attack <= 1.0)) errors.push(`Expected Attack <= 1.0, got ${attack}`);
       if (trails !== true) errors.push(`Expected Trails: true, got ${trails}`);
     }
-    if (!/Dry Kill|Always-On EBow/i.test(assistantText || "")) {
-      errors.push("Expected Performance & Triggering Notes for Always-On EBow Dry Kill in assistant summary");
+    const dualCab = allBlocks.find((b) => b.type === "cab" && Array.isArray(b.slot) && b.slot.length === 2);
+    if (!dualCab) errors.push("Expected Dual Cab (slot.length === 2)");
+    else {
+      const d1 = val(dualCab.slot[1]?.params?.Delay);
+      if (!(typeof d1 === "number" && Math.abs(d1 - 0.018) < 0.002)) {
+        errors.push(`Expected ~0.018s Haas delay on right cab, got ${d1}`);
+      }
+    }
+    if (!/dry[-\s]*kill|always[-\s]*on\s+ebow/i.test(assistantText || "")) {
+      errors.push("Expected assistant summary matching /dry[-\\s]*kill|always[-\\s]*on\\s+ebow/i");
     }
   }
 
@@ -135,11 +203,12 @@ function assertCase(caseNum, doc, assistantText) {
 }
 
 async function main() {
-  const { caseNum, modelOverride } = parseArgs(process.argv);
+  const { caseNum, modelOverride, lmsBaseUrl } = parseArgs(process.argv);
   const testCase = CASES[caseNum];
-  const model = modelOverride || (await detectLmsModel());
+  const model = modelOverride || (await detectLmsModel(lmsBaseUrl));
 
   console.log(`\n=== Running Case ${caseNum}: ${testCase.name} ===`);
+  console.log(`LM Studio URL: ${lmsBaseUrl}`);
   console.log(`Model: ${model}`);
 
   const t0 = Date.now();
@@ -155,7 +224,7 @@ async function main() {
       aiConfig: {
         provider: "local",
         model,
-        localBaseUrl: "http://127.0.0.1:1234/v1",
+        localBaseUrl: lmsBaseUrl,
         webSearchMode: "auto",
       },
     }),

@@ -695,10 +695,24 @@ export function ensureUsageNotesInAssistantMessage(
       return !mentionsManualTrigger
     }
     if (note.startsWith('**Feedbacker')) {
+      const hasAlwaysOnDryKill =
+        Boolean(
+          summary?.flows?.some((fl) =>
+            fl.blocks.some(
+              (b) =>
+                b.enabled &&
+                b.slots?.some(
+                  (s) => s.modelId === 'VIC_FeedbackSim' && s.params?.DryCtrl === 2
+                )
+            )
+          )
+        )
       const mentionsFbControl =
         /(?:always[-\s]*on|dry\s*kill|momentary|footswitch|on[-\s]*demand|silence\s*thresh|toggle\s+it|off\s+by\s+default)/i.test(
           lowerMsg
-        ) && /feedbacker|e[-\s]*bow/i.test(lowerMsg)
+        ) &&
+        /feedbacker|e[-\s]*bow/i.test(lowerMsg) &&
+        (!hasAlwaysOnDryKill || /dry[-\s]*kill/i.test(lowerMsg))
       return !mentionsFbControl
     }
     return true
@@ -5827,6 +5841,10 @@ export function enforceStage4ToneSafetyOnFlows(
         )
         const flowHasBassAmp = fl.blocks.some((b) => isBassAmpModel(b.modelId))
 
+        const isXOverSplit =
+          normalizeRoutingModelAlias(String(fl.blocks[sIdx]?.modelId ?? '')) ===
+            'P35_AppDSPSplitXOver' ||
+          /\b(?:crossover\s*split|P35_AppDSPSplitXOver)\b/i.test(userIntentText)
         if (
           spanP1.length === 0 &&
           spanP0HasAmp &&
@@ -5834,6 +5852,41 @@ export function enforceStage4ToneSafetyOnFlows(
           !flowHasBassAmp &&
           !wantsRawDi
         ) {
+          if (isXOverSplit && fl.blocks.length <= 10) {
+            const p0Amp = spanP0.find(
+              (b) => b.type === 'amp' || getModel(b.modelId)?.category === 'amp'
+            )
+            if (p0Amp) {
+              const p0CabIdxInSpan = spanP0.findIndex(
+                (b) => b.type === 'cab' || getModel(b.modelId)?.category === 'cab'
+              )
+              if (p0CabIdxInSpan >= 0) {
+                const cabToMove = spanP0[p0CabIdxInSpan]
+                const globalCabIdx = fl.blocks.indexOf(cabToMove)
+                if (globalCabIdx >= 0 && globalCabIdx < jIdx) {
+                  fl.blocks.splice(globalCabIdx, 1)
+                  jIdx -= 1
+                  const hasPostJoinCab = fl.blocks
+                    .slice(jIdx + 1)
+                    .some((b) => b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+                  if (!hasPostJoinCab) {
+                    fl.blocks.splice(jIdx + 1, 0, { ...cabToMove, path: 0 })
+                  }
+                }
+              }
+              const clonedAmp: HighLevelPresetSpec['flows'][number]['blocks'][number] = {
+                ...p0Amp,
+                path: 1,
+                params: p0Amp.params ? { ...p0Amp.params } : undefined,
+              }
+              fl.blocks.splice(jIdx, 0, clonedAmp)
+              warnings.push(
+                `Preserved P35_AppDSPSplitXOver bi-amp span by cloning "${p0Amp.modelId}" onto Path 1B.`
+              )
+              idx = jIdx + 2
+              continue
+            }
+          }
           if (wantsParallelClean && fl.blocks.length <= 10) {
             const cleanAdditions: HighLevelPresetSpec['flows'][number]['blocks'] = [
               { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 1, enabled: true },
@@ -6004,13 +6057,19 @@ export function applyGenerateHelixPreset(
           .map((m) => stripPresetContext(m.content))
           .join('\n')
       : stripPresetContext(opts.latestUserMessage ?? '')
-  if (!spec.topology && userRequestsWdwTopology(genUserIntentText)) {
+  const userWantsWdw = userRequestsWdwTopology(genUserIntentText)
+  if (spec.topology === 'wdw' && !userWantsWdw) {
+    spec.topology = 'standard'
+  }
+  if (!spec.topology && userWantsWdw) {
     spec.topology = 'wdw'
   }
   const wantsPath1IntoPath2 =
-    /\b(?:path\s*1|flow\s*1)\b[\s\S]{0,60}\b(?:into|to|feeds?)\b[\s\S]{0,40}\b(?:path\s*2|flow\s*2)\b/i.test(
+    !userWantsWdw &&
+    (/\b(?:path\s*1|flow\s*1)\b[\s\S]{0,60}\b(?:into|to|feeds?)\b[\s\S]{0,40}\b(?:path\s*2|flow\s*2)\b/i.test(
       genUserIntentText
-    )
+    ) ||
+      /\bbridged?\s+(?:onto|into|to)\s+(?:path|flow)\s*2[ab]?\b/i.test(genUserIntentText))
   if (wantsPath1IntoPath2 && Array.isArray(spec.flows) && spec.flows.length >= 2) {
     const f0Rec = spec.flows[0] as unknown as Record<string, unknown>
     const f1Rec = spec.flows[1] as unknown as Record<string, unknown>
@@ -6103,6 +6162,254 @@ export function applyGenerateHelixPreset(
         whammyPreWarnings.push(
           `Auto-inserted ${splitModelId} before parallel branch blocks so P35_AppDSPJoin wires as parallel_split_join.`
         )
+      }
+    }
+  }
+
+  // Fix 3: Fold misplaced 2-flow Split Y branches back into flows[0] (Case 2)
+  if (
+    Array.isArray(spec.flows) &&
+    spec.flows.length === 2 &&
+    !wantsDualInputs &&
+    !userWantsWdw &&
+    wantsExplicitSplit &&
+    !/\b(?:path|flow)\s*2[ab]?\b/i.test(genUserIntentText)
+  ) {
+    const f0 = spec.flows[0]
+    const f1 = spec.flows[1]
+    if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
+      const f0JoinIdx = f0.blocks.findIndex(
+        (b) =>
+          b &&
+          (b.type === 'join' ||
+            normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+      )
+      if (f0JoinIdx >= 0) {
+        const sharedCats = new Set(['cab', 'modulation', 'delay', 'reverb'])
+        const f0PreJoinIds = new Set(
+          f0.blocks
+            .slice(0, f0JoinIdx)
+            .filter((b) => sharedCats.has(String(b.type ?? '').toLowerCase()) || sharedCats.has(String(getModel(b.modelId)?.category ?? '').toLowerCase()))
+            .map((b) => b.modelId)
+        )
+        const postJoinShared: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        const f1BranchBlocks: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        for (const b1 of f1.blocks) {
+          if (!b1 || typeof b1.modelId !== 'string') continue
+          const cat = String(getModel(b1.modelId)?.category ?? b1.type ?? '').toLowerCase()
+          if (sharedCats.has(cat) && f0PreJoinIds.has(b1.modelId)) {
+            if (!postJoinShared.some((s) => s.modelId === b1.modelId)) {
+              postJoinShared.push({ ...b1, path: 0 })
+            }
+          } else {
+            f1BranchBlocks.push({ ...b1, path: 1 })
+          }
+        }
+        // Remove duplicated shared blocks from f0 pre-join if they were moved post-join
+        const movedIds = new Set(postJoinShared.map((s) => s.modelId))
+        f0.blocks = f0.blocks.filter((b, idx) => !(idx < f0JoinIdx && movedIds.has(b.modelId)))
+        const newJoinIdx = f0.blocks.findIndex(
+          (b) =>
+            b &&
+            (b.type === 'join' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+        )
+        if (newJoinIdx >= 0) {
+          f0.blocks.splice(newJoinIdx, 0, ...f1BranchBlocks)
+          f0.blocks.splice(newJoinIdx + f1BranchBlocks.length + 1, 0, ...postJoinShared)
+        }
+        for (const b of f0.blocks) {
+          delete b.position
+        }
+        const hasSplitNow = f0.blocks.some(
+          (b) =>
+            b &&
+            (b.type === 'split' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+        )
+        if (!hasSplitNow) {
+          const splitId = /\b(?:crossover|xover)\b/i.test(genUserIntentText)
+            ? 'P35_AppDSPSplitXOver'
+            : 'P35_AppDSPSplitY'
+          const firstP1 = f0.blocks.findIndex((b) => b && b.path === 1)
+          const insertAt = firstP1 >= 0 ? firstP1 : 0
+          f0.blocks.splice(insertAt, 0, {
+            modelId: splitId,
+            type: 'split',
+            enabled: true,
+            path: 0,
+          })
+        }
+        delete f0.path1InputModelId
+        f0.outputModelId = 'C63_OutputHost'
+        spec.flows = [f0]
+        spec.topology = 'parallel_join'
+        whammyPreWarnings.push(
+          'Folded misplaced 2-flow Split Y branches back into flows[0] as parallel_split_join.'
+        )
+      }
+    }
+  }
+
+  // Fix 2: 2-Flow True 3-Bus Kill-Dry W/D/W Wiring (Case 3)
+  if (spec.topology === 'wdw' && userWantsWdw && Array.isArray(spec.flows) && spec.flows.length === 2) {
+    const f0 = spec.flows[0]
+    const f1 = spec.flows[1]
+    if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
+      const f0Out = String(f0.outputModelId ?? '')
+      if (f0Out.startsWith('P35_OutputPath2') && !f0.path1OutputModelId) {
+        f0.outputModelId = 'C63_OutputHost'
+        f0.path1OutputModelId = f0Out === 'P35_OutputPath2A_B' ? 'P35_OutputPath2A_B' : 'P35_OutputPath2A'
+        const hasTrailingSplit = f0.blocks.some(
+          (b) =>
+            b &&
+            (b.type === 'split' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+        )
+        if (!hasTrailingSplit) {
+          f0.blocks.push({
+            modelId: spec.flow0SplitModelId ?? 'P35_AppDSPSplitY',
+            type: 'split',
+            enabled: true,
+            path: 0,
+          })
+        }
+      }
+      f1.inputModelId = 'C63_InputNone'
+      const wantsJoinOnPath2 = /\b(?:merge|join)\s+(?:path\s*2|2a\s+and\s+2b)\b/i.test(genUserIntentText)
+      if (!wantsJoinOnPath2) {
+        f1.blocks = f1.blocks.filter(
+          (b) =>
+            !(
+              b &&
+              (b.type === 'join' ||
+                normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+            )
+        )
+      }
+      const f1HasSplit = f1.blocks.some(
+        (b) =>
+          b &&
+          (b.type === 'split' ||
+            normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+      )
+      const f1HasP1 = f1.blocks.some((b) => b && b.path === 1)
+      if (!f1HasSplit && f1HasP1 && String(f0.path1OutputModelId ?? '') === 'P35_OutputPath2A') {
+        f1.blocks.unshift({
+          modelId: 'P35_AppDSPSplitY',
+          type: 'split',
+          enabled: true,
+          path: 0,
+        })
+      }
+      f1.outputModelId = 'C63_OutputHost'
+      f1.path1OutputModelId = 'C63_OutputHost'
+      for (const b1 of f1.blocks) {
+        if (!b1 || typeof b1.modelId !== 'string') continue
+        const cat = String(getModel(b1.modelId)?.category ?? b1.type ?? '').toLowerCase()
+        if (cat === 'delay' || cat === 'reverb' || /Delay|Reverb/i.test(b1.modelId)) {
+          b1.params = { ...(b1.params ?? {}), Mix: 1.0 }
+        }
+      }
+    }
+  }
+
+  // Fix 1 & Fix 4: Heal Cross-Flow Bridge, Empty Bridged flows[1], & Anti-Mute Output Rule
+  if (Array.isArray(spec.flows) && spec.flows.length >= 2) {
+    const f0 = spec.flows[0]
+    const f1 = spec.flows[1]
+    if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
+      const f0Bridges =
+        String(f0.outputModelId ?? '').startsWith('P35_OutputPath2') ||
+        String(f0.path1OutputModelId ?? '').startsWith('P35_OutputPath2')
+      if (f0Bridges && !wantsDualInputs) {
+        f1.inputModelId = 'C63_InputNone'
+      }
+      if (String(f0.outputModelId ?? '') === 'P35_OutputPath2A') {
+        const f1HasSplitOrJoin = f1.blocks.some(
+          (b) =>
+            b &&
+            (b.type === 'split' ||
+              b.type === 'join' ||
+              normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSP'))
+        )
+        if (!f1HasSplitOrJoin && f1.blocks.length > 0 && f1.blocks.every((b) => b.path === 1)) {
+          for (const b of f1.blocks) b.path = 0
+        }
+      }
+      // Strip any invalid I/O pseudo-blocks from f1.blocks before checking emptiness
+      f1.blocks = f1.blocks.filter((b) => {
+        const m = String(b?.modelId ?? '')
+        if (!/^(?:P35|C63)_(?:Output|Input)/.test(m)) return true
+        if (/^P35_Output/.test(m) && !/^P35_OutputPath2/.test(m) && !f1.outputModelId) {
+          f1.outputModelId = m
+        }
+        return false
+      })
+      // Relocate post-cab stereo FX across an empty Path-2 bridge
+      if ((wantsPath1IntoPath2 || String(f0.outputModelId ?? '') === 'P35_OutputPath2A') && f1.blocks.length === 0) {
+        const trailingFx: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        while (f0.blocks.length > 0) {
+          const last = f0.blocks[f0.blocks.length - 1]
+          const cat = String(getModel(last.modelId)?.category ?? last.type ?? '').toLowerCase()
+          if (cat === 'modulation' || cat === 'delay' || cat === 'reverb') {
+            trailingFx.unshift({ ...f0.blocks.pop()!, path: 0 })
+          } else {
+            break
+          }
+        }
+        if (trailingFx.length > 0) {
+          f1.blocks.push(...trailingFx)
+          f0.outputModelId = 'P35_OutputPath2A'
+          f1.inputModelId = 'C63_InputNone'
+          f1.outputModelId = 'C63_OutputHost'
+        }
+      }
+      // Anti-Mute Output Rule
+      const f0ExitsExclusivelyToPath2 =
+        String(f0.outputModelId ?? '').startsWith('P35_OutputPath2') &&
+        !String(f0.path1OutputModelId ?? '').startsWith('C63_OutputHost')
+      if (
+        f0ExitsExclusivelyToPath2 &&
+        (!f1.outputModelId || String(f1.outputModelId) === 'P35_OutputNone')
+      ) {
+        f1.outputModelId = 'C63_OutputHost'
+      }
+    }
+  }
+
+  // Fix 4: Deterministic Dual-Cab & Haas Offset Intent
+  const wantsDualCabIntent =
+    /\bdual\s+(?:\d+x\d+\s+)?[\w\s-]{0,25}?cabs?\b|\bl\/r\s+dual\b/i.test(genUserIntentText)
+  const wantsLrCabPan =
+    /\bpanned\s+l\/r\b|\bl\/r\s+dual\b|\bhaas\b/i.test(genUserIntentText)
+  const haasMatch = genUserIntentText.match(/\b(\d+(?:\.\d+)?)\s*ms\s+haas\b/i)
+  const explicitHaasSec = haasMatch
+    ? Math.min(0.05, Math.max(0, Number(haasMatch[1]) / 1000))
+    : null
+  if (Array.isArray(spec.flows)) {
+    for (const fl of spec.flows) {
+      if (!fl || !Array.isArray(fl.blocks)) continue
+      for (const blk of fl.blocks) {
+        if (!blk || typeof blk.modelId !== 'string') continue
+        const isCab = blk.type === 'cab' || getModel(blk.modelId)?.category === 'cab'
+        if (!isCab) continue
+        if (wantsDualCabIntent && !blk.dualCabSlot) {
+          blk.dualCabSlot = {
+            modelId: blk.modelId,
+            params: { ...(blk.params ?? {}) },
+          }
+        }
+        if (blk.dualCabSlot) {
+          if (wantsLrCabPan) {
+            blk.params = { ...(blk.params ?? {}), Pan: 0.0 }
+            blk.dualCabSlot.params = { ...(blk.dualCabSlot.params ?? {}), Pan: 1.0 }
+          }
+          if (explicitHaasSec !== null) {
+            blk.params = { ...(blk.params ?? {}), Delay: 0 }
+            blk.dualCabSlot.params = { ...(blk.dualCabSlot.params ?? {}), Delay: explicitHaasSec }
+          }
+        }
       }
     }
   }

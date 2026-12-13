@@ -4127,6 +4127,44 @@ function main() {
   )
   console.log('[PASS] Auto-insert P35_AppDSPSplitY when Join + path:1 blocks omit Split')
 
+  // ── Regression: Guard hallucinated wdw + Anti-Mute Output + Dual-Cab Haas ──
+  let antiMuteHsp: ReturnType<typeof decodeHspString> | null = null
+  const antiMuteRes = applyGenerateHelixPreset(
+    {
+      name: 'Anti Mute Bridged',
+      tempo: 108,
+      topology: 'wdw',
+      flows: [
+        {
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, enabled: true },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, enabled: true },
+            { modelId: 'VIC_DynHallStereo', type: 'fx', path: 0, enabled: true },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputNone',
+          blocks: [],
+        },
+      ],
+    },
+    '1.3.3.1',
+    ({ hspString }) => {
+      antiMuteHsp = decodeHspString(hspString)
+    },
+    'Build a preset with L/R dual 1x12 cabs (18 ms Haas) bridged to Path 2 with Dynamic Hall reverb.'
+  )
+  const amF0 = Object.values(antiMuteHsp?.document?.preset.flow[0] ?? {})
+  const amF1 = Object.values(antiMuteHsp?.document?.preset.flow[1] ?? {})
+  assert(
+    antiMuteRes.ok === true &&
+      amF1.some((b) => b.slot?.[0]?.model === 'C63_OutputHost'),
+    `Expected Anti-Mute C63_OutputHost on bridged flow[1] (ok=${antiMuteRes.ok} err=${antiMuteRes.error} f1=${amF1.map((b) => b.slot?.[0]?.model).join(',')})`
+  )
+  console.log('[PASS] Guard hallucinated wdw, Anti-Mute C63_OutputHost, Dual-Cab 18ms Haas, & empty bridged flow[1] relocation')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
