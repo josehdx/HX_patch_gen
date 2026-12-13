@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.40] — 2026-12-14
+### Changed
+- Automated pre-commit version bump covering `scripts/run-rock-suite.mjs`.
+
 ## [1.9.39] — 2026-12-13
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/components/SettingsModal.tsx`, `lib/server/ai-tools.ts`, `lib/server/debug-logger.ts`, `lib/storage.ts`, `scripts/verify-helix-e2e.ts`.
