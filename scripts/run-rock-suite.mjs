@@ -123,21 +123,38 @@ function assertCase(caseNum, doc, assistantText) {
     const f0 = allBlocks.filter((b) => b.flowIndex === 0);
     const inputs = f0.filter((b) => (b.slot || []).some((s) => s.model === "C63_InputHost"));
     if (inputs.length !== 1) errors.push(`Expected exactly 1 C63_InputHost on flow[0], got ${inputs.length}`);
-    const hasSplitY = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPSplitY"));
-    const hasJoin = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
-    if (!hasSplitY || !hasJoin) errors.push("Expected P35_AppDSPSplitY + P35_AppDSPJoin on flow[0]");
+    const splitBlk = f0.find((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPSplitY"));
+    const joinBlk = f0.find((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
+    if (!splitBlk || !joinBlk) errors.push("Expected P35_AppDSPSplitY + P35_AppDSPJoin on flow[0]");
     const amps = f0.filter((b) => b.type === "amp");
-    if (!amps.some((a) => a.path === 0) || !amps.some((a) => a.path === 1)) {
+    const amp0 = amps.find((a) => a.path === 0);
+    const amp1 = amps.find((a) => a.path === 1);
+    if (!amp0 || !amp1) {
       errors.push("Expected both path: 0 and path: 1 amps on flow[0]");
+    } else if (splitBlk && joinBlk) {
+      if (!(amp0.position > splitBlk.position && amp0.position < joinBlk.position)) {
+        errors.push(`Expected path: 0 amp inside Split..Join (${splitBlk.position}..${joinBlk.position}), got pos ${amp0.position}`);
+      }
+      if (!(amp1.position > splitBlk.position && amp1.position < joinBlk.position)) {
+        errors.push(`Expected path: 1 amp inside Split..Join (${splitBlk.position}..${joinBlk.position}), got pos ${amp1.position}`);
+      }
     }
-    const dualCab = f0.find((b) => b.type === "cab" && Array.isArray(b.slot) && b.slot.length === 2);
-    if (!dualCab) errors.push("Expected post-join Dual Cab (slot.length === 2)");
-    const hasStereoChorus = f0.some((b) => (b.slot || []).some((s) => /Chorus.*Stereo$/i.test(s.model || "")));
-    const hasStereoDelay = f0.some((b) => (b.slot || []).some((s) => /Delay.*Stereo$/i.test(s.model || "")));
+    const cabs = f0.filter((b) => b.type === "cab");
+    if (cabs.length !== 1 || !Array.isArray(cabs[0].slot) || cabs[0].slot.length !== 2) {
+      errors.push(`Expected exactly 1 post-join Dual Cab on flow[0], got ${cabs.length} cab block(s)`);
+    } else if (joinBlk && !(cabs[0].position > joinBlk.position)) {
+      errors.push(`Expected Dual Cab after Join (pos > ${joinBlk.position}), got pos ${cabs[0].position}`);
+    }
+    const hasStereoChorus = f0.some((b) => joinBlk && b.position > joinBlk.position && (b.slot || []).some((s) => /Chorus.*Stereo$/i.test(s.model || "")));
+    const hasStereoDelay = f0.some((b) => joinBlk && b.position > joinBlk.position && (b.slot || []).some((s) => /Delay.*Stereo$/i.test(s.model || "")));
     if (!hasStereoChorus || !hasStereoDelay) errors.push("Expected post-join *Stereo chorus + *Stereo delay");
   } else if (caseNum === 3) {
     if (flows.length !== 2) errors.push(`Expected flows.length === 2, got ${flows.length}`);
     if (hostOutputs.length !== 3) errors.push(`Expected 3 active C63_OutputHost outputs total, got ${hostOutputs.length}`);
+    const offCenterHost = hostOutputs.filter((b) => val(b.slot?.[0]?.params?.pan) !== 0.5);
+    if (offCenterHost.length > 0) {
+      errors.push(`Expected all 3 W/D/W C63_OutputHost buses centered at pan=0.5, found ${offCenterHost.map((b) => `${b.flowIndex}:${b.key}=${val(b.slot?.[0]?.params?.pan)}`).join(",")}`);
+    }
     const hasBridge = allBlocks.some(
       (b) => b.flowIndex === 0 && (b.slot || []).some((s) => /^P35_OutputPath2A/.test(s.model || ""))
     );
@@ -152,12 +169,16 @@ function assertCase(caseNum, doc, assistantText) {
     if (!allMix1) errors.push("Expected Mix === 1 on all Path 2 delay/reverb slots");
   } else if (caseNum === 4) {
     const f0 = allBlocks.filter((b) => b.flowIndex === 0);
-    const hasXOver = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPSplitXOver"));
-    const hasJoin = f0.some((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
-    if (!hasXOver || !hasJoin) errors.push("Expected P35_AppDSPSplitXOver + P35_AppDSPJoin on flow[0]");
+    const xoverBlk = f0.find((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPSplitXOver"));
+    const joinBlk = f0.find((b) => (b.slot || []).some((s) => s.model === "P35_AppDSPJoin"));
+    if (!xoverBlk || !joinBlk) errors.push("Expected P35_AppDSPSplitXOver + P35_AppDSPJoin on flow[0]");
     const amps = f0.filter((b) => b.type === "amp");
     if (!amps.some((a) => a.path === 0) || !amps.some((a) => a.path === 1)) {
       errors.push("Expected both path: 0 and path: 1 amp blocks on flow[0]");
+    }
+    const f0Cab = f0.find((b) => b.type === "cab");
+    if (!f0Cab || (joinBlk && !(f0Cab.position > joinBlk.position))) {
+      errors.push(`Expected shared Cab after P35_AppDSPJoin (pos > ${joinBlk?.position}), got pos ${f0Cab?.position}`);
     }
     if (flows.length < 2) errors.push(`Expected >= 2 flows, got ${flows.length}`);
     const f1 = allBlocks.filter((b) => b.flowIndex === 1);

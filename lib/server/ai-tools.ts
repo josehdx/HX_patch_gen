@@ -5870,18 +5870,35 @@ export function enforceStage4ToneSafetyOnFlows(
                     .slice(jIdx + 1)
                     .some((b) => b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
                   if (!hasPostJoinCab) {
-                    fl.blocks.splice(jIdx + 1, 0, { ...cabToMove, path: 0 })
+                    const movedCab = { ...cabToMove, path: 0 as const }
+                    delete movedCab.position
+                    fl.blocks.splice(jIdx + 1, 0, movedCab)
                   }
                 }
+              }
+              const clonedParams: Record<string, number | boolean | string> = p0Amp.params
+                ? { ...p0Amp.params }
+                : {}
+              if (
+                p0Amp.modelId === 'Agoura_AmpEssexTB30CC' &&
+                (/\btop\s*boost\b/i.test(userIntentText) || clonedParams.Channel === 0)
+              ) {
+                clonedParams.Channel = 1
+                clonedParams.BrtDrv = 0.45
+                clonedParams.NrmDrv = 0
               }
               const clonedAmp: HighLevelPresetSpec['flows'][number]['blocks'][number] = {
                 ...p0Amp,
                 path: 1,
-                params: p0Amp.params ? { ...p0Amp.params } : undefined,
+                params: Object.keys(clonedParams).length > 0 ? clonedParams : undefined,
               }
+              delete clonedAmp.position
               fl.blocks.splice(jIdx, 0, clonedAmp)
+              for (const b of fl.blocks) {
+                if (b) delete b.position
+              }
               warnings.push(
-                `Preserved P35_AppDSPSplitXOver bi-amp span by cloning "${p0Amp.modelId}" onto Path 1B.`
+                `Preserved P35_AppDSPSplitXOver bi-amp span by cloning "${p0Amp.modelId}" onto Path 1B with shared post-join cab.`
               )
               idx = jIdx + 2
               continue
@@ -6251,6 +6268,137 @@ export function applyGenerateHelixPreset(
     }
   }
 
+  // Fix 3b: Single-Flow Parallel Dual-Amp Span Normalization (prevent series re-amping & triple cab/FX duplication)
+  if (Array.isArray(spec.flows) && spec.flows.length === 1 && !userWantsWdw) {
+    const f0 = spec.flows[0]
+    if (f0 && Array.isArray(f0.blocks)) {
+      const isSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) &&
+        (b.type === 'split' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+      const isJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) &&
+        (b.type === 'join' ||
+          normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+      const isAmp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+      const isCab = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]) =>
+        Boolean(b) && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+
+      let sIdx = f0.blocks.findIndex(isSplit)
+      const jIdx = sIdx >= 0 ? f0.blocks.findIndex((b, idx) => idx > sIdx && isJoin(b)) : -1
+      if (sIdx >= 0 && jIdx > sIdx) {
+        let changedParallelSpan = false
+        const preBlocks = f0.blocks.slice(0, sIdx)
+        const initSpan = f0.blocks.slice(sIdx + 1, jIdx)
+        const preAmpIdx = preBlocks.findIndex(isAmp)
+        const spanP0HasAmp = initSpan.some((b) => (b.path ?? 0) === 0 && isAmp(b))
+        const spanP1HasAmp = initSpan.some((b) => b.path === 1 && isAmp(b))
+
+        if (preAmpIdx >= 0 && !spanP0HasAmp && spanP1HasAmp) {
+          let moveStart = preAmpIdx
+          if (
+            preAmpIdx > 0 &&
+            getModel(preBlocks[preAmpIdx - 1]?.modelId ?? '')?.category === 'distortion' &&
+            initSpan.some((b) => b.path === 1 && getModel(b.modelId)?.category === 'distortion')
+          ) {
+            moveStart = preAmpIdx - 1
+          }
+          const [splitBlk] = f0.blocks.splice(sIdx, 1)
+          f0.blocks.splice(moveStart, 0, { ...splitBlk, path: 0 })
+          sIdx = moveStart
+          changedParallelSpan = true
+        }
+
+        const spanSlice = f0.blocks.slice(sIdx + 1, jIdx)
+        const postJoinSlice = f0.blocks.slice(jIdx + 1)
+        const bothBranchesHaveAmp =
+          spanSlice.some((b) => (b.path ?? 0) === 0 && isAmp(b)) &&
+          spanSlice.some((b) => b.path === 1 && isAmp(b))
+        const postJoinHasCab = postJoinSlice.some(isCab)
+        const postJoinTimeModCats = new Set<string>(
+          postJoinSlice
+            .map((b) => String(getModel(b?.modelId ?? '')?.category ?? '').toLowerCase())
+            .filter((c) => c === 'modulation' || c === 'delay' || c === 'reverb')
+        )
+
+        if (bothBranchesHaveAmp && (postJoinHasCab || postJoinTimeModCats.size > 0)) {
+          const p0List = spanSlice.filter((b) => (b.path ?? 0) === 0)
+          const p1List = spanSlice.filter((b) => b.path === 1)
+          const p0AmpIdx = p0List.findIndex(isAmp)
+          const p1AmpIdx = p1List.findIndex(isAmp)
+          const p0PreDist =
+            p0AmpIdx > 0
+              ? p0List.slice(0, p0AmpIdx).find((b) => getModel(b.modelId)?.category === 'distortion')
+              : undefined
+          const p1PreDist =
+            p1AmpIdx > 0
+              ? p1List.slice(0, p1AmpIdx).find((b) => getModel(b.modelId)?.category === 'distortion')
+              : undefined
+          const p1PostDist =
+            p1AmpIdx >= 0
+              ? p1List
+                  .slice(p1AmpIdx + 1)
+                  .find(
+                    (b) =>
+                      getModel(b.modelId)?.category === 'distortion' &&
+                      b.modelId !== p0PreDist?.modelId
+                  )
+              : undefined
+          if (p0PreDist && p1PreDist && p1PostDist && p1PreDist.modelId === p0PreDist.modelId) {
+            p1PreDist.modelId = p1PostDist.modelId
+            p1PreDist.params = p1PostDist.params ? { ...p1PostDist.params } : undefined
+          }
+
+          let seenAmp0 = false
+          let seenAmp1 = false
+          const hasPreDist0 = Boolean(p0PreDist)
+          const hasPreDist1 = Boolean(p1PreDist)
+          const cleanedSpan = spanSlice.filter((b) => {
+            if (!b) return false
+            const p = b.path === 1 ? 1 : 0
+            if (isAmp(b)) {
+              if (p === 0) seenAmp0 = true
+              else seenAmp1 = true
+              return true
+            }
+            if (postJoinHasCab && isCab(b)) {
+              changedParallelSpan = true
+              return false
+            }
+            const cat = String(getModel(b.modelId)?.category ?? '').toLowerCase()
+            if (postJoinTimeModCats.has(cat)) {
+              changedParallelSpan = true
+              return false
+            }
+            if (
+              postJoinHasCab &&
+              cat === 'distortion' &&
+              ((p === 0 && seenAmp0 && hasPreDist0) || (p === 1 && seenAmp1 && hasPreDist1))
+            ) {
+              changedParallelSpan = true
+              return false
+            }
+            return true
+          })
+
+          if (changedParallelSpan) {
+            f0.blocks.splice(sIdx + 1, jIdx - sIdx - 1, ...cleanedSpan)
+          }
+        }
+
+        if (changedParallelSpan) {
+          for (const b of f0.blocks) {
+            if (b) delete b.position
+          }
+          whammyPreWarnings.push(
+            'Normalized parallel Split..Join dual-amp span (moved Path 1A amp inside Split and deduplicated shared post-join Cab/FX).'
+          )
+        }
+      }
+    }
+  }
+
   // Fix 2: 2-Flow True 3-Bus Kill-Dry W/D/W Wiring (Case 3)
   if (spec.topology === 'wdw' && userWantsWdw && Array.isArray(spec.flows) && spec.flows.length === 2) {
     const f0 = spec.flows[0]
@@ -6304,6 +6452,24 @@ export function applyGenerateHelixPreset(
       }
       f1.outputModelId = 'C63_OutputHost'
       f1.path1OutputModelId = 'C63_OutputHost'
+      const wantsExplicitWdwBusPan =
+        /\b(?:hard[-\s]*(?:left|right)|pan(?:ned)?\s+(?:output|host|wet\s+bus|dry\s+bus)|wet\s+left|wet\s+right)\b/i.test(
+          genUserIntentText
+        )
+      if (!wantsExplicitWdwBusPan) {
+        f0.outputParams = { gain: f0.outputParams?.gain ?? 0, pan: 0.5 }
+        f1.outputParams = { gain: f1.outputParams?.gain ?? 0, pan: 0.5 }
+        f1.path1OutputParams = { gain: f1.path1OutputParams?.gain ?? 0, pan: 0.5 }
+        for (const b0 of f0.blocks) {
+          if (!b0 || !b0.dualCabSlot) continue
+          const p0 = typeof b0.params?.Pan === 'number' ? b0.params.Pan : 0
+          const p1 = typeof b0.dualCabSlot.params?.Pan === 'number' ? b0.dualCabSlot.params.Pan : 1
+          if (p0 > 0 && p0 < 0.5 && p1 === 1) {
+            b0.params = { ...(b0.params ?? {}), Pan: 0.0 }
+            b0.dualCabSlot.params = { ...(b0.dualCabSlot.params ?? {}), Pan: 1.0 }
+          }
+        }
+      }
       for (const b1 of f1.blocks) {
         if (!b1 || typeof b1.modelId !== 'string') continue
         const cat = String(getModel(b1.modelId)?.category ?? b1.type ?? '').toLowerCase()

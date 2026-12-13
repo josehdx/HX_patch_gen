@@ -4095,7 +4095,7 @@ function main() {
   console.log('[PASS] Mariachi Punk web-trace guards (7-call sequential discovery budget, serial duplicate-delay -> DynPlate, & centered master OutputHost pan)')
 
   // ── Regression: Auto-insert P35_AppDSPSplitY when Join + path:1 blocks omit Split ──
-  let missingSplitHsp: ReturnType<typeof decodeHspString> | null = null
+  let missingSplitHsp: HspResult | undefined
   const missingSplitRes = applyGenerateHelixPreset(
     {
       name: 'Auto SplitY Guard',
@@ -4111,11 +4111,15 @@ function main() {
         },
       ],
     },
-    '1.3.3.1',
-    ({ hspString }) => {
-      missingSplitHsp = decodeHspString(hspString)
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Design a dual-amp lead preset using a parallel Split Y on Path 1.',
     },
-    'Design a dual-amp lead preset using a parallel Split Y on Path 1.'
+    (hsp) => {
+      missingSplitHsp = hsp
+    }
   )
   const msF0 = Object.values(missingSplitHsp?.document?.preset.flow[0] ?? {})
   assert(
@@ -4128,7 +4132,7 @@ function main() {
   console.log('[PASS] Auto-insert P35_AppDSPSplitY when Join + path:1 blocks omit Split')
 
   // ── Regression: Guard hallucinated wdw + Anti-Mute Output + Dual-Cab Haas ──
-  let antiMuteHsp: ReturnType<typeof decodeHspString> | null = null
+  let antiMuteHsp: HspResult | undefined
   const antiMuteRes = applyGenerateHelixPreset(
     {
       name: 'Anti Mute Bridged',
@@ -4140,7 +4144,7 @@ function main() {
           blocks: [
             { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, enabled: true },
             { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, enabled: true },
-            { modelId: 'VIC_DynHallStereo', type: 'fx', path: 0, enabled: true },
+            { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', path: 0, enabled: true },
           ],
         },
         {
@@ -4150,20 +4154,83 @@ function main() {
         },
       ],
     },
-    '1.3.3.1',
-    ({ hspString }) => {
-      antiMuteHsp = decodeHspString(hspString)
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a preset with L/R dual 1x12 cabs (18 ms Haas) bridged to Path 2 with Dynamic Hall reverb.',
     },
-    'Build a preset with L/R dual 1x12 cabs (18 ms Haas) bridged to Path 2 with Dynamic Hall reverb.'
+    (hsp) => {
+      antiMuteHsp = hsp
+    }
   )
   const amF0 = Object.values(antiMuteHsp?.document?.preset.flow[0] ?? {})
   const amF1 = Object.values(antiMuteHsp?.document?.preset.flow[1] ?? {})
+  const amCab = amF0.find((b) => b.type === 'cab')
   assert(
     antiMuteRes.ok === true &&
+      amCab?.slot?.length === 2 &&
+      amCab.slot[1]?.params?.Delay?.value === 0.018 &&
+      amF1.some((b) => b.slot?.[0]?.model === 'VIC_ReverbRotatingStereo') &&
       amF1.some((b) => b.slot?.[0]?.model === 'C63_OutputHost'),
-    `Expected Anti-Mute C63_OutputHost on bridged flow[1] (ok=${antiMuteRes.ok} err=${antiMuteRes.error} f1=${amF1.map((b) => b.slot?.[0]?.model).join(',')})`
+    `Expected Anti-Mute C63_OutputHost + 18ms Haas Dual Cab on bridged flow (ok=${antiMuteRes.ok} err=${antiMuteRes.error})`
   )
   console.log('[PASS] Guard hallucinated wdw, Anti-Mute C63_OutputHost, Dual-Cab 18ms Haas, & empty bridged flow[1] relocation')
+
+  // ── Regression: Parallel Dual-Amp deduplication, W/D/W centered pans, & XOver post-join Cab ──
+  let xoverBiAmpHsp: HspResult | undefined
+  const xoverBiAmpRes = applyGenerateHelixPreset(
+    {
+      name: 'XOver BiAmp PostJoin Cab',
+      tempo: 126,
+      topology: 'standard',
+      flows: [
+        {
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitXOver', type: 'split', path: 0, position: 1, params: { Frequency: 500 } },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', path: 0, position: 2, params: { Channel: 0, NrmDrv: 0.85 } },
+            {
+              modelId: 'HD2_CabMicIr_2x12SilverBellWithPan',
+              type: 'cab',
+              path: 0,
+              position: 3,
+              dualCabSlot: { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', params: { Pan: 1 } },
+            },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4 },
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 0, position: 5, params: { SyncSelect1: 8, SyncSelect2: 6, TempoSync1: true, TempoSync2: true } },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [{ modelId: 'P35_OutputNone', type: 'amp', path: 0, position: 1 }],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a preset using a Crossover Split (P35_AppDSPSplitXOver at 500 Hz) on Path 1 to keep low-end chime tight on Path 1A and bright Vox AC30 Top Boost drive on Path 1B, merged into a dual 2x12 Silver Bell cab and bridged onto Path 2A.',
+    },
+    (hsp) => {
+      xoverBiAmpHsp = hsp
+    }
+  )
+  const xoF0 = Object.values(xoverBiAmpHsp?.document?.preset.flow[0] ?? {})
+  const xoJoin = xoF0.find((b) => b.type === 'join')
+  const xoCab = xoF0.find((b) => b.type === 'cab')
+  const xoP1Amp = xoF0.find((b) => b.type === 'amp' && b.path === 1)
+  assert(
+    xoverBiAmpRes.ok === true &&
+      Boolean(xoJoin && xoCab && xoCab.position > xoJoin.position) &&
+      xoP1Amp?.slot?.[0]?.params?.Channel?.value === 1,
+    `Expected XOver shared Dual Cab after Join (cab=${xoCab?.position}, join=${xoJoin?.position}) and Path 1B Channel=1`
+  )
+  console.log('[PASS] XOver bi-amp post-join shared Cab positioning & Top Boost Path 1B channel voicing')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
