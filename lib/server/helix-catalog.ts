@@ -1009,11 +1009,68 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['bluesbreaker', 'king of tone', 'prince of tone'], ['heir', 'sovereign']],
   [['timmy'], ['teemah']],
   [['katana', 'clean boost', 'keeley'], ['kinky', 'minotaur', 'teemah']],
-  [['rat'], ['vermin']],
-  [['big muff', 'muff'], ['triangle', 'ramshead']],
+  [['rat', 'proco rat'], ['vermin', 'ratatouille']],
+  [['life pedal', 'sunn'], ['ratatouille']],
+  [['big muff', 'muff', '73 rams'], ['triangle', 'ramshead', 'bighorn']],
   [['fuzz face'], ['arbitrator']],
+  [['tone bender', 'mkii'], ['ballistic', 'bender']],
+  [['bosstone', 'jordan bosstone'], ['pocket']],
+  [['octavia', 'tycobrahe', 'octave fuzz'], ['tycoctavia', 'wringer', 'clawthorn']],
+  [['rangemaster', 'treble booster'], ['deranged']],
+  [['zendrive', 'hermida'], ['dhyana']],
+  [['tube driver', 'chandler', 'butler'], ['valvedriver']],
+  [['sd-9', 'sd9', 'maxon', 'sonic distortion'], ['hedgehog']],
+  [['ds-1', 'ds1', 'boss ds'], ['deez']],
+  [['sd-1', 'sd1', 'super overdrive'], ['stupor']],
+  [['red llama'], ['alpaca']],
+  [['dod 250', 'preamp 250'], ['topsecret']],
+  [['hm-2', 'hm2', 'swedish'], ['chainsaw']],
+  [['precision drive', 'horizon'], ['horizon']],
+  [['carvin', 'legacy drive', 'vld1'], ['legendary']],
+  [['ep booster', 'xotic ep'], ['kinky']],
+  [['fuzz factory', 'zvex'], ['industrial']],
+  [['fz-2', 'garbage fuzz'], ['wringer']],
+  [['harmonic antagonizer', 'subdecay'], ['xenomorph']],
+  [['darkglass', 'b7k', 'microtubes'], ['obsidian']],
+  [['sansamp', 'bass driver'], ['zeroamp', 'obsidian']],
+  [['ampeg scrambler', 'scrambler'], ['scrambler']],
+  [['battering ram', 'wounded paw'], ['clawthorn']],
+  [['roctave', 'sub octave fuzz'], ['suboct', 'clawthorn']],
+  [['bit crusher', '8-bit', 'lofi'], ['bitcrusher']],
+  [['dyna comp', 'dynacomp', 'mxr comp', 'ross comp'], ['redsqueeze', 'deluxecomp']],
+  [['la-2a', 'la2a', 'teletronix', 'optical comp'], ['lastudio', 'optocomp']],
+  [['sp compressor', 'xotic sp'], ['kinkycomp']],
+  [['ashly', 'leveling amp'], ['rochester']],
+  [['multiband comp', 'multi-band comp', '3 band comp', 'targeting eq'], ['3bandcomp']],
+  [['isp decimator', 'decimator', 'hiss filter', 'precision gate'], ['horizongate', 'hardgate']],
+  [['slow gear', 'sg-1', 'auto swell', 'volume swell'], ['autoswell']],
+  [['mesa eq', '5-band eq', 'mark iv eq', 'v-curve eq', 'cali q'], ['caliq']],
+  [['mxr 10-band', '10 band eq', '10-band eq'], ['10band']],
+  [['tilt eq'], ['tilt']],
+  [['ac-2', 'ac-3', 'boss ac', 'acoustic simulator', 'acoustic sim'], ['acousgtrsim']],
   [['ocd'], ['compulsive']],
-  [['cry baby', 'crybaby', 'dunlop'], ['wah']],
+  [['cry baby', 'crybaby', 'dunlop', 'vox wah', 'v846', 'clyde'], ['wah', 'wahukwah846', 'wahvettawah']],
+  [['mu-tron', 'mutron', 'q-tron', 'qtron', 'envelope filter', 'auto wah', 'autowah'], ['filtermutantfilter', 'filterautofilter', 'filtermysterfilter']],
+  [['murf', 'moog filter', 'step filter', 'sequencer filter', 'asheville'], ['filterashevillepattrn']],
+  [['dynamic hall', 'motion reverb', 'lexicon hall'], ['reverbrotating']],
+  [['spring reverb', 'surf reverb', 'drip reverb', 'hot springs'], ['reverbhxspring', '63spring']],
+  [['shimmer reverb', 'octave reverb', 'plateaux'], ['reverbplateaux', 'reverbglitz']],
+  [['cloud reverb', 'bloom reverb', 'glitz', 'searchlights'], ['reverbglitz', 'reverbsearchlights', 'reverbdoubletank']],
+  [['stereo width', 'stereo widener', 'stereo imager'], ['volpanstereowidth', 'volpanstereoimager']],
+  [['whammy', 'digitech whammy', 'pitch wham', 'poly wham', 'dive bomb'], ['pitchpitchwham', 'polywham']],
+  [['poly capo', 'virtual capo', 'drop tune', 'detune pedal', 'capo'], ['polydowntune', 'polypitch']],
+  [['poly pitch', 'pedal steel', 'pitch glide'], ['polypitch']],
+  [['harmonizer', 'harmony', 'twin harmony', 'dual pitch', 'simple pitch', 'octaver'], ['pitchtwinharmony', 'pitchdualpitch', 'pitchsimplepitch']],
+  [['guitar synth', '3 osc synth', 'synth lead', 'synth bass'], ['synthsubtractive']],
+  [['drone generator', '3 note generator', '4 osc generator', 'tamboura'], ['synth3notegenerator', 'synth4oscgenerator']],
+  [['ampeg svt', 'svt-4', 'svt 4 pro', 'svt4'], ['ampsvt4pro', 'ampsvbeastnrm']],
+  [['ampeg b-15', 'b-15n', 'b15', 'portaflex', 'flip top', 'fliptop'], ['ampampegb15nf66']],
+  [['acoustic 360', 'woody blue', 'jaco bass'], ['ampwoodyblue']],
+  [['aguilar', 'db 751', 'db751', 'agua 51'], ['ampagua51']],
+  [['gallien-krueger', 'gallien krueger', 'gk 800rb', '800rb', 'cougar 800'], ['ampgcougar800']],
+  [['mesa bass', 'bass 400', 'cali 400', 'cali bass'], ['ampcali400ch1', 'ampcalibass']],
+  [['sunn coliseum', 'del sol 300'], ['ampdelsol300']],
+  [['pearce bc-1', 'busy one', 'billy sheehan'], ['ampbusyonech1']],
   [
     [
       'aqua puss',
@@ -1030,9 +1087,33 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
     ],
     ['adriatic', 'elephant', 'bucket', 'dualdelay'],
   ],
-  [['memory man'], ['elephant']],
-  [['space echo', 'tape delay', 'echoplex', 'cornish'], ['transistor', 'cosmos', 'adt']],
+  [['memory man', 'deluxe memory man', 'dmm'], ['elephant']],
+  [['space echo', 're-201', 're201', 'roland tape'], ['cosmos']],
+  [['tape delay', 'echoplex', 'ep-3', 'maestro', 'cornish'], ['transistor', 'cosmos', 'adt']],
+  [['crisscross', 'criss-cross', 'crossfeed', 'cross-feed'], ['crisscross']],
+  [['2290', 'tc 2290', 'sdd-3000', 'sde-3000', 'vintage digital'], ['vintagedigital', 'crisscross', 'dualdelay']],
+  [['ducked delay', 'dynamic delay', 'ducking delay'], ['ducked']],
+  [['reverse delay', 'backwards delay'], ['reverse']],
+  [['multitap', 'multi-tap', 'virtual room'], ['multitap']],
+  [['sweep echo', 'filter delay'], ['sweepecho', 'multipass']],
+  [['multi pass', 'multipass', 'bandpass delay', 'resonator delay'], ['multipass']],
+  [['pitch echo', 'bell tree'], ['delaypitch']],
+  [['harmony delay'], ['harmonydelay']],
+  [['glitch delay', 'microcosm', 'count to 5', 'ct5', 'stutter delay'], ['delayglitch', 'glitch']],
+  [['euclidean', 'polyrhythm delay'], ['euclidean']],
   [['ce-1', 'ce-2', 'boss ce'], ['70schorus', 'trinity', 'plasti']],
+  [['tri-stereo', 'tristereo', 'dytronics', '80s rack chorus'], ['trinity']],
+  [['arion', 'sch-1', 'sch-z'], ['plasti']],
+  [['vb-2', 'boss vibrato'], ['bubble']],
+  [['uni-vibe', 'univibe', 'shin-ei'], ['ubiquitous']],
+  [['phase 90', 'mxr phase', 'script phase'], ['scriptmod', 'deluxephaser']],
+  [['small stone', 'ehx phaser'], ['pebble']],
+  [['electric mistress', 'deluxe mistress'], ['courtesan']],
+  [['mxr flanger', 'm117', 'evh flanger'], ['grayflanger']],
+  [['a/da flanger', 'ada flanger'], ['harmonicflanger']],
+  [['leslie', 'vibratone', 'rotary speaker'], ['122rotary', '145rotary', 'viberotary']],
+  [['tape saturation', 'studer', 'ampex', 'reel to reel', 'retro reel'], ['retroreel']],
+  [['double tracker', 'mimiq', 'double take'], ['doubletake', 'chorus']],
   [['phase 90'], ['script']],
   [['uni-vibe', 'univibe'], ['ubiquitous']],
   [['spring', 'flint'], ['spring']],
@@ -2222,11 +2303,66 @@ export function reconcileTimeEffectParams(
       ['ODLevel', 'Level'],
       ['Output', 'Level'],
       ['Level', 'Output'],
+      ['Bass Cut', 'Bass'],
+      ['BassCut', 'Bass'],
+      ['Treble Cut', 'Treble'],
+      ['TrebleCut', 'Treble'],
+      ['Peak Type', 'Peak'],
+      ['PeakType', 'Peak'],
+      ['Push Diode', 'PushDiode'],
+      ['Pull Diode', 'PullDiode'],
+      ['Gain Mod', 'GainMod'],
+      ['Gain Mod 1', 'GainMod1'],
+      ['Gain Mod 2', 'GainMod2'],
+      ['Gate Range', 'GateRange'],
+      ['Hold Time', 'HoldTime'],
+      ['Fuzz Type', 'FuzzType'],
+      ['Low Boost', 'LowBoost'],
+      ['Fuzz Oct', 'FuzzOct'],
+      ['FuzzOct', 'Fuzz Oct'],
+      ['Fuzz Gain', 'FuzzGain'],
+      ['FuzzGain', 'Fuzz Gain'],
+      ['Fuzz Tone', 'FuzzTone'],
+      ['FuzzTone', 'Fuzz Tone'],
+      ['Fuzz Level', 'FuzzLevel'],
+      ['FuzzLevel', 'Fuzz Level'],
+      ['OD Gain', 'ODGain'],
+      ['OD Tone', 'ODTone'],
+      ['OD Level', 'ODLevel'],
     ]
     for (const [fromKey, toKey] of distAliases) {
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
         out[toKey] = out[fromKey]
         delete out[fromKey]
+      }
+    }
+
+    // Obsidian 7000 coupling: Blend is inactive when Distortion is Off
+    if (
+      'Distortion' in paramsSchema &&
+      'Blend' in paramsSchema &&
+      !('Distortion' in inputParams)
+    ) {
+      const dVal = Number(out['Drive'])
+      const bVal = Number(out['Blend'])
+      if ((Number.isFinite(dVal) && dVal > 0) || (Number.isFinite(bVal) && bVal > 0)) {
+        out['Distortion'] = paramsSchema['Distortion'].valueType === 'boolean' ? true : 1
+      }
+    }
+
+    // Clawthorn Drive coupling: Auto-enable Fuzz switch when FuzzGain/FuzzLevel/FuzzOct are dialed
+    if ('Fuzz' in paramsSchema && ('FuzzGain' in paramsSchema || 'FuzzOct' in paramsSchema) && !('Fuzz' in inputParams)) {
+      const fgVal = Number(out['FuzzGain'])
+      const flVal = Number(out['FuzzLevel'])
+      const foRaw = out['FuzzOct']
+      const wantsFuzzSection =
+        (Number.isFinite(fgVal) && fgVal > 0) ||
+        (Number.isFinite(flVal) && flVal > 0) ||
+        foRaw === true ||
+        foRaw === 1 ||
+        String(foRaw ?? '').toLowerCase() === 'on'
+      if (wantsFuzzSection) {
+        out['Fuzz'] = paramsSchema['Fuzz'].valueType === 'boolean' ? true : 1
       }
     }
   }
@@ -2237,11 +2373,34 @@ export function reconcileTimeEffectParams(
       ['MasterVol', 'Master'],
       ['Master', 'MasterVol'],
       ['ChannelVol', 'ChVol'],
+      ['Ch Vol', 'ChVol'],
+      ['Mid Switch', 'MidSwitch'],
+      ['Jazz/Rock', 'JazzRock'],
+      ['Jazz Rock', 'JazzRock'],
+      ['OD Switch', 'ODSwitch'],
+      ['OD Drive', 'ODDrive'],
+      ['OD Level', 'ODLevel'],
+      ['FET Boost', 'FETBoost'],
+      ['Bias X', 'BiasX'],
     ]
     for (const [fromKey, toKey] of ampAliases) {
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
         out[toKey] = out[fromKey]
         delete out[fromKey]
+      }
+    }
+
+    // Global Grammatico GSG coupling: Auto-enable ODSwitch when caller explicitly dials ODDrive > 0
+    if (
+      'ODSwitch' in paramsSchema &&
+      'ODDrive' in paramsSchema &&
+      !('ODSwitch' in inputParams) &&
+      !('OD Switch' in inputParams)
+    ) {
+      const explicitOdDrive = inputParams.ODDrive ?? inputParams['OD Drive']
+      const parsedOdDrive = typeof out.ODDrive === 'number' ? out.ODDrive : Number(explicitOdDrive)
+      if (explicitOdDrive !== undefined && Number.isFinite(parsedOdDrive) && parsedOdDrive > 0) {
+        out.ODSwitch = paramsSchema.ODSwitch.valueType === 'boolean' ? true : 1
       }
     }
   }
@@ -2263,7 +2422,322 @@ export function reconcileTimeEffectParams(
     }
   }
 
-  if (model.category === 'reverb') {
+  if (
+    model.category === 'dynamics' ||
+    model.category === 'eq' ||
+    model.model.startsWith('L6SPB_AcousGtrSim')
+  ) {
+    const dynEqAliases: Array<[string, string]> = [
+      ['Low X Freq', 'Lo X Freq'],
+      ['LoXFreq', 'Lo X Freq'],
+      ['LowXFreq', 'Lo X Freq'],
+      ['High X Freq', 'Hi X Freq'],
+      ['HiXFreq', 'Hi X Freq'],
+      ['HighXFreq', 'Hi X Freq'],
+      ['Low Thresh', 'Lo Thresh'],
+      ['LoThresh', 'Lo Thresh'],
+      ['LowThresh', 'Lo Thresh'],
+      ['MidThresh', 'Mid Thresh'],
+      ['High Thresh', 'Hi Thresh'],
+      ['HiThresh', 'Hi Thresh'],
+      ['HighThresh', 'Hi Thresh'],
+      ['Low Gain', 'Lo Gain'],
+      ['LoGain', 'Lo Gain'],
+      ['LowGain', 'Lo Gain'],
+      ['MidGain', 'Mid Gain'],
+      ['High Gain', 'Hi Gain'],
+      ['HiGain', 'Hi Gain'],
+      ['HighGain', 'Hi Gain'],
+      ['Peak Reduction', 'PeakReduction'],
+      ['Compress/Limit', 'Type'],
+      ['Open', 'OpenThreshold'],
+      ['Open Threshold', 'OpenThreshold'],
+      ['OpenThreshold', 'Open'],
+      ['Close', 'CloseThreshold'],
+      ['Close Threshold', 'CloseThreshold'],
+      ['CloseThreshold', 'Close'],
+      ['Hold', 'HoldTime'],
+      ['Hold Time', 'HoldTime'],
+      ['Release Offset', 'RelOffset'],
+      ['Rel Offset', 'RelOffset'],
+      ['Gate Range', 'GateRange'],
+      ['Low X Freq', 'LoXFreq'],
+      ['Lo X Freq', 'LoXFreq'],
+      ['High X Freq', 'HiXFreq'],
+      ['Hi X Freq', 'HiXFreq'],
+      ['Low Thresh', 'LoThresh'],
+      ['Lo Thresh', 'LoThresh'],
+      ['Mid Thresh', 'MidThresh'],
+      ['High Thresh', 'HiThresh'],
+      ['Hi Thresh', 'HiThresh'],
+      ['Low Gain', 'LoGain'],
+      ['Lo Gain', 'LoGain'],
+      ['Mid Gain', 'MidGain'],
+      ['High Gain', 'HiGain'],
+      ['Hi Gain', 'HiGain'],
+      ['Center Freq', 'CenterFreq'],
+    ]
+    for (const [fromKey, toKey] of dynEqAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+
+    // Normalize common "Enhance" spelling from PDF / UI notes to exact "Enhanced" option on Acoustic Sim
+    if (
+      model.model.startsWith('L6SPB_AcousGtrSim') &&
+      typeof out.Mode === 'string' &&
+      out.Mode.trim().toLowerCase() === 'enhance'
+    ) {
+      out.Mode = 'Enhanced'
+    }
+  }
+
+  if (model.category === 'modulation' || /Chorus|Flang|Phas|Trem|Rotary|Vibe|RetroReel|DoubleTake|PolyDetune|RingMod/i.test(model.model)) {
+    const modAliases: Array<[string, string]> = [
+      ['Wave Shape', 'WaveShape'],
+      ['Duty Cycle', 'DutyCycle'],
+      ['Bass Freq', 'BassFreq'],
+      ['Treb Freq', 'TrebFreq'],
+      ['Treble Freq', 'TrebFreq'],
+      ['Lamp Bias', 'LampBias'],
+      ['Freeze LFO', 'FreezeLFO'],
+      ['Control Select', 'ControlSelect'],
+      ['Max Delay', 'MaxDelay'],
+      ['CV Tracking', 'CVTracking'],
+      ['CV Dynamics', 'CVDynamics'],
+      ['Env Lag', 'EnvLag'],
+      ['Env Input', 'EnvInput'],
+      ['CV Decay', 'CVDecay'],
+      ['Chorus Rate', 'ChorusIntensity'],
+      ['Vibrato Rate', 'VibratoRate'],
+      ['Vibrato Depth', 'VibratoDepth'],
+      ['Rise Time', 'Rise'],
+      ['Rise Time', 'RiseTime'],
+      ['RiseTime', 'Rise'],
+      ['Left Depth', 'Left'],
+      ['Center Depth', 'Center'],
+      ['Right Depth', 'Right'],
+      ['Left Boost', 'LeftBoost'],
+      ['Center Boost', 'CenterBoost'],
+      ['Right Boost', 'RightBoost'],
+      ['LFO Manual', 'Manual'],
+      ['LFOManual', 'Manual'],
+      ['Manual', 'LFOManual'],
+      ['LFO Preset', 'Preset'],
+      ['LFOPreset', 'Preset'],
+      ['Preset', 'LFOPreset'],
+      ['Slow Speed', 'SlowSpeed'],
+      ['Fast Speed', 'FastSpeed'],
+      ['Ramp Time', 'RampTime'],
+      ['Speaker Blend', 'Blend'],
+      ['Wow Flutter', 'WowFluttr'],
+      ['Wow/Flutter', 'WowFluttr'],
+      ['Tape Speed', 'TapeSpeed'],
+      ['Dry Level', 'DryLevel'],
+      ['Wet Level', 'WetLevel'],
+      ['AM Freq', 'AMFreq'],
+      ['LFO Rate', 'LFORate'],
+      ['FM Amount', 'FMAmount'],
+      ['FM Shape', 'FMShape'],
+      ['FM Duty', 'FMDuty'],
+      ['FM Octave', 'FMOctave'],
+      ['FM Pitch', 'FMPitch'],
+    ]
+    for (const [fromKey, toKey] of modAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+
+    // Normalize Chorus/Tremolo vs Vibrato string labels on boolean Mode switches
+    if (
+      /(?:70sChorus|PlastiChorus|UbiquitousVibe|60sBiasTrem)/i.test(model.model) &&
+      'Mode' in paramsSchema &&
+      typeof out.Mode === 'string'
+    ) {
+      const mLow = out.Mode.trim().toLowerCase()
+      if (paramsSchema.Mode.valueType === 'boolean') {
+        if (mLow === 'vibrato') out.Mode = true
+        else if (mLow === 'chorus' || mLow === 'tremolo') out.Mode = false
+      }
+    }
+
+    // Coupling 1: Trinity Chorus — Rate & Note Sync do nothing unless LFO Manual is enabled
+    if (/TrinityChorus/i.test(model.model)) {
+      const manualKey =
+        'Manual' in paramsSchema
+          ? 'Manual'
+          : 'LFOManual' in paramsSchema
+            ? 'LFOManual'
+            : Object.keys(paramsSchema).find((k) => k.toLowerCase().includes('manual'))
+      const callerSetManual =
+        (manualKey !== undefined && manualKey in inputParams) ||
+        'LFO Manual' in inputParams ||
+        'LFOManual' in inputParams ||
+        'Manual' in inputParams
+      const callerDialedRate =
+        'Rate' in inputParams ||
+        'Speed' in inputParams ||
+        'TempoSync1' in inputParams ||
+        'SyncSelect1' in inputParams ||
+        'Note Sync' in inputParams
+      if (manualKey && !callerSetManual && callerDialedRate) {
+        out[manualKey] = paramsSchema[manualKey].valueType === 'boolean' ? true : 1
+      }
+    }
+
+    // Coupling 2: 70s Chorus & PlastiChorus — Vibrato mode requires Mix=1.0 & Spread=0.0 for mono-safe pitch vibrato
+    if (/(?:70sChorus|PlastiChorus)/i.test(model.model) && 'Mode' in out) {
+      const rawMode = out.Mode
+      const isVibratoMode =
+        rawMode === true ||
+        rawMode === 1 ||
+        String(rawMode ?? '')
+          .trim()
+          .toLowerCase() === 'vibrato'
+      if (isVibratoMode) {
+        if (!('Mix' in inputParams) && 'Mix' in paramsSchema) {
+          out.Mix = 1
+        }
+        if (!('Spread' in inputParams) && 'Spread' in paramsSchema) {
+          out.Spread = 0
+        }
+      }
+    }
+
+    // Coupling 3: Dynamix Flanger — Phasing=0 at Mix=1.0 mutes audio, and EnvLag=0 re-triggers as 100ms
+    if (/DynamixFlanger/i.test(model.model)) {
+      if (
+        'Phasing' in paramsSchema &&
+        !('Phasing' in inputParams) &&
+        Number(out.Mix) >= 0.99 &&
+        Number(out.Phasing) === 0
+      ) {
+        const pMin = typeof paramsSchema.Phasing.min === 'number' ? paramsSchema.Phasing.min : -10
+        out.Phasing = pMin < -1 ? -4 : -0.4
+      }
+      if ('EnvLag' in paramsSchema && Number(out.EnvLag) === 0 && ('EnvLag' in inputParams || 'Env Lag' in inputParams)) {
+        const eMax = typeof paramsSchema.EnvLag.max === 'number' ? paramsSchema.EnvLag.max : 0.1
+        out.EnvLag = eMax <= 1 ? 0.0001 : 0.1
+      }
+    }
+  }
+
+  if (model.category === 'delay' || /Delay|Echo|PolySustain/i.test(model.model)) {
+    const hadNoteSyncA = 'Note Sync A' in out || 'Left Note Sync' in out || 'Note Sync' in out
+    const hadNoteSyncB = 'Note Sync B' in out || 'Right Note Sync' in out
+    const delayAliases: Array<[string, string]> = [
+      ['FXLevel', 'FX Level'],
+      ['Note Sync A', 'SyncSelect1'],
+      ['Note Sync B', 'SyncSelect2'],
+      ['Left Note Sync', 'SyncSelect1'],
+      ['Right Note Sync', 'SyncSelect2'],
+      ['Note Sync', 'SyncSelect1'],
+      ['Time A', 'TimeA'],
+      ['Time B', 'TimeB'],
+      ['Feedback A', 'FeedbackA'],
+      ['Feedback B', 'FeedbackB'],
+      ['Pan A', 'PanA'],
+      ['Pan B', 'PanB'],
+      ['Cross Feed', 'Crossfeed'],
+      ['CrossFeed', 'Crossfeed'],
+      ['Mod Rate', 'ModRate'],
+      ['Mod Depth', 'ModDepth'],
+      ['Bit Depth', 'BitDepth'],
+      ['Sample Rate', 'SampleRate'],
+      ['Left Time', 'LeftTime'],
+      ['Right Time', 'RightTime'],
+      ['Left Feedback', 'LFeedback'],
+      ['Right Feedback', 'RFeedback'],
+      ['Left Mix', 'LMix'],
+      ['Right Mix', 'RMix'],
+      ['Dynamic Attack', 'DynAttack'],
+      ['Dynamic Release', 'DynRelease'],
+      ['FB Tone', 'FBTone'],
+      ['Dry Thru', 'DryThru'],
+      ['Wow/Flutter', 'WowFlutter'],
+      ['Wow Flutter', 'WowFlutter'],
+      ['BBD Size', 'BBDSize'],
+      ['Interval', 'Interval1'],
+      ['Cents', 'Cents1'],
+      ['Interval 1', 'Interval1'],
+      ['Interval 2', 'Interval2'],
+      ['Delay Div', 'DelayDiv'],
+      ['Delay Div', 'Div'],
+      ['Slice Feedback', 'SliceFeedback'],
+      ['Seq Drift', 'SeqDrift'],
+      ['Step Time', 'StepTime'],
+      ['Root Level', 'RootLevel'],
+      ['Root Pan', 'RootPan'],
+      ['Voice 1 Shift', 'Voice1Shift'],
+      ['Voice 2 Shift', 'Voice2Shift'],
+      ['Voice 1 Level', 'Voice1Level'],
+      ['Voice 2 Level', 'Voice2Level'],
+      ['Voice 1 Pan', 'Voice1Pan'],
+      ['Voice 2 Pan', 'Voice2Pan'],
+      ['Voice 1 Scale', 'Voice1Scale'],
+      ['Voice 2 Scale', 'Voice2Scale'],
+      ['Rand Depth', 'RandDepth'],
+      ['Rand Speed', 'RandSpeed'],
+      ['Mod Freq', 'ModFreq'],
+      ['Auto EQ', 'AutoEQ'],
+    ]
+    for (const [fromKey, toKey] of delayAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+    const parseNoteSyncLabel = (v: unknown): number | undefined => {
+      if (typeof v !== 'string') return undefined
+      const s = v.trim().toLowerCase().replace(/\s+/g, ' ')
+      const isTriplet = /triplet|\bt$/.test(s)
+      const isDotted = /dotted|\bd$/.test(s)
+      let base: number | undefined
+      if (/^(?:1\/1|whole)/.test(s)) base = 1
+      else if (/1\/2|half/.test(s)) base = 3
+      else if (/1\/4|quarter/.test(s)) base = 6
+      else if (/1\/8|eighth/.test(s)) base = 9
+      else if (/1\/16|sixteenth/.test(s)) base = 12
+      else if (/1\/32|thirty/.test(s)) base = 15
+      else if (/1\/64|sixty/.test(s)) base = 18
+      if (base === undefined) return undefined
+      if (base === 1) return 1
+      return isDotted ? base - 1 : isTriplet ? base + 1 : base
+    }
+    for (const [syncKey, toggleKey] of [
+      ['SyncSelect1', 'TempoSync1'],
+      ['SyncSelect2', 'TempoSync2'],
+    ] as const) {
+      if (syncKey in out) {
+        const parsedSync = parseNoteSyncLabel(out[syncKey])
+        if (parsedSync !== undefined) out[syncKey] = parsedSync
+        if (toggleKey in paramsSchema && !(toggleKey in inputParams)) {
+          out[toggleKey] = true
+        }
+      }
+    }
+    if (hadNoteSyncA && 'TempoSync1' in paramsSchema && !('TempoSync1' in inputParams)) {
+      out.TempoSync1 = true
+    }
+    if (hadNoteSyncB && 'TempoSync2' in paramsSchema && !('TempoSync2' in inputParams)) {
+      out.TempoSync2 = true
+    }
+    // Glitch Delay coupling: Interval1/Interval2 produce zero pitch jumps while Pitch probability is 0
+    if (/GlitchDelay/i.test(model.model) && 'Pitch' in paramsSchema && !('Pitch' in inputParams)) {
+      const hasExplicitInterval =
+        (('Interval1' in inputParams || 'Interval 1' in inputParams) && Number(out.Interval1 ?? 0) !== 0) ||
+        (('Interval2' in inputParams || 'Interval 2' in inputParams) && Number(out.Interval2 ?? 0) !== 0)
+      if (hasExplicitInterval && Number(out['Pitch'] ?? 0) === 0) {
+        out['Pitch'] = 0.35
+      }
+    }
+  }
+
+  if (model.category === 'reverb' || /Reverb|Springs|Glitz|Ganymede|Searchlights|Plateaux|DoubleTank/i.test(model.model)) {
     const reverbAliases: Array<[string, string]> = [
       ['LowFreq', 'BassFreq'],
       ['Low Freq', 'BassFreq'],
@@ -2273,8 +2747,138 @@ export function reconcileTimeEffectParams(
       ['Pre-Delay', 'Predelay'],
       ['Pre Delay', 'Predelay'],
       ['Room Size', 'RoomSize'],
+      ['Spring Count', 'SpringCount'],
+      ['Mod Mix', 'ModMix'],
+      ['Xover Freq', 'Xover'],
+      ['Crossover', 'Xover'],
+      ['Pitch 1', 'Pitch1'],
+      ['Pitch 2', 'Pitch2'],
+      ['Cents 1', 'Cents1'],
+      ['Cents 2', 'Cents2'],
+      ['Pitch Mix', 'PitchMix'],
     ]
     for (const [fromKey, toKey] of reverbAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+
+    // Normalize Dynamic Hall RoomSize strings/meter numbers ("10 meters"/"20 meters"/"30 meters" or 10/20/30) -> 0/1/2
+    if ('RoomSize' in paramsSchema && 'RoomSize' in out) {
+      const rs = out.RoomSize
+      if (typeof rs === 'string') {
+        const m = /^(\d+)\s*(?:m|meters?)?$/i.exec(rs.trim())
+        if (m) {
+          const meters = Number(m[1])
+          if (meters === 10) out.RoomSize = 0
+          else if (meters === 20) out.RoomSize = 1
+          else if (meters === 30) out.RoomSize = 2
+        }
+      } else if (rs === 10) {
+        out.RoomSize = 0
+      } else if (rs === 20) {
+        out.RoomSize = 1
+      } else if (rs === 30) {
+        out.RoomSize = 2
+      }
+    }
+
+    // Plateaux Shimmer coupling: Ensure PitchMix > 0 when caller dials non-zero Pitch1/Pitch2 shimmer intervals
+    const pitchMixKey = 'PitchMix' in paramsSchema ? 'PitchMix' : 'Pitch Mix' in paramsSchema ? 'Pitch Mix' : undefined
+    if (/Plateaux/i.test(model.model) && pitchMixKey && !(pitchMixKey in inputParams) && !('Pitch Mix' in inputParams)) {
+      const p1 = Number(out.Pitch1 ?? out['Pitch 1'] ?? 0)
+      const p2 = Number(out.Pitch2 ?? out['Pitch 2'] ?? 0)
+      if ((p1 !== 0 || p2 !== 0) && Number(out[pitchMixKey] ?? 0) === 0) {
+        const pmMax = typeof paramsSchema[pitchMixKey].max === 'number' ? paramsSchema[pitchMixKey].max! : 1
+        out[pitchMixKey] = pmMax > 2 ? 35 : 0.35
+      }
+    }
+  }
+
+  if (
+    model.category === 'filter' ||
+    model.category === 'wah' ||
+    /Filter|Asheville|Wah|StereoWidth|StereoImager/i.test(model.model)
+  ) {
+    const filterWahAliases: Array<[string, string]> = [
+      ['Filter Gain', 'FilterGain'],
+      ['Filter Q', 'FilterQ'],
+      ['Freq Depth', 'FreqDepth'],
+      ['Frequency Depth', 'FreqDepth'],
+      ['Low Freq', 'FcLow'],
+      ['High Freq', 'FcHigh'],
+      ['Pedal Position', 'Pedal'],
+      ['Position', 'Pedal'],
+      ['LR In Swap', 'LRInSwap'],
+      ['R Polarity', 'RPolarity'],
+    ]
+    for (const [fromKey, toKey] of filterWahAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
+      }
+    }
+  }
+
+  if (
+    model.category === 'pitch' ||
+    model.category === 'synth' ||
+    /Pitch|Capo|Wham|Harmony|Synth|Generator|Gen/i.test(model.model)
+  ) {
+    const pitchSynthAliases: Array<[string, string]> = [
+      ['Shift Time', 'ShiftTime'],
+      ['Return Time', 'ReturnTime'],
+      ['Shift Curve', 'ShiftCurve'],
+      ['Auto EQ', 'AutoEQ'],
+      ['Heel Pitch', 'Heel'],
+      ['Heel', 'Heel Pitch'],
+      ['Toe Pitch', 'Toe'],
+      ['Toe', 'Toe Pitch'],
+      ['Heel Shift', 'Heel'],
+      ['Heel Shift', 'HeelShift'],
+      ['HeelShift', 'Heel Shift'],
+      ['Toe Shift', 'Toe'],
+      ['Toe Shift', 'ToeShift'],
+      ['ToeShift', 'Toe Shift'],
+      ['Shift Time', 'ShiftTime'],
+      ['ShiftTime', 'Shift Time'],
+      ['Return Time', 'ReturnTime'],
+      ['ReturnTime', 'Return Time'],
+      ['Shift Curve', 'ShiftCurve'],
+      ['ShiftCurve', 'Shift Curve'],
+      ['Auto EQ', 'AutoEQ'],
+      ['AutoEQ', 'Auto EQ'],
+      ['Shift Level', 'ShiftLevel'],
+      ['ShiftLevel', 'Shift Level'],
+      ['V1 Level', 'Level1'],
+      ['V1 Level', 'V1Level'],
+      ['V2 Level', 'Level2'],
+      ['V2 Level', 'V2Level'],
+      ['Voice 1 Key', 'Voice1Key'],
+      ['Voice1Key', 'Voice 1 Key'],
+      ['Voice 2 Key', 'Voice2Key'],
+      ['Voice2Key', 'Voice 2 Key'],
+      ['Voice 1 Scale', 'Voice1Scale'],
+      ['Voice1Scale', 'Voice 1 Scale'],
+      ['Voice 2 Scale', 'Voice2Scale'],
+      ['Voice2Scale', 'Voice 2 Scale'],
+      ['Voice 1 Shift', 'Voice1Shift'],
+      ['Voice1Shift', 'Voice 1 Shift'],
+      ['Voice 2 Shift', 'Voice2Shift'],
+      ['Voice2Shift', 'Voice 2 Shift'],
+      ['Voice 1 Level', 'Voice1Level'],
+      ['Voice1Level', 'Voice 1 Level'],
+      ['Voice 2 Level', 'Voice2Level'],
+      ['Voice2Level', 'Voice 2 Level'],
+      ['Filter Preset', 'FilterPreset'],
+      ['FilterPreset', 'Filter Preset'],
+      ['FM 3 > 1', 'FM31'],
+      ['FM 3>1', 'FM31'],
+      ['Dry Level', 'DryLevel'],
+      ['DryLevel', 'Dry Level'],
+    ]
+    for (const [fromKey, toKey] of pitchSynthAliases) {
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
         out[toKey] = out[fromKey]
         delete out[fromKey]

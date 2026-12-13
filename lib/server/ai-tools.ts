@@ -511,6 +511,153 @@ interface ParsedPlaybookSection {
 let cachedPlaybookMtimeMs = -1
 let cachedPlaybookSections: ParsedPlaybookSection[] = []
 
+type PlaybookSectionKind = 'block' | 'recipe'
+
+interface CompiledPlaybookTrigger {
+  raw: string
+  regex: RegExp
+  score: number
+  isGeneric: boolean
+}
+
+interface CompiledPlaybookMeta {
+  kind: PlaybookSectionKind
+  priority: number
+  order: number
+  compiledTriggers: CompiledPlaybookTrigger[]
+}
+
+const GENERIC_PLAYBOOK_TRIGGERS = new Set([
+  'reverb',
+  'delay',
+  'chorus',
+  'flanger',
+  'phaser',
+  'tremolo',
+  'wah',
+  'eq',
+  'fuzz',
+  'drive',
+  'distortion',
+  'compressor',
+  'gate',
+  'pitch',
+  'synth',
+  'filter',
+  'split',
+  'merge',
+  'bass',
+  'acoustic',
+])
+
+let cachedPlaybookMetaByHeading = new Map<string, CompiledPlaybookMeta>()
+
+function escapePlaybookRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function expandPlaybookTriggerToken(rawTok: string, isLast: boolean, totalAlphaLen: number): string {
+  const low = rawTok.toLowerCase()
+  if (low === 'comp') return 'comp(?:s|ressor|ressors|ression)?'
+  if (low === 'trem') return 'trem(?:s|olo|olos)?'
+  if (low === 'sim') return 'sim(?:s|ulator|ulators|ulation)?'
+  if (low === 'dist') return 'dist(?:ortion|ortions)?'
+  if (low === 'pattrn') return 'patt?e?rns?'
+  if (low === 'fluttr') return 'flutt?er'
+  if (!isLast) return escapePlaybookRegexLiteral(rawTok)
+  if (totalAlphaLen <= 4) {
+    return (
+      escapePlaybookRegexLiteral(rawTok) +
+      (low === 'wah' || low === 'cab' || low === 'amp' ? 's?' : '')
+    )
+  }
+  if (low.length >= 4 && low.endsWith('e') && /[a-z]/.test(low[low.length - 2] ?? '')) {
+    return `${escapePlaybookRegexLiteral(rawTok.slice(0, -1))}(?:e|es|ed|er|ing)`
+  }
+  if (low.length >= 4 && low.endsWith('g')) {
+    return `${escapePlaybookRegexLiteral(rawTok)}(?:s|ed|ing|ged|ging)?`
+  }
+  return `${escapePlaybookRegexLiteral(rawTok)}(?:s|es|ed|ing)?`
+}
+
+function compilePlaybookTrigger(trig: string): CompiledPlaybookTrigger {
+  const t = trig.trim().toLowerCase()
+  const rawParts = t.split(/[\s-]+/).filter(Boolean)
+  if (rawParts.length === 0) {
+    return { raw: t, regex: /(?!x)x/i, score: 0, isGeneric: true }
+  }
+  const totalAlphaLen = rawParts.reduce((acc, p) => acc + p.replace(/[^a-z0-9]/g, '').length, 0)
+  const built = rawParts.map((part, idx) =>
+    expandPlaybookTriggerToken(part, idx === rawParts.length - 1, totalAlphaLen)
+  )
+  const core = built.join('[\\s-]*')
+  const regex = new RegExp(`(?<![a-z0-9])${core}(?![a-z0-9])`, 'i')
+  const isGeneric = GENERIC_PLAYBOOK_TRIGGERS.has(t)
+  const words = t.split(/[\s\-_/]+/).filter(Boolean)
+  const isModelId = /^(?:hd2|hx2|vic|l6spb|agoura|p35|c63)_/.test(t)
+  const score = isGeneric
+    ? 4
+    : Math.min(24, totalAlphaLen) + Math.max(0, words.length - 1) * 8 + (isModelId ? 20 : 0)
+  return { raw: t, regex, score, isGeneric }
+}
+
+function parsePlaybookMarkdown(raw: string): {
+  sections: ParsedPlaybookSection[]
+  metaByHeading: Map<string, CompiledPlaybookMeta>
+} {
+  const chunks = raw.split(/\n(?=##\s+)/)
+  const parsed: ParsedPlaybookSection[] = []
+  const metaByHeading = new Map<string, CompiledPlaybookMeta>()
+  let order = 0
+  for (const chunk of chunks) {
+    if (!chunk.startsWith('## ')) continue
+    const lines = chunk.split(/\r?\n/)
+    const heading = lines[0].replace(/^##\s+/, '').trim()
+    let triggers: string[] = []
+    let templateOnly = false
+    let kind: PlaybookSectionKind = 'block'
+    let priority = 0
+    const bodyLines: string[] = []
+    for (const ln of lines.slice(1)) {
+      const trigMatch = /<!--\s*triggers:\s*([\s\S]*?)-->/i.exec(ln)
+      if (trigMatch) {
+        triggers = trigMatch[1]
+          .split(',')
+          .map((t) => t.trim().toLowerCase())
+          .filter(Boolean)
+        continue
+      }
+      const scopeMatch = /<!--\s*scope:\s*(all|template)\s*-->/i.exec(ln)
+      if (scopeMatch) {
+        templateOnly = scopeMatch[1].toLowerCase() === 'template'
+        continue
+      }
+      const kindMatch = /<!--\s*kind:\s*(block|recipe)\s*-->/i.exec(ln)
+      if (kindMatch) {
+        kind = kindMatch[1].toLowerCase() === 'recipe' ? 'recipe' : 'block'
+        continue
+      }
+      const prioMatch = /<!--\s*priority:\s*(-?\d+)\s*-->/i.exec(ln)
+      if (prioMatch) {
+        priority = Number(prioMatch[1]) || 0
+        continue
+      }
+      bodyLines.push(ln)
+    }
+    const body = bodyLines.join('\n').trim()
+    if (triggers.length > 0 && body) {
+      parsed.push({ heading, triggers, templateOnly, body })
+      metaByHeading.set(heading, {
+        kind,
+        priority,
+        order: order++,
+        compiledTriggers: triggers.map(compilePlaybookTrigger),
+      })
+    }
+  }
+  return { sections: parsed, metaByHeading }
+}
+
 function loadEffectPlaybookSections(): ParsedPlaybookSection[] {
   try {
     const mdPath = path.join(process.cwd(), 'docs', 'preset_effect_couplings_and_recipes.md')
@@ -520,66 +667,97 @@ function loadEffectPlaybookSections(): ParsedPlaybookSection[] {
       return cachedPlaybookSections
     }
     const raw = fs.readFileSync(mdPath, 'utf8')
-    const chunks = raw.split(/\n(?=##\s+)/)
-    const parsed: ParsedPlaybookSection[] = []
-    for (const chunk of chunks) {
-      if (!chunk.startsWith('## ')) continue
-      const lines = chunk.split(/\r?\n/)
-      const heading = lines[0].replace(/^##\s+/, '').trim()
-      let triggers: string[] = []
-      let templateOnly = false
-      const bodyLines: string[] = []
-      for (const ln of lines.slice(1)) {
-        const trigMatch = /<!--\s*triggers:\s*([\s\S]*?)-->/i.exec(ln)
-        if (trigMatch) {
-          triggers = trigMatch[1]
-            .split(',')
-            .map((t) => t.trim().toLowerCase())
-            .filter(Boolean)
-          continue
-        }
-        const scopeMatch = /<!--\s*scope:\s*(all|template)\s*-->/i.exec(ln)
-        if (scopeMatch) {
-          templateOnly = scopeMatch[1].toLowerCase() === 'template'
-          continue
-        }
-        bodyLines.push(ln)
-      }
-      const body = bodyLines.join('\n').trim()
-      if (triggers.length > 0 && body) {
-        parsed.push({ heading, triggers, templateOnly, body })
-      }
-    }
+    const { sections, metaByHeading } = parsePlaybookMarkdown(raw)
     cachedPlaybookMtimeMs = stat.mtimeMs
-    cachedPlaybookSections = parsed
-    return parsed
+    cachedPlaybookSections = sections
+    cachedPlaybookMetaByHeading = metaByHeading
+    return sections
   } catch {
     return []
   }
 }
 
+export interface PlaybookSelectionOptions {
+  maxBlockSections?: number
+  maxRecipeSections?: number
+  playbookMarkdownOverride?: string
+}
+
 /**
- * Selectively loads matching `##` sections from `docs/preset_effect_couplings_and_recipes.md`
- * so specialty effect recipes (Poly Sustain manual freeze, Feedbacker EBow/on-demand) and
- * `000_Like a Stone` couplings guide the LLM at runtime with zero extra tokens on unrelated prompts.
+ * Selectively loads and specificity-ranks matching `##` sections from
+ * `docs/preset_effect_couplings_and_recipes.md` using word-bounded triggers and independent
+ * `block` (default 3) + `recipe` (default 2) budgets so deep effect/recipe guides are never
+ * starved by broad keywords while keeping token overhead at zero on unrelated prompts.
  */
 export function selectRelevantPlaybookGuidance(
   userText: string,
-  hasActiveTemplate = false
+  hasActiveTemplate = false,
+  opts?: PlaybookSelectionOptions
 ): string {
   if (!userText || !userText.trim()) return ''
   const clean = stripPresetContext(userText).toLowerCase()
   if (!clean) return ''
-  const sections = loadEffectPlaybookSections()
+
+  let sections: ParsedPlaybookSection[]
+  let metaByHeading: Map<string, CompiledPlaybookMeta>
+  if (typeof opts?.playbookMarkdownOverride === 'string') {
+    const parsedOverride = parsePlaybookMarkdown(opts.playbookMarkdownOverride)
+    sections = parsedOverride.sections
+    metaByHeading = parsedOverride.metaByHeading
+  } else {
+    sections = loadEffectPlaybookSections()
+    metaByHeading = cachedPlaybookMetaByHeading
+  }
   if (sections.length === 0) return ''
-  const matched = sections.filter((sec) => {
-    if (sec.templateOnly && !hasActiveTemplate) return false
-    return sec.triggers.some((trig) => clean.includes(trig))
-  })
-  if (matched.length === 0) return ''
-  return `\n\n## Relevant Effect Playbook & Template Coupling Rules\n${matched
-    .slice(0, 3)
-    .map((s) => `### ${s.heading}\n${s.body}`)
+
+  const maxBlockSections = Math.max(0, opts?.maxBlockSections ?? 3)
+  const maxRecipeSections = Math.max(0, opts?.maxRecipeSections ?? 2)
+
+  const scoredMatches: Array<{
+    section: ParsedPlaybookSection
+    kind: PlaybookSectionKind
+    score: number
+    order: number
+  }> = []
+
+  for (let idx = 0; idx < sections.length; idx++) {
+    const sec = sections[idx]
+    if (sec.templateOnly && !hasActiveTemplate) continue
+    const meta = metaByHeading.get(sec.heading)
+    const compiled = meta?.compiledTriggers ?? sec.triggers.map(compilePlaybookTrigger)
+    const hits = compiled.filter((ct) => ct.regex.test(clean))
+    if (hits.length === 0) continue
+
+    const bestHitScore = Math.max(...hits.map((h) => h.score))
+    const extraNonGenericHits = Math.max(0, hits.filter((h) => !h.isGeneric).length - 1)
+    const templateBonus = sec.templateOnly && hasActiveTemplate ? 10 : 0
+    const totalScore =
+      bestHitScore +
+      Math.min(18, extraNonGenericHits * 6) +
+      templateBonus +
+      (meta?.priority ?? 0)
+
+    scoredMatches.push({
+      section: sec,
+      kind: meta?.kind ?? 'block',
+      score: totalScore,
+      order: meta?.order ?? idx,
+    })
+  }
+
+  if (scoredMatches.length === 0) return ''
+
+  scoredMatches.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.order - b.order))
+
+  const chosenBlocks = scoredMatches.filter((m) => m.kind === 'block').slice(0, maxBlockSections)
+  const chosenRecipes = scoredMatches.filter((m) => m.kind === 'recipe').slice(0, maxRecipeSections)
+  const combined = [...chosenBlocks, ...chosenRecipes].sort((a, b) =>
+    b.score !== a.score ? b.score - a.score : a.order - b.order
+  )
+  if (combined.length === 0) return ''
+
+  return `\n\n## Relevant Effect Playbook & Template Coupling Rules\n${combined
+    .map((m) => `### ${m.section.heading}\n${m.section.body}`)
     .join('\n\n')}`
 }
 
@@ -1366,12 +1544,45 @@ export function parseRequestedWdwSplitPreference(text: string): RequestedWdwSpli
   const detectSplitInSegment = (
     seg: string
   ): { modelId: string; params?: Record<string, number | boolean | string> } | undefined => {
-    if (/\b(?:P35_AppDSPSplitXOver|split\s*>?\s*(?:crossover|x-?over))\b/i.test(seg)) {
+    if (/\b(?:P35_AppDSPSplitXOver|split\s*>?\s*(?:crossover|x-?over)|(?:crossover|x-?over)\s+split)\b/i.test(seg)) {
       const params: Record<string, number | boolean | string> = {}
       const freqM = /\b(\d{2,5}(?:\.\d+)?)\s*hz\b/i.exec(seg)
       if (freqM) params.Frequency = Number(freqM[1])
-      if (/\breverse\s*[:=]?\s*(?:on|true)\b/i.test(seg)) params.Reverse = true
-      else if (/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(seg)) params.Reverse = false
+      if (/\breverse\s*[:=]?\s*(?:on|true)\b/i.test(seg)) {
+        params.Reverse = true
+      } else if (/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(seg)) {
+        params.Reverse = false
+      } else {
+        const clauses = clean
+          .split(/[.;,\n]+|\b(?:and|while|whereas)\b/i)
+          .map((c) => c.trim())
+          .filter(Boolean)
+        const lowRe = /\b(?:low[-\s]*end|lows?|bass|sub|bottom|clean\s+bottom)\b/i
+        const highRe = /\b(?:high[-\s]*end|highs?|treble|bright|top\s*boost)\b/i
+        const pathARe = /\bpath\s*(?:[12]?a)\b/i
+        const pathBRe = /\bpath\s*(?:[12]?b)\b/i
+        let lowsOnPathA = false
+        let highsOnPathB = false
+        let highsOnPathA = false
+        let lowsOnPathB = false
+        for (const cl of clauses) {
+          const hasA = pathARe.test(cl)
+          const hasB = pathBRe.test(cl)
+          if (hasA === hasB) continue
+          const hasLow = lowRe.test(cl)
+          const hasHigh = highRe.test(cl)
+          if (hasA) {
+            if (hasLow && !hasHigh) lowsOnPathA = true
+            else if (hasHigh && !hasLow) highsOnPathA = true
+          } else {
+            if (hasHigh && !hasLow) highsOnPathB = true
+            else if (hasLow && !hasHigh) lowsOnPathB = true
+          }
+        }
+        if ((lowsOnPathA || highsOnPathB) && !(highsOnPathA || lowsOnPathB)) {
+          params.Reverse = true
+        }
+      }
       return { modelId: 'P35_AppDSPSplitXOver', ...(Object.keys(params).length ? { params } : {}) }
     }
     if (/\b(?:P35_AppDSPSplitDyn|split\s*>?\s*dynamic|dynamic\s+split)\b/i.test(seg)) {
@@ -5949,6 +6160,27 @@ export function enforceStage4ToneSafetyOnFlows(
             for (const b of fl.blocks) {
               if (b) delete b.position
             }
+            if (isXOverSplit) {
+              const splitBlk = fl.blocks[curSIdx]
+              const xoverPref = parseRequestedWdwSplitPreference(userIntentText)
+              if (splitBlk) {
+                const sp = { ...(splitBlk.params ?? {}) }
+                if (typeof xoverPref.flow0SplitParams?.Frequency === 'number' && sp.Frequency === undefined) {
+                  sp.Frequency = xoverPref.flow0SplitParams.Frequency
+                }
+                if (
+                  xoverPref.flow0SplitParams?.Reverse === true &&
+                  !/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(userIntentText) &&
+                  sp.Reverse !== true
+                ) {
+                  sp.Reverse = true
+                  warnings.push(
+                    'Set Reverse: true on P35_AppDSPSplitXOver so lows route to Path 1A and highs route to Path 1B.'
+                  )
+                }
+                if (Object.keys(sp).length > 0) splitBlk.params = sp
+              }
+            }
             warnings.push(
               isXOverSplit
                 ? `Preserved P35_AppDSPSplitXOver bi-amp span by cloning "${addedModelId}" onto Path 1${missingPath === 0 ? 'A' : 'B'} with shared post-join cab.`
@@ -6325,6 +6557,9 @@ export function applyGenerateHelixPreset(
       )
       if (f0JoinIdx >= 0) {
         const sharedCats = new Set(['cab', 'modulation', 'delay', 'reverb'])
+        const f1HasAnyAmp = f1.blocks.some(
+          (b) => b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+        )
         const f0PreJoinIds = new Set(
           f0.blocks
             .slice(0, f0JoinIdx)
@@ -6336,7 +6571,10 @@ export function applyGenerateHelixPreset(
         for (const b1 of f1.blocks) {
           if (!b1 || typeof b1.modelId !== 'string') continue
           const cat = String(getModel(b1.modelId)?.category ?? b1.type ?? '').toLowerCase()
-          if (sharedCats.has(cat) && f0PreJoinIds.has(b1.modelId)) {
+          const isPostJoinSharedEffect =
+            sharedCats.has(cat) &&
+            (f0PreJoinIds.has(b1.modelId) || (!f1HasAnyAmp && cat !== 'cab'))
+          if (isPostJoinSharedEffect) {
             if (!postJoinShared.some((s) => s.modelId === b1.modelId)) {
               postJoinShared.push({ ...b1, path: 0 })
             }
@@ -6630,6 +6868,34 @@ export function applyGenerateHelixPreset(
             delete sharedCab.position
             f0.blocks.splice(newJIdx + 1, 0, sharedCab)
           }
+          // Also hoist any post-cab modulation/delay/reverb trapped inside Split..Join when merging into shared cab + post-FX
+          const curS = f0.blocks.findIndex(isSplitBlk)
+          const curJ = curS >= 0 ? f0.blocks.findIndex((b, idx) => idx > curS && isJoinBlk(b)) : -1
+          if (curS >= 0 && curJ > curS) {
+            const postJoinFxCats = new Set(['modulation', 'delay', 'reverb'])
+            const trappedFx: HighLevelPresetSpec['flows'][number]['blocks'] = []
+            f0.blocks = f0.blocks.filter((b, idx) => {
+              if (idx <= curS || idx >= curJ || !b) return true
+              const cat = String(getModel(b.modelId)?.category ?? b.type ?? '').toLowerCase()
+              if (postJoinFxCats.has(cat)) {
+                const hoisted = { ...b, path: 0 as const }
+                delete hoisted.position
+                trappedFx.push(hoisted)
+                return false
+              }
+              return true
+            })
+            if (trappedFx.length > 0) {
+              const latestJ = f0.blocks.findIndex((b, idx) => idx > curS && isJoinBlk(b))
+              let insertAfter = latestJ
+              for (let k = latestJ + 1; k < f0.blocks.length; k++) {
+                if (isCabBlk(f0.blocks[k])) insertAfter = k
+              }
+              if (insertAfter >= 0) {
+                f0.blocks.splice(insertAfter + 1, 0, ...trappedFx)
+              }
+            }
+          }
           for (const b of f0.blocks) {
             if (b) delete b.position
           }
@@ -6637,6 +6903,43 @@ export function applyGenerateHelixPreset(
             'Consolidated per-branch cabs inside Split..Join into a shared post-join cab on flows[0].'
           )
         }
+      }
+    }
+  }
+
+  // Fix 3a-xover: Apply inferred Crossover Reverse polarity & Frequency on any P35_AppDSPSplitXOver block
+  if (Array.isArray(spec.flows) && spec.flows.length >= 1) {
+    const xoverPref = parseRequestedWdwSplitPreference(genUserIntentText)
+    const explicitReverseOff = /\breverse\s*[:=]?\s*(?:off|false)\b/i.test(genUserIntentText)
+    for (let fi = 0; fi < spec.flows.length; fi++) {
+      const fl = spec.flows[fi]
+      if (!fl || !Array.isArray(fl.blocks)) continue
+      const prefParams = fi === 0 ? xoverPref.flow0SplitParams : xoverPref.flow1SplitParams
+      const wantRev =
+        prefParams?.Reverse === true ||
+        (fi === 0 && xoverPref.flow0SplitParams?.Reverse === true)
+      const wantFreq =
+        typeof prefParams?.Frequency === 'number'
+          ? prefParams.Frequency
+          : fi === 0 && typeof xoverPref.flow0SplitParams?.Frequency === 'number'
+            ? xoverPref.flow0SplitParams.Frequency
+            : undefined
+      for (const blk of fl.blocks) {
+        if (!blk) continue
+        if (normalizeRoutingModelAlias(String(blk.modelId ?? '')) !== 'P35_AppDSPSplitXOver') {
+          continue
+        }
+        const sp = { ...(blk.params ?? {}) }
+        if (wantFreq !== undefined && sp.Frequency === undefined) {
+          sp.Frequency = wantFreq
+        }
+        if (wantRev && !explicitReverseOff && sp.Reverse !== true) {
+          sp.Reverse = true
+          whammyPreWarnings.push(
+            `Set Reverse: true on flow[${fi}] P35_AppDSPSplitXOver so lows route to Path ${fi + 1}A and highs route to Path ${fi + 1}B.`
+          )
+        }
+        if (Object.keys(sp).length > 0) blk.params = sp
       }
     }
   }
@@ -7103,6 +7406,39 @@ export function applyGenerateHelixPreset(
               p.SyncSelect2 = 6
             }
             b1.params = p
+          }
+        }
+      }
+
+      if (
+        spec.flows.length >= 2 &&
+        !/\b(?:pre[-\s]*amp|before\s+(?:the\s+)?amp)\s+(?:delay|reverb)\b/i.test(genUserIntentText)
+      ) {
+        const baseModelKey = (id: string) => id.replace(/(?:Mono|Stereo)$/i, '')
+        const f1WetBases = new Set(
+          spec.flows[1].blocks
+            .filter((b) => {
+              if (!b || typeof b.modelId !== 'string') return false
+              const cat = String(getModel(b.modelId)?.category ?? b.type ?? '').toLowerCase()
+              return cat === 'delay' || cat === 'reverb'
+            })
+            .map((b) => baseModelKey(b.modelId))
+        )
+        if (f1WetBases.size > 0) {
+          const beforeLen = f0.blocks.length
+          f0.blocks = f0.blocks.filter((b) => {
+            if (!b || typeof b.modelId !== 'string') return true
+            const cat = String(getModel(b.modelId)?.category ?? b.type ?? '').toLowerCase()
+            if (cat !== 'delay' && cat !== 'reverb') return true
+            return !f1WetBases.has(baseModelKey(b.modelId))
+          })
+          if (f0.blocks.length < beforeLen) {
+            for (const b of f0.blocks) {
+              if (b) delete b.position
+            }
+            whammyPreWarnings.push(
+              'Removed duplicate delay/reverb block(s) from Path 1 because Path 2 already hosts them.'
+            )
           }
         }
       }

@@ -4432,6 +4432,580 @@ function main() {
   )
   console.log('[PASS] Asymmetric XOver bi-amp (Path 1A EQ-only / Path 1B Drive+Amp) completion & 900s runner timeout')
 
+  // ── Regression: Case 2 folded flows[1] Chorus+Delay placed AFTER Join & shared Dual Cab ──
+  let queenPostJoinHsp: HspResult | undefined
+  const queenPostJoinRes = applyGenerateHelixPreset(
+    {
+      name: 'Bohemian Rhapsody Lead - Parallel Vox AC30s',
+      tempo: 72,
+      topology: 'parallel_split_join' as unknown as 'parallel_join',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0, position: 1 },
+            { modelId: 'HD2_DistDerangedMasterMono', type: 'fx', enabled: true, path: 0, position: 2 },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', enabled: true, path: 0, position: 3 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0, position: 4 },
+            { modelId: 'HD2_DistKinkyBoostMono', type: 'fx', enabled: true, path: 1, position: 2 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 1, position: 4 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0, position: 5 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [
+            { modelId: 'HD2_Chorus70sChorusStereo', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'HD2_DelayCosmosEchoStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Design a complex Queen "Bohemian Rhapsody" lead guitar preset at 72 BPM using a parallel Split Y on Path 1: Path 1A runs a treble booster into a Vox AC30 Top Boost amp, and Path 1B runs a clean boost into a second Vox AC30 Fawn Bright amp, merging back via P35_AppDSPJoin into a stereo dual 2x12 Blue Bell cab, stereo chorus, and stereo tape delay.',
+    },
+    (hsp) => {
+      queenPostJoinHsp = hsp
+    }
+  )
+  const qpjFlows = queenPostJoinHsp?.document?.preset.flow ?? []
+  const qpjF0 = Object.values(qpjFlows[0] ?? {})
+  const qpjJoin = qpjF0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+  const qpjCab = qpjF0.find((b) => b.type === 'cab')
+  const qpjChorus = qpjF0.find((b) => b.slot?.[0]?.model === 'HD2_Chorus70sChorusStereo')
+  const qpjDelay = qpjF0.find((b) => b.slot?.[0]?.model === 'HD2_DelayCosmosEchoStereo')
+  assert(
+    queenPostJoinRes.ok === true &&
+      qpjFlows.length === 1 &&
+      Boolean(qpjJoin && qpjCab && qpjChorus && qpjDelay) &&
+      qpjCab!.position > qpjJoin!.position &&
+      qpjChorus!.position > qpjCab!.position &&
+      qpjDelay!.position > qpjCab!.position,
+    `Expected Case 2 folded Chorus & Delay after Join and shared Dual Cab (ok=${queenPostJoinRes.ok})`
+  )
+
+  // ── Regression: Case 4 Crossover Reverse: true when lows on Path 1A & strip duplicate Path 1 wet FX ──
+  let u2XoverRevHsp: HspResult | undefined
+  const u2XoverRevRes = applyGenerateHelixPreset(
+    {
+      name: 'Where the Streets Have No Name — U2 XOver Reverse',
+      tempo: 126,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+            { modelId: 'P35_AppDSPSplitXOver', type: 'split', enabled: true, path: 0, position: 3, params: { Frequency: 500 } },
+            { modelId: 'Agoura_AmpEssexTB30CC', type: 'amp', enabled: true, path: 0, position: 4, params: { Channel: 0 } },
+            { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', type: 'cab', enabled: true, path: 0, position: 5 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a U2 "Where the Streets Have No Name" preset at 126 BPM using a Crossover Split (P35_AppDSPSplitXOver at 500 Hz) on Path 1 to keep low-end chime tight on Path 1A and bright Vox AC30 Top Boost drive on Path 1B, merged into a dual 2x12 Silver Bell cab and bridged onto Path 2A with a stereo Crisscross delay synced to dotted-eighth (1/8D) left and quarter-note (1/4) right repeats plus Dynamic Plate reverb.',
+    },
+    (hsp) => {
+      u2XoverRevHsp = hsp
+    }
+  )
+  const u2xrF0 = Object.values(u2XoverRevHsp?.document?.preset.flow[0] ?? {})
+  const u2xrSplit = u2xrF0.find((b) => b.slot?.[0]?.model === 'P35_AppDSPSplitXOver')
+  const u2xrF0Wet = u2xrF0.filter((b) =>
+    ['HD2_DelayCrissCrossStereo', 'HD2_DelayCrissCrossMono', 'VIC_DynPlateStereo', 'VIC_DynPlateMono'].includes(
+      b.slot?.[0]?.model ?? ''
+    )
+  )
+  assert(
+    u2XoverRevRes.ok === true &&
+      u2xrSplit?.slot?.[0]?.params?.Reverse?.value === true &&
+      u2xrF0Wet.length === 0,
+    `Expected Crossover Reverse: true when lows on Path 1A and zero duplicate Path 1 wet FX (ok=${u2XoverRevRes.ok} rev=${u2xrSplit?.slot?.[0]?.params?.Reverse?.value} dupWet=${u2xrF0Wet.length})`
+  )
+  console.log('[PASS] Case 2 post-join Chorus/Delay placement, Crossover Reverse polarity, & duplicate Path 1 wet FX cleanup')
+
+  // ── Verify PDF Patcher 1: Specificity-ranked Playbook Engine (30-section non-starvation, block+recipe budgets, & word boundaries) ──
+  const synthetic30Sections = [
+    ...Array.from({ length: 24 }, (_, idx) => {
+      const n = idx + 1
+      const broadTrig = n % 3 === 0 ? 'delay' : n % 3 === 1 ? 'reverb' : 'chorus'
+      return [
+        `## ${n}. Broad Early Section ${n}`,
+        `<!-- triggers: ${broadTrig}, rat, pan, ods, pab, comp, sim -->`,
+        `<!-- scope: all -->`,
+        `<!-- kind: block -->`,
+        `- Early generic body ${n}.`,
+      ].join('\n')
+    }),
+    [
+      '## 25. Trinity Chorus (`HD2_ChorusTrinityChorusStereo`) — LFO Manual Coupling',
+      '<!-- triggers: trinity chorus, hd2_chorustrinitychorusstereo, lfo manual -->',
+      '<!-- scope: all -->',
+      '<!-- kind: block -->',
+      '- Enable LFO Manual when dialing Rate.',
+    ].join('\n'),
+    [
+      '## 26. Dynamic Hall (`VIC_ReverbRotatingStereo`) — Motion & Low-End Tail Control',
+      '<!-- triggers: dynamic hall, vic_reverbrotatingstereo, vic_reverbrotatingmono, motion reverb -->',
+      '<!-- scope: all -->',
+      '<!-- kind: block -->',
+      '- Use Predelay 0.02-0.05s and Motion 0.30-0.50.',
+    ].join('\n'),
+    [
+      '## 27. Poly Pitch (`L6SPB_PolyPitch`) — Glide & AutoEQ Rules',
+      '<!-- triggers: poly pitch, l6spb_polypitch, shift curve -->',
+      '<!-- scope: all -->',
+      '<!-- kind: block -->',
+      '- Place mono Poly Pitch early before distortion with AutoEQ 0.7.',
+    ].join('\n'),
+    [
+      '## 28. 3-Band Comp & Acoustic Sim Abbreviation Check',
+      '<!-- triggers: 3-band comp, acoustic sim, bleat chop trem -->',
+      '<!-- scope: all -->',
+      '<!-- kind: block -->',
+      '- Matches full words Compressor, Simulator, and Tremolo.',
+    ].join('\n'),
+    [
+      '## 29. Gourmet 12-String Parallel Pitch Recipe',
+      '<!-- triggers: gourmet 12-string, 12-string recipe, 20ms pre-delay pitch -->',
+      '<!-- scope: all -->',
+      '<!-- kind: recipe -->',
+      '- Place a 20-25ms Simple Delay ahead of parallel +12 Poly Capo.',
+    ].join('\n'),
+    [
+      '## 30. Crossover Bi-Amping High-Band Ambience Recipe',
+      '<!-- triggers: crossover bi-amp, bi-amping, high-band reverb -->',
+      '<!-- scope: all -->',
+      '<!-- kind: recipe -->',
+      '- Split lows and highs via P35_AppDSPSplitXOver and keep reverb on highs.',
+    ].join('\n'),
+  ].join('\n\n')
+
+  const falsePosCheck = selectRelevantPlaybookGuidance(
+    'Build a clean PV Panama rhythm tone with vibrato, saturation, fast rate, 3:1 ratio, simple chord mods, and capable headroom',
+    false,
+    { playbookMarkdownOverride: synthetic30Sections }
+  )
+  assert(
+    falsePosCheck === '',
+    `Expected word-bounded triggers (rat/pan/ods/pab/comp/sim) NOT to false-match vibrato/Panama/mods/capable/simple, got: ${falsePosCheck}`
+  )
+
+  const abbrevCheck = selectRelevantPlaybookGuidance(
+    'Use a 3-Band Compressor into an Acoustic Simulator and Bleat Chop Tremolo',
+    false,
+    { playbookMarkdownOverride: synthetic30Sections }
+  )
+  assert(
+    abbrevCheck.includes('28. 3-Band Comp & Acoustic Sim Abbreviation Check'),
+    'Expected Helix UI abbreviations (comp/sim/trem) to match Compressor/Simulator/Tremolo'
+  )
+
+  const deepRankCheck = selectRelevantPlaybookGuidance(
+    'Build a Gourmet 12-String and Crossover Bi-Amping preset using Poly Pitch, Trinity Chorus, Dynamic Hall reverb, and delay',
+    false,
+    { playbookMarkdownOverride: synthetic30Sections }
+  )
+  assert(
+    deepRankCheck.includes('25. Trinity Chorus') &&
+      deepRankCheck.includes('26. Dynamic Hall') &&
+      deepRankCheck.includes('27. Poly Pitch') &&
+      deepRankCheck.includes('29. Gourmet 12-String') &&
+      deepRankCheck.includes('30. Crossover Bi-Amping') &&
+      !deepRankCheck.includes('Broad Early Section'),
+    `Expected deep specific block (#25-#27) & recipe (#29-#30) sections to outrank all 24 early generic sections, got: ${deepRankCheck}`
+  )
+  console.log('[PASS] PDF Patcher 1: Specificity-ranked Playbook Engine (30-section non-starvation, block+recipe budgets, & word boundaries)')
+
+  // ── Verify PDF Patcher 2: Grammatico GSG, All Ch. 2 Distortion/Fuzz Blocks, Gain-Staging/Clean-from-Dirty & Tycoctavia Tamer ──
+  const gsgPlaybook = selectRelevantPlaybookGuidance(
+    'Build a singing Dumble Overdrive Special lead with Grammatico GSG, Jazz/Rock in Rock mode, and Teemah!',
+    false
+  )
+  const fuzzPlaybook = selectRelevantPlaybookGuidance(
+    'Create a heavy bass distortion using Darkglass B7K Obsidian 7000 and tame a fizzy Tycoctavia octave fuzz',
+    false
+  )
+  const cleanDirtyPlaybook = selectRelevantPlaybookGuidance(
+    'Coax an edge of breakup clean sound with dirty amp by rolling back drive and using ChVol makeup',
+    false
+  )
+  assert(
+    gsgPlaybook.includes('6. Grammatico GSG') &&
+      gsgPlaybook.includes('7. Overdrives, Boosts & Dual-Channel Clipping Pedals') &&
+      fuzzPlaybook.includes('8. Specialty Fuzzes, Bitcrusher & Bass Preamp-Drives') &&
+      fuzzPlaybook.includes('10. Taming Octave Fuzz') &&
+      cleanDirtyPlaybook.includes('9. Unity Gain-Staging & Clean Sounds from "Dirty" Amps Recipe'),
+    'Expected PDF Patcher 2 playbook sections (#6..#10) to match GSG100, Drives, Fuzzes/Obsidian, Clean-from-Dirty, & Tycoctavia prompts'
+  )
+
+  const b7kHits = searchModels('Darkglass B7K', 'distortion', false, '1.3.3.1').map((m) => m.model)
+  const octaviaHits = searchModels('Tycobrahe', 'distortion', false, '1.3.3.1').map((m) => m.model)
+  const zvexHits = searchModels('ZVex', 'distortion', false, '1.3.3.1').map((m) => m.model)
+  assert(
+    b7kHits.includes('HD2_DistObsidian7000Mono') &&
+      octaviaHits.includes('HD2_DistTycoctaviaFuzzMono') &&
+      zvexHits.includes('HD2_DistIndustrialFuzzMono'),
+    `Expected GEAR_SYNONYM_MAP to resolve Darkglass B7K -> HD2_DistObsidian7000Mono, Tycobrahe -> HD2_DistTycoctaviaFuzzMono, & ZVex -> HD2_DistIndustrialFuzzMono`
+  )
+
+  const gsgClamped = validateAndClampParams('HD2_AmpGSG100', {
+    'Jazz/Rock': 'Rock',
+    'Mid Switch': 'On',
+    'OD Drive': 0.45,
+    'OD Level': 0.55,
+    'Ch Vol': 0.5,
+  })
+  const obsClamped = validateAndClampParams('HD2_DistObsidian7000Mono', {
+    'Drive': 0.4,
+    'Blend': 0.7,
+  })
+  const clawClamped = validateAndClampParams('HD2_DistClawthornDriveMono', {
+    'FuzzGain': 0.54,
+    'FuzzOct': 'On',
+  })
+  assert(
+    (gsgClamped.ODSwitch === true || gsgClamped.ODSwitch === 1) &&
+      (obsClamped['Distortion'] === true || obsClamped['Distortion'] === 1) &&
+      (clawClamped['Fuzz'] === true || clawClamped['Fuzz'] === 1),
+    `Expected auto-enable couplings on GSG100 ODSwitch (${gsgClamped.ODSwitch}), Obsidian Distortion (${obsClamped['Distortion']}), & Clawthorn Fuzz (${clawClamped['Fuzz']})`
+  )
+  console.log('[PASS] PDF Patcher 2: Grammatico GSG, Ch. 2 Distortion/Fuzz blocks, Clean-from-Dirty & Tycoctavia recipes, synonyms, & switch couplings')
+
+  // ── Verify PDF Patcher 3: Compressors, Gates/Autoswell, EQs, Acoustic Sim, & Lead/Pickup/Brightener Recipes ──
+  const dynEqPlaybook = selectRelevantPlaybookGuidance(
+    'Use an LA-2A LA Studio Comp, ISP Decimator Horizon Gate, and Mesa Cali Q Graphic EQ with Pre-Amp Lead Fix',
+    false
+  )
+  const acousBrightPlaybook = selectRelevantPlaybookGuidance(
+    'Build a Boss AC-2 Acoustic Simulator preset with Dynamic Brightener and Humbucker to Single Coil pickup converter',
+    false
+  )
+  assert(
+    dynEqPlaybook.includes('11. Studio & Stompbox Compressors') &&
+      dynEqPlaybook.includes('12. Noise Gates & Volume Envelope Swells') &&
+      dynEqPlaybook.includes('13. Equalizers') &&
+      dynEqPlaybook.includes('15. Pre-Amp Lead Fix, Pickup Converters & Dynamic Brightener Recipes') &&
+      acousBrightPlaybook.includes('14. Acoustic Sim') &&
+      acousBrightPlaybook.includes('15. Pre-Amp Lead Fix, Pickup Converters & Dynamic Brightener Recipes'),
+    'Expected PDF Patcher 3 playbook sections (#11..#15) to match Compressors, Gates, EQs, Acoustic Sim, & Lead/Pickup/Brightener prompts'
+  )
+
+  const la2aHits = searchModels('Teletronix LA-2A', undefined, false, '1.3.3.1').map((m) => m.model)
+  const decimatorHits = searchModels('ISP Decimator', undefined, false, '1.3.3.1').map((m) => m.model)
+  const caliQHits = searchModels('Mesa EQ', undefined, false, '1.3.3.1').map((m) => m.model)
+  const ac2Hits = searchModels('Boss AC-2', undefined, false, '1.3.3.1').map((m) => m.model)
+  assert(
+    la2aHits.includes('HX2_CompressorLAStudioCompMono') &&
+      decimatorHits.includes('HX2_GateHorizonGateMono') &&
+      caliQHits.includes('HD2_CaliQMono') &&
+      ac2Hits.includes('L6SPB_AcousGtrSimStereo'),
+    `Expected GEAR_SYNONYM_MAP to resolve LA-2A -> HX2_CompressorLAStudioCompMono, Decimator -> HX2_GateHorizonGateMono, Mesa EQ -> HD2_CaliQMono, & Boss AC-2 -> L6SPB_AcousGtrSimStereo`
+  )
+
+  const acousEnhanceClamped = validateAndClampParams('L6SPB_AcousGtrSimStereo', {
+    Mode: 'Enhance',
+    Body: 0.35,
+    Top: 0.4,
+    Shimmer: 0.2,
+  })
+  assert(
+    acousEnhanceClamped.Mode === 2,
+    `Expected Acoustic Sim Mode="Enhance" to normalize cleanly to option index 2 ("Enhanced"), got ${acousEnhanceClamped.Mode}`
+  )
+  console.log('[PASS] PDF Patcher 3: Compressors, Gates/Autoswell, EQs, Acoustic Sim ("Enhance"->2), & Lead/Pickup/Brightener recipes')
+
+  // ── Verify PDF Patcher 4: Modulation, Choruses/Trinity, Rotary/Tape/Doublers/RingMod, & Modulation Recipes ──
+  const modPlaybook = selectRelevantPlaybookGuidance(
+    'Dial in a Uni-Vibe Ubiquitous Vibe with low Lamp Bias, DyTronics Trinity Chorus, and Studer Retro Reel tape saturation with Dual Tremolo',
+    false
+  )
+  const rotaryRecipePlaybook = selectRelevantPlaybookGuidance(
+    'Build a Wild Lezlies dual Leslie 122 Rotary preset and a Double Take flanger',
+    false
+  )
+  assert(
+    modPlaybook.includes('16. Tremolos, Autopan, Phasers & Flangers') &&
+      modPlaybook.includes('17. Choruses, BBD Vibrato & Trinity L/C/R Chorus') &&
+      modPlaybook.includes('18. Rotary Speakers, Tape Reel, ADT Doublers & Ring Modulators') &&
+      modPlaybook.includes('19. Dual Synced Tremolo') &&
+      rotaryRecipePlaybook.includes('18. Rotary Speakers, Tape Reel, ADT Doublers & Ring Modulators') &&
+      rotaryRecipePlaybook.includes('19. Dual Synced Tremolo'),
+    'Expected PDF Patcher 4 playbook sections (#16..#19) to match Vibe, Trinity Chorus, Retro Reel, Rotary, & Dual Tremolo/Wild Lezlies recipes'
+  )
+
+  const univibeHits = searchModels('Shin-Ei Uni-Vibe', undefined, false, '1.3.3.1').map((m) => m.model)
+  const mistressHits = searchModels('Electric Mistress', undefined, false, '1.3.3.1').map((m) => m.model)
+  const studerHits = searchModels('Studer Tape Saturation', undefined, false, '1.3.3.1').map((m) => m.model)
+  assert(
+    univibeHits.some((m) => m.toLowerCase().includes('ubiquitous')) &&
+      mistressHits.some((m) => m.toLowerCase().includes('courtesan')) &&
+      studerHits.some((m) => m.toLowerCase().includes('retroreel')),
+    'Expected GEAR_SYNONYM_MAP to resolve Uni-Vibe -> Ubiquitous, Electric Mistress -> Courtesan, & Studer -> RetroReel'
+  )
+
+  const trinityClamped = validateAndClampParams('HD2_ChorusTrinityChorusStereo', {
+    Rate: 0.35,
+    'Left Depth': 0.8,
+    'Right Depth': 0.8,
+  })
+  const c70VibClamped = validateAndClampParams('HD2_Chorus70sChorusStereo', {
+    Mode: 'Vibrato',
+  })
+  assert(
+    (trinityClamped['Manual'] === true || trinityClamped['Manual'] === 1) &&
+      c70VibClamped.Mix === 1 &&
+      ('Spread' in c70VibClamped ? c70VibClamped.Spread === 0 : true),
+    `Expected Trinity Chorus auto-Manual (${JSON.stringify(trinityClamped)}) & 70s Chorus Vibrato Mix=1/Spread=0 (${JSON.stringify(c70VibClamped)})`
+  )
+  console.log('[PASS] PDF Patcher 4: Modulation, Trinity LFO Manual coupling, Vibrato Mix=1/Spread=0 mono guard, & Dual Tremolo/Wild Lezlies recipes')
+
+  // ── Verify PDF Patcher 5: Crisscross, Expanded Poly Sustain, All Ch. 2 Delay Blocks, & Stereo/Room/Resonator/Slapback Recipes ──
+  const delayPlaybook = selectRelevantPlaybookGuidance(
+    'Build an ambient stereo rig with CrissCross Crossfeed, Roland RE-201 Cosmos Echo, Microcosm Glitch Delay, and a Multi Pass Dobro Resonator',
+    false
+  )
+  const roomSlapPlaybook = selectRelevantPlaybookGuidance(
+    'Add a prime number delay Virtual Room and 50s Vintage Echo rockabilly slapback with Pitch Echo',
+    false
+  )
+  const polyDronePlaybook = selectRelevantPlaybookGuidance(
+    'Set up a Poly Sustain chord freeze with ModFreq vibrato and Interval -12 octave drone',
+    false
+  )
+  assert(
+    delayPlaybook.includes('20. Crisscross, Dual, Multitap, Ping Pong & Ducked Delays') &&
+      delayPlaybook.includes('21. Tape, Analog BBD & Vintage Digital Delays') &&
+      delayPlaybook.includes('22. Pitch, Harmony, Sequenced Filter, Glitch & Euclidean Delays') &&
+      delayPlaybook.includes('23. Delay-Based Stereo Widening, Virtual Room, Key Resonator & Vintage Slapback Recipes') &&
+      roomSlapPlaybook.includes('22. Pitch, Harmony, Sequenced Filter, Glitch & Euclidean Delays') &&
+      roomSlapPlaybook.includes('23. Delay-Based Stereo Widening, Virtual Room, Key Resonator & Vintage Slapback Recipes') &&
+      polyDronePlaybook.includes('Mute All') &&
+      polyDronePlaybook.includes('RandDepth'),
+    'Expected PDF Patcher 5 playbook sections (#2, #20..#23) to match CrissCross, Cosmos, Glitch, Pitch Echo, Poly Sustain drones, & Room/Resonator recipes'
+  )
+
+  const re201Hits = searchModels('Roland RE-201', 'delay', false, '1.3.3.1').map((m) => m.model)
+  const microcosmHits = searchModels('Microcosm', 'delay', false, '1.3.3.1').map((m) => m.model)
+  const dmmHits = searchModels('Deluxe Memory Man', 'delay', false, '1.3.3.1').map((m) => m.model)
+  assert(
+    re201Hits.includes('HD2_DelayCosmosEchoStereo') &&
+      microcosmHits.includes('VIC_DelayGlitchStereo') &&
+      dmmHits.includes('HD2_DelayElephantManStereo'),
+    `Expected GEAR_SYNONYM_MAP to resolve RE-201 -> HD2_DelayCosmosEchoStereo, Microcosm -> VIC_DelayGlitchStereo, & DMM -> HD2_DelayElephantManStereo`
+  )
+
+  const crissClamped = validateAndClampParams('HD2_DelayCrissCrossStereo', {
+    'Note Sync A': 'Quarter Note',
+    'Note Sync B': '1/8 Dotted',
+    'Cross Feed': 0.75,
+    'Pan A': 0,
+    'Pan B': 1,
+  })
+  const pitchEchoClamped = validateAndClampParams('HD2_DelayPitchStereo', {
+    Time: 0.135,
+    Feedback: 0,
+    Interval: 0,
+    Cents: 7,
+    Mix: 0.3,
+  })
+  const glitchClamped = validateAndClampParams('VIC_DelayGlitchStereo', {
+    'Interval 1': 12,
+    'Interval 2': -12,
+  })
+  assert(
+    crissClamped.TempoSync1 === true &&
+      crissClamped.TempoSync2 === true &&
+      crissClamped.SyncSelect1 === 6 &&
+      crissClamped.SyncSelect2 === 8 &&
+      Math.abs(Number(crissClamped.Crossfeed ?? 0) - 0.75) < 1e-4 &&
+      pitchEchoClamped.Cents1 === 7 &&
+      Number(glitchClamped['Pitch'] ?? 0) > 0,
+    `Expected CrissCross Note Sync A/B->6/8 + Cross Feed aliases (${JSON.stringify(crissClamped)}), Pitch Echo Cents->Cents1 (${JSON.stringify(pitchEchoClamped)}), & Glitch Delay auto-Pitch probability (${JSON.stringify(glitchClamped)})`
+  )
+  console.log('[PASS] PDF Patcher 5: CrissCross, Poly Sustain drones, all Ch. 2 Delay blocks, Glitch Pitch coupling, & Room/Resonator/Slapback recipes')
+
+  // ── Verify PDF Patcher 6: Dynamic Hall & All Ch. 2 Reverbs, Envelope Filters/MuRF/Wahs, Split/Stereo Utilities, & Blooming/TalkBox/Wah/1640-Cab Recipes ──
+  const revFilterPlaybook = selectRelevantPlaybookGuidance(
+    'Build an ambient funk patch with Dynamic Hall motion reverb, Plateaux shimmer reverb, Mu-Tron Mutant Filter, Asheville Pattrn MuRF, and Blooming Reverb',
+    false
+  )
+  const wahUtilPlaybook = selectRelevantPlaybookGuidance(
+    'Set up a Talk Box formant EQ and Secret Wah with Stereo Imager mono compatibility check and 1640 Cabs phase inverted cabs',
+    false
+  )
+  assert(
+    revFilterPlaybook.includes('24. Studio, Spring & Modulated Shimmer Reverbs') &&
+      revFilterPlaybook.includes('25. Envelope Filters, Pattern Sequencer & Wah Pedals') &&
+      revFilterPlaybook.includes('27. Blooming Reverb, Parallel Autofilter, Talk Box / Secret / DIY Wahs & 1,640 Phase-Cab Recipes') &&
+      wahUtilPlaybook.includes('26. Split/Join Routing Physics, Volume/Gain & Stereo Imaging Utilities') &&
+      wahUtilPlaybook.includes('27. Blooming Reverb, Parallel Autofilter, Talk Box / Secret / DIY Wahs & 1,640 Phase-Cab Recipes'),
+    'Expected PDF Patcher 6 playbook sections (#24..#27) to match Dynamic Hall/Plateaux, Filters/Asheville, Stereo Utilities, & Blooming/TalkBox/1640-Cab prompts'
+  )
+
+  const dynHallHits = searchModels('Dynamic Hall', undefined, false, '1.3.3.1').map((m) => m.model)
+  const shimmerHits = searchModels('Shimmer Reverb', undefined, false, '1.3.3.1').map((m) => m.model)
+  const mutronHits = searchModels('Mu-Tron', undefined, false, '1.3.3.1').map((m) => m.model)
+  const murfHits = searchModels('Moog Filter', undefined, false, '1.3.3.1').map((m) => m.model)
+  assert(
+    dynHallHits.includes('VIC_ReverbRotatingStereo') &&
+      shimmerHits.includes('HD2_ReverbPlateauxStereo') &&
+      mutronHits.includes('HX2_FilterMutantFilterMono') &&
+      murfHits.includes('HD2_FilterAshevillePattrnStereo'),
+    `Expected GEAR_SYNONYM_MAP to resolve Dynamic Hall -> VIC_ReverbRotatingStereo, Shimmer -> HD2_ReverbPlateauxStereo, Mu-Tron -> HX2_FilterMutantFilterMono, & Moog Filter -> HD2_FilterAshevillePattrnStereo`
+  )
+
+  const dynHallClamped = validateAndClampParams('VIC_ReverbRotatingStereo', {
+    'Pre-Delay': 0.02,
+    Decay: 3.5,
+    'Room Size': '30 meters',
+    Diffusion: 0.4,
+    'Low Freq': 150,
+    'Low Gain': -4,
+    Motion: 0.45,
+    Mix: 0.4,
+  })
+  assert(
+    dynHallClamped.RoomSize === 2 &&
+      Math.abs(Number(dynHallClamped.Predelay ?? 0) - 0.02) < 1e-4 &&
+      dynHallClamped.BassFreq === 150 &&
+      dynHallClamped.BassBoost === -4,
+    `Expected Dynamic Hall '30 meters'->2, Pre-Delay->0.02s, & Low Freq/Gain->BassFreq/BassBoost, got ${JSON.stringify(dynHallClamped)}`
+  )
+  console.log('[PASS] PDF Patcher 6: Dynamic Hall & Ch. 2 Reverbs, Filters/MuRF/Wahs, Stereo Utilities, & Blooming/TalkBox/DIY-Wah/1640-Cab recipes')
+
+  // ── Verify PDF Patcher 7: Pitch/Harmony, 3 OSC Synth/Generators, 12-String/Nashville/Wes/BassBlast, & Bi-Amp/Combi-Band/Multiband Recipes ──
+  const pitchSynthPlaybook = selectRelevantPlaybookGuidance(
+    'Build a Gourmet 12-String and Bass Blast preset using Poly Pitch, 3 OSC Synth, and Combi-Band LCR mixing',
+    false
+  )
+  const droneMultibandPlaybook = selectRelevantPlaybookGuidance(
+    'Set up an E Drone Raga with 3 Note Generator, Through-Zero Auto Flanger with Pitch Wham, and 4-Band Processing multiband distortion',
+    false
+  )
+  assert(
+    pitchSynthPlaybook.includes('28. Polyphonic & Monophonic Pitch / Harmony Blocks') &&
+      pitchSynthPlaybook.includes('29. Guitar Synths & Drone Oscillators') &&
+      pitchSynthPlaybook.includes('30. Polyphonic 12-String, Nashville Tuning, Wes Montgomery Octave & Bass Blast Recipes') &&
+      pitchSynthPlaybook.includes('32. Crossover Bi-Amping, Combi-Band, 3/4-Band Multiband & Lead Signal-Order Matrix') &&
+      droneMultibandPlaybook.includes('31. Pitch-Wham Through-Zero Flanger & Parallel Drone Raga Recipes') &&
+      droneMultibandPlaybook.includes('32. Crossover Bi-Amping, Combi-Band, 3/4-Band Multiband & Lead Signal-Order Matrix'),
+    'Expected PDF Patcher 7 playbook sections (#28..#32) to match Poly Pitch, 3 OSC Synth, Gourmet 12-String, Bass Blast, Drone Raga, & Combi-Band/Multiband prompts'
+  )
+
+  const capoHits = searchModels('Virtual Capo', undefined, false, '1.3.3.1').map((m) => m.model)
+  const whamHits = searchModels('Digitech Whammy', undefined, false, '1.3.3.1').map((m) => m.model)
+  const synthHits = searchModels('3 OSC Synth', undefined, false, '1.3.3.1').map((m) => m.model)
+  const droneHits = searchModels('Tamboura', undefined, false, '1.3.3.1').map((m) => m.model)
+  assert(
+    capoHits.includes('L6SPB_PolyDowntune') &&
+      whamHits.includes('HD2_PitchPitchWhamMono') &&
+      synthHits.includes('HD2_SynthSubtractiveStereo') &&
+      droneHits.includes('HD2_Synth3NoteGeneratorMono'),
+    `Expected GEAR_SYNONYM_MAP to resolve Virtual Capo -> L6SPB_PolyDowntune, Whammy -> HD2_PitchPitchWhamMono, 3 OSC Synth -> HD2_SynthSubtractiveStereo, & Tamboura -> HD2_Synth3NoteGeneratorMono`
+  )
+
+  const polyPitchClamped = validateAndClampParams('L6SPB_PolyPitch', {
+    'Interval': 12,
+    'Shift Time': 0.5,
+    'Return Time': 0.4,
+    'Auto EQ': 0.7,
+    Mix: 1,
+  })
+  assert(
+    polyPitchClamped['Interval'] === 12 &&
+      Math.abs(Number(polyPitchClamped['ShiftTime'] ?? 0) - 0.5) < 1e-4 &&
+      Math.abs(Number(polyPitchClamped['ReturnTime'] ?? 0) - 0.4) < 1e-4 &&
+      Math.abs(Number(polyPitchClamped['AutoEQ'] ?? 0) - 0.7) < 1e-4,
+    `Expected Poly Pitch bidirectional aliases (Shift Time->ShiftTime, Return Time->ReturnTime, Auto EQ->AutoEQ) to normalize cleanly, got ${JSON.stringify(polyPitchClamped)}`
+  )
+  console.log('[PASS] PDF Patcher 7: Pitch/Harmony, Synths/Generators, 12-String/Nashville/Wes/BassBlast, & Bi-Amp/Combi-Band/Multiband recipes')
+
+  // ── Verify PDF Patcher 8 (Final): Complete Bass Processing Suite & Full 35-Section Playbook Audit ──
+  const bassBiAmpPlaybook = selectRelevantPlaybookGuidance(
+    'Build a Main Squeeze Ampeg SVT-4 Pro bass bi-amp preset with Big Growl and Eight-String Bass',
+    false
+  )
+  const bassFunkStereoPlaybook = selectRelevantPlaybookGuidance(
+    'Create a Funk Filter and Dancing Highs stereo octave bass patch with Woody Blue Acoustic 360 and Hollow Bass',
+    false
+  )
+  const crossSpanPlaybook = selectRelevantPlaybookGuidance(
+    'Combine an EBow Feedbacker swell into DyTronics Trinity Chorus and Eight-String Bass',
+    false
+  )
+  assert(
+    bassBiAmpPlaybook.includes('33. Bass Amps, Cabs, Main Squeeze 3-Band Comp, Vibrato & Virtual Slides') &&
+      bassBiAmpPlaybook.includes('34. Bass Crossover Bi-Amping, Studio DI High-Limiting, Big Growl & Mono-Safe Stereo Bass Recipes') &&
+      bassBiAmpPlaybook.includes('35. Eight-String Bass, Funk/Rhythmic Filters & 4-Path Stereo High-Band Bass Recipes') &&
+      bassFunkStereoPlaybook.includes('33. Bass Amps, Cabs, Main Squeeze 3-Band Comp, Vibrato & Virtual Slides') &&
+      bassFunkStereoPlaybook.includes('35. Eight-String Bass, Funk/Rhythmic Filters & 4-Path Stereo High-Band Bass Recipes') &&
+      crossSpanPlaybook.includes('1. Feedbacker') &&
+      crossSpanPlaybook.includes('17. Choruses, BBD Vibrato & Trinity') &&
+      crossSpanPlaybook.includes('35. Eight-String Bass'),
+    'Expected PDF Patcher 8 playbook sections (#33..#35) and full 1..35 cross-playbook retrieval to match cleanly'
+  )
+
+  const svtHits = searchModels('Ampeg SVT-4 Pro', undefined, false, '1.3.3.1').map((m) => m.model)
+  const b15Hits = searchModels('Ampeg B-15 Portaflex', undefined, false, '1.3.3.1').map((m) => m.model)
+  const ac360Hits = searchModels('Woody Blue', undefined, false, '1.3.3.1').map((m) => m.model)
+  const gkHits = searchModels('GK 800RB', undefined, false, '1.3.3.1').map((m) => m.model)
+  const aguilarHits = searchModels('Aguilar DB 751', undefined, false, '1.3.3.1').map((m) => m.model)
+  assert(
+    svtHits.includes('HD2_AmpSVT4Pro') &&
+      b15Hits.includes('Agoura_AmpAmpegB15NF66') &&
+      ac360Hits.includes('HD2_AmpWoodyBlue') &&
+      gkHits.includes('HD2_AmpGCougar800') &&
+      aguilarHits.includes('HD2_AmpAgua51'),
+    `Expected GEAR_SYNONYM_MAP to resolve SVT-4 Pro -> HD2_AmpSVT4Pro, B-15 -> Agoura_AmpAmpegB15NF66, Woody Blue -> HD2_AmpWoodyBlue, GK 800RB -> HD2_AmpGCougar800, & Aguilar -> HD2_AmpAgua51`
+  )
+
+  const mainSqueezeClamped = validateAndClampParams('HX2_Compressor3BandCompMono', {
+    'LoXFreq': 200,
+    'HiXFreq': 1500,
+    'Attack': 0.07,
+    'HiThresh': 0,
+    'HiGain': 5,
+  })
+  const bassXoverPref = parseRequestedWdwSplitPreference(
+    'Build a bi-amp bass preset using a Crossover Split at 190 Hz on Path 1 keeping clean sub lows on Path 1A and distorted highs on Path 1B'
+  )
+  const bassXoverNoPath1 = parseRequestedWdwSplitPreference(
+    'Build a bi-amp bass preset using a Crossover Split at 190 Hz keeping clean sub lows on Path 1A and distorted highs on Path 1B'
+  )
+  const activeBassPref = bassXoverNoPath1.flow0SplitModelId ? bassXoverNoPath1 : bassXoverPref
+  assert(
+    Math.abs(Number(mainSqueezeClamped['Lo X Freq'] ?? -999) - 200) < 1e-3 &&
+      Math.abs(Number(mainSqueezeClamped['Hi X Freq'] ?? -999) - 1500) < 1e-3 &&
+      Math.abs(Number(mainSqueezeClamped['Hi Thresh'] ?? -999) - 0) < 1e-3 &&
+      Math.abs(Number(mainSqueezeClamped['Hi Gain'] ?? -999) - 5) < 1e-3 &&
+      activeBassPref.flow0SplitModelId === 'P35_AppDSPSplitXOver' &&
+      activeBassPref.flow0SplitParams?.Frequency === 190 &&
+      activeBassPref.flow0SplitParams?.Reverse === true,
+    `Expected Main Squeeze 3-Band Comp bass settings (${JSON.stringify(mainSqueezeClamped)}) & 190Hz Reverse:true Bass XOver (${JSON.stringify(activeBassPref)})`
+  )
+  console.log('[PASS] PDF Patcher 8 (Final): Complete Bass Processing Suite (Main Squeeze, 190Hz XOver, 8-String, Funk/Dancing Highs) & full 35-section playbook audit')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 
