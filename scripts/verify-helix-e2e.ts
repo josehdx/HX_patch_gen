@@ -33,6 +33,8 @@ import {
   userRequestsSymmetricWhammyBar,
   userRequestsWhammyDryStart,
   validateAndClampParams,
+  getSafeDelayFeedbackCeiling,
+  userRequestsPhaseInvertedRecipe,
 } from '../lib/server/helix-catalog'
 import {
   analyzeDuplicateTargetIntent,
@@ -5760,6 +5762,177 @@ async function main() {
     `Expected Amp>Cab Link + Cab>Cab Link -> 1x10USPrincessWithPan on both slots, 5 unconstrained cabs on Path 1A, & Section 27 playbook match`
   )
   console.log('[PASS] Single/Dual Cab & Cab IR Architecture Rules (in-place 1<->2 slot/NO CAB, Auto Delay, 0.25" Distance, Angle, IR Polarity, Amp/Cab Link, & Pre-3.50 Hybrid Cabs)')
+
+
+  // Stage 4 Audit: Cosmos Echo <=0.48, Ubiquitous Vibe/Dynamix/Asheville/Rotary/HardGate couplings,
+  // Dynamic Split Reverse inference, intentional B Polarity phase recipes, & Playbook Vintage Digital V2 IDs
+  assert(
+    getSafeDelayFeedbackCeiling('HD2_DelayCosmosEchoStereo') === 0.48 &&
+      getSafeDelayFeedbackCeiling('HD2_DelaySimpleDelayStereo') === 0.85,
+    'Expected Cosmos Echo safe feedback ceiling 0.48 and standard delay ceiling 0.85'
+  )
+
+  const vibeVibratoClamped = validateAndClampParams('HD2_PhaserUbiquitousVibeStereo', {
+    Mode: 'Vibrato',
+  })
+  assert(
+    (vibeVibratoClamped.Mode === 1 || vibeVibratoClamped.Mode === true) &&
+      vibeVibratoClamped.Mix === 1,
+    `Expected Ubiquitous Vibe Mode=Vibrato to auto-couple Mix=1 (got ${JSON.stringify(vibeVibratoClamped)})`
+  )
+
+  const dynamixSilentTrap = validateAndClampParams('HD2_FlangerDynamixFlangerStereo', {
+    Mix: 1,
+  })
+  assert(
+    typeof dynamixSilentTrap.Phasing === 'number' && dynamixSilentTrap.Phasing !== 0,
+    `Expected Dynamix Flanger Mix=1 to avoid silent Phasing=0 (got ${JSON.stringify(dynamixSilentTrap)})`
+  )
+
+  const ashevillePatternMode = validateAndClampParams('HD2_FilterAshevillePattrnStereo', {
+    Pattern: 5,
+  })
+  const ashevilleLfoMode = validateAndClampParams('HD2_FilterAshevillePattrnStereo', {
+    LFO: 0.6,
+  })
+  assert(
+    ashevillePatternMode.Pattern === 5 &&
+      ashevillePatternMode.LFO === 0 &&
+      ashevilleLfoMode.Pattern === 0 &&
+      typeof ashevilleLfoMode.LFO === 'number' &&
+      ashevilleLfoMode.LFO > 0,
+    `Expected Asheville Pattrn Pattern<->LFO mutual exclusion (pattern=${JSON.stringify(ashevillePatternMode)}, lfo=${JSON.stringify(ashevilleLfoMode)})`
+  )
+
+  const rotary145Fast = validateAndClampParams('HD2_Rotary145RotaryStereo', { Speed: 0.72 })
+  const rotaryVibeSlow = validateAndClampParams('HD2_RotaryVibeRotaryStereo', { Speed: 0.25 })
+  assert(
+    rotary145Fast.Speed === true &&
+      typeof rotary145Fast.FastSpeed === 'number' &&
+      Math.abs(rotary145Fast.FastSpeed - 0.72) < 0.01 &&
+      (rotaryVibeSlow.Speed === 0 || rotaryVibeSlow.Speed === false) &&
+      typeof rotaryVibeSlow.SlowSpeed === 'number' &&
+      Math.abs(rotaryVibeSlow.SlowSpeed - 0.25) < 0.01,
+    `Expected 145 & Vibe Rotary float Speed mapping (145=${JSON.stringify(rotary145Fast)}, vibe=${JSON.stringify(rotaryVibeSlow)})`
+  )
+
+  const hardGateModel = getModel('HX2_GateHardGateMono')
+  if (hardGateModel) {
+    const hardGateHealed = validateAndClampParams('HX2_GateHardGateMono', {
+      OpenThreshold: -45,
+      CloseThreshold: -30,
+    })
+    assert(
+      typeof hardGateHealed.OpenThreshold === 'number' &&
+        typeof hardGateHealed.CloseThreshold === 'number' &&
+        hardGateHealed.CloseThreshold <= hardGateHealed.OpenThreshold,
+      `Expected Hard Gate CloseThreshold <= OpenThreshold hysteresis (got ${JSON.stringify(hardGateHealed)})`
+    )
+  }
+
+  const dynSplitRev = parseRequestedWdwSplitPreference(
+    'Use a Dynamic Split at -28 dB routing loud peaks to Path A and quiet playing to Path B'
+  )
+  assert(
+    dynSplitRev.flow0SplitModelId === 'P35_AppDSPSplitDyn' &&
+      dynSplitRev.flow0SplitParams?.Reverse === true,
+    `Expected Split Dynamic Reverse=true inference (got ${JSON.stringify(dynSplitRev)})`
+  )
+
+  assert(
+    userRequestsPhaseInvertedRecipe('Build a Blooming Reverb with parallel inverted decay') === true &&
+      userRequestsPhaseInvertedRecipe('Build a Wild Lezlies dual rotary rig') === true &&
+      userRequestsPhaseInvertedRecipe('Standard clean Fender Deluxe preset') === false,
+    'Expected userRequestsPhaseInvertedRecipe to match intentional phase-cancellation recipes only'
+  )
+
+  // Verify Cosmos Echo feedback capping (<=0.48) + intentional B Polarity preservation in applyModifyHelixTemplate
+  const parallelBaseRes = encodeHspPreset({
+    name: 'Audit Parallel Base',
+    tempo: 112,
+    flows: [
+      {
+        blocks: [
+          { modelId: 'Agoura_AmpBritPlexi', type: 'amp' },
+          { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab' },
+          { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+          { modelId: 'HD2_DelayCosmosEchoStereo', type: 'fx', path: 0 },
+          { modelId: 'HD2_ReverbDoubleTankStereo', type: 'fx', path: 1 },
+          { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+        ],
+      },
+    ],
+  })
+  assert(parallelBaseRes.ok && parallelBaseRes.document, 'Expected parallel base fixture to encode cleanly')
+  const cosmosKey = Object.entries(parallelBaseRes.document!.preset.flow[0]).find(
+    ([, b]) => b.slot?.[0]?.model === 'HD2_DelayCosmosEchoStereo'
+  )?.[0]
+  const joinKeyAudit = Object.entries(parallelBaseRes.document!.preset.flow[0]).find(
+    ([, b]) => b.type === 'join'
+  )?.[0]
+  assert(Boolean(cosmosKey && joinKeyAudit), 'Expected Cosmos Echo & Join keys in parallel base fixture')
+
+  let bloomModHsp: HspResult | undefined
+  const bloomModRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: cosmosKey!, params: { Feedback: 0.72 } },
+        { flowIndex: 0, blockKey: joinKeyAudit!, params: { 'B Polarity': true } },
+      ],
+    },
+    {
+      currentPresetDocument: parallelBaseRes.document!,
+      lockStructure: false,
+      provider: 'local',
+      latestUserMessage: 'Dial in a Blooming Reverb with rich Cosmos Echo repeats',
+    },
+    (hsp) => {
+      bloomModHsp = hsp
+    }
+  )
+  const cosmosFbAfter = bloomModHsp?.document?.preset.flow[0]?.[cosmosKey!]?.slot?.[0]?.params?.Feedback?.value
+  const joinPolBloom = bloomModHsp?.document?.preset.flow[0]?.[joinKeyAudit!]?.slot?.[0]?.params?.['B Polarity']?.value
+  assert(
+    bloomModRes.ok === true &&
+      typeof cosmosFbAfter === 'number' &&
+      cosmosFbAfter <= 0.48 &&
+      joinPolBloom === true,
+    `Expected Cosmos Echo Feedback <= 0.48 (${String(cosmosFbAfter)}) and Blooming Reverb B Polarity=true (${String(joinPolBloom)})`
+  )
+
+  let normalModHsp: HspResult | undefined
+  applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: joinKeyAudit!, params: { 'B Polarity': true } }],
+    },
+    {
+      currentPresetDocument: parallelBaseRes.document!,
+      lockStructure: false,
+      provider: 'local',
+      latestUserMessage: 'Make the delay repeats warmer on this rock rig',
+    },
+    (hsp) => {
+      normalModHsp = hsp
+    }
+  )
+  const joinPolNormal = normalModHsp?.document?.preset.flow[0]?.[joinKeyAudit!]?.slot?.[0]?.params?.['B Polarity']?.value
+  assert(
+    joinPolNormal === false,
+    `Expected unrequested B Polarity=true to stay Normal (false) on standard rock rig (got ${String(joinPolNormal)})`
+  )
+
+  const doubleTakeHits = searchModels('double take', undefined, true)
+  const playbookDiskText = fs.readFileSync(
+    path.join(process.cwd(), 'docs', 'preset_effect_couplings_and_recipes.md'),
+    'utf8'
+  )
+  assert(
+    doubleTakeHits.some((m) => m.model === 'HD2_DelayDoubleDoubleStereo') &&
+      playbookDiskText.includes('HD2_DelayVintageDigitalMonoV2') &&
+      playbookDiskText.includes('HD2_DelayVintageDigitalStereoV2'),
+    'Expected double take search hit (HD2_DelayDoubleDoubleStereo) & verified Vintage Digital V2 IDs in Playbook'
+  )
+  console.log('[PASS] Stage 4 Audit: Cosmos Echo <=0.48, UbiquitousVibe/Dynamix/Asheville/Rotary/HardGate couplings, SplitDyn Reverse, & Phase-Recipe Polarity')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

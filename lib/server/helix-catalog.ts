@@ -990,6 +990,28 @@ export function userExplicitlyRequestsDelayOscillation(userText: string): boolea
 }
 
 /**
+ * Returns the maximum musical (non-runaway) delay feedback ratio for a model.
+ * Cosmos Echo (RE-201 tape loop) enters self-oscillation around 0.50, whereas standard delays
+ * stay controllable up to 0.85.
+ */
+export function getSafeDelayFeedbackCeiling(modelId: string): number {
+  if (/CosmosEcho/i.test(modelId)) return 0.48
+  return 0.85
+}
+
+/**
+ * True when the user requests a tone recipe that intentionally relies on 180-degree parallel
+ * phase cancellation at Merge/Join (`B Polarity: true`), such as Blooming Reverb, Through-Zero
+ * Auto Flanger, Wild Lezlies, Talk Box, Customizable DIY Wah, or 1,640 Phase-Inverted Cabs.
+ */
+export function userRequestsPhaseInvertedRecipe(userText: string): boolean {
+  if (!userText || !userText.trim()) return false
+  return /\b(?:bloom(?:ing)?\s+reverb|through[-\s]*zero(?:\s+auto)?\s*flang|thru0\s*autoflange|wild\s+lezl(?:ie|ey)s?|talk\s*box|talkbox|customizable\s+(?:diy\s+)?wah|diy\s+wah|1,?640\s+cabs?|phase[-\s]*inverted\s+cabs?)\b/i.test(
+    userText
+  )
+}
+
+/**
  * Maps an `Agoura_Amp*` or `HD2_Amp*` head to its family-matched verified `HD2_CabMicIr_*WithPan` cab.
  */
 export function resolveMatchingDefaultCabForAmp(
@@ -1238,9 +1260,7 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['a/da flanger', 'ada flanger'], ['harmonicflanger']],
   [['leslie', 'vibratone', 'rotary speaker'], ['122rotary', '145rotary', 'viberotary']],
   [['tape saturation', 'studer', 'ampex', 'reel to reel', 'retro reel'], ['retroreel']],
-  [['double tracker', 'mimiq', 'double take'], ['doubletake', 'chorus']],
-  [['phase 90'], ['script']],
-  [['uni-vibe', 'univibe'], ['ubiquitous']],
+  [['double tracker', 'mimiq', 'double take', 'adt'], ['doubledouble', 'doubletake', 'chorus']],
   [['spring', 'flint'], ['spring']],
   [['la-2a', 'dynacomp'], ['lastudio', 'redsqueeze', 'rochester']],
   [['acoustic sim', 'acoustic guitar', 'acoustic simulator', 'piezo', 'jumbo'], ['acousgtrsim']],
@@ -1377,6 +1397,7 @@ const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'spread',
   'crossfeed',
   'wowflutter',
+  'phasing',
 ])
 
 export function isNormalizedContinuousParam(
@@ -2708,7 +2729,7 @@ export function reconcileTimeEffectParams(
       }
     }
 
-    // Normalize Chorus/Tremolo vs Vibrato string labels on boolean Mode switches
+    // Normalize Chorus/Tremolo vs Vibrato string labels on boolean or integer Mode switches
     if (
       /(?:70sChorus|PlastiChorus|UbiquitousVibe|60sBiasTrem)/i.test(model.model) &&
       'Mode' in paramsSchema &&
@@ -2718,6 +2739,9 @@ export function reconcileTimeEffectParams(
       if (paramsSchema.Mode.valueType === 'boolean') {
         if (mLow === 'vibrato') out.Mode = true
         else if (mLow === 'chorus' || mLow === 'tremolo') out.Mode = false
+      } else if (paramsSchema.Mode.valueType === 'integer') {
+        if (mLow === 'vibrato') out.Mode = 1
+        else if (mLow === 'chorus' || mLow === 'tremolo') out.Mode = 0
       }
     }
 
@@ -2745,8 +2769,9 @@ export function reconcileTimeEffectParams(
       }
     }
 
-    // Coupling 2: 70s Chorus & PlastiChorus — Vibrato mode requires Mix=1.0 & Spread=0.0 for mono-safe pitch vibrato
-    if (/(?:70sChorus|PlastiChorus)/i.test(model.model) && 'Mode' in out) {
+    // Coupling 2: 70s Chorus, PlastiChorus & Ubiquitous Vibe — Vibrato mode requires Mix=1.0
+    // (and Spread=0.0 on stereo 70s Chorus / PlastiChorus for mono-safe pitch vibrato)
+    if (/(?:70sChorus|PlastiChorus|UbiquitousVibe)/i.test(model.model) && 'Mode' in out) {
       const rawMode = out.Mode
       const isVibratoMode =
         rawMode === true ||
@@ -2758,7 +2783,11 @@ export function reconcileTimeEffectParams(
         if (!('Mix' in inputParams) && 'Mix' in paramsSchema) {
           out.Mix = 1
         }
-        if (!('Spread' in inputParams) && 'Spread' in paramsSchema) {
+        if (
+          /(?:70sChorus|PlastiChorus)/i.test(model.model) &&
+          !('Spread' in inputParams) &&
+          'Spread' in paramsSchema
+        ) {
           out.Spread = 0
         }
       }
@@ -2766,18 +2795,37 @@ export function reconcileTimeEffectParams(
 
     // Coupling 3: Dynamix Flanger — Phasing=0 at Mix=1.0 mutes audio, and EnvLag=0 re-triggers as 100ms
     if (/DynamixFlanger/i.test(model.model)) {
-      if (
-        'Phasing' in paramsSchema &&
-        !('Phasing' in inputParams) &&
-        Number(out.Mix) >= 0.99 &&
-        Number(out.Phasing) === 0
-      ) {
-        const pMin = typeof paramsSchema.Phasing.min === 'number' ? paramsSchema.Phasing.min : -10
-        out.Phasing = pMin < -1 ? -4 : -0.4
+      const rawMixNum = Number(out.Mix)
+      const normMix =
+        Number.isFinite(rawMixNum) && rawMixNum > 1 && rawMixNum <= 100
+          ? rawMixNum / 100
+          : rawMixNum
+      if ('Phasing' in paramsSchema && Number.isFinite(normMix) && normMix >= 0.99) {
+        const effPhasing =
+          out.Phasing !== undefined
+            ? Number(out.Phasing)
+            : typeof paramsSchema.Phasing.sampleValue === 'number'
+              ? paramsSchema.Phasing.sampleValue
+              : 0
+        if (Number.isFinite(effPhasing) && effPhasing === 0) {
+          const { minBound } = resolveNumericBounds('Phasing', paramsSchema.Phasing, model)
+          out.Phasing = typeof minBound === 'number' && minBound < -1 ? -4 : -0.4
+        }
       }
-      if ('EnvLag' in paramsSchema && Number(out.EnvLag) === 0 && ('EnvLag' in inputParams || 'Env Lag' in inputParams)) {
-        const eMax = typeof paramsSchema.EnvLag.max === 'number' ? paramsSchema.EnvLag.max : 0.1
-        out.EnvLag = eMax <= 1 ? 0.0001 : 0.1
+      if ('EnvLag' in paramsSchema) {
+        const ctrlStr = String(out.ControlSelect ?? '').trim().toLowerCase()
+        const isEnvMode = ctrlStr === 'envelope' || out.ControlSelect === 1
+        const explicitZeroLag =
+          ('EnvLag' in inputParams || 'Env Lag' in inputParams) && Number(out.EnvLag) === 0
+        const defaultZeroLagInEnv =
+          isEnvMode &&
+          !('EnvLag' in inputParams) &&
+          !('Env Lag' in inputParams) &&
+          Number(paramsSchema.EnvLag.sampleValue ?? 0) === 0
+        if (explicitZeroLag || defaultZeroLagInEnv) {
+          const { maxBound } = resolveNumericBounds('EnvLag', paramsSchema.EnvLag, model)
+          out.EnvLag = typeof maxBound === 'number' && maxBound <= 1 ? 0.0001 : 0.1
+        }
       }
     }
   }
@@ -2883,12 +2931,17 @@ export function reconcileTimeEffectParams(
       out.TempoSync2 = true
     }
     // Glitch Delay coupling: Interval1/Interval2 produce zero pitch jumps while Pitch probability is 0
-    if (/GlitchDelay/i.test(model.model) && 'Pitch' in paramsSchema && !('Pitch' in inputParams)) {
+    if (
+      /(?:GlitchDelay|DelayGlitch)/i.test(model.model) &&
+      'Pitch' in paramsSchema &&
+      !('Pitch' in inputParams)
+    ) {
       const hasExplicitInterval =
         (('Interval1' in inputParams || 'Interval 1' in inputParams) && Number(out.Interval1 ?? 0) !== 0) ||
         (('Interval2' in inputParams || 'Interval 2' in inputParams) && Number(out.Interval2 ?? 0) !== 0)
       if (hasExplicitInterval && Number(out['Pitch'] ?? 0) === 0) {
-        out['Pitch'] = 0.35
+        const { maxBound } = resolveNumericBounds('Pitch', paramsSchema['Pitch'], model)
+        out['Pitch'] = typeof maxBound === 'number' && maxBound > 2 ? 35 : 0.35
       }
     }
   }
@@ -2973,6 +3026,35 @@ export function reconcileTimeEffectParams(
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
         out[toKey] = out[fromKey]
         delete out[fromKey]
+      }
+    }
+
+    // Asheville Pattrn coupling: Pattern Sequencer and LFO modes are mutually exclusive
+    if (/AshevillePattrn/i.test(model.model)) {
+      const patternKey = 'Pattern' in paramsSchema ? 'Pattern' : undefined
+      const lfoKey =
+        'LFO' in paramsSchema
+          ? 'LFO'
+          : 'LFORate' in paramsSchema
+            ? 'LFORate'
+            : undefined
+      if (patternKey && lfoKey) {
+        const isActiveVal = (v: unknown): boolean => {
+          if (v === undefined || v === null || v === false) return false
+          if (typeof v === 'number') return Number.isFinite(v) && v > 0
+          if (typeof v === 'string') {
+            const s = v.trim().toLowerCase()
+            return Boolean(s && s !== 'off' && s !== '0' && s !== 'none')
+          }
+          return true
+        }
+        const callerSetPattern = patternKey in inputParams
+        const callerSetLfo = lfoKey in inputParams
+        if (callerSetPattern && !callerSetLfo && isActiveVal(out[patternKey])) {
+          out[lfoKey] = paramsSchema[lfoKey].valueType === 'boolean' ? false : 0
+        } else if (callerSetLfo && !callerSetPattern && isActiveVal(out[lfoKey])) {
+          out[patternKey] = paramsSchema[patternKey].valueType === 'boolean' ? false : 0
+        }
       }
     }
   }
@@ -3169,6 +3251,46 @@ export function validateAndClampParams(
   }
 
   const normalizedRawParams = reconcileTimeEffectParams(model, rawParams)
+  if (
+    /^HD2_Rotary(?:122Rotary|145Rotary|VibeRotary)/i.test(model.model) &&
+    (model.params.Speed?.valueType === 'boolean' || model.params.Speed?.valueType === 'integer') &&
+    typeof normalizedRawParams.Speed === 'number' &&
+    Number.isFinite(normalizedRawParams.Speed)
+  ) {
+    const speedIsBool = model.params.Speed?.valueType === 'boolean'
+    const rawSpd = normalizedRawParams.Speed
+    if (rawSpd === 0 || rawSpd === 1) {
+      normalizedRawParams.Speed = speedIsBool ? rawSpd === 1 : rawSpd
+    } else {
+      const normSpd =
+        rawSpd > 10 && rawSpd <= 100
+          ? Number((rawSpd / 100).toFixed(4))
+          : rawSpd > 1 && rawSpd <= 10
+            ? Number((rawSpd / 10).toFixed(4))
+            : Math.max(0, Math.min(1, rawSpd))
+      const isFast = normSpd >= 0.5
+      if (isFast && 'FastSpeed' in model.params && normalizedRawParams.FastSpeed === undefined) {
+        normalizedRawParams.FastSpeed = normSpd
+      } else if (!isFast && 'SlowSpeed' in model.params && normalizedRawParams.SlowSpeed === undefined) {
+        normalizedRawParams.SlowSpeed = normSpd
+      }
+      normalizedRawParams.Speed = speedIsBool ? isFast : isFast ? 1 : 0
+      if (
+        'TempoSync1' in model.params &&
+        normalizedRawParams.TempoSync1 === undefined &&
+        normalizedRawParams.SyncSelect1 === undefined
+      ) {
+        normalizedRawParams.TempoSync1 = false
+      }
+      if (
+        'TempoSync2' in model.params &&
+        normalizedRawParams.TempoSync2 === undefined &&
+        normalizedRawParams.SyncSelect2 === undefined
+      ) {
+        normalizedRawParams.TempoSync2 = false
+      }
+    }
+  }
   const isCab = model.type === 'cab' || model.category === 'cab'
   const isDelay = model.type === 'delay' || model.category === 'delay'
 
@@ -3441,6 +3563,27 @@ export function validateAndClampParams(
     }
 
     out[paramName] = num
+  }
+
+  // Hard Gate & Bitcrusher gate hysteresis invariant: Close threshold must never exceed Open threshold
+  for (const [openKey, closeKey] of [
+    ['OpenThreshold', 'CloseThreshold'],
+    ['Open', 'Close'],
+  ] as const) {
+    if (
+      openKey in out &&
+      closeKey in out &&
+      typeof out[openKey] === 'number' &&
+      typeof out[closeKey] === 'number' &&
+      (out[closeKey] as number) > (out[openKey] as number)
+    ) {
+      const { minBound } = resolveNumericBounds(closeKey, model.params[closeKey], model)
+      const targetClose = (out[openKey] as number) - 4
+      out[closeKey] =
+        typeof minBound === 'number' && Number.isFinite(minBound)
+          ? Math.max(minBound, Number(targetClose.toFixed(2)))
+          : Number(targetClose.toFixed(2))
+    }
   }
 
   return out

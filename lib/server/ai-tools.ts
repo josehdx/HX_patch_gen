@@ -19,6 +19,8 @@ import {
   isOverdriveTightenerPedal,
   isUnsupportedHardwareLoopOrLooperModel,
   userExplicitlyRequestsDelayOscillation,
+  getSafeDelayFeedbackCeiling,
+  userRequestsPhaseInvertedRecipe,
   isBassAmpModel,
   isBassCabModel,
   isFreeRunningOscillatorModel,
@@ -988,7 +990,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
     - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
     - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
-    - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab.
+    - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` (\`<= 0.48\` on \`Cosmos Echo\`, which self-oscillates around 50%) unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab. On distorted rigs, place non-poly monophonic harmonizers (\`Twin Harmony\`, \`Simple Pitch\`, \`Dual Pitch\`) **after distortion (between Amp and Cab)** for clean tracking, and route any intentionally requested \`3 Note Generator\` / \`4 OSC Generator\` drone onto a **parallel Path B** branch (\`DryLevel: -60 dB\`).
   - **Never** place a \`*Mono\`, Poly, Preamp, Amp, or Clone block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
 
 ## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
@@ -1007,7 +1009,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 ## Parallel Split, Merge & Official v1.4 Multi-Path Configurations
 - **Split A/B (\`P35_AppDSPSplitAB\`)**: \`RouteTo\` (\`0.0\`..\`1.0\`) balances signal between Path A (\`0.0\`=100% Path A), Even (\`0.5\`=50/50), and Path B (\`1.0\`=100% Path B). On dual-path presets where Path 1B feeds Path 2 (e.g., Path 2 tremolo/rotary/reverb), setting \`RouteTo: 1.0\` sends 100% of signal through Path 2 for full-depth modulation without dry Path 1A bleed, while \`0.5\` blends dry + wet in parallel.
 - **Split Y (\`P35_AppDSPSplitY\`) / Crossover (\`P35_AppDSPSplitXOver\`) / Dynamic (\`P35_AppDSPSplitDyn\`)**: \`Split Y\` has ONLY \`BalanceA\` and \`BalanceB\` (NO \`RouteTo\`). Tune \`Frequency\` (Hz) on Crossover or \`Threshold\`/\`Attack\`/\`Decay\` on Dynamic Split while keeping \`enable: true\`.
-- **Join / Mixer (\`P35_AppDSPJoin\`, UI: Merge) & Stereo Pan Preservation Tip**: Adjust \`A Level\`, \`B Level\`, \`A Pan\`, \`B Pan\`, and \`Level\` (dB) to blend parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase. **Official v1.4 Pan Tip**: When panning a Dual Cab upstream and wanting full L/R stereo preserved through parallel Split/Merge branches, pan Split \`BalanceA/B\` and Merge \`A Pan\` / \`B Pan\` hard Left (\`0.0\`) and hard Right (\`1.0\`). A standalone \`P35_AppDSPJoin\` without an upstream \`Split\` automatically creates a Path B Input block (\`path1InputModelId\`: \`C63_InputHost\` or \`C63_InputNone\` when fed by \`P35_OutputPath2B\`/\`P35_OutputPath2A_B\`).
+- **Join / Mixer (\`P35_AppDSPJoin\`, UI: Merge) & Stereo Pan Preservation Tip**: Adjust \`A Level\`, \`B Level\`, \`A Pan\`, \`B Pan\`, and \`Level\` (dB) to blend parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase or building an intentional phase-cancellation recipe (*Blooming Reverb*, *Through-Zero Auto Flanger*, *Wild Lezlies*, *Talk Box*, *DIY Wah*, or *1,640 Cabs*). **Official v1.4 Pan Tip**: When panning a Dual Cab upstream and wanting full L/R stereo preserved through parallel Split/Merge branches, pan Split \`BalanceA/B\` and Merge \`A Pan\` / \`B Pan\` hard Left (\`0.0\`) and hard Right (\`1.0\`). A standalone \`P35_AppDSPJoin\` without an upstream \`Split\` automatically creates a Path B Input block (\`path1InputModelId\`: \`C63_InputHost\` or \`C63_InputNone\` when fed by \`P35_OutputPath2B\`/\`P35_OutputPath2A_B\`).
 - **4 Independent Inputs / 4 Independent Paths (Gig Performer Multi-Bus Routing)**: Helix Stadium Native exposes 4 stereo input/output bus pairs (8 audio channels) to hosts like Gig Performer. To build up to **4 completely independent stereo paths** (e.g., Guitar 1, Guitar 2, Bass/Acoustic, Vocals/Synth), omit Split/Merge/bridge blocks and configure **Path 1A** (\`flow[0], path: 0\`), **Path 1B** (\`flow[0], path: 1\`), **Path 2A** (\`flow[1], path: 0\`), and **Path 2B** (\`flow[1], path: 1\`) each with \`inputModelId: "C63_InputHost"\` / \`path1InputModelId: "C63_InputHost"\` and \`outputModelId: "C63_OutputHost"\` / \`path1OutputModelId: "C63_OutputHost"\`.
 - **Parallel Dual-Amp into Shared Cab & 1-into-2 Routing**: For two amps in parallel, place \`Split\` -> Amp A on Path A & Amp B on Path B -> \`Merge\` -> shared Cab (1 or 2 slots with individual pan/mic settings), moving post-FX to Path 2A/2B to balance hardware DSP; or omit Merge for **1-into-2 routing** with independent Amp/Cab/FX and separate Path A & Path B Host outputs.
 - **24-Block Serial & 48-Block Super-Serial Path Routing**: To exceed 12 blocks serially on Path 1, place an unmerged \`Split\` at the end of Path 1A (pos 12, giving 11 blocks on 1A + up to 12 blocks on 1B = 23–24 slots) and mute Output 1A (\`P35_OutputNone\` or \`gain: -60 dB\`) so only Output 1B is heard. To reach up to **48** block locations (with **Hardware Compatibility: Off**), set Path 1B's output to \`P35_OutputPath2A\` and repeat the 2A->2B serial extension on Path 2.
@@ -1663,8 +1665,41 @@ export function parseRequestedWdwSplitPreference(text: string): RequestedWdwSpli
       if (atkM) params.Attack = Number((Number(atkM[1]) / 1000).toFixed(4))
       const decM = /\bdecay\s*[:=]?\s*(\d+(?:\.\d+)?)\s*ms\b/i.exec(seg)
       if (decM) params.Decay = Number((Number(decM[1]) / 1000).toFixed(4))
-      if (/\breverse\s*[:=]?\s*(?:on|true)\b/i.test(seg)) params.Reverse = true
-      else if (/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(seg)) params.Reverse = false
+      if (/\breverse\s*[:=]?\s*(?:on|true)\b/i.test(seg)) {
+        params.Reverse = true
+      } else if (/\breverse\s*[:=]?\s*(?:off|false)\b/i.test(seg)) {
+        params.Reverse = false
+      } else {
+        const clauses = clean
+          .split(/[.;,\n]+|\b(?:and|while|whereas)\b/i)
+          .map((c) => c.trim())
+          .filter(Boolean)
+        const loudRe = /\b(?:loud(?:er)?|hard(?:er)?|heavy|peaks?|transients?|above\s+(?:the\s+)?threshold|dig(?:ging)?\s+in)\b/i
+        const quietRe = /\b(?:quiet(?:er)?|soft(?:er)?|light(?:er)?|gentle|below\s+(?:the\s+)?threshold)\b/i
+        const pathARe = /\bpath\s*(?:[12]?a)\b/i
+        const pathBRe = /\bpath\s*(?:[12]?b)\b/i
+        let loudOnPathA = false
+        let quietOnPathB = false
+        let quietOnPathA = false
+        let loudOnPathB = false
+        for (const cl of clauses) {
+          const hasA = pathARe.test(cl)
+          const hasB = pathBRe.test(cl)
+          if (hasA === hasB) continue
+          const hasLoud = loudRe.test(cl)
+          const hasQuiet = quietRe.test(cl)
+          if (hasA) {
+            if (hasLoud && !hasQuiet) loudOnPathA = true
+            else if (hasQuiet && !hasLoud) quietOnPathA = true
+          } else {
+            if (hasQuiet && !hasLoud) quietOnPathB = true
+            else if (hasLoud && !hasQuiet) loudOnPathB = true
+          }
+        }
+        if ((loudOnPathA || quietOnPathB) && !(quietOnPathA || loudOnPathB)) {
+          params.Reverse = true
+        }
+      }
       return { modelId: 'P35_AppDSPSplitDyn', ...(Object.keys(params).length ? { params } : {}) }
     }
     if (/\b(?:P35_AppDSPSplitAB|split\s*>?\s*a\s*\/\s*b)\b/i.test(seg)) {
@@ -2675,6 +2710,20 @@ export function applyModifyHelixTemplate(
     const clamped = validateAndClampParams(modelId, mergedRaw)
     if (modelId.includes('Delay') && typeof clamped.Headroom === 'number' && clamped.Headroom < 0) {
       clamped.Headroom = 0
+    }
+    if (
+      mEntry?.category === 'delay' &&
+      !userExplicitlyRequestsDelayOscillation(joinUserIntentText)
+    ) {
+      const fbCeiling = getSafeDelayFeedbackCeiling(modelId)
+      for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB', 'LFeedback', 'RFeedback'] as const) {
+        if (typeof clamped[fbKey] === 'number' && (clamped[fbKey] as number) > fbCeiling) {
+          clamped[fbKey] = fbCeiling
+          warnings.push(
+            `Capped ${fbKey} to ${fbCeiling} on inserted ${modelId} to prevent runaway delay self-oscillation.`
+          )
+        }
+      }
     }
     const out: Record<string, HspParamValue> = {}
     for (const [k, v] of Object.entries(clamped)) {
@@ -4033,9 +4082,9 @@ export function applyModifyHelixTemplate(
   const userExplicitlyMentionsCabPan = /\b(pan|panned|panning|center|mono\s+cab)\b/i.test(
     strippedLatestUserMsg
   )
-  const userExplicitlyMentionsPolarity = /\b(polarity|phase|invert|inverted|out\s+of\s+phase)\b/i.test(
-    strippedLatestUserMsg
-  )
+  const userExplicitlyMentionsPolarity =
+    /\b(polarity|phase|invert|inverted|out\s+of\s+phase)\b/i.test(recentUserIntentText) ||
+    userRequestsPhaseInvertedRecipe(recentUserIntentText)
   const userExplicitlyWantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserIntentText)
   const userExplicitlyWantsWhammyDryStart = userRequestsWhammyDryStart(recentUserIntentText)
   const userExplicitlyWantsWdw = userRequestsWdwTopology(recentUserIntentText)
@@ -4965,31 +5014,35 @@ export function applyModifyHelixTemplate(
             }
           }
         }
-        // Rotary 122 float `Speed` guard: `Speed` on HD2_Rotary122* is boolean (false=Slow, true=Fast),
+        // Rotary 122 / 145 / Vibe float `Speed` guard: `Speed` is boolean (false=Slow, true=Fast),
         // while continuous rotor rates live on `SlowSpeed` and `FastSpeed`.
         if (
-          /^HD2_Rotary122Rotary/i.test(targetSlot.model) &&
+          /^HD2_Rotary(?:122Rotary|145Rotary|VibeRotary)/i.test(targetSlot.model) &&
           typeof filteredParams.Speed === 'number' &&
           Number.isFinite(filteredParams.Speed)
         ) {
           const rawSpd = filteredParams.Speed
-          const normSpd =
-            rawSpd > 10 && rawSpd <= 100
-              ? Number((rawSpd / 100).toFixed(4))
-              : rawSpd > 1 && rawSpd <= 10
-                ? Number((rawSpd / 10).toFixed(4))
-                : Math.max(0, Math.min(1, rawSpd))
-          const isFast = normSpd >= 0.5
-          if (isFast && filteredParams.FastSpeed === undefined) {
-            filteredParams.FastSpeed = normSpd
-          } else if (!isFast && filteredParams.SlowSpeed === undefined) {
-            filteredParams.SlowSpeed = normSpd
-          }
-          filteredParams.Speed = isFast
-          if (filteredParams.TempoSync1 === undefined && filteredParams.SyncSelect1 === undefined) {
-            filteredParams.TempoSync1 = false
-            if ('TempoSync2' in modelEntry.params && filteredParams.TempoSync2 === undefined) {
-              filteredParams.TempoSync2 = false
+          if (rawSpd === 0 || rawSpd === 1) {
+            filteredParams.Speed = rawSpd === 1
+          } else {
+            const normSpd =
+              rawSpd > 10 && rawSpd <= 100
+                ? Number((rawSpd / 100).toFixed(4))
+                : rawSpd > 1 && rawSpd <= 10
+                  ? Number((rawSpd / 10).toFixed(4))
+                  : Math.max(0, Math.min(1, rawSpd))
+            const isFast = normSpd >= 0.5
+            if (isFast && filteredParams.FastSpeed === undefined) {
+              filteredParams.FastSpeed = normSpd
+            } else if (!isFast && filteredParams.SlowSpeed === undefined) {
+              filteredParams.SlowSpeed = normSpd
+            }
+            filteredParams.Speed = isFast
+            if (filteredParams.TempoSync1 === undefined && filteredParams.SyncSelect1 === undefined) {
+              filteredParams.TempoSync1 = false
+              if ('TempoSync2' in modelEntry.params && filteredParams.TempoSync2 === undefined) {
+                filteredParams.TempoSync2 = false
+              }
             }
           }
         }
@@ -5115,6 +5168,34 @@ export function applyModifyHelixTemplate(
             warnings.push(
               `Ignored negative dB value (${String(rawNum)}) for normalized 0..1 parameter '${pKey}' on ${flowIdx}:${blockKey} (${targetSlot.model}) to avoid muting; ${keptNote}.`
             )
+          }
+        }
+
+        // Delay feedback ceiling guard (Cosmos Echo self-oscillates around 0.50; standard delays <= 0.85)
+        if (
+          modelEntry.category === 'delay' &&
+          !userExplicitlyRequestsDelayOscillation(recentUserIntentText)
+        ) {
+          const fbCeiling = getSafeDelayFeedbackCeiling(targetSlot.model)
+          for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB', 'LFeedback', 'RFeedback'] as const) {
+            if (!(fbKey in filteredParams)) continue
+            const rawFb =
+              typeof filteredParams[fbKey] === 'number'
+                ? (filteredParams[fbKey] as number)
+                : Number(filteredParams[fbKey])
+            if (!Number.isFinite(rawFb)) continue
+            const normFb =
+              rawFb > 10 && rawFb <= 100
+                ? rawFb / 100
+                : rawFb > 1 && rawFb <= 10
+                  ? rawFb / 10
+                  : rawFb
+            if (normFb > fbCeiling) {
+              filteredParams[fbKey] = fbCeiling
+              warnings.push(
+                `Capped ${fbKey} (${Number(normFb.toFixed(2))} -> ${fbCeiling}) on ${flowIdx}:${blockKey} (${targetSlot.model}) to prevent runaway self-oscillation.`
+              )
+            }
           }
         }
 
@@ -5366,13 +5447,15 @@ export function applyModifyHelixTemplate(
         modelEntry?.category === 'delay' &&
         !userExplicitlyRequestsDelayOscillation(recentUserIntentText)
       ) {
-        for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB']) {
+        const fbCeiling = getSafeDelayFeedbackCeiling(targetSlot.model)
+        const triggerLimit = fbCeiling < 0.85 ? fbCeiling : 0.88
+        for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB', 'LFeedback', 'RFeedback']) {
           if (!(fbKey in filteredParams)) continue
           const fbVal = clamped[fbKey]
-          if (typeof fbVal === 'number' && fbVal > 0.88 && fbVal <= 1) {
-            clamped[fbKey] = 0.85
+          if (typeof fbVal === 'number' && fbVal > triggerLimit && fbVal <= 1) {
+            clamped[fbKey] = fbCeiling
             warnings.push(
-              `Capped delay ${fbKey} to 0.85 (85%) on ${flowIdx}:${blockKey} to prevent runaway self-oscillation (specify "self-oscillating / 100% feedback" to override).`
+              `Capped delay ${fbKey} to ${fbCeiling} on ${flowIdx}:${blockKey} (${targetSlot.model}) to prevent runaway self-oscillation (specify "self-oscillating / 100% feedback" to override).`
             )
           }
         }

@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.42] — 2026-12-14
+### Changed
+- Automated pre-commit version bump covering `docs/preset_effect_couplings_and_recipes.md`, `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.41] — 2026-12-14
 ### Changed
 - Automated pre-commit version bump covering `docs/preset_effect_couplings_and_recipes.md`, `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts`, `lib/server/hsp-decoder.ts`, `lib/server/hsp-encoder.ts`, `scripts/verify-helix-e2e.ts`.
