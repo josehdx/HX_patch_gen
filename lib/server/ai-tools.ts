@@ -6553,20 +6553,22 @@ export function enforceStage4ToneSafetyOnFlows(
       }
     }
 
-    // 4D-1: Cap runaway delay self-oscillation (Feedback > 0.88 -> 0.85) unless explicitly requested
+    // 4D-1: Cap runaway delay self-oscillation using per-model safe ceiling (CosmosEcho <= 0.48, others <= 0.85)
     if (!allowDelayOsc) {
       for (const blk of fl.blocks) {
         if (!blk || typeof blk.modelId !== 'string' || !blk.params) continue
         const dlyEntry = getModel(blk.modelId)
         if (!dlyEntry || dlyEntry.category !== 'delay') continue
+        const fbCeiling = getSafeDelayFeedbackCeiling(blk.modelId)
+        const triggerLimit = fbCeiling < 0.85 ? fbCeiling : 0.88
         const dp = blk.params as Record<string, number | boolean | string>
-        for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB']) {
+        for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB', 'LFeedback', 'RFeedback']) {
           if (!(fbKey in dlyEntry.params) || !(fbKey in dp)) continue
           const normFb = toNormKnob(dp[fbKey])
-          if (normFb !== undefined && normFb > 0.88) {
-            dp[fbKey] = 0.85
+          if (normFb !== undefined && normFb > triggerLimit) {
+            dp[fbKey] = fbCeiling
             warnings.push(
-              `Capped "${blk.modelId}" ${fbKey} to 0.85 (85%) to prevent runaway self-oscillation (specify "self-oscillating / 100% feedback" to override).`
+              `Capped "${blk.modelId}" ${fbKey} to ${fbCeiling} to prevent runaway self-oscillation (specify "self-oscillating / 100% feedback" to override).`
             )
           }
         }
@@ -6935,6 +6937,157 @@ export function enforceStage4ToneSafetyOnFlows(
       firstF1.params = { Mix: 0.28, Decay: 1.8, LowCut: 120, HighCut: 6500, Trails: true }
       warnings.push(
         `Replaced duplicate cascaded "${prevModel}" on Path 2A with "VIC_DynPlateStereo" (deduplicated serial cross-flow delay into Delay -> Plate Reverb).`
+      )
+    }
+  }
+
+  // [hx-patch-stage1-routing-safety]
+  // 4D-5a: Sanitize invalid flow input/output endpoint model IDs (e.g. Case 2 Cab placed in outputModelId)
+  for (let fi = 0; fi < spec.flows.length; fi++) {
+    const fl = spec.flows[fi]
+    if (!fl) continue
+    if (fl.outputModelId) {
+      const normOut = normalizeRoutingModelAlias(String(fl.outputModelId))
+      if (!/^(?:C63|P35)_Output/i.test(normOut)) {
+        warnings.push(
+          `Replaced invalid outputModelId "${fl.outputModelId}" on flows[${fi}] with "C63_OutputHost" (only C63_Output*/P35_Output* models are valid output endpoints).`
+        )
+        fl.outputModelId = 'C63_OutputHost'
+      }
+    }
+    if (fl.path1OutputModelId) {
+      const normP1Out = normalizeRoutingModelAlias(String(fl.path1OutputModelId))
+      if (!/^(?:C63|P35)_Output/i.test(normP1Out)) {
+        warnings.push(
+          `Removed invalid path1OutputModelId "${fl.path1OutputModelId}" on flows[${fi}].`
+        )
+        delete fl.path1OutputModelId
+      }
+    }
+    if (fl.inputModelId) {
+      const normIn = normalizeRoutingModelAlias(String(fl.inputModelId))
+      if (!/^(?:C63|P35)_Input/i.test(normIn)) {
+        const fallbackIn = fi === 0 ? 'C63_InputHost' : 'C63_InputNone'
+        warnings.push(
+          `Replaced invalid inputModelId "${fl.inputModelId}" on flows[${fi}] with "${fallbackIn}".`
+        )
+        fl.inputModelId = fallbackIn
+      }
+    }
+    if (fl.path1InputModelId) {
+      const normP1In = normalizeRoutingModelAlias(String(fl.path1InputModelId))
+      if (!/^(?:C63|P35)_Input/i.test(normP1In)) {
+        warnings.push(
+          `Removed invalid path1InputModelId "${fl.path1InputModelId}" on flows[${fi}].`
+        )
+        delete fl.path1InputModelId
+      }
+    }
+  }
+
+  // 4D-5b: Heal stranded or duplicate Flow-1 Cabs placed after stereo FX in serial Path 1 -> Path 2 rigs (Cases 5 & 6)
+  if (spec.topology !== 'wdw' && spec.flows.length === 2) {
+    const [f0, f1] = spec.flows
+    const f0Blocks = f0?.blocks ?? []
+    const f1Blocks = f1?.blocks ?? []
+    const f0BridgesSerial =
+      !f0?.path1OutputModelId &&
+      (normalizeRoutingModelAlias(f0?.outputModelId ?? '') === 'P35_OutputPath2A' ||
+        (!f0?.outputModelId &&
+          (!f1?.inputModelId || normalizeRoutingModelAlias(f1.inputModelId) === 'C63_InputNone')))
+    const isAmpBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+      Boolean(b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp'))
+    const isCabBlk = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+      Boolean(b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab'))
+    const f0HasAmp = f0Blocks.some(isAmpBlk)
+    const f0HasCab = f0Blocks.some(isCabBlk)
+    const f1HasAmp = f1Blocks.some(isAmpBlk)
+    const f1CabIdxs: number[] = []
+    f1Blocks.forEach((b, idx) => {
+      if (isCabBlk(b)) f1CabIdxs.push(idx)
+    })
+
+    if (f0BridgesSerial && !f1HasAmp && f1CabIdxs.length > 0) {
+      const wantsSecondCabOnPath2 =
+        /\b(?:second\s+cab|2nd\s+cab|cab\s+on\s+path\s*2)\b/i.test(userIntentText)
+      if (f0HasCab && !wantsSecondCabOnPath2) {
+        f1.blocks = f1Blocks.filter((_, idx) => !f1CabIdxs.includes(idx))
+        warnings.push(
+          'Removed duplicate trailing Cab on Flow 1 (Flow 0 already has an active Cab; prevents double-cabbing and mono collapse of post-cab stereo FX).'
+        )
+      } else if (f0HasAmp && !f0HasCab && f1CabIdxs.length === 1) {
+        const [movedCab] = f1Blocks.splice(f1CabIdxs[0], 1)
+        if (movedCab) {
+          let lastAmpIdx = -1
+          for (let i = 0; i < f0Blocks.length; i++) {
+            if (isAmpBlk(f0Blocks[i])) lastAmpIdx = i
+          }
+          const cleanCab = { ...movedCab, path: 0 as const }
+          delete cleanCab.position
+          f0Blocks.splice(lastAmpIdx + 1, 0, cleanCab)
+          for (const b of f0Blocks) {
+            if (b) delete b.position
+          }
+          warnings.push(
+            `Relocated stranded Flow-1 Cab "${movedCab.modelId}" onto Flow 0 immediately after the Amp (before stereo modulation/reverb).`
+          )
+        }
+      }
+    }
+  }
+
+  // 4D-5c: Strip empty unrequested Flow 1 (C63_InputNone + 0 blocks) to keep presets clean Single-Path (Cases 6 & 10)
+  if (spec.topology !== 'wdw' && spec.flows.length === 2) {
+    const [f0, f1] = spec.flows
+    const f1Empty = !f1 || !Array.isArray(f1.blocks) || f1.blocks.length === 0
+    const f1InputNone =
+      !f1?.inputModelId || normalizeRoutingModelAlias(String(f1.inputModelId)) === 'C63_InputNone'
+    const wantsEmptyPath2 = /\b(?:empty\s+path\s*2|blank\s+path\s*2)\b/i.test(userIntentText)
+    if (f0 && f1Empty && f1InputNone && !wantsEmptyPath2) {
+      spec.flows = [f0]
+      if (normalizeRoutingModelAlias(String(f0.outputModelId ?? '')) === 'P35_OutputPath2A') {
+        f0.outputModelId = 'C63_OutputHost'
+      }
+      warnings.push('Removed empty unused Flow 1 (C63_InputNone with 0 blocks).')
+    }
+  }
+
+  // 4D-5d: Auto-inject VIC_FeedbackSim (Feedbacker) for natural feedback simulation requests when omitted (Case 10)
+  const wantsNaturalFeedbackSim =
+    !wantsEbowGen &&
+    !allowDelayOsc &&
+    /\b(?:natural\s+(?:guitar\s+)?feedback|simulat(?:e|es|ed|ing)\s+(?:natural\s+)?feedback|feedback\s+simulat(?:ion|or)|feedbacker)\b/i.test(
+      userIntentText
+    )
+  if (wantsNaturalFeedbackSim && spec.flows.length > 0 && Array.isArray(spec.flows[0].blocks)) {
+    const alreadyHasFeedbacker = spec.flows.some(
+      (fl) => Array.isArray(fl?.blocks) && fl.blocks.some((b) => b?.modelId === 'VIC_FeedbackSim')
+    )
+    if (!alreadyHasFeedbacker && getModel('VIC_FeedbackSim')) {
+      const f0 = spec.flows[0]
+      const fbEnabled = wantsFbOnGen
+      f0.blocks.unshift({
+        modelId: 'VIC_FeedbackSim',
+        type: 'fx',
+        enabled: fbEnabled,
+        path: 0,
+        params: {
+          Enable: fbEnabled,
+          DryCtrl: 0,
+          FeedbackType: 1,
+          Attack: 0.55,
+          ReleaseTime: 1.2,
+          Gain: 0.68,
+          Trails: true,
+        },
+      })
+      for (const b of f0.blocks) {
+        if (b) delete b.position
+      }
+      warnings.push(
+        fbEnabled
+          ? 'Auto-inserted VIC_FeedbackSim (Feedbacker, ON) at start of Flow 0 for natural feedback simulation.'
+          : 'Auto-inserted VIC_FeedbackSim (Feedbacker, bypassed/OFF by default for on-demand harmonic bloom after hitting notes) at start of Flow 0 for natural feedback simulation.'
       )
     }
   }
@@ -8007,6 +8160,7 @@ export function applyGenerateHelixPreset(
             .filter((b) => sharedCats.has(String(b.type ?? '').toLowerCase()) || sharedCats.has(String(getModel(b.modelId)?.category ?? '').toLowerCase()))
             .map((b) => b.modelId)
         )
+        const f0HasPath1Blocks = f0.blocks.some((b) => b && b.path === 1)
         const postJoinShared: HighLevelPresetSpec['flows'][number]['blocks'] = []
         const f1BranchBlocks: HighLevelPresetSpec['flows'][number]['blocks'] = []
         for (const b1 of f1.blocks) {
@@ -8014,7 +8168,7 @@ export function applyGenerateHelixPreset(
           const cat = String(getModel(b1.modelId)?.category ?? b1.type ?? '').toLowerCase()
           const isPostJoinSharedEffect =
             sharedCats.has(cat) &&
-            (f0PreJoinIds.has(b1.modelId) || (!f1HasAnyAmp && cat !== 'cab'))
+            (f0PreJoinIds.has(b1.modelId) || (f0HasPath1Blocks && !f1HasAnyAmp && cat !== 'cab'))
           if (isPostJoinSharedEffect) {
             if (!postJoinShared.some((s) => s.modelId === b1.modelId)) {
               postJoinShared.push({ ...b1, path: 0 })
@@ -8100,6 +8254,50 @@ export function applyGenerateHelixPreset(
           spec.topology = 'parallel_join'
           whammyPreWarnings.push(
             'Folded unjoined 2-flow parallel amp branch back into flows[0].'
+          )
+        } else if (
+          (wantsExplicitSplit ||
+            /^parallel_split_join$/i.test(String(spec.topology ?? ''))) &&
+          f0.blocks.length + f1.blocks.length <= 9
+        ) {
+          const splitId = /\b(?:crossover|xover)\b/i.test(genUserIntentText)
+            ? 'P35_AppDSPSplitXOver'
+            : 'P35_AppDSPSplitY'
+          const hasSplit = f0.blocks.some(
+            (b) =>
+              b &&
+              (b.type === 'split' ||
+                normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+          )
+          if (!hasSplit) {
+            f0.blocks.unshift({
+              modelId: splitId,
+              type: 'split',
+              enabled: true,
+              path: 0,
+            })
+          }
+          for (const b1 of f1.blocks) {
+            if (!b1) continue
+            const nb = { ...b1, path: 1 as const }
+            delete nb.position
+            f0.blocks.push(nb)
+          }
+          f0.blocks.push({
+            modelId: 'P35_AppDSPJoin',
+            type: 'join',
+            enabled: true,
+            path: 0,
+          })
+          for (const b of f0.blocks) {
+            if (b) delete b.position
+          }
+          delete f0.path1InputModelId
+          f0.outputModelId = 'C63_OutputHost'
+          spec.flows = [f0]
+          spec.topology = 'parallel_join'
+          whammyPreWarnings.push(
+            `Folded 2-flow parallel Path B blocks into flows[0] between ${splitId} and P35_AppDSPJoin.`
           )
         } else if (f0.blocks.length + f1.blocks.length <= 11) {
           for (const b1 of f1.blocks) {
@@ -9721,6 +9919,187 @@ async function executeHelixTool(
   return output
 }
 
+
+// [hx-patch-stage2-search-grounding]
+const RIG_QUERY_STOPWORDS = new Set([
+  'create', 'make', 'build', 'tone', 'sound', 'preset', 'patch', 'guitar', 'similar',
+  'like', 'style', 'from', 'with', 'that', 'this', 'used', 'using', 'solo', 'song',
+  'track', 'album', 'live', 'version', 'intro', 'outro', 'riff', 'lead', 'rhythm',
+  'clean', 'crunch', 'high', 'gain', 'heavy', 'metal', 'rock', 'blues', 'jazz',
+  'first', 'second', 'third', 'effect', 'emulate', 'emulates', 'simulate', 'simulates',
+  'natural', 'feedback', 'rig', 'amp', 'amps', 'pedal', 'pedals', 'settings', 'chain',
+])
+
+export function extractUserToneSubject(userPrompt?: string): string {
+  if (!userPrompt) return ''
+  let s = userPrompt.trim()
+  s = s.replace(/\(\s*\d+:\d+\s*(?:to|-|–)\s*\d+:\d+\s*\)/gi, ' ')
+  const mSim = s.match(/\b(?:similar\s+to|like|based\s+on|inspired\s+by|emulat(?:e|es|ing)|simulat(?:e|es|ing))\s+(?:the\s+)?(.+)/i)
+  if (mSim?.[1]) {
+    s = mSim[1]
+  } else {
+    s = s.replace(/^(?:please\s+)?(?:create|make|build|generate|give\s+me)\s+(?:a\s+|an\s+|the\s+)?(?:guitar\s+)?(?:tone|sound|preset|patch)\s+(?:for|of|in\s+the\s+style\s+of)?\s*/i, '')
+  }
+  s = s.replace(/[.?!]+$/, '').replace(/\s+/g, ' ').trim()
+  return s.slice(0, 120)
+}
+
+export function anchorRigSearchQueryToUserPrompt(
+  rawQuery: string,
+  userPrompt?: string
+): { query: string; corrected: boolean; userSubject: string; missingAnchorTokens: string[] } {
+  const cleanedRaw = rawQuery.replace(/\s+/g, ' ').trim()
+  const userSubject = extractUserToneSubject(userPrompt)
+  if (!userSubject) {
+    return { query: cleanedRaw, corrected: false, userSubject: '', missingAnchorTokens: [] }
+  }
+
+  const byMatch = userSubject.match(/\bby\s+([^,(.\n]{2,60})/i)
+  const artistFragment = byMatch?.[1]?.trim() ?? ''
+  const anchorSource = artistFragment || userSubject
+  const anchorTokens = anchorSource
+    .split(/[^A-Za-z0-9À-ÖØ-öø-ÿ']+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 4 && !RIG_QUERY_STOPWORDS.has(t.toLowerCase()))
+
+  const normRaw = cleanedRaw.toLowerCase()
+  const missingAnchorTokens = anchorTokens.filter((tok) => !normRaw.includes(tok.toLowerCase()))
+
+  // Rewrite query if the model dropped the user's explicit artist ("by Malmsteen") or most subject keywords
+  const droppedExplicitArtist = Boolean(artistFragment) && missingAnchorTokens.length > 0
+  const droppedMajoritySubject =
+    anchorTokens.length >= 2 && missingAnchorTokens.length >= Math.ceil(anchorTokens.length * 0.6)
+
+  if (droppedExplicitArtist || droppedMajoritySubject) {
+    const cleanSubject = userSubject.replace(/\b(?:1st|2nd|3rd)\s+solo\b/gi, 'solo').replace(/\s+/g, ' ').trim()
+    return {
+      query: `${cleanSubject} guitar rig amp pedals tone`,
+      corrected: true,
+      userSubject,
+      missingAnchorTokens,
+    }
+  }
+  return { query: cleanedRaw, corrected: false, userSubject, missingAnchorTokens: [] }
+}
+
+function stripHtmlTagsBasic(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+async function fetchZeroKeyRigFallback(
+  query: string,
+  userSubject: string
+): Promise<{ text: string; sources: { title: string; url: string }[] }> {
+  const sources: { title: string; url: string }[] = []
+  const snippets: string[] = []
+  const seenUrls = new Set<string>()
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
+  }
+
+  // Fallback 1: DuckDuckGo Lite endpoint
+  try {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 5000)
+    const ddgRes = await fetch('https://lite.duckduckgo.com/lite/', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ q: query }).toString(),
+      signal: ctrl.signal,
+    }).finally(() => clearTimeout(timer))
+    if (ddgRes.ok) {
+      const html = await ddgRes.text()
+      const linkRe = /<a[^>]+class=['"][^'"]*result-link[^'"]*['"][^>]+href=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi
+      const snipRe = /<td[^>]+class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/gi
+      const links: { url: string; title: string }[] = []
+      const snips: string[] = []
+      let m: RegExpExecArray | null
+      while ((m = linkRe.exec(html)) !== null && links.length < 5) {
+        let u = m[1]
+        const uddg = u.match(/[?&]uddg=([^&]+)/)
+        if (uddg?.[1]) {
+          try {
+            u = decodeURIComponent(uddg[1])
+          } catch {
+            // keep raw url
+          }
+        }
+        const title = stripHtmlTagsBasic(m[2])
+        if (/^https?:\/\//i.test(u) && title) links.push({ url: u, title })
+      }
+      while ((m = snipRe.exec(html)) !== null && snips.length < 5) {
+        const sn = stripHtmlTagsBasic(m[1])
+        if (sn) snips.push(sn)
+      }
+      for (let i = 0; i < links.length; i++) {
+        if (seenUrls.has(links[i].url)) continue
+        seenUrls.add(links[i].url)
+        sources.push(links[i])
+        snippets.push(`- ${links[i].title}: ${snips[i] ?? ''}`.trim())
+      }
+    }
+  } catch {
+    // non-fatal; continue to Wikipedia API fallback
+  }
+
+  // Fallback 2: Wikipedia Search API (reliable JSON, zero API key)
+  if (sources.length < 2) {
+    const wikiQueries = Array.from(
+      new Set(
+        [
+          userSubject ? `${userSubject} guitar` : '',
+          userSubject,
+          query.replace(/\b(?:guitar|rig|amp|pedals|settings|tone|signal|chain)\b/gi, ' ').replace(/\s+/g, ' ').trim(),
+        ].filter((q) => q.length >= 3)
+      )
+    )
+    for (const wq of wikiQueries) {
+      if (sources.length >= 3) break
+      try {
+        const ctrl = new AbortController()
+        const timer = setTimeout(() => ctrl.abort(), 4500)
+        const apiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(wq)}&srlimit=3&utf8=1&format=json`
+        const wRes = await fetch(apiUrl, { headers, signal: ctrl.signal }).finally(() => clearTimeout(timer))
+        if (!wRes.ok) continue
+        const wJson = (await wRes.json()) as {
+          query?: { search?: Array<{ pageid: number; title: string; snippet?: string }> }
+        }
+        const hits = wJson.query?.search ?? []
+        for (const hit of hits) {
+          if (sources.length >= 4) break
+          const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(hit.title.replace(/ /g, '_'))}`
+          if (seenUrls.has(pageUrl)) continue
+          seenUrls.add(pageUrl)
+          sources.push({ title: `${hit.title} (Wikipedia)`, url: pageUrl })
+          const cleanSnip = stripHtmlTagsBasic(hit.snippet ?? '')
+          snippets.push(`- ${hit.title} (Wikipedia): ${cleanSnip}`)
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  if (sources.length === 0) {
+    return { text: '', sources: [] }
+  }
+  console.log(`[search_rig_tone] engine=fallback(ddg-lite+wiki) query=${JSON.stringify(query)} sources=${sources.length}`)
+  return {
+    text: snippets.join('\n'),
+    sources,
+  }
+}
+
 async function executeHelixToolCore(
   name: string,
   input: Record<string, unknown>,
@@ -9731,12 +10110,40 @@ async function executeHelixToolCore(
   const isLocal = opts.provider === 'local'
   const targetVersion = opts.targetVersion || getDefaultVersion()
   if (name === 'search_rig_tone') {
-    const query = String(input.query ?? '')
-    const res = await searchRigTone(query, {
+    const rawQuery = String(input.query ?? '')
+    const anchored = anchorRigSearchQueryToUserPrompt(rawQuery, opts.latestUserMessage)
+    const effectiveQuery = anchored.query
+    if (anchored.corrected) {
+      console.log(
+        `[search_rig_tone] anchored query from ${JSON.stringify(rawQuery)} -> ${JSON.stringify(effectiveQuery)}`
+      )
+    }
+    let res = await searchRigTone(effectiveQuery, {
       mode: opts.webSearchMode,
       tavilyApiKey: opts.tavilyApiKey,
       searxngUrl: opts.searxngUrl,
     })
+    if (res.sources.length === 0 && opts.webSearchMode !== 'off') {
+      const fb = await fetchZeroKeyRigFallback(effectiveQuery, anchored.userSubject)
+      if (fb.sources.length > 0) {
+        res = {
+          text: fb.text,
+          sources: fb.sources,
+        }
+      }
+    }
+    if (anchored.corrected) {
+      const guardNote = `NOTE: Query was anchored to the user's exact request "${anchored.userSubject}" (missing: ${anchored.missingAnchorTokens.join(', ')}). Match that exact artist/song—do NOT substitute a different artist.`
+      res = {
+        ...res,
+        text: res.text ? `${guardNote}\n${res.text}` : guardNote,
+      }
+    } else if (res.sources.length === 0 && anchored.userSubject) {
+      res = {
+        ...res,
+        text: `${res.text || 'No web results found.'}\nStay strictly faithful to the user's requested artist/subject: "${anchored.userSubject}" (do NOT substitute a different artist).`,
+      }
+    }
     if (res.sources.length > 0) {
       collectedSources.push(...res.sources)
     }

@@ -68,6 +68,7 @@ import {
   normalizeCloudModelForProvider,
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
+  anchorRigSearchQueryToUserPrompt,
   shouldSkipLocalRigWebSearch,
   userRequestsExplicitJoinPan,
 } from '../lib/server/ai-tools'
@@ -5933,6 +5934,264 @@ async function main() {
     'Expected double take search hit (HD2_DelayDoubleDoubleStereo) & verified Vintage Digital V2 IDs in Playbook'
   )
   console.log('[PASS] Stage 4 Audit: Cosmos Echo <=0.48, UbiquitousVibe/Dynamix/Asheville/Rotary/HardGate couplings, SplitDyn Reverse, & Phase-Recipe Polarity')
+
+  // Case 1 regression: 2-flow parallel_split_join without explicit Split/Join folds Path B wet FX between SplitY and Join
+  let case1Hsp: any = null
+  const case1FoldRes = applyGenerateHelixPreset(
+    {
+      name: 'Split Y Parallel Path A/B with Merge',
+      tempo: 120,
+      topology: 'parallel_split_join',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'Agoura_AmpEVPanamaBlue', type: 'amp', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_4x12CaliV30WithPan', type: 'cab', enabled: true, path: 0, position: 3 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputHost',
+          path1InputModelId: 'P35_OutputPath2A',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 0, position: 1, params: { Mix: 0.4 } },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', enabled: true, path: 0, position: 2, params: { Mix: 1 } },
+          ],
+        },
+      ],
+    } as unknown as HighLevelPresetSpec,
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      userPrompt:
+        'Create a guitar preset involving multiple signal paths with a Split Y and Merge block: run an overdrive and main amp+cab on Path A, a parallel ambient stereo delay and lush reverb on Path B (100% wet), and merge them cleanly back together.',
+    },
+    (hsp) => {
+      case1Hsp = hsp
+    }
+  )
+  assert(case1FoldRes.ok && case1Hsp, 'Expected Case 1 2-flow parallel_split_join fold to succeed')
+  const case1Blocks = case1Hsp.summary.flows[0]?.blocks ?? []
+  assert(
+    case1Blocks.some((b: any) => b.type === 'split') &&
+      case1Blocks.some((b: any) => b.type === 'join') &&
+      case1Blocks.filter((b: any) => b.type === 'fx' && b.path === 1).length === 2,
+    'Expected folded Case 1 preset to have SplitY, Join, and Path B (path=1) Delay/Reverb'
+  )
+  console.log('[PASS] Case 1 Regression: 2-flow parallel_split_join folds Path B wet FX between SplitY and Join')
+
+
+  // [hx-patch-stage3-suite-regressions]
+  // Case 2 regression: invalid outputModelId (Cab placed in b01 output slot) sanitized back to C63_OutputHost
+  let case2Hsp: HspResult | undefined
+  const case2Res = applyGenerateHelixPreset(
+    {
+      name: 'Black Magic Woman — Santana Style',
+      tempo: 120,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'HD2_CabMicIr_2x12BlueBellWithPan',
+          blocks: [
+            { modelId: 'HD2_WahFasselMono', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'HD2_DistStuporODMono', type: 'fx', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_AmpA30FawnBrt', type: 'amp', enabled: true, path: 0, position: 3 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0, position: 4 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to Black Magic Woman solo by Santana.',
+    },
+    (hsp) => {
+      case2Hsp = hsp
+    }
+  )
+  assert(
+    Boolean(case2Res.ok && case2Hsp?.document) &&
+      case2Hsp!.document!.preset.flow[0]?.b01?.slot?.[0]?.model === 'C63_OutputHost',
+    `Expected Case 2 invalid Cab outputModelId to sanitize to C63_OutputHost (got ${case2Hsp?.document?.preset.flow[0]?.b01?.slot?.[0]?.model})`
+  )
+
+  // Case 5 regression: duplicate trailing Cab on Flow 1 removed when Flow 0 already has a Cab
+  let case5Hsp: HspResult | undefined
+  const case5Res = applyGenerateHelixPreset(
+    {
+      name: 'For the Love of God — Steve Vai',
+      tempo: 105,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'HD2_AmpCaliRectifire', type: 'amp', enabled: true, path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', enabled: true, path: 0, position: 3 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'VIC_PitchBoctaverStereo', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'HD2_ReverbPlateStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true, path: 0, position: 3 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to For the Love of God by Steve Vai.',
+    },
+    (hsp) => {
+      case5Hsp = hsp
+    }
+  )
+  const case5F0Blocks = Object.values(case5Hsp?.document?.preset.flow[0] ?? {})
+  const case5F1Blocks = Object.values(case5Hsp?.document?.preset.flow[1] ?? {})
+  assert(
+    Boolean(case5Res.ok && case5Hsp?.document) &&
+      case5F0Blocks.some((b) => b.type === 'cab') &&
+      case5F1Blocks.every((b) => b.type !== 'cab'),
+    'Expected Case 5 duplicate trailing Flow-1 Cab to be removed while retaining Flow-0 Cab'
+  )
+
+  // Case 6 regression: stranded Flow-1 Cab relocated immediately after Flow-0 Amp & empty Flow-1 stripped
+  let case6Hsp: HspResult | undefined
+  const case6Res = applyGenerateHelixPreset(
+    {
+      name: 'Woman Tone — Eric Clapton Cream',
+      tempo: 120,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpUSLuxeBlack', type: 'amp', enabled: true, path: 0, position: 1 },
+            { modelId: 'HD2_TremoloOpticalTremStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_ReverbPlateStereo', type: 'fx', enabled: true, path: 0, position: 3 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HD2_CabMicIr_4x10USSuperWithPan', type: 'cab', enabled: true, path: 0, position: 1 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to the Woman Tone that Eric Clapton used on Cream.',
+    },
+    (hsp) => {
+      case6Hsp = hsp
+    }
+  )
+  const case6Flows = case6Hsp?.document?.preset.flow ?? []
+  const case6F0Blocks = Object.values(case6Flows[0] ?? {})
+  const case6AmpPos = case6F0Blocks.find((b) => b.type === 'amp')?.position ?? 99
+  const case6CabPos = case6F0Blocks.find((b) => b.type === 'cab')?.position ?? 99
+  const case6RevPos = case6F0Blocks.find((b) => b.slot?.[0]?.model === 'HD2_ReverbPlateStereo')?.position ?? -1
+  assert(
+    Boolean(case6Res.ok && case6Hsp?.document) &&
+      case6Flows.length === 1 &&
+      case6Flows[0]?.b01?.slot?.[0]?.model === 'C63_OutputHost' &&
+      case6AmpPos < case6CabPos &&
+      case6CabPos < case6RevPos,
+    `Expected Case 6 stranded Flow-1 Cab relocated between Amp (${case6AmpPos}) and Reverb (${case6RevPos}) with empty Flow 1 stripped (flows=${case6Flows.length})`
+  )
+
+  // Case 7 regression: artist-anchored rig search query prevents SRV substitution for Yngwie Malmsteen
+  const case7Anchored = anchorRigSearchQueryToUserPrompt(
+    'Stevie Ray Vaughan Far Beyond the Sun guitar rig amp pedals tuning',
+    'Create a tone similar to Far Beyond the Sun by Malmsteen.'
+  )
+  assert(
+    case7Anchored.corrected && /malmsteen/i.test(case7Anchored.query) && !/stevie ray vaughan/i.test(case7Anchored.query),
+    `Expected Case 7 query anchor to restore Malmsteen and drop SRV (got ${JSON.stringify(case7Anchored)})`
+  )
+  const case7Valid = anchorRigSearchQueryToUserPrompt(
+    'Yngwie Malmsteen Far Beyond the Sun Marshall Plexi DOD 250 rig',
+    'Create a tone similar to Far Beyond the Sun by Malmsteen.'
+  )
+  assert(
+    !case7Valid.corrected,
+    `Expected already-anchored Malmsteen query not to be rewritten (got ${JSON.stringify(case7Valid)})`
+  )
+
+  // Case 10 regression: CosmosEcho feedback capped <=0.48, empty Flow 1 stripped, & VIC_FeedbackSim auto-injected OFF
+  let case10Hsp: HspResult | undefined
+  const case10Res = applyGenerateHelixPreset(
+    {
+      name: 'Natural Feedback — High Gain Echo Wash',
+      tempo: 120,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 0, position: 1 },
+            { modelId: 'Agoura_AmpRevvCh4Red', type: 'amp', enabled: true, path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback30WithPan', type: 'cab', enabled: true, path: 0, position: 3 },
+            {
+              modelId: 'HD2_DelayCosmosEchoStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              position: 4,
+              params: { Feedback: 0.85, Mix: 0.6 },
+            },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone that simulates natural feedback.',
+    },
+    (hsp) => {
+      case10Hsp = hsp
+    }
+  )
+  const case10Flows = case10Hsp?.document?.preset.flow ?? []
+  const case10F0Blocks = Object.values(case10Flows[0] ?? {})
+  const case10CosmosFb = case10F0Blocks.find((b) => b.slot?.[0]?.model === 'HD2_DelayCosmosEchoStereo')?.slot?.[0]?.params?.Feedback?.value
+  const case10FbBlk = case10F0Blocks.find((b) => b.slot?.[0]?.model === 'VIC_FeedbackSim')
+  assert(
+    Boolean(case10Res.ok && case10Hsp?.document) &&
+      case10Flows.length === 1 &&
+      typeof case10CosmosFb === 'number' &&
+      case10CosmosFb <= 0.48 &&
+      Boolean(case10FbBlk) &&
+      case10FbBlk?.['@enabled']?.value === false,
+    `Expected Case 10 to strip empty Flow 1 (flows=${case10Flows.length}), cap CosmosEcho Feedback<=0.48 (got ${case10CosmosFb}), and auto-inject VIC_FeedbackSim bypassed (found=${Boolean(case10FbBlk)}, enabled=${case10FbBlk?.['@enabled']?.value})`
+  )
+  console.log('[PASS] Suite Regressions (Cases 2, 5, 6, 7 & 10): endpoint sanitizer, Flow-1 Cab & empty-flow guard, artist query anchor, CosmosEcho <=0.48, & VIC_FeedbackSim auto-injection')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
