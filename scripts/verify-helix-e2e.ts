@@ -5573,6 +5573,194 @@ async function main() {
   )
   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
 
+  // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
+  const {
+    CAB_AUTO_DELAY_SENTINEL,
+    isLegacyPre350CabModelId,
+    resolveLegacyPre350CabModel,
+  } = await import('../lib/server/helix-catalog')
+
+  // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
+  //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
+  const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
+  const expectedBritAutoDelay =
+    typeof britV30DelayMin === 'number' && britV30DelayMin < 0
+      ? britV30DelayMin
+      : CAB_AUTO_DELAY_SENTINEL
+
+  const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
+    Delay: 'Auto',
+    Distance: '2.38"',
+    MicAngle: '45 deg',
+    Level: -2.5,
+  })
+  const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
+    Phase: 'Inverted',
+    Delay: 'Auto',
+  })
+  assert(
+    cabArchParams.Delay === expectedBritAutoDelay &&
+      typeof cabArchParams.Delay === 'number' &&
+      cabArchParams.Delay < 0 &&
+      cabArchParams.Distance === 2.5 &&
+      cabArchParams.Angle === 45 &&
+      cabArchParams.Level === -2.5 &&
+      (irArchParams.Polarity === true || irArchParams.Polarity === 1) &&
+      irArchParams.Delay === 0,
+    `Expected Cab Auto Delay=${expectedBritAutoDelay}, Distance=2.5 (1/4" step), Angle=45, & IR Polarity=Inverted/Delay=0; got cab=${JSON.stringify(cabArchParams)} ir=${JSON.stringify(irArchParams)}`
+  )
+
+  // (2) Off-center Single Cab stereo propagation + Legacy Pre-3.50 Hybrid Cab migration
+  assert(
+    isLegacyPre350CabModelId('HD2_Cab_4x12Greenback25') === true &&
+      resolveLegacyPre350CabModel('HD2_Cab_4x12Greenback25')?.model ===
+        'HD2_CabMicIr_4x12Greenback25WithPan',
+    'Expected pre-3.50 HD2_Cab_4x12Greenback25 to map to HD2_CabMicIr_4x12Greenback25WithPan'
+  )
+  const gb25DelayMin = getModel('HD2_CabMicIr_4x12Greenback25WithPan')?.params?.Delay?.min
+  const expectedGb25AutoDelay =
+    typeof gb25DelayMin === 'number' && gb25DelayMin < 0
+      ? gb25DelayMin
+      : CAB_AUTO_DELAY_SENTINEL
+
+  const offCenterSingleCabEnc = encodeHspPreset({
+    name: 'Off-Center Single Cab Stereo Test',
+    flows: [
+      {
+        blocks: [
+          { modelId: 'Agoura_AmpBritPlexi', type: 'amp' },
+          {
+            modelId: 'HD2_Cab_4x12Greenback25',
+            type: 'cab',
+            params: { Pan: 0.2, Delay: 'Auto' as unknown as number, Angle: 45, Distance: 1.8, Level: -1.5 },
+          },
+          { modelId: 'HD2_DelaySimpleDelayMono', type: 'fx', params: { Mix: 0.3 } },
+        ],
+      },
+    ],
+  })
+  const offCenterBlocks = Object.values(offCenterSingleCabEnc.document?.preset.flow[0] ?? {})
+  const migCabBlk = offCenterBlocks.find((b) => b.type === 'cab')
+  const postPannedCabDly = offCenterBlocks.find((b) => b.type === 'fx')
+  const offCenterDec = decodeHspString(offCenterSingleCabEnc.hspString!)
+  const offCenterCtx = ((formatCompactPresetContextForLocal(offCenterDec.summary!).blocks as string[]) ?? []).join(' | ')
+  assert(
+    offCenterSingleCabEnc.ok &&
+      migCabBlk?.slot?.[0]?.model === 'HD2_CabMicIr_4x12Greenback25WithPan' &&
+      migCabBlk?.slot?.[0]?.params?.Distance?.value === 1.75 &&
+      migCabBlk?.slot?.[0]?.params?.Delay?.value === expectedGb25AutoDelay &&
+      postPannedCabDly?.slot?.[0]?.model === 'HD2_DelaySimpleDelayStereo' &&
+      offCenterCtx.includes('Delay:Auto') &&
+      offCenterCtx.includes('Angle:45deg') &&
+      offCenterCtx.includes('Level:-1.5dB'),
+    `Expected legacy cab migration, 1.75" Distance, Auto Delay, Stereo upgrade after Pan:0.2 Single Cab, & compact context Angle/Level/Auto; got ctx=${offCenterCtx}`
+  )
+
+  // (3) In-place Single Cab -> Mixed [Cab + Cab IR] Dual Cab promotion, left-slot NO CAB guard, & right-slot NO CAB clear
+  const cabKeyArch = Object.entries(offCenterSingleCabEnc.document!.preset.flow[0]).find(([, b]) => b.type === 'cab')![0]
+  let promotedDualIrHsp: HspResult | undefined
+  const promoteRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        {
+          flowIndex: 0,
+          blockKey: cabKeyArch,
+          slotIndex: 1,
+          model: 'HX2_ImpulseResponseWithPan',
+          params: { Polarity: 'Inverted', Level: -16 },
+        },
+      ],
+    },
+    {
+      currentPresetDocument: offCenterSingleCabEnc.document!,
+      lockStructure: false,
+      provider: 'local',
+      latestUserMessage: 'Add a 3rd-party external IR to the right cab slot with inverted polarity to blend with the Greenback cab.',
+    },
+    (hsp) => {
+      promotedDualIrHsp = hsp
+    }
+  )
+  const promCabBlk = promotedDualIrHsp?.document?.preset.flow[0]?.[cabKeyArch]
+  assert(
+    promoteRes.ok === true &&
+      promCabBlk?.slot?.length === 2 &&
+      promCabBlk.slot[1]?.model === 'HX2_ImpulseResponseWithPan' &&
+      (promCabBlk.slot[1]?.params?.Polarity?.value === true || promCabBlk.slot[1]?.params?.Polarity?.value === 1) &&
+      (promCabBlk.harness as { params?: { dual?: { value?: boolean } } })?.params?.dual?.value === true,
+    `Expected Single Cab -> [Cab + Inverted IR] Dual Cab promotion, got ${JSON.stringify(promCabBlk)}`
+  )
+
+  // Left-slot NO CAB must be rejected; right-slot NO CAB must revert Dual Cab -> centered Single Cab
+  let clearedRightCabHsp: HspResult | undefined
+  const clearNoCabRes = applyModifyHelixTemplate(
+    {
+      updates: [
+        { flowIndex: 0, blockKey: cabKeyArch, slotIndex: 0, model: 'HD2_CabMicIr_NoCab' },
+        { flowIndex: 0, blockKey: cabKeyArch, slotIndex: 1, model: 'HD2_CabMicIr_NoCab' },
+      ],
+    },
+    {
+      currentPresetDocument: promotedDualIrHsp!.document!,
+      lockStructure: false,
+      provider: 'local',
+      latestUserMessage: 'Clear the right cab slot to NO CAB so it returns to a single cab.',
+    },
+    (hsp) => {
+      clearedRightCabHsp = hsp
+    }
+  )
+  const revertedSingleCab = clearedRightCabHsp?.document?.preset.flow[0]?.[cabKeyArch]
+  assert(
+    clearNoCabRes.ok === true &&
+      revertedSingleCab?.slot?.length === 1 &&
+      revertedSingleCab.slot[0]?.model === 'HD2_CabMicIr_4x12Greenback25WithPan' &&
+      revertedSingleCab.slot[0]?.params?.Pan?.value === 0.5 &&
+      ((clearNoCabRes.skippedStructuralEdits as string[]) ?? []).some((s) => s.includes('slotIndex 0')),
+    `Expected left-slot NO CAB rejected and right-slot NO CAB cleared to centered Single Cab, got ${JSON.stringify(revertedSingleCab)}`
+  )
+
+  // (4) Amp>Cab Link + Cab>Cab Link on unlocked Amp swap & insertBlocks dualCabSlot (with >4 cabs unconstrained by hardware limits)
+  const ampKeyArch = Object.entries(promotedDualIrHsp!.document!.preset.flow[0]).find(([, b]) => b.type === 'amp')![0]
+  let linkedAmpCabHsp: HspResult | undefined
+  const linkedSwapRes = applyModifyHelixTemplate(
+    {
+      updates: [{ flowIndex: 0, blockKey: ampKeyArch, model: 'Agoura_AmpUSPrincess76' }],
+      insertBlocks: [
+        {
+          flowIndex: 0,
+          model: 'HD2_CabMicIr_2x12BlueBellWithPan',
+          dualCabSlot: { modelId: 'HD2_CabMicIr_2x12SilverBellWithPan', params: { Delay: 14 } },
+        },
+        { flowIndex: 0, model: 'HD2_CabMicIr_1x12USDeluxeWithPan' },
+        { flowIndex: 0, model: 'HD2_CabMicIr_1x12FullertonWithPan' },
+        { flowIndex: 0, model: 'HD2_CabMicIr_1x8SmallTweedWithPan' },
+      ],
+    },
+    {
+      currentPresetDocument: promotedDualIrHsp!.document!,
+      lockStructure: false,
+      provider: 'local',
+      latestUserMessage:
+        'Swap the amp to a Princeton with Amp>Cab Link and Cab>Cab Link enabled so both slots match, and insert extra cabs.',
+    },
+    (hsp) => {
+      linkedAmpCabHsp = hsp
+    }
+  )
+  const linkedCabAfter = linkedAmpCabHsp?.document?.preset.flow[0]?.[cabKeyArch]
+  const totalCabsOnFlow0 = Object.values(linkedAmpCabHsp?.document?.preset.flow[0] ?? {}).filter((b) => b.type === 'cab').length
+  const cabPlaybookGuide = selectRelevantPlaybookGuidance('Blend a dual cab with a cab IR and flip cab polarity with auto delay')
+  assert(
+    linkedSwapRes.ok === true &&
+      linkedCabAfter?.slot?.[0]?.model === 'HD2_CabMicIr_1x10USPrincessWithPan' &&
+      linkedCabAfter?.slot?.[1]?.model === 'HD2_CabMicIr_1x10USPrincessWithPan' &&
+      totalCabsOnFlow0 === 5 &&
+      cabPlaybookGuide.includes('Single/Dual Cab & Cab IR Architecture Rules'),
+    `Expected Amp>Cab Link + Cab>Cab Link -> 1x10USPrincessWithPan on both slots, 5 unconstrained cabs on Path 1A, & Section 27 playbook match`
+  )
+  console.log('[PASS] Single/Dual Cab & Cab IR Architecture Rules (in-place 1<->2 slot/NO CAB, Auto Delay, 0.25" Distance, Angle, IR Polarity, Amp/Cab Link, & Pre-3.50 Hybrid Cabs)')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 

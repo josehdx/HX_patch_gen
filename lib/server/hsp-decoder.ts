@@ -1,5 +1,5 @@
 import { HspDocument, parseHspString } from './helix-schema'
-import { getModel, HelixModelCategory } from './helix-catalog'
+import { getModel, HelixModelCategory, isLegacyPre350CabModelId } from './helix-catalog'
 import {
   analyzePresetTopology,
   type PresetBusSummary,
@@ -72,9 +72,12 @@ export function decodeHspString(rawInput: string | Buffer): DecodeHspResult {
               flatParams[pName] = pVal.value
             }
           }
+          const resolvedCat =
+            catalogEntry?.category ??
+            (block.type === 'cab' || isLegacyPre350CabModelId(s.model) ? 'cab' : 'unknown')
           return {
             modelId: s.model,
-            category: (catalogEntry?.category ?? 'unknown') as HelixModelCategory | 'unknown',
+            category: resolvedCat as HelixModelCategory | 'unknown',
             params: flatParams,
           }
         })

@@ -11,6 +11,10 @@ import type { AiProvider, WebSearchMode } from '../types'
 import {
   areChannelSiblingModels,
   detectPresetInstrumentRole,
+  isAmpCloneModelId,
+  isLegacyPre350CabModelId,
+  isRightSlotNoCabSpecifier,
+  resolveLegacyPre350CabModel,
   isModernHighGainAmpModel,
   isOverdriveTightenerPedal,
   isUnsupportedHardwareLoopOrLooperModel,
@@ -394,6 +398,16 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
                 description:
                   'Initial DSP parameter map for the newly inserted block (e.g. {"Mix":1.0,"Level":-4.5} on a parallel path: 1 delay or {"B Level":-3} on P35_AppDSPJoin).',
               },
+              dualCabSlot: {
+                type: 'object',
+                description:
+                  'Optional second cab/IR slot when inserting a Dual Cab block (any Guitar Cab, Bass Cab, or HX2_ImpulseResponseWithPan).',
+                properties: {
+                  modelId: { type: 'string' },
+                  model: { type: 'string' },
+                  params: { type: 'object' },
+                },
+              },
             },
           },
         },
@@ -423,7 +437,7 @@ export const HELIX_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
                 type: 'number',
                 enum: [0, 1],
                 description:
-                  'ONLY for dual-cab blocks (0 = primary cab, 1 = second cab). OMIT slotIndex on all single-slot amp/FX/split/join blocks.',
+                  'ONLY for cab blocks (0 = left cab/IR slot, 1 = right cab/IR slot; pass slotIndex: 1 on a Single Cab to add a 2nd cab/IR slot, or model: "HD2_CabMicIr_NoCab" on slotIndex: 1 to clear the right slot back to Single Cab). OMIT slotIndex on all single-slot amp/FX/split/join blocks.',
               },
               enabled: {
                 type: 'boolean',
@@ -957,9 +971,10 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
   - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
 - **Amp (always mono)**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`.
-- **Cab Routing & Haas Stereo Width**:
-  - **Single Cab (1 slot used)**: Sums incoming signal to **mono input -> stereo output**. Use \`HD2_CabMicIr_*WithPan\` with \`Pan: 0.5\` (center), sensible \`Mic\`, \`Distance\` (1.5–4.0"), \`LowCut\` (~80 Hz), and \`HighCut\` (~8000–10000 Hz); place \`*Stereo\` FX **after** a Single Cab.
-  - **Dual Cab (both slots used via \`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: Offers **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`Pan: 0.0\`–\`0.25\`) and \`slot[1]\` Right (\`Pan: 0.75\`–\`1.0\`). For psychoacoustic Haas stereo width, keep \`slot[0]\` \`Delay: 0\` and apply a subtle \`8–22 ms\` Haas delay on \`slot[1]\` (\`Delay: 0.008\`–\`0.022\` seconds).
+- **Cab Routing, Cab IRs & Haas / Air-Delay Rules**:
+  - **Single Cab (1 slot used)**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab or mono-summed chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (~80 Hz guitar / 30–45 Hz bass), \`HighCut\` (~8000–10000 Hz), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` to approximate acoustic air-path delay from \`Distance\`); place \`*Stereo\` FX **after** a Single Cab.
+  - **Dual Cab & Mixed \`[Cab + Cab IR]\` Blocks (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), keep \`slot[0]\` \`Delay: 0\`, and optionally add \`8–22 ms\` Haas delay on \`slot[1]\` (\`0.008\`–\`0.022\` s). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)** to revert a Dual Cab to Single Cab.
+  - **Cab IRs, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (processed internally at 2048-sample, 48 kHz, 32-bit float mono, with optional per-snapshot IR recall across up to 8 snapshots; \`.hir\` Marketplace files are unsupported). When blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin, set IR \`Polarity: true\` (\`Inverted\`). \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
 - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
@@ -1105,9 +1120,19 @@ export function buildCompactLocalParams(
 
     if (isCab && lowerParam === 'delay') {
       entry.unit = 's'
-      entry.hint = '0..0.05s Haas offset (ms auto-converted)'
+      entry.hint =
+        model.model === 'HX2_ImpulseResponseWithPan'
+          ? '0..0.05s phase/Haas offset (ms auto-converted)'
+          : '0..0.05s Haas (ms auto-converted) or "Auto" air-delay from Distance'
+    } else if (isCab && lowerParam === 'distance') {
+      entry.unit = 'in'
+      entry.hint = '1.0..12.0 in (0.25" increments)'
+    } else if (isCab && lowerParam === 'angle') {
+      entry.hint = '0=0° on-axis, 45=45° off-axis'
+    } else if (isCab && lowerParam === 'polarity') {
+      entry.hint = 'false/0=Normal, true/1=Inverted (fixes Cab+IR phase thinness)'
     } else if (isCab && lowerParam === 'pan') {
-      entry.hint = '0=L, 0.5=C, 1=R'
+      entry.hint = '0=L, 0.5=C (recommended for Single Cab), 1=R'
     } else if (lowerParam.startsWith('syncselect')) {
       entry.hint = HELIX_NOTE_SYNC_HINT
     } else if (isDelay && DELAY_TIME_PARAM_NAMES.has(lowerParam)) {
@@ -1391,11 +1416,21 @@ function formatSingleSlotStateMeta(
     if (p.MidSwitch === true) parts.push('MidSw:On')
   } else if (blockEnabled && blockType === 'cab') {
     if (typeof p.Pan === 'number') parts.push(`Pan:${round2(p.Pan)}`)
+    if (typeof p.Delay === 'number') {
+      if (p.Delay < 0) parts.push('Delay:Auto')
+      else if (p.Delay > 0) parts.push(`Haas:${Number((p.Delay * 1000).toFixed(1))}ms`)
+    }
     if (typeof p.Mic === 'number') parts.push(`Mic:${Math.round(p.Mic)}`)
     if (typeof p.Distance === 'number') parts.push(`Dist:${round2(p.Distance)}`)
     if (typeof p.Position === 'number') parts.push(`Pos:${round2(p.Position)}`)
+    if (typeof p.Angle === 'number') parts.push(`Angle:${Math.round(p.Angle)}deg`)
+    else if (typeof p.Angle === 'boolean') parts.push(`Angle:${p.Angle ? 45 : 0}deg`)
+    if (typeof p.Polarity === 'boolean') parts.push(`Pol:${p.Polarity ? 'Invert' : 'Normal'}`)
+    else if (typeof p.Polarity === 'number') parts.push(`Pol:${p.Polarity > 0 ? 'Invert' : 'Normal'}`)
+    if (typeof p.Mix === 'number') parts.push(`Mix:${round2(p.Mix)}`)
     if (typeof p.LowCut === 'number') parts.push(`LoCut:${Math.round(p.LowCut)}Hz`)
     if (typeof p.HighCut === 'number') parts.push(`HiCut:${Math.round(p.HighCut)}Hz`)
+    if (typeof p.Level === 'number') parts.push(`Level:${round2(p.Level)}dB`)
   } else if (blockEnabled && slot.category === 'distortion') {
     if (typeof p.Gain === 'number') parts.push(`Gain:${round2(p.Gain)}`)
     else if (typeof p.Drive === 'number') parts.push(`Drive:${round2(p.Drive)}`)
@@ -1498,13 +1533,20 @@ function formatBlockSlotsForLocal(
       const delayMs = Number((delaySec * 1000).toFixed(1))
       const metaParts: string[] = []
       if (pan !== undefined) metaParts.push(`Pan:${pan}`)
-      if (delayMs > 0) metaParts.push(`Haas:${delayMs}ms`)
+      if (delaySec < 0) metaParts.push('Delay:Auto')
+      else if (delayMs > 0) metaParts.push(`Haas:${delayMs}ms`)
       else metaParts.push('Delay:0ms')
       if (typeof s.params?.Mic === 'number') metaParts.push(`Mic:${Math.round(s.params.Mic)}`)
       if (typeof s.params?.Distance === 'number') metaParts.push(`Dist:${Number(s.params.Distance.toFixed(2))}`)
       if (typeof s.params?.Position === 'number') metaParts.push(`Pos:${Number(s.params.Position.toFixed(2))}`)
+      if (typeof s.params?.Angle === 'number') metaParts.push(`Angle:${Math.round(s.params.Angle)}deg`)
+      else if (typeof s.params?.Angle === 'boolean') metaParts.push(`Angle:${s.params.Angle ? 45 : 0}deg`)
+      if (typeof s.params?.Polarity === 'boolean') metaParts.push(`Pol:${s.params.Polarity ? 'Invert' : 'Normal'}`)
+      else if (typeof s.params?.Polarity === 'number') metaParts.push(`Pol:${s.params.Polarity > 0 ? 'Invert' : 'Normal'}`)
+      if (typeof s.params?.Mix === 'number') metaParts.push(`Mix:${Number(s.params.Mix.toFixed(2))}`)
       if (typeof s.params?.LowCut === 'number') metaParts.push(`LoCut:${Math.round(s.params.LowCut)}Hz`)
       if (typeof s.params?.HighCut === 'number') metaParts.push(`HiCut:${Math.round(s.params.HighCut)}Hz`)
+      if (typeof s.params?.Level === 'number') metaParts.push(`Level:${Number(s.params.Level.toFixed(2))}dB`)
       return `slot${idx}=${s.modelId}(${metaParts.join(',')})`
     })
     .join(' + ')
@@ -2702,6 +2744,11 @@ export function applyModifyHelixTemplate(
         model?: string
         enabled?: boolean
         params?: Record<string, unknown>
+        dualCabSlot?: {
+          modelId?: string
+          model?: string
+          params?: Record<string, unknown>
+        }
       }
       const fIdx = typeof ins.flowIndex === 'number' ? ins.flowIndex : 0
       const rawModel = String(ins.model ?? '').trim()
@@ -2728,6 +2775,15 @@ export function applyModifyHelixTemplate(
         bType = 'join'
         targetPath = 0
       } else {
+        if (isLegacyPre350CabModelId(normModelId)) {
+          const migratedInsCab = resolveLegacyPre350CabModel(normModelId, targetVersion)
+          if (migratedInsCab) {
+            warnings.push(
+              `Converted legacy pre-3.50 Helix/Hybrid cab "${normModelId}" to "${migratedInsCab.model}" in insertBlocks.`
+            )
+            normModelId = migratedInsCab.model
+          }
+        }
         if (isInternalNonSelectableModel(normModelId)) {
           skippedStructuralEdits.push(
             `Skipped internal harness/placeholder "${normModelId}" in insertBlocks`
@@ -2854,12 +2910,77 @@ export function applyModifyHelixTemplate(
         ins.params && typeof ins.params === 'object' && !Array.isArray(ins.params)
           ? (ins.params as Record<string, unknown>)
           : undefined
+      let resolvedDualSlotModelId = ''
+      let rawDualSlotParams: Record<string, unknown> | undefined
+      if (bType === 'cab' && ins.dualCabSlot && typeof ins.dualCabSlot === 'object') {
+        const candDualRaw = String(ins.dualCabSlot.modelId ?? ins.dualCabSlot.model ?? '').trim()
+        if (candDualRaw && !isRightSlotNoCabSpecifier(candDualRaw) && !isInternalNonSelectableModel(candDualRaw)) {
+          let candDual = candDualRaw
+          if (isLegacyPre350CabModelId(candDual)) {
+            const migDual = resolveLegacyPre350CabModel(candDual, targetVersion)
+            if (migDual) {
+              warnings.push(
+                `Converted legacy pre-3.50 right-slot cab "${candDual}" to "${migDual.model}" in insertBlocks.`
+              )
+              candDual = migDual.model
+            }
+          }
+          if (candDual === 'HX2_ImpulseResponseWithPan' && !userExplicitlyRequestsIrBlock(joinUserIntentText)) {
+            candDual = normModelId.startsWith('HD2_CabMicIr_') ? normModelId : 'HD2_CabMicIr_4x12BritV30WithPan'
+            warnings.push(
+              `Replaced unrequested right-slot external IR loader with built-in cab "${candDual}" in insertBlocks.`
+            )
+          }
+          const dualEntry = getModel(candDual)
+          if (dualEntry && isModelAllowedForVersion(dualEntry, targetVersion)) {
+            resolvedDualSlotModelId = candDual
+            rawDualSlotParams =
+              ins.dualCabSlot.params &&
+              typeof ins.dualCabSlot.params === 'object' &&
+              !Array.isArray(ins.dualCabSlot.params)
+                ? (ins.dualCabSlot.params as Record<string, unknown>)
+                : undefined
+          }
+        }
+      }
+      const isInsertedDualCab = Boolean(bType === 'cab' && resolvedDualSlotModelId)
+      const slot0InitParams = isInsertedDualCab
+        ? { Pan: 0.0, ...(rawParamsObj ?? {}) }
+        : rawParamsObj
+      const builtSlots: HspBlock['slot'] = [
+        {
+          ...(isInsertedDualCab ? ({ '@enabled': true } as Record<string, unknown>) : {}),
+          model: normModelId,
+          params: buildHydratedParamMap(normModelId, slot0InitParams),
+        } as HspBlock['slot'][number],
+      ]
+      if (isInsertedDualCab) {
+        builtSlots.push({
+          ...({ '@enabled': true } as Record<string, unknown>),
+          model: resolvedDualSlotModelId,
+          params: buildHydratedParamMap(resolvedDualSlotModelId, {
+            Pan: 1.0,
+            ...(rawDualSlotParams ?? {}),
+          }),
+        } as HspBlock['slot'][number])
+      }
       fl[newKey] = {
         '@enabled': { value: ins.enabled !== false },
-        harness: { '@enabled': { value: true } },
+        harness: isInsertedDualCab
+          ? {
+              '@enabled': { value: true },
+              params: {
+                CpuMonitor: { value: false },
+                EvtIdx: { value: -1 },
+                bypass: { value: false },
+                dual: { value: true },
+                upper: { value: true },
+              },
+            }
+          : { '@enabled': { value: true } },
         path: targetPath,
         position: insertPos,
-        slot: [{ model: normModelId, params: buildHydratedParamMap(normModelId, rawParamsObj) }],
+        slot: builtSlots,
         type: bType,
       }
       const compKey = `${fIdx}:${newKey}`
@@ -3090,16 +3211,16 @@ export function applyModifyHelixTemplate(
         .replace(/^\d+:/, '')
       clone.blockKey = blockKey
       const targetBlock = doc.preset.flow[flowIdx]?.[blockKey]
-      const isDualCab =
+      const canExpandCabSlots =
         targetBlock?.type === 'cab' &&
         Array.isArray(targetBlock.slot) &&
-        targetBlock.slot.length >= 2
+        (targetBlock.slot.length >= 2 || !lockStructure)
       const pObj =
         clone.params && typeof clone.params === 'object' && !Array.isArray(clone.params)
           ? (clone.params as Record<string, unknown>)
           : undefined
       if (
-        isDualCab &&
+        canExpandCabSlots &&
         clone.slotIndex === undefined &&
         pObj &&
         ((pObj.slot0 && typeof pObj.slot0 === 'object' && !Array.isArray(pObj.slot0)) ||
@@ -4154,9 +4275,121 @@ export function applyModifyHelixTemplate(
       continue
     }
 
-    // Scenario 2: Dual-cab slotIndex support (0 = primary, 1 = second cab slot)
+    // Scenario 2: Cab 2-slot architecture — right-slot NO CAB clear & Single -> Dual Cab promotion
     const slotIdx = typeof u.slotIndex === 'number' ? u.slotIndex : 0
-    const slotCount = Array.isArray(block.slot) ? block.slot.length : 0
+    let slotCount = Array.isArray(block.slot) ? block.slot.length : 0
+
+    if (block.type === 'cab' && typeof u.model === 'string' && isRightSlotNoCabSpecifier(u.model)) {
+      if (slotIdx === 0) {
+        skippedStructuralEdits.push(
+          `Rejected NO CAB on left cab slot (${flowIdx}:${blockKey} slotIndex 0) — NO CAB is allowed only on the right Cab slot (slotIndex 1)`
+        )
+        warnings.push(
+          `Kept "${block.slot?.[0]?.model ?? 'cab'}" on ${flowIdx}:${blockKey} slot 0 because NO CAB can only be selected for the right Cab slot (slotIndex: 1).`
+        )
+        continue
+      }
+      if (slotIdx === 1) {
+        if (lockStructure) {
+          skippedStructuralEdits.push(
+            `Skipped clearing right cab slot (NO CAB) on ${flowIdx}:${blockKey} while lockStructure=true`
+          )
+          continue
+        }
+        if (slotCount >= 2) {
+          block.slot.splice(1)
+          delete (block.slot[0] as unknown as Record<string, unknown>)['@enabled']
+          block.harness = { '@enabled': { value: true } }
+          touchedDualCabBlocks.delete(`${flowIdx}:${blockKey}`)
+          const curPan0 = block.slot[0]?.params?.Pan?.value
+          if (
+            !userExplicitlyMentionsCabPan &&
+            typeof curPan0 === 'number' &&
+            Math.abs(curPan0 - 0.5) >= 0.25 &&
+            block.slot[0]?.params
+          ) {
+            const prevPan = block.slot[0].params.Pan
+            const nextPan: HspParamValue = { ...(prevPan ?? {}), value: 0.5 }
+            if (prevPan && Array.isArray(prevPan.snapshots) && activeSnap >= 0 && activeSnap < prevPan.snapshots.length) {
+              const snaps = [...prevPan.snapshots]
+              snaps[activeSnap] = 0.5
+              nextPan.snapshots = snaps
+            }
+            block.slot[0].params.Pan = nextPan
+          }
+          warnings.push(
+            `Cleared right cab slot (NO CAB) on ${flowIdx}:${blockKey}, converting Dual Cab back to centered Single Cab.`
+          )
+        }
+        continue
+      }
+    }
+
+    let wasPromotedFromSingleCab = false
+    if (block.type === 'cab' && slotIdx === 1 && slotCount === 1) {
+      if (lockStructure) {
+        skippedStructuralEdits.push(
+          `Skipped adding second cab slot (slotIndex 1) on ${flowIdx}:${blockKey} while lockStructure=true`
+        )
+        continue
+      }
+      const seedRightModel = block.slot[0]?.model || 'HD2_CabMicIr_4x12BritV30WithPan'
+      ;(block.slot[0] as unknown as Record<string, unknown>)['@enabled'] = true
+      const curPan0 = block.slot[0]?.params?.Pan?.value
+      if (
+        !userExplicitlyMentionsCabPan &&
+        typeof curPan0 === 'number' &&
+        Math.abs(curPan0 - 0.5) < 0.05 &&
+        block.slot[0]?.params
+      ) {
+        const prevPan = block.slot[0].params.Pan
+        const nextPan: HspParamValue = { ...(prevPan ?? {}), value: 0.0 }
+        if (prevPan && Array.isArray(prevPan.snapshots) && activeSnap >= 0 && activeSnap < prevPan.snapshots.length) {
+          const snaps = [...prevPan.snapshots]
+          snaps[activeSnap] = 0.0
+          nextPan.snapshots = snaps
+        }
+        block.slot[0].params.Pan = nextPan
+      }
+      block.harness = {
+        '@enabled': { value: true },
+        params: {
+          CpuMonitor: { value: false },
+          EvtIdx: { value: -1 },
+          bypass: { value: false },
+          dual: { value: true },
+          upper: { value: true },
+        },
+      }
+      block.slot.push({
+        ...({ '@enabled': true } as Record<string, unknown>),
+        model: seedRightModel,
+        params: buildHydratedParamMap(seedRightModel, { Pan: 1.0 }),
+      } as HspBlock['slot'][number])
+      slotCount = block.slot.length
+      wasPromotedFromSingleCab = true
+      const dcKey = `${flowIdx}:${blockKey}`
+      if (!touchedDualCabBlocks.has(dcKey)) {
+        touchedDualCabBlocks.set(dcKey, {
+          flowIdx,
+          blockKey,
+          explicitPositiveDelaySlots: new Set<number>(),
+        })
+      }
+      warnings.push(
+        `Promoted Single Cab ${flowIdx}:${blockKey} to Dual Cab in place (added right slot 1).`
+      )
+    }
+
+    const rollbackSingleCabPromotionIfNeeded = () => {
+      if (wasPromotedFromSingleCab && block.slot.length >= 2) {
+        block.slot.splice(1)
+        delete (block.slot[0] as unknown as Record<string, unknown>)['@enabled']
+        block.harness = { '@enabled': { value: true } }
+        touchedDualCabBlocks.delete(`${flowIdx}:${blockKey}`)
+      }
+    }
+
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= slotCount) {
       if (u.slotIndex !== undefined) {
         skippedStructuralEdits.push(
@@ -4179,9 +4412,14 @@ export function applyModifyHelixTemplate(
         ? targetSlot.params.Delay.value
         : undefined
 
+    const previousSlotModelBeforeSwap = targetSlot.model
     let modelChanged = false
     let channelSiblingModelSwap = false
-    if (typeof u.model === 'string' && u.model.trim() && u.model.trim() !== targetSlot.model) {
+    if (
+      typeof u.model === 'string' &&
+      u.model.trim() &&
+      (u.model.trim() !== targetSlot.model || wasPromotedFromSingleCab)
+    ) {
       const nextModelId = u.model.trim()
       if (lockStructure) {
         skippedStructuralEdits.push(
@@ -4191,6 +4429,15 @@ export function applyModifyHelixTemplate(
         let resolvedNextModelId = isRoutingBlock
           ? normalizeRoutingModelAlias(nextModelId)
           : nextModelId
+        if (isLegacyPre350CabModelId(resolvedNextModelId)) {
+          const migratedModCab = resolveLegacyPre350CabModel(resolvedNextModelId, targetVersion)
+          if (migratedModCab) {
+            warnings.push(
+              `Converted legacy pre-3.50 Helix/Hybrid cab "${resolvedNextModelId}" to "${migratedModCab.model}" on ${flowIdx}:${blockKey}.`
+            )
+            resolvedNextModelId = migratedModCab.model
+          }
+        }
         let newModelEntry = getModel(resolvedNextModelId)
         if (!newModelEntry || !newModelEntry.verifiedParams) {
           const resolved = resolveVerifiedModelMatches(resolvedNextModelId, targetVersion)
@@ -4205,6 +4452,7 @@ export function applyModifyHelixTemplate(
               resolved.suggestions.length > 0
                 ? ` Closest verified models: ${resolved.suggestions.join(', ')}`
                 : ''
+            rollbackSingleCabPromotionIfNeeded()
             skippedStructuralEdits.push(
               `Rejected unverified model "${resolvedNextModelId}" on ${flowIdx}:${blockKey}.${hint}`
             )
@@ -4212,6 +4460,7 @@ export function applyModifyHelixTemplate(
           }
         }
         if (isInternalNonSelectableModel(resolvedNextModelId)) {
+          rollbackSingleCabPromotionIfNeeded()
           skippedStructuralEdits.push(
             `Rejected internal harness/placeholder "${resolvedNextModelId}" on ${flowIdx}:${blockKey}`
           )
@@ -4221,6 +4470,7 @@ export function applyModifyHelixTemplate(
           continue
         }
         if (isUnsupportedHardwareLoopOrLooperModel(resolvedNextModelId)) {
+          rollbackSingleCabPromotionIfNeeded()
           skippedStructuralEdits.push(
             `Rejected unsupported hardware FX Loop / Looper "${resolvedNextModelId}" on ${flowIdx}:${blockKey}`
           )
@@ -4230,6 +4480,7 @@ export function applyModifyHelixTemplate(
           continue
         }
         if (newModelEntry && !isModelAllowedForVersion(newModelEntry, targetVersion)) {
+          rollbackSingleCabPromotionIfNeeded()
           skippedStructuralEdits.push(
             `Rejected model "${resolvedNextModelId}" on ${flowIdx}:${blockKey}: requires v${newModelEntry.minVersion} (targetVersion is v${targetVersion})`
           )
@@ -4330,7 +4581,10 @@ export function applyModifyHelixTemplate(
             } else if (ub.type === 'join') {
               upstreamStereoActive = true
             } else if (ub.type === 'cab') {
-              upstreamStereoActive = Array.isArray(ub.slot) && ub.slot.length >= 2
+              const ubPan = ub.slot?.[0]?.params?.Pan?.value
+              upstreamStereoActive =
+                (Array.isArray(ub.slot) && ub.slot.length >= 2) ||
+                (typeof ubPan === 'number' && Math.abs(ubPan - 0.5) >= 0.05)
             } else if (ub.type === 'fx') {
               if ((ub.slot ?? []).some((s) => isStereoEffectModel(s.model))) {
                 upstreamStereoActive = true
@@ -4395,6 +4649,148 @@ export function applyModifyHelixTemplate(
             targetSlot.params = {}
           }
           modelChanged = true
+        } else if (wasPromotedFromSingleCab) {
+          targetSlot.model = resolvedNextModelId
+          targetSlot.params = {}
+          modelChanged = true
+        }
+
+        // Cab>Cab Link: changing left cab (slot 0) mirrors the model to right cab (slot 1)
+        // when Cab>Cab Link is active on harness or requested (changing right cab never alters left cab).
+        if (
+          modelChanged &&
+          block.type === 'cab' &&
+          slotIdx === 0 &&
+          Array.isArray(block.slot) &&
+          block.slot.length >= 2
+        ) {
+          const harnessCabLink =
+            (block.harness as { params?: { cabLink?: { value?: unknown } } } | undefined)?.params
+              ?.cabLink?.value === true
+          const userWantsCabLink =
+            !(/\bcab\s*>?\s*cab\s*link\s*(?:off|false|disabled)\b/i.test(recentUserIntentText)) &&
+            (harnessCabLink ||
+              /\bcab\s*>\s*cab\s*link\b|\bcab[-\s]+to[-\s]+cab\s+link\b|\blink\s+both\s+(?:sides|slots|cabs)\b/i.test(
+                recentUserIntentText
+              ))
+          const hasExplicitRightSlotModelSwap = rawUpdates.some((other, otherIdx) => {
+            if (otherIdx === updIdx || blockedUpdateIndices.has(otherIdx)) return false
+            if (!other || typeof other !== 'object' || Array.isArray(other)) return false
+            const o = other as { flowIndex?: number; blockKey?: string; slotIndex?: number; model?: string }
+            return (
+              (typeof o.flowIndex === 'number' ? o.flowIndex : 0) === flowIdx &&
+              String(o.blockKey ?? '') === blockKey &&
+              o.slotIndex === 1 &&
+              typeof o.model === 'string' &&
+              o.model.trim().length > 0
+            )
+          })
+          if (userWantsCabLink && !hasExplicitRightSlotModelSwap) {
+            const rightSlot = block.slot[1]
+            const rightPan =
+              typeof rightSlot.params?.Pan?.value === 'number' ? rightSlot.params.Pan.value : 1.0
+            const rightDelay =
+              typeof rightSlot.params?.Delay?.value === 'number' ? rightSlot.params.Delay.value : 0
+            rightSlot.model = targetSlot.model
+            rightSlot.params = buildHydratedParamMap(targetSlot.model, {
+              Pan: rightPan,
+              Delay: rightDelay,
+            })
+            warnings.push(
+              `Cab>Cab Link mirrored left cab "${targetSlot.model}" onto right slot (${flowIdx}:${blockKey} slot 1).`
+            )
+          }
+        }
+
+        // Amp>Cab Link: changing a non-Clone Amp recalls its matched Cab in the left slot
+        // of its linked downstream Cab block (and right slot if Cab>Cab Link is also enabled).
+        if (
+          modelChanged &&
+          block.type === 'amp' &&
+          !isAmpCloneModelId(targetSlot.model) &&
+          !isAmpCloneModelId(previousSlotModelBeforeSwap)
+        ) {
+          const downstreamCabEntry = Object.entries(flow)
+            .filter(([, cb]) => cb.type === 'cab' && cb.path === block.path && cb.position > block.position)
+            .sort((a, b) => a[1].position - b[1].position)[0]
+          if (downstreamCabEntry) {
+            const [linkedCabKey, linkedCabBlk] = downstreamCabEntry
+            const harnessAmpLink =
+              (linkedCabBlk.harness as { params?: { ampLink?: { value?: unknown } } } | undefined)
+                ?.params?.ampLink?.value === true
+            const harnessCabLink =
+              (linkedCabBlk.harness as { params?: { cabLink?: { value?: unknown } } } | undefined)
+                ?.params?.cabLink?.value === true
+            const roleCrossed =
+              isBassAmpModel(previousSlotModelBeforeSwap) !== isBassAmpModel(targetSlot.model)
+            const ampLinkDisabledByPrompt =
+              /\bamp\s*>?\s*cab\s*link\s*(?:off|false|disabled)\b|\bkeep\s+(?:the\s+)?(?:existing|current|same)\s+cabs?\b/i.test(
+                recentUserIntentText
+              )
+            const userWantsAmpLink =
+              !ampLinkDisabledByPrompt &&
+              (harnessAmpLink ||
+                roleCrossed ||
+                /\bamp\s*>\s*cab\s*link\b|\bamp[-\s]+to[-\s]+cab\s+link\b|\blinked\s+cab\b|\brecall\s+(?:a\s+)?matched\s+cab\b/i.test(
+                  recentUserIntentText
+                ))
+            const hasExplicitCabModelSwap = rawUpdates.some((other, otherIdx) => {
+              if (otherIdx === updIdx || blockedUpdateIndices.has(otherIdx)) return false
+              if (!other || typeof other !== 'object' || Array.isArray(other)) return false
+              const o = other as { flowIndex?: number; blockKey?: string; model?: string }
+              return (
+                (typeof o.flowIndex === 'number' ? o.flowIndex : 0) === flowIdx &&
+                String(o.blockKey ?? '') === linkedCabKey &&
+                typeof o.model === 'string' &&
+                o.model.trim().length > 0
+              )
+            })
+            if (userWantsAmpLink && !hasExplicitCabModelSwap && linkedCabBlk.slot?.[0]) {
+              const matchedLinkedCab = resolveMatchingDefaultCabForAmp(
+                targetSlot.model,
+                targetVersion
+              )
+              const isLinkedDual = linkedCabBlk.slot.length >= 2
+              const leftPan =
+                typeof linkedCabBlk.slot[0].params?.Pan?.value === 'number'
+                  ? linkedCabBlk.slot[0].params.Pan.value
+                  : isLinkedDual
+                    ? 0.0
+                    : 0.5
+              const leftDelay =
+                typeof linkedCabBlk.slot[0].params?.Delay?.value === 'number'
+                  ? linkedCabBlk.slot[0].params.Delay.value
+                  : 0
+              linkedCabBlk.slot[0].model = matchedLinkedCab
+              linkedCabBlk.slot[0].params = buildHydratedParamMap(matchedLinkedCab, {
+                Pan: leftPan,
+                Delay: leftDelay,
+              })
+              const alsoCabLink =
+                harnessCabLink ||
+                /\bcab\s*>\s*cab\s*link\b|\bcab[-\s]+to[-\s]+cab\s+link\b/i.test(
+                  recentUserIntentText
+                )
+              if (isLinkedDual && alsoCabLink && linkedCabBlk.slot[1]) {
+                const rightPan =
+                  typeof linkedCabBlk.slot[1].params?.Pan?.value === 'number'
+                    ? linkedCabBlk.slot[1].params.Pan.value
+                    : 1.0
+                const rightDelay =
+                  typeof linkedCabBlk.slot[1].params?.Delay?.value === 'number'
+                    ? linkedCabBlk.slot[1].params.Delay.value
+                    : 0
+                linkedCabBlk.slot[1].model = matchedLinkedCab
+                linkedCabBlk.slot[1].params = buildHydratedParamMap(matchedLinkedCab, {
+                  Pan: rightPan,
+                  Delay: rightDelay,
+                })
+              }
+              warnings.push(
+                `Amp>Cab Link recalled matched cab "${matchedLinkedCab}" on ${flowIdx}:${linkedCabKey} slot 0${isLinkedDual && alsoCabLink ? ' & slot 1 (Cab>Cab Link)' : ''} for "${targetSlot.model}".`
+              )
+            }
+          }
         }
       }
     }
@@ -5567,10 +5963,60 @@ export function enforceStage3BlockReadinessOnFlows(
     for (const blk of fl.blocks) {
       if (!blk || typeof blk.modelId !== 'string') continue
 
-      if (blk.modelId === 'HX2_ImpulseResponseWithPan') {
+      if (isLegacyPre350CabModelId(blk.modelId)) {
+        const migStage3Cab = resolveLegacyPre350CabModel(blk.modelId, targetVersion)
+        if (migStage3Cab) {
+          warnings.push(
+            `Converted legacy pre-3.50 Helix/Hybrid cab "${blk.modelId}" to "${migStage3Cab.model}".`
+          )
+          blk.modelId = migStage3Cab.model
+          blk.type = 'cab'
+        }
+      }
+      if (blk.dualCabSlot && isLegacyPre350CabModelId(blk.dualCabSlot.modelId)) {
+        const migStage3Dual = resolveLegacyPre350CabModel(blk.dualCabSlot.modelId, targetVersion)
+        if (migStage3Dual) {
+          warnings.push(
+            `Converted legacy pre-3.50 right-slot cab "${blk.dualCabSlot.modelId}" to "${migStage3Dual.model}".`
+          )
+          blk.dualCabSlot.modelId = migStage3Dual.model
+        }
+      }
+      if (blk.dualCabSlot?.modelId === 'HX2_ImpulseResponseWithPan') {
         if (allowIrBlock) {
           warnings.push(
-            'HX2_ImpulseResponseWithPan requires importing and selecting your external .wav IR file inside Helix Stadium Native.'
+            'Right-slot HX2_ImpulseResponseWithPan requires selecting a .wav IR file (.hir files unsupported; flip IR Polarity to Inverted if blending Cab + IR sounds thin).'
+          )
+        } else {
+          const secondAmpId = flowAmps[1]?.modelId ?? primaryFlowAmpId
+          const replacementDualCab = secondAmpId
+            ? resolveMatchingDefaultCabForAmp(secondAmpId, targetVersion)
+            : blk.modelId.startsWith('HD2_CabMicIr_')
+              ? blk.modelId
+              : 'HD2_CabMicIr_4x12BritV30WithPan'
+          const prevDualP = (blk.dualCabSlot.params ?? {}) as Record<string, unknown>
+          blk.dualCabSlot = {
+            modelId: replacementDualCab,
+            params: {
+              Pan: typeof prevDualP.Pan === 'number' ? prevDualP.Pan : 1.0,
+              LowCut: flowIsDedicatedBass ? 40 : 80,
+              HighCut: flowIsDedicatedBass ? 7500 : 8500,
+              ...(typeof prevDualP.Delay === 'number' && prevDualP.Delay >= 0
+                ? { Delay: prevDualP.Delay }
+                : {}),
+            },
+          }
+          warnings.push(
+            `Replaced unrequested right-slot external IR loader "HX2_ImpulseResponseWithPan" with built-in cab "${replacementDualCab}" (specify "external IR" to keep mixed Cab + IR).`
+          )
+        }
+      }
+
+      if (blk.modelId === 'HX2_ImpulseResponseWithPan') {
+        if (allowIrBlock) {
+          blk.type = 'cab'
+          warnings.push(
+            'HX2_ImpulseResponseWithPan requires importing and selecting your external .wav IR file (.hir files unsupported; flip Polarity to Inverted if dual Cab/IR sounds thin).'
           )
           continue
         }
@@ -5618,7 +6064,11 @@ export function enforceStage3BlockReadinessOnFlows(
           )
           blk.modelId = matchedBassCab
         }
-        if (blk.dualCabSlot && !isBassCabModel(blk.dualCabSlot.modelId)) {
+        if (
+          blk.dualCabSlot &&
+          !(allowIrBlock && blk.dualCabSlot.modelId === 'HX2_ImpulseResponseWithPan') &&
+          !isBassCabModel(blk.dualCabSlot.modelId)
+        ) {
           const secondBassAmpId = flowAmps[1]?.modelId ?? primaryFlowAmpId!
           const matchedBassCab2 = resolveMatchingDefaultCabForAmp(secondBassAmpId, targetVersion)
           blk.dualCabSlot.modelId = matchedBassCab2
@@ -7905,7 +8355,14 @@ export function applyGenerateHelixPreset(
         cjIdx = csIdx >= 0 ? cf0.blocks.findIndex((b, idx) => idx > csIdx && isCJoin(b)) : -1
         if (cjIdx >= 0) {
           const hasPostDualCab =
-            cf0.blocks.slice(cjIdx + 1).some((b) => isCCab(b) && Boolean(b?.dualCabSlot)) ||
+            cf0.blocks
+              .slice(cjIdx + 1)
+              .some(
+                (b) =>
+                  isCCab(b) &&
+                  (Boolean(b?.dualCabSlot) ||
+                    (typeof b?.params?.Pan === 'number' && Math.abs(Number(b.params.Pan) - 0.5) >= 0.05))
+              ) ||
             /\bstereo\s+(?:dual\s+)?(?:\d+x\d+\s+)?[\w\s-]{0,20}?(?:cab|chorus|delay|reverb)\b/i.test(
               genUserIntentText
             )

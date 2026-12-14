@@ -12,6 +12,9 @@ import {
 import {
   isUnsupportedHardwareLoopOrLooperModel,
   isInternalNonSelectableModel,
+  isLegacyPre350CabModelId,
+  isRightSlotNoCabSpecifier,
+  resolveLegacyPre350CabModel,
   getModel,
   isKnownMonoCollapseFxModel,
   isModelAllowedForVersion,
@@ -220,7 +223,7 @@ function inferBlockType(modelId: string, explicit?: HspBlockType): HspBlockType 
   const lower = modelId.toLowerCase()
   if (lower.includes('split')) return 'split'
   if (lower.includes('join')) return 'join'
-  if (lower.includes('cabmicir') || lower.startsWith('hd2_cab')) return 'cab'
+  if (lower.includes('cabmicir') || lower.includes('impulseresponse') || /^(?:hd2|hx2?)_cab/i.test(modelId) || explicit === 'ir') return 'cab'
   if (/(?:^|_)(?:amp|preamp)/i.test(modelId)) return 'amp'
   if (explicit && VALID_EXPLICIT_BLOCK_TYPES.has(explicit)) return explicit
   return 'fx'
@@ -441,10 +444,33 @@ function normalizeIncomingFlowsSpec(
         )
         continue
       }
-      if (blk.dualCabSlot && isInternalNonSelectableModel(blk.dualCabSlot.modelId)) {
+      if (isLegacyPre350CabModelId(blk.modelId)) {
+        const migrated = resolveLegacyPre350CabModel(blk.modelId)
+        if (migrated) {
+          warnings.push(
+            `Converted legacy pre-3.50 Helix/Hybrid cab "${blk.modelId}" to "${migrated.model}" (tone may differ slightly from pre-3.50 Hybrid Cabs).`
+          )
+          blk.modelId = migrated.model
+          blk.type = 'cab'
+        }
+      }
+      if (blk.dualCabSlot && isLegacyPre350CabModelId(blk.dualCabSlot.modelId)) {
+        const migratedDual = resolveLegacyPre350CabModel(blk.dualCabSlot.modelId)
+        if (migratedDual) {
+          warnings.push(
+            `Converted legacy pre-3.50 Helix/Hybrid right-slot cab "${blk.dualCabSlot.modelId}" to "${migratedDual.model}".`
+          )
+          blk.dualCabSlot.modelId = migratedDual.model
+        }
+      }
+      if (
+        blk.dualCabSlot &&
+        (isInternalNonSelectableModel(blk.dualCabSlot.modelId) ||
+          isRightSlotNoCabSpecifier(blk.dualCabSlot.modelId))
+      ) {
         delete blk.dualCabSlot
         warnings.push(
-          'Cleared HD2_CabMicIr_NoCab placeholder from dualCabSlot to encode a clean Single Cab.'
+          'Cleared NO CAB placeholder from right cab slot (dualCabSlot) to encode a clean Single Cab.'
         )
       }
       keptBlocks.push(blk)
@@ -1524,7 +1550,16 @@ export function encodeHspPreset(
                 `Flow ${flowIdx} pos ${sb.position}: Single cab "${sb.effectiveModelId}" sums upstream stereo FX to mono; use a dual cab or place stereo FX after the cab.`
               )
             }
-            stereoActive = false
+            const rawSingleCabPan = sb.blk.params?.Pan
+            const singleCabPan =
+              typeof rawSingleCabPan === 'number' && Number.isFinite(rawSingleCabPan)
+                ? rawSingleCabPan > 10 && rawSingleCabPan <= 100
+                  ? rawSingleCabPan / 100
+                  : rawSingleCabPan > 1 && rawSingleCabPan <= 10
+                    ? rawSingleCabPan / 10
+                    : rawSingleCabPan
+                : 0.5
+            stereoActive = Math.abs(singleCabPan - 0.5) >= 0.05
           }
           continue
         }

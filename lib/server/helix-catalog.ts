@@ -144,7 +144,7 @@ function mapBinaryBlockToModelId(rawName: string): string {
 function inferCategory(modelId: string, blockType: string): HelixModelCategory {
   const lower = modelId.toLowerCase()
   if (blockType === 'amp' || lower.includes('amp') || lower.includes('preamp')) return 'amp'
-  if (blockType === 'cab' || lower.includes('cab') || lower.includes('ir_')) return 'cab'
+  if (blockType === 'cab' || blockType === 'ir' || lower.includes('cab') || lower.includes('ir_') || lower.includes('impulseresponse')) return 'cab'
   if (lower.includes('harness')) return 'other'
   if (blockType === 'input' || blockType === 'output' || blockType === 'split' || blockType === 'join' || lower.includes('split') || lower.includes('join') || lower.includes('input') || lower.includes('output') || lower.includes('looper') || lower.includes('send') || lower.includes('return')) return 'routing'
   if (lower.includes('wah')) return 'wah'
@@ -633,6 +633,127 @@ export function isInternalNonSelectableModel(modelId: string): boolean {
   )
 }
 
+export const CAB_AUTO_DELAY_SENTINEL = -0.001
+
+/**
+ * Right-slot "NO CAB" classifier: selectable ONLY on the right Cab slot (slotIndex: 1)
+ * to clear a Dual Cab back to a Single Cab.
+ */
+export function isRightSlotNoCabSpecifier(rawModelId?: string): boolean {
+  if (!rawModelId || !rawModelId.trim()) return false
+  const norm = rawModelId.trim().toLowerCase().replace(/[\s_-]+/g, '')
+  return (
+    rawModelId.trim() === 'HD2_CabMicIr_NoCab' ||
+    norm === 'hd2cabmicirnocab' ||
+    norm === 'nocab' ||
+    norm === 'emptycab' ||
+    norm === 'clearcab' ||
+    norm === 'empty' ||
+    norm === 'clear'
+  )
+}
+
+/**
+ * Detects legacy pre-3.50 Helix / HX Cab & Hybrid Cab model IDs (e.g. `HD2_Cab_4x12Greenback25`,
+ * `HD2_Cab4x12BritV30`, `HX_Cab2x12BlueBell`) that auto-convert to `HD2_CabMicIr_*WithPan` cabs.
+ */
+export function isLegacyPre350CabModelId(rawModelId: string): boolean {
+  if (!rawModelId || !rawModelId.trim()) return false
+  const trimmed = rawModelId.trim()
+  if (/^HD2_CabMicIr_/i.test(trimmed)) return false
+  return /^(?:HD2|HX2?)_Cab(?:_|[0-9A-Z])/i.test(trimmed)
+}
+
+const LEGACY_PRE350_CAB_STEM_ALIASES: Record<string, string> = {
+  '4x121960t75': '4x121960AT75',
+  '4x12britv30': '4x12BritV30',
+  '4x12caliv30': '4x12CaliV30',
+  '4x12greenback25': '4x12Greenback25',
+  '4x12greenback20': '4x12Greenback20',
+  '4x12greenback30': '4x12Greenback30',
+  '4x12blackback30': '4x12BlackbackH30',
+  '4x12blackbackh30': '4x12BlackbackH30',
+  '4x12mandarinem': '4x12Mandarin',
+  '4x12mandarin': '4x12Mandarin',
+  '4x12sololeadem': '4x12SoloLeadEM',
+  '4x12uberv30': '4x12UberV30',
+  '4x12ubert75': '4x12UberT75',
+  '4x12whowatt100': '4x12WhoWatt100',
+  '4x12xxlv30': '4x12XXLV30',
+  '2x12bluebell': '2x12BlueBell',
+  '2x12silverbell': '2x12SilverBell',
+  '2x12doublec12n': '2x12DoubleC12N',
+  '2x12jazzrivet': '2x12JazzRivet',
+  '2x12mailc12q': '2x12MailC12Q',
+  '2x12interstate': '2x12Interstate',
+  '2x12mandarin30': '2x12Mandarin',
+  '2x12matchh30': '2x12MatchH30',
+  '2x12matchg25': '2x12MatchG25',
+  '1x12bluebell': '1x12BlueBell',
+  '1x12celest12h': '1x12BlueBell',
+  '1x12usdeluxe': '1x12USDeluxe',
+  '1x10princess': '1x10USPrincess',
+  '1x10usprincess': '1x10USPrincess',
+  '1x8smalltweed': '1x8SmallTweed',
+  '4x10tweedsupreme': '4x10TweedP10R',
+  '4x10tweedp10r': '4x10TweedP10R',
+  '4x10ussuper': '4x10USSuper',
+  '4x10rhino': '4x10AmpegPro',
+  '4x10ampegpro': '4x10AmpegPro',
+  '4x10garden': '4x10Garden',
+  '8x10svt': '8x10SVTAV',
+  '8x10svtav': '8x10SVTAV',
+  '1x15tuckngo': '1x15AmpegB15',
+  '1x15ampegb15': '1x15AmpegB15',
+  '1x12epicenter': '1x12Epicenter',
+  '6x10calipower': '6x10CaliPower',
+  '2x15brute': '2x15Brute',
+  'soupproellipse': 'SoupProEllipse',
+}
+
+export function resolveLegacyPre350CabModel(
+  rawModelId: string,
+  targetVersion?: string
+): HelixCatalogModel | undefined {
+  if (!isLegacyPre350CabModelId(rawModelId)) return undefined
+  const rawStem = rawModelId
+    .trim()
+    .replace(/^(?:HD2|HX2?)_Cab_?/i, '')
+    .replace(/(?:WithPan|Hybrid)$/i, '')
+  const normStem = rawStem.toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (!normStem || normStem === 'nocab') return undefined
+
+  const mappedStem = LEGACY_PRE350_CAB_STEM_ALIASES[normStem]
+  if (mappedStem) {
+    const direct = catalogState.models.get(`HD2_CabMicIr_${mappedStem}WithPan`)
+    if (direct && direct.verifiedParams && (!targetVersion || isModelAllowedForVersion(direct, targetVersion))) {
+      return direct
+    }
+  }
+
+  for (const m of catalogState.models.values()) {
+    if (!m.verifiedParams || !m.model.startsWith('HD2_CabMicIr_')) continue
+    if (targetVersion && !isModelAllowedForVersion(m, targetVersion)) continue
+    const candStem = m.model
+      .replace(/^HD2_CabMicIr_/i, '')
+      .replace(/WithPan$/i, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '')
+    if (candStem === normStem || candStem.includes(normStem) || normStem.includes(candStem)) {
+      return m
+    }
+  }
+  return undefined
+}
+
+/**
+ * Amp Clone blocks do not participate in automatic Amp>Cab Link.
+ */
+export function isAmpCloneModelId(rawModelId: string): boolean {
+  if (!rawModelId) return false
+  return /clone/i.test(rawModelId)
+}
+
 export function resolveChannelSiblingModel(
   modelId: string,
   desired: 'mono' | 'stereo',
@@ -956,14 +1077,18 @@ function compareCatalogModels(a: HelixCatalogModel, b: HelixCatalogModel): numbe
 
   const aPreferred =
     ((a.type === 'amp' || a.category === 'amp') && a.model.startsWith('Agoura_')) ||
-    ((a.type === 'cab' || a.category === 'cab') && a.model.endsWith('WithPan'))
+    ((a.type === 'cab' || a.category === 'cab') &&
+      a.model.startsWith('HD2_CabMicIr_') &&
+      a.model.endsWith('WithPan'))
       ? 0
       : isStrippedAmpPreampModel(a.model)
         ? 2
         : 1
   const bPreferred =
     ((b.type === 'amp' || b.category === 'amp') && b.model.startsWith('Agoura_')) ||
-    ((b.type === 'cab' || b.category === 'cab') && b.model.endsWith('WithPan'))
+    ((b.type === 'cab' || b.category === 'cab') &&
+      b.model.startsWith('HD2_CabMicIr_') &&
+      b.model.endsWith('WithPan'))
       ? 0
       : isStrippedAmpPreampModel(b.model)
         ? 2
@@ -1466,6 +1591,13 @@ export function getSafeDefaultParamValue(
     ) {
       return schema.rawDefault
     }
+    if (
+      model.model === 'HX2_ImpulseResponseWithPan' &&
+      paramName === 'Polarity' &&
+      schema.valueType === 'boolean'
+    ) {
+      return typeof schema.sampleValue === 'boolean' ? schema.sampleValue : false
+    }
     return schema.sampleValue
   }
   if (isSplitOrJoin && typeof schema.rawDefault === 'number' && Number.isFinite(schema.rawDefault)) {
@@ -1497,6 +1629,7 @@ export function getSafeDefaultParamValue(
     if (paramName === 'HighCut') return 20100
     if (paramName === 'Level') return -18
     if (paramName === 'Delay') return 0
+    if (paramName === 'Polarity') return 0
   }
 
   if (
@@ -2284,10 +2417,33 @@ export function reconcileTimeEffectParams(
   }
 
   if (model.type === 'cab' || model.category === 'cab') {
-    for (const cabAlias of ['HaasDelay', 'Haas Delay', 'Haas']) {
-      if (cabAlias in out && !(cabAlias in paramsSchema) && 'Delay' in paramsSchema && !('Delay' in out)) {
-        out.Delay = out[cabAlias]
-        delete out[cabAlias]
+    const cabParamAliases: Array<[string, string]> = [
+      ['HaasDelay', 'Delay'],
+      ['Haas Delay', 'Delay'],
+      ['Haas', 'Delay'],
+      ['AirDelay', 'Delay'],
+      ['Air Delay', 'Delay'],
+      ['MicAngle', 'Angle'],
+      ['Mic Angle', 'Angle'],
+      ['MicDistance', 'Distance'],
+      ['Mic Distance', 'Distance'],
+      ['MicPosition', 'Position'],
+      ['Mic Position', 'Position'],
+      ['Low Cut', 'LowCut'],
+      ['LoCut', 'LowCut'],
+      ['LowCutFreq', 'LowCut'],
+      ['High Cut', 'HighCut'],
+      ['HiCut', 'HighCut'],
+      ['HighCutFreq', 'HighCut'],
+      ['Phase', 'Polarity'],
+      ['PhaseInvert', 'Polarity'],
+      ['InvertPolarity', 'Polarity'],
+      ['Invert', 'Polarity'],
+    ]
+    for (const [fromKey, toKey] of cabParamAliases) {
+      if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
+        out[toKey] = out[fromKey]
+        delete out[fromKey]
       }
     }
   }
@@ -3068,10 +3224,83 @@ export function validateAndClampParams(
       continue
     }
 
+    const isSpeakerCabModel = isCab && model.model !== 'HX2_ImpulseResponseWithPan'
+
+    // Cab Model Delay="Auto" (approximates acoustic air-path delay from mic Distance, before 0.0 ms):
+    if (isSpeakerCabModel && lowerParam === 'delay') {
+      const autoSentinel =
+        typeof schema.min === 'number' && Number.isFinite(schema.min) && schema.min < 0
+          ? schema.min
+          : CAB_AUTO_DELAY_SENTINEL
+      if (
+        (typeof rawVal === 'string' && /^(?:auto|air(?:\s*delay)?)$/i.test(rawVal.trim())) ||
+        (typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal < 0)
+      ) {
+        out[paramName] = autoSentinel
+        continue
+      }
+    }
+
+    // Cab Mic Angle (0° on-axis / 45° off-axis toggle):
+    if (isSpeakerCabModel && lowerParam === 'angle') {
+      const { maxBound: angleMax } = resolveNumericBounds(paramName, schema, model)
+      let isOffAxis = false
+      if (typeof rawVal === 'boolean') {
+        isOffAxis = rawVal
+      } else if (typeof rawVal === 'string') {
+        const al = rawVal.trim().toLowerCase()
+        isOffAxis =
+          al.includes('45') || al.includes('off') || al === 'true' || al === '1'
+      } else if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+        isOffAxis = angleMax === 1 ? rawVal >= 0.5 : rawVal >= 22.5 || rawVal === 1
+      }
+      out[paramName] = angleMax === 1 ? (isOffAxis ? 1 : 0) : isOffAxis ? 45 : 0
+      continue
+    }
+
+    // Cab IR Polarity (Normal vs Inverted) when stored as integer/float:
+    if (isCab && lowerParam === 'polarity') {
+      if (typeof rawVal === 'boolean') {
+        out[paramName] = rawVal ? 1 : 0
+        continue
+      }
+      if (typeof rawVal === 'string') {
+        const pl = rawVal.trim().toLowerCase()
+        if (pl === 'inverted' || pl === 'invert' || pl === 'reverse' || pl === 'true' || pl === '1' || pl === 'out of phase') {
+          out[paramName] = 1
+          continue
+        }
+        if (pl === 'normal' || pl === 'false' || pl === '0' || pl === 'in phase') {
+          out[paramName] = 0
+          continue
+        }
+      }
+    }
+
+    // Parse optional unit suffixes on Cab Distance ("2.25\"", "3.5 in") and Cab Delay ("18ms"):
+    let cleanedNumericRaw: unknown = rawVal
+    if (isCab && typeof rawVal === 'string') {
+      if (lowerParam === 'distance') {
+        cleanedNumericRaw = rawVal.trim().replace(/\s*(?:"|''|in(?:ch(?:es)?)?)$/i, '')
+      } else if (lowerParam === 'delay') {
+        const msMatch = /^([+-]?\d+(?:\.\d+)?)\s*ms$/i.exec(rawVal.trim())
+        const sMatch = /^([+-]?\d+(?:\.\d+)?)\s*s(?:ec)?$/i.exec(rawVal.trim())
+        if (msMatch) cleanedNumericRaw = Number(msMatch[1]) / 1000
+        else if (sMatch) cleanedNumericRaw = Number(sMatch[1])
+      }
+    }
+
     // integer or float
-    let num = typeof rawVal === 'number' ? rawVal : Number(rawVal)
+    let num = typeof cleanedNumericRaw === 'number' ? cleanedNumericRaw : Number(cleanedNumericRaw)
     if (!Number.isFinite(num)) {
       num = typeof schema.sampleValue === 'number' ? schema.sampleValue : 0
+    }
+
+    // Cab Mic Distance: 1.00" to 12.00" in 1/4" (0.25") increments
+    if (isSpeakerCabModel && lowerParam === 'distance') {
+      const clampedDist = Math.min(12, Math.max(1, num))
+      out[paramName] = Number((Math.round(clampedDist * 4) / 4).toFixed(2))
+      continue
     }
 
     // Haas cab Delay normalization: Helix cab Delay is stored in seconds (0..0.05s = 0..50ms).
