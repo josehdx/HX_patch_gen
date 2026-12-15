@@ -1,10 +1,15 @@
 import { v4 as uuidv4 } from 'uuid'
 import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
+// [hx-gp-osc-storage-v5]
+// [hx-gp-osc-storage-v5-1]
+import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_SETTINGS, type GpOscBinding, type GpOscSettings } from './gp-osc-types'
 
 const LIBRARY_KEY = 'hx_stadium_library'
 const CONV_KEY = 'hx_stadium_conversations'
 const THEME_KEY = 'hx_stadium_theme'
 const AI_SETTINGS_KEY = 'hx_stadium_ai_settings'
+const GP_OSC_SETTINGS_KEY = 'hx_stadium_gp_osc_settings'
+const GP_OSC_LAST_PUSH_KEY = 'hx_stadium_gp_osc_last_push'
 const MAX_CONVERSATIONS = 50
 const MAX_LIBRARY = 30
 
@@ -119,6 +124,59 @@ export function getAiSettings(): AiSettings {
 
 export function saveAiSettings(settings: AiSettings): void {
   safeLocalStorageSet(AI_SETTINGS_KEY, JSON.stringify(settings))
+}
+
+export function getGpOscSettings(): GpOscSettings {
+  if (typeof window === 'undefined') return DEFAULT_GP_OSC_SETTINGS
+  try {
+    const raw = localStorage.getItem(GP_OSC_SETTINGS_KEY)
+    if (!raw) return DEFAULT_GP_OSC_SETTINGS
+    const parsed = JSON.parse(raw)
+    const rawPort = Number(parsed?.port)
+    return {
+      host: typeof parsed?.host === 'string' && parsed.host.trim() ? parsed.host.trim() : DEFAULT_GP_OSC_SETTINGS.host,
+      port: Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : DEFAULT_GP_OSC_SETTINGS.port,
+      sendTempo: parsed?.sendTempo === true,
+      variationIndex:
+        typeof parsed?.variationIndex === 'number' && Number.isInteger(parsed.variationIndex) && parsed.variationIndex >= 0
+          ? parsed.variationIndex
+          : null,
+      pushMode: parsed?.pushMode === 'full' ? 'full' : 'diff',
+      batchSize: clampGpBatchSize(parsed?.batchSize),
+      batchDelayMs: clampGpBatchDelayMs(parsed?.batchDelayMs),
+      bindings: Array.isArray(parsed?.bindings)
+        ? (parsed.bindings.filter(
+            (b: unknown): b is GpOscBinding =>
+              Boolean(b) && typeof b === 'object' && typeof (b as GpOscBinding).oscHandle === 'string' && typeof (b as GpOscBinding).blockKey === 'string'
+          ) as GpOscBinding[])
+        : [],
+    }
+  } catch {
+    return DEFAULT_GP_OSC_SETTINGS
+  }
+}
+
+export function saveGpOscSettings(settings: GpOscSettings): void {
+  safeLocalStorageSet(GP_OSC_SETTINGS_KEY, JSON.stringify(settings))
+}
+
+export function getLastGpPushedValues(host: string, port: number): Record<string, number> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = localStorage.getItem(GP_OSC_LAST_PUSH_KEY)
+    const entry = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>)?.[`${host}:${port}`] : undefined
+    return entry && typeof entry === 'object' ? entry : {}
+  } catch { return {} }
+}
+
+export function saveLastGpPushedValues(host: string, port: number, values: Record<string, number>): void {
+  if (typeof window === 'undefined') return
+  try {
+    const raw = localStorage.getItem(GP_OSC_LAST_PUSH_KEY)
+    const all = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>) : {}
+    all[`${host}:${port}`] = { ...(all[`${host}:${port}`] ?? {}), ...values }
+    safeLocalStorageSet(GP_OSC_LAST_PUSH_KEY, JSON.stringify(all))
+  } catch { /* ignore */ }
 }
 
 export type AppTheme = 'dark' | 'oled' | 'oxblood' | 'tweed'

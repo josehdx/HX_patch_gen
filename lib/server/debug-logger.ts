@@ -270,3 +270,45 @@ export function writeReplayDebugLog(
     return null
   }
 }
+
+// [hx-gp-sync-debug-logger-v5-1]
+export interface GpSyncDebugLogPayload {
+  host: string
+  port: number
+  dryRun: boolean
+  mode: 'diff' | 'full' | 'ping'
+  presetName?: string | null
+  batchSize: number
+  batchDelayMs: number
+  totalBindings: number
+  sentCount: number
+  unchangedCount: number
+  skippedCount: number
+  durationMs: number
+  ok: boolean
+  warnings?: string[]
+  error?: string
+  packets: Array<{ address: string; argType: 'f' | 'i'; value: number; rawValue: number | boolean | string; source: string }>
+}
+
+export function writeGpSyncDebugLog(
+  payload: GpSyncDebugLogPayload,
+  opts?: { gpSyncDir?: string }
+): { syncId: string; runFile: string; latestFile: string } | null {
+  if (!isDebugLoggingEnabled()) return null
+  try {
+    const now = new Date()
+    const syncId = `${formatCompactTimestamp(now)}_${Math.random().toString(36).slice(2, 8)}`
+    const gpSyncDir = opts?.gpSyncDir ?? path.join(process.cwd(), 'logs', 'gp-sync')
+    const runsDir = path.join(gpSyncDir, 'runs')
+    fs.mkdirSync(runsDir, { recursive: true })
+    const serialized = JSON.stringify({ version: readReleaseVersion(), syncId, timestamp: now.toISOString(), ...(redactSecrets(payload) as Record<string, unknown>) }, null, 2) + '\n'
+    const runFile = path.join(runsDir, `gp_sync_${syncId}.json`)
+    const latestFile = path.join(gpSyncDir, 'gp_sync_latest.json')
+    fs.writeFileSync(runFile, serialized, 'utf8')
+    fs.writeFileSync(latestFile, serialized, 'utf8')
+    return { syncId, runFile, latestFile }
+  } catch {
+    return null
+  }
+}

@@ -28,6 +28,8 @@ import type {
   HspPresetResult,
   LibraryPresetItem,
 } from '@/lib/types'
+// [hx-gp-osc-page-v5]
+// [hx-gp-osc-page-v5-1]
 import SignalChainCard from './components/SignalChainCard'
 import HspImportControl from './components/HspImportControl'
 import SettingsModal from './components/SettingsModal'
@@ -796,7 +798,11 @@ export default function Home() {
                 <HspImportControl onImported={handleImportedPreset} />
               </div>
             ) : (
-              messages.map((msg) => (
+              messages.map((msg, msgIdx) => {
+                const prevHspString = msg.hsp
+                  ? [...messages.slice(0, msgIdx)].reverse().find((m) => m.hsp?.hspString)?.hsp?.hspString
+                  : undefined
+                return (
                 <div key={msg.id} className="space-y-3">
                   <div
                     className={`flex ${
@@ -827,6 +833,8 @@ export default function Home() {
                       preset={msg.hsp}
                       onSaveToLibrary={handleSaveToLibrary}
                       saved={savedFilenames.has(msg.hsp.filename)}
+                      lockStructure={lockStructure}
+                      previousHspString={prevHspString}
                     />
                   )}
 
@@ -848,7 +856,8 @@ export default function Home() {
                     </div>
                   )}
                 </div>
-              ))
+                )
+              })
             )}
 
             {isCurrentChatLoading && (

@@ -1,6 +1,8 @@
 import type { AiProvider, DecodedPresetSummary, HspPresetResult, Message } from './types'
 import type { HspDocument } from './server/helix-schema'
 import { getAiSettings } from './storage'
+// [hx-gp-osc-api-v5]
+import type { GpOscSyncRequest, GpOscSyncResponse } from './gp-osc-types'
 
 // [hx-tier2-stage1-api]
 export interface ChatFallbackEvent {
@@ -131,4 +133,22 @@ export function downloadHspFile(filename: string, hspString: string): void {
   a.click()
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
+}
+
+export async function pushPresetToGigPerformer(payload: GpOscSyncRequest): Promise<GpOscSyncResponse> {
+  const res = await fetch(`${BASE}/gp-sync`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  let data: GpOscSyncResponse | null = null
+  try { data = (await res.json()) as GpOscSyncResponse } catch { data = null }
+  if (!res.ok || !data) {
+    throw new Error((data && typeof data.error === 'string' && data.error) || `Gig Performer OSC sync failed (HTTP ${res.status})`)
+  }
+  return data
+}
+
+export async function pingGigPerformerWidget(host: string, port: number, oscHandle: string, testValue = 0.75): Promise<GpOscSyncResponse> {
+  return pushPresetToGigPerformer({ host, port, bindings: [], testHandle: oscHandle, testValue })
 }

@@ -2,13 +2,21 @@
 
 import { useState } from 'react'
 import type { DecodedBlockSummary, DecodedFlowSummary, HspPresetResult } from '@/lib/types'
-import { downloadHspFile } from '@/lib/api'
+import { downloadHspFile, pingGigPerformerWidget, pushPresetToGigPerformer } from '@/lib/api'
 import { analyzePresetTopology } from '@/lib/preset-topology'
+// [hx-gp-osc-card-v5]
+// [hx-gp-osc-card-v5-1]
+import { getGpOscSettings, getLastGpPushedValues, saveGpOscSettings, saveLastGpPushedValues } from '@/lib/storage'
+// [hx-gp-osc-v5-2]
+import { buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, type GpOscPushMode, type GpOscSettings } from '@/lib/gp-osc-types'
+import GpOscDrawer, { type GpOscStatus } from './GpOscDrawer'
 
 interface SignalChainCardProps {
   preset: HspPresetResult
   onSaveToLibrary?: (preset: HspPresetResult) => void
   saved?: boolean
+  lockStructure?: boolean
+  previousHspString?: string
 }
 
 const TYPE_STYLES: Record<string, string> = {
@@ -370,11 +378,113 @@ export default function SignalChainCard({
   preset,
   onSaveToLibrary,
   saved = false,
+  lockStructure = false,
+  previousHspString,
 }: SignalChainCardProps) {
   const { summary, filename, hspString } = preset
   const topology = summary.topology ?? analyzePresetTopology(summary.flows)
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [selectedUid, setSelectedUid] = useState<string | null>(null)
+  const [gpPanelOpen, setGpPanelOpen] = useState(false)
+  const [gpSettings, setGpSettings] = useState<GpOscSettings>(() => getGpOscSettings())
+  const [gpStatus, setGpStatus] = useState<GpOscStatus>({ state: 'idle' })
+
+  const updateGpSettings = (next: GpOscSettings) => {
+    setGpSettings(next)
+    saveGpOscSettings(next)
+  }
+
+  const handleAutoMapGp = () => {
+    const suggested = buildSuggestedGpBindingsFromSummary(summary)
+    updateGpSettings({ ...gpSettings, bindings: suggested })
+    setGpStatus({ state: 'ok', message: `Auto-mapped ${suggested.length} bindings from "${summary.name}".` })
+  }
+
+  const handleExtractFromHsp = () => {
+    const extracted = extractGpBindingsFromHspString(hspString)
+    if (!extracted.ok) {
+      setGpStatus({ state: 'error', message: extracted.error ?? 'Failed to extract .hsp controller map.' })
+      return
+    }
+    if (extracted.bindings.length === 0) {
+      setGpStatus({
+        state: 'error',
+        message: 'No MIDI CC or Stadium Native Host Automation assignments found inside this .hsp. Use Auto-Map or Import JSON instead.',
+      })
+      return
+    }
+    updateGpSettings({ ...gpSettings, bindings: extracted.bindings })
+    const st = extracted.stats
+    const sharedNote = st.sharedHandles.length > 0 ? ` · ${st.sharedHandles.length} shared CCs auto-resolved by active block` : ''
+    setGpStatus({
+      state: 'ok',
+      message: `Extracted ${extracted.bindings.length} real .hsp bindings (${st.knobs} Knobs, ${st.switches} Switches, ${st.midiCcs} MIDI CCs / ${st.uniqueMidiCcs} unique)${sharedNote}.`,
+    })
+  }
+
+  const handlePingGp = async (oscHandle: string) => {
+    setGpStatus({ state: 'sending', message: `Pinging /${oscHandle}/SetValue...` })
+    try {
+      const res = await pingGigPerformerWidget(gpSettings.host, gpSettings.port, oscHandle, 0.75)
+      setGpStatus({ state: 'ok', message: `Pinged ${res.packets[0]?.address ?? oscHandle} = 0.75 → ${res.host}:${res.port}`, result: res })
+    } catch (err) {
+      setGpStatus({ state: 'error', message: err instanceof Error ? err.message : 'GP ping failed' })
+    }
+  }
+
+  const hasDiffBaseline = Boolean(previousHspString || Object.keys(getLastGpPushedValues(gpSettings.host, gpSettings.port)).length > 0)
+
+  const handlePushToGp = async (dryRun = false, modeOverride?: GpOscPushMode) => {
+    let active = gpPanelOpen ? gpSettings : getGpOscSettings()
+    if (!gpPanelOpen) setGpSettings(active)
+    if (active.bindings.length === 0) {
+      const suggested = buildSuggestedGpBindingsFromSummary(summary)
+      active = { ...active, bindings: suggested }
+      updateGpSettings(active)
+      setGpPanelOpen(true)
+      setGpStatus({ state: 'ok', message: `Generated ${suggested.length} starter bindings. Import JSON or confirm GP host/port & handles, then click Push Diff / Push All.` })
+      return
+    }
+    const effectiveMode: GpOscPushMode = modeOverride ?? active.pushMode ?? 'diff'
+    const lastVals = getLastGpPushedValues(active.host, active.port)
+    setGpStatus({ state: 'sending', message: dryRun ? `Previewing (${effectiveMode}) OSC packets...` : `Sending (${effectiveMode}) OSC to ${active.host}:${active.port}...` })
+    try {
+      const res = await pushPresetToGigPerformer({
+        hspString,
+        ...(effectiveMode === 'diff' && previousHspString ? { previousHspString } : {}),
+        ...(effectiveMode === 'diff' && Object.keys(lastVals).length > 0 ? { previousValues: lastVals } : {}),
+        host: active.host,
+        port: active.port,
+        bindings: active.bindings,
+        mode: effectiveMode,
+        batchSize: active.batchSize,
+        batchDelayMs: active.batchDelayMs,
+        sendTempo: active.sendTempo,
+        variationIndex: active.variationIndex,
+        dryRun,
+      })
+      if (!dryRun && res.ok && res.packets.length > 0) {
+        const pushedMap: Record<string, number> = {}
+        for (const pkt of res.packets) if (pkt.argType === 'f') pushedMap[pkt.address] = pkt.value
+        saveLastGpPushedValues(res.host, res.port, pushedMap)
+      }
+      const unchNote = res.unchangedCount ? ` · ${res.unchangedCount} unchanged` : ''
+      const skipNote = res.skippedCount > 0 ? ` · ${res.skippedCount} skipped` : ''
+      const durNote = typeof res.durationMs === 'number' ? ` (${res.durationMs}ms)` : ''
+      setGpStatus({
+        state: 'ok',
+        message: dryRun
+          ? `Dry-run (${effectiveMode}): ${res.sentCount} OSC packets ready${unchNote}${skipNote}`
+          : res.sentCount === 0 && effectiveMode === 'diff'
+            ? `No parameter changes to push (${res.unchangedCount ?? 0} unchanged). Click Push All to force full sync.`
+            : `Pushed ${res.sentCount} (${effectiveMode}) OSC values to ${res.host}:${res.port}${unchNote}${skipNote}${durNote}`,
+        result: res,
+      })
+    } catch (err) {
+      setGpPanelOpen(true)
+      setGpStatus({ state: 'error', message: err instanceof Error ? err.message : 'Failed to push to Gig Performer' })
+    }
+  }
 
   const processingBlocksCount = summary.flows.reduce(
     (acc, f) =>
@@ -462,6 +572,29 @@ export default function SignalChainCard({
           )}
           <button
             type="button"
+            onClick={() => setGpPanelOpen((prev) => !prev)}
+            className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+              gpPanelOpen
+                ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
+                : 'border-white/10 bg-surface-1 text-fg-2 hover:text-fg hover:border-white/20'
+            }`}
+          >
+            GP OSC
+          </button>
+          <button
+            type="button"
+            onClick={() => void handlePushToGp(false)}
+            disabled={gpStatus.state === 'sending'}
+            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              lockStructure
+                ? 'border-emerald-400/50 bg-emerald-600/85 text-white hover:bg-emerald-500'
+                : 'border-emerald-500/35 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+            }`}
+          >
+            {gpStatus.state === 'sending' ? 'Pushing…' : 'Push to GP'}
+          </button>
+          <button
+            type="button"
             onClick={() => downloadHspFile(filename, hspString)}
             className="rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 transition-opacity"
           >
@@ -469,6 +602,37 @@ export default function SignalChainCard({
           </button>
         </div>
       </div>
+
+      {gpStatus.state !== 'idle' && !gpPanelOpen && gpStatus.message && (
+        <div
+          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+            gpStatus.state === 'error'
+              ? 'border-red-500/40 bg-red-500/10 text-red-200'
+              : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+          }`}
+        >
+          <span>{gpStatus.message}</span>
+          <button type="button" onClick={() => setGpPanelOpen(true)} className="text-[11px] underline shrink-0">
+            Inspect
+          </button>
+        </div>
+      )}
+
+      {gpPanelOpen && (
+        <GpOscDrawer
+          summary={summary}
+          lockStructure={lockStructure}
+          hasDiffBaseline={hasDiffBaseline}
+          settings={gpSettings}
+          status={gpStatus}
+          onUpdateSettings={updateGpSettings}
+          onAutoMap={handleAutoMapGp}
+          onExtractFromHsp={handleExtractFromHsp}
+          onImportNotice={setGpStatus}
+          onPing={(h) => void handlePingGp(h)}
+          onPush={(dry, mode) => void handlePushToGp(dry, mode)}
+        />
+      )}
 
       {/* Snapshots Bar */}
       <div className="flex flex-wrap items-center gap-1.5">

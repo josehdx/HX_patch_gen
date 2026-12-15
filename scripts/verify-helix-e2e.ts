@@ -2,8 +2,14 @@ import { execFileSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import dgram from 'dgram'
 import { decodeHspString } from '../lib/server/hsp-decoder'
-import { summarizeToolOutputForLog, writeReplayDebugLog } from '../lib/server/debug-logger'
+// [hx-gp-osc-e2e-v5]
+import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffersUdp } from '../lib/server/gp-osc'
+// [hx-gp-osc-e2e-v5-2]
+import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson } from '../lib/gp-osc-types'
+import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
+// [hx-gp-osc-e2e-v5-1]
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
 import {
@@ -7512,6 +7518,171 @@ async function main() {
     `Expected relaxed gate (-62 dB / 0.5s) on high-gain feedback rig (got gate=${d34InParams?.noiseGate?.value} thr=${d34InParams?.threshold?.value} dec=${d34InParams?.decay?.value}) and explicit gate-off honored (got ${d34OffGate})`
   )
   console.log('[PASS] Audit Fixes V4.6.1 (D3.1-D3.5): canonical inspectedModelIds, NoCab pan guard, same-model reverb dedup, relaxed high-gain feedback gate, & TempoSync2 lock')
+
+
+  // [hx-gp-osc-e2e-v5]
+  assert(
+    isAllowedGpOscHost('127.0.0.1') &&
+      isAllowedGpOscHost('localhost') &&
+      isAllowedGpOscHost('192.168.1.42') &&
+      isAllowedGpOscHost('10.0.0.5') &&
+      !isAllowedGpOscHost('8.8.8.8') &&
+      !isAllowedGpOscHost('example.com'),
+    'Expected GP OSC host guard to allow loopback/RFC1918 LAN hosts and reject public hosts'
+  )
+  const oscFloatBuf = encodeOscMessage('/HX_K01/SetValue', [{ type: 'f', value: 0.75 }])
+  assert(
+    oscFloatBuf.length % 4 === 0 &&
+      oscFloatBuf.subarray(0, 16).toString('utf8') === '/HX_K01/SetValue' &&
+      oscFloatBuf.subarray(20, 22).toString('utf8') === ',f' &&
+      Math.abs(oscFloatBuf.readFloatBE(24) - 0.75) < 1e-6,
+    `Expected valid 4-byte padded OSC 1.0 float packet, got len=${oscFloatBuf.length}`
+  )
+  const oscIntBuf = encodeOscMessage('/RackSpace/SetVariation', [{ type: 'i', value: 3 }])
+  assert(oscIntBuf.length % 4 === 0 && oscIntBuf.readInt32BE(oscIntBuf.length - 4) === 3, 'Expected valid OSC 1.0 int32 packet')
+
+  const gpSampleDecoded = decodeHspString(fs.readFileSync(path.join(process.cwd(), 'docs', 'test-presets', '03_Parallel_Split_Rig.hsp'), 'utf8'))
+  assert(Boolean(gpSampleDecoded.ok && gpSampleDecoded.document && gpSampleDecoded.summary), 'Expected sample .hsp to decode for GP OSC test')
+  const autoBindings = buildSuggestedGpBindingsFromSummary(gpSampleDecoded.summary!)
+  assert(
+    autoBindings.length >= 4 &&
+      autoBindings.some((b) => b.oscHandle === 'HX_K01' && b.kind === 'param') &&
+      autoBindings.some((b) => b.oscHandle === 'HX_S01' && b.kind === 'bypass'),
+    `Expected Auto-Map to produce HX_K01.. and HX_S01.. bindings, got ${autoBindings.length}`
+  )
+  const firstSw = autoBindings.find((b) => b.kind === 'bypass')!
+  const compiledGp = compileGpOscPackets(gpSampleDecoded.document!, {
+    bindings: [
+      ...autoBindings.slice(0, 3),
+      { id: 'inv_sw', oscHandle: 'HX_S99', flowIndex: firstSw.flowIndex, blockKey: firstSw.blockKey, kind: 'bypass', invert: true },
+    ],
+    sendTempo: true,
+    variationIndex: 2,
+  })
+  assert(
+    compiledGp.packets[0]?.address === '/RackSpace/SetVariation' &&
+      compiledGp.packets[0]?.value === 2 &&
+      compiledGp.packets[1]?.address === '/SetBPM' &&
+      compiledGp.packets[1]?.value === 118 &&
+      compiledGp.packets.length === 6,
+    `Expected 6 compiled GP OSC packets (Variation + BPM + 4 bindings), got ${compiledGp.packets.length}`
+  )
+  const receivedUdp: Buffer[] = []
+  const rxSock = dgram.createSocket('udp4')
+  await new Promise<void>((resolve, reject) => {
+    rxSock.once('error', reject)
+    rxSock.on('message', (msg) => receivedUdp.push(Buffer.from(msg)))
+    rxSock.bind(0, '127.0.0.1', () => resolve())
+  })
+  try {
+    const rxPort = (rxSock.address() as { port: number }).port
+    await sendOscBuffersUdp('127.0.0.1', rxPort, compiledGp.buffers.slice(0, 2))
+    await new Promise((r) => setTimeout(r, 40))
+    assert(
+      receivedUdp.length === 2 && receivedUdp[0].equals(compiledGp.buffers[0]) && receivedUdp[1].equals(compiledGp.buffers[1]),
+      `Expected loopback UDP receiver to receive 2 exact OSC packets, got ${receivedUdp.length}`
+    )
+  } finally {
+    rxSock.close()
+  }
+  console.log('[PASS] Gig Performer OSC UDP Bridge V5.0: OSC 1.0 encoder, RFC1918 host guard, Auto-Map, Variation/BPM & loopback UDP verified')
+
+
+  // [hx-gp-osc-e2e-v5-1]
+  assert(GP_OSC_MAX_BINDINGS === 512, `Expected GP_OSC_MAX_BINDINGS=512, got ${GP_OSC_MAX_BINDINGS}`)
+  const dualCabSample = decodeHspString(fs.readFileSync(path.join(process.cwd(), 'docs', 'test-presets', '02_DualCab_Ambient_Stereo.hsp'), 'utf8'))
+  assert(Boolean(dualCabSample.ok && dualCabSample.document), 'Expected 02_DualCab_Ambient_Stereo.hsp to decode for V5.1 test')
+  const baseDualDoc = dualCabSample.document!
+  const dualCabEntry = Object.entries(baseDualDoc.preset.flow[0]).find(([, b]) => b.type === 'cab' && b.slot.length >= 2)
+  assert(Boolean(dualCabEntry), 'Expected a Dual Cab block in 02_DualCab_Ambient_Stereo.hsp')
+  const [dualCabKey] = dualCabEntry!
+  const v51Bindings = [
+    { id: 'slot0_pan', oscHandle: 'HX_CAB_L', flowIndex: 0, blockKey: dualCabKey, slotIndex: 0, kind: 'param' as const, paramName: 'Pan', curve: 'linear' as const },
+    { id: 'slot1_pan', oscHandle: 'HX_CAB_R', flowIndex: 0, blockKey: dualCabKey, slotIndex: 1, kind: 'param' as const, paramName: 'Pan', curve: 'linear' as const },
+  ]
+  const impProf = parseGpOscBindingProfileJson(buildGpOscBindingProfileJson({ host: '127.0.0.1', port: 8000, sendTempo: false, variationIndex: null, pushMode: 'diff', batchSize: 24, batchDelayMs: 4, bindings: v51Bindings }, 'DualCab Test'))
+  assert(Boolean(impProf.ok && impProf.profile?.bindings.length === 2 && impProf.profile.bindings[1].slotIndex === 1 && impProf.profile.pushMode === 'diff'), 'Expected JSON import/export to preserve slotIndex=1 and pushMode=diff')
+
+  const mutatedDualDoc = structuredClone(baseDualDoc)
+  const origSlot1Pan = Number(mutatedDualDoc.preset.flow[0][dualCabKey].slot[1].params.Pan?.value ?? 1)
+  const nextSlot1Pan = origSlot1Pan > 0.5 ? 0.25 : 0.85
+  mutatedDualDoc.preset.flow[0][dualCabKey].slot[1].params.Pan = { value: nextSlot1Pan }
+  const diffBatch = compileGpOscPackets(mutatedDualDoc, { bindings: v51Bindings, mode: 'diff', previousDoc: baseDualDoc })
+  assert(diffBatch.packets.length === 1 && diffBatch.unchangedCount === 1 && diffBatch.packets[0].address === '/HX_CAB_R/SetValue' && Math.abs(diffBatch.packets[0].value - nextSlot1Pan) < 1e-5, `Expected diff-only push to emit only slot1 Pan, got ${JSON.stringify(diffBatch.packets)}`)
+
+  const burstBufs = Array.from({ length: 150 }, (_, i) => encodeOscMessage(`/HX_M${String(i + 1).padStart(3, '0')}/SetValue`, [{ type: 'f', value: Number((i / 150).toFixed(4)) }]))
+  const rxBurst: Buffer[] = []
+  const burstSock = dgram.createSocket('udp4')
+  await new Promise<void>((resolve, reject) => {
+    burstSock.once('error', reject)
+    burstSock.on('message', (msg) => rxBurst.push(Buffer.from(msg)))
+    burstSock.bind(0, '127.0.0.1', () => resolve())
+  })
+  try {
+    await sendOscBuffersUdp('127.0.0.1', (burstSock.address() as { port: number }).port, burstBufs, { batchSize: 30, batchDelayMs: 2 })
+    await new Promise((r) => setTimeout(r, 60))
+    assert(rxBurst.length === 150, `Expected paced UDP burst to deliver all 150 packets, got ${rxBurst.length}`)
+  } finally {
+    burstSock.close()
+  }
+
+  const tmpGpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-gp-sync-log-'))
+  try {
+    const logged = writeGpSyncDebugLog({ host: '127.0.0.1', port: 8000, dryRun: true, mode: 'diff', presetName: 'DualCab Test', batchSize: 24, batchDelayMs: 4, totalBindings: 2, sentCount: 1, unchangedCount: 1, skippedCount: 0, durationMs: 3, ok: true, packets: diffBatch.packets }, { gpSyncDir: tmpGpLogDir })
+    assert(Boolean(logged && fs.existsSync(logged.runFile) && fs.existsSync(logged.latestFile)), 'Expected writeGpSyncDebugLog to write runFile & gp_sync_latest.json')
+  } finally {
+    fs.rmSync(tmpGpLogDir, { recursive: true, force: true })
+  }
+  console.log('[PASS] Gig Performer OSC Bridge V5.1: 512 cap, diff-only push, Dual-Cab slotIndex, JSON import/export, 150-pkt paced UDP, & logs/gp-sync/ verified')
+
+
+  // [hx-gp-osc-e2e-v5-2]
+  // Verify exact .hsp controller extraction on docs/000_Like a Stone.hsp (16 Knobs, 16 Switches, 127 unique MIDI CCs, linear Hz scaling, & shared-CC enabled-block precedence)
+  const likeStoneHspText = fs.readFileSync(path.join(process.cwd(), 'docs', '000_Like a Stone.hsp'), 'utf8')
+  const likeStoneExt = extractGpBindingsFromHspString(likeStoneHspText)
+  assert(
+    likeStoneExt.ok &&
+      likeStoneExt.stats.knobs === 16 &&
+      likeStoneExt.stats.switches === 16 &&
+      likeStoneExt.stats.uniqueMidiCcs === 127 &&
+      likeStoneExt.bindings.length === 164,
+    `Expected 000_Like a Stone.hsp extractor to find 16 Knobs, 16 Switches, 127 unique MIDI CCs (164 total), got ${JSON.stringify(likeStoneExt.stats)} total=${likeStoneExt.bindings.length}`
+  )
+  const polyHeelBind = likeStoneExt.bindings.find((b) => b.flowIndex === 0 && b.blockKey === 'b04' && b.paramName === 'HeelShift')
+  const eqHiCutBind = likeStoneExt.bindings.find((b) => b.flowIndex === 0 && b.blockKey === 'b13' && b.paramName === 'HighCut')
+  const revTrailsBind = likeStoneExt.bindings.find((b) => b.flowIndex === 1 && b.blockKey === 'b07' && b.paramName === 'Trails')
+  const inTrimBind = likeStoneExt.bindings.find((b) => b.flowIndex === 0 && b.blockKey === 'b00' && b.paramName === 'Trim')
+  assert(
+    polyHeelBind?.oscHandle === 'HX_CC010' &&
+      polyHeelBind.min === -24 &&
+      polyHeelBind.max === 24 &&
+      eqHiCutBind?.curve === 'linear' &&
+      revTrailsBind?.oscHandle === 'HX_CC072' &&
+      inTrimBind?.oscHandle === 'HX_K01',
+    `Expected exact extracted bounds/handles on HeelShift/HighCut/Trails/Trim, got heel=${JSON.stringify(polyHeelBind)} hiCut=${JSON.stringify(eqHiCutBind)}`
+  )
+
+  // Verify linear Hz normalization (8515.4336 Hz in [20..20000] = 54/127) and shared CC 11 enabled-block precedence (0:b04 vs 0:b14)
+  const likeStoneDoc = decodeHspString(likeStoneHspText).document!
+  const testDocWhamMonoActive = structuredClone(likeStoneDoc)
+  testDocWhamMonoActive.preset.flow[0].b04['@enabled'].value = false
+  testDocWhamMonoActive.preset.flow[0].b04.slot[0].params.Position.value = 0.0
+  testDocWhamMonoActive.preset.flow[0].b14['@enabled'].value = true
+  testDocWhamMonoActive.preset.flow[0].b14.slot[0].params.Pedal.value = 1.0
+  const compiledFullLikeStone = compileGpOscPackets(testDocWhamMonoActive, {
+    bindings: likeStoneExt.bindings,
+    mode: 'full',
+  })
+  const cc011Pkts = compiledFullLikeStone.packets.filter((p) => p.address === '/HX_CC011/SetValue')
+  const hiCutPkt = compiledFullLikeStone.packets.find((p) => p.address === `/${eqHiCutBind!.oscHandle}/SetValue`)
+  assert(
+    cc011Pkts.length === 1 &&
+      Math.abs(cc011Pkts[0].value - 1.0) < 1e-5 &&
+      Boolean(hiCutPkt && Math.abs(hiCutPkt.value - 54 / 127) < 1e-4) &&
+      compiledFullLikeStone.packets.length === 159,
+    `Expected 159 deduplicated packets (16K+16S+127CC), CC011=1.0 from active b14 (got ${JSON.stringify(cc011Pkts)}), and linear HighCut=54/127 (got ${hiCutPkt?.value})`
+  )
+  console.log('[PASS] Gig Performer OSC Bridge V5.2: .hsp controller extractor (16K/16S/127CC), linear Hz scaling, & shared-CC active-block precedence verified')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
