@@ -81,6 +81,15 @@ export default function SettingsModal({
     countsByVersion: {},
   })
 
+  // [hx-tier2-stage2-settings]
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onClose])
+
   useEffect(() => {
     fetch('/api/catalog-meta')
       .then((r) => r.json())
@@ -365,6 +374,15 @@ export default function SettingsModal({
               >
                 {showTavily ? 'Hide' : 'Show'}
               </button>
+              {tavilyApiKey && (
+                <button
+                  type="button"
+                  onClick={() => setTavilyApiKey('')}
+                  className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-4 hover:text-red-400"
+                >
+                  Clear
+                </button>
+              )}
             </div>
           )}
 

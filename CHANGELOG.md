@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.45] — 2026-12-15
+### Changed
+- Automated pre-commit version bump covering `app/UpdateBanner.tsx`, `app/api/catalog-meta/route.ts`, `app/api/chat/route.ts`, `app/api/convert/route.ts`, `app/api/decode/route.ts`, `app/api/local-models/route.ts` (+23 more).
+
 ## [1.9.44] — 2026-12-15
 ### Changed
 - Automated pre-commit version bump covering `.gitignore`, `AI_SNAPSHOT.md`, `CLAUDE.md`, `docs/preset_effect_couplings_and_recipes.md`, `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts` (+3 more).

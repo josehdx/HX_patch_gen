@@ -8,8 +8,13 @@ const args = new Set(process.argv.slice(2))
 const checkOnly = args.has('--check')
 const forceInstall = args.has('--force')
 
+// [hx-tier3-stage1-deps]
 function readJson(filePath) {
-  return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'))
+  } catch (err) {
+    throw new Error(`Invalid JSON in ${filePath}: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 function inspectDeps() {
@@ -33,7 +38,8 @@ function inspectDeps() {
     return { ok: false, issues: ['node_modules/ directory is missing'], checkedCount: pkgNames.length }
   }
 
-  for (const binName of ['tsc', 'next']) {
+  const requiredBins = ['tsc', 'next', ...('tsx' in declared ? ['tsx'] : [])]
+  for (const binName of requiredBins) {
     const binPath = path.join(nmDir, '.bin', binName)
     if (!fs.existsSync(binPath)) {
       issues.push(`Missing CLI binary: node_modules/.bin/${binName}`)

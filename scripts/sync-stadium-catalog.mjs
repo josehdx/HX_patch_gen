@@ -1,7 +1,8 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { execSync } from 'child_process'
+// [hx-tier1-stage2-sync-catalog]
+import { execFileSync } from 'child_process'
 
 const HSP_PREFIX = 'rpshnosj'
 const CATALOG_PATH = path.join(process.cwd(), 'lib', 'server', 'data', 'stadium-catalog.json')
@@ -42,7 +43,7 @@ function compareSemver(a, b) {
 function getInstalledPluginVersion() {
   try {
     if (fs.existsSync(VST3_PLIST)) {
-      const out = execSync(`defaults read "${VST3_PLIST}" CFBundleShortVersionString`, {
+      const out = execFileSync('defaults', ['read', VST3_PLIST, 'CFBundleShortVersionString'], {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim()
@@ -85,9 +86,11 @@ function decodeMsgPack(buf, offset = 0) {
       case 0xcc: return buf[pos++]
       case 0xcd: { const v = view.getUint16(pos); pos += 2; return v }
       case 0xce: { const v = view.getUint32(pos); pos += 4; return v }
+      case 0xcf: { const v = Number(view.getBigUint64(pos)); pos += 8; return v }
       case 0xd0: { const v = view.getInt8(pos); pos += 1; return v }
       case 0xd1: { const v = view.getInt16(pos); pos += 2; return v }
       case 0xd2: { const v = view.getInt32(pos); pos += 4; return v }
+      case 0xd3: { const v = Number(view.getBigInt64(pos)); pos += 8; return v }
       case 0xd9: return readStr(buf[pos++])
       case 0xda: { const l = view.getUint16(pos); pos += 2; return readStr(l) }
       case 0xdb: { const l = view.getUint32(pos); pos += 4; return readStr(l) }
@@ -192,15 +195,16 @@ function main() {
             }
           }
         }
-      } catch {
-        // ignore binary parse errors
+      } catch (err) {
+        console.warn(`[sync-stadium-catalog] Skipping c63md binary parse: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
   }
 
-  // Scan .hsp presets
+  // Scan .hsp presets (idempotent per-run occurrence counter)
   let filesScanned = 0
   let filesParsed = 0
+  const runOccurrences = new Map()
   for (const dir of SCAN_DIRS) {
     for (const file of walkHspFiles(dir)) {
       filesScanned++
@@ -227,7 +231,9 @@ function main() {
                   params: {},
                 }
               }
-              models[id].occurrences = (models[id].occurrences ?? 0) + 1
+              const seenInRun = (runOccurrences.get(id) ?? 0) + 1
+              runOccurrences.set(id, seenInRun)
+              models[id].occurrences = Math.max(models[id].occurrences ?? 0, seenInRun)
               models[id].maxSlotsSeen = Math.max(models[id].maxSlotsSeen ?? 1, slots.length)
 
               for (const [pName, pObj] of Object.entries(slot.params ?? {})) {
@@ -245,6 +251,9 @@ function main() {
                     sampleValue: val,
                   }
                 } else if (typeof val === 'number') {
+                  if (existingParam.valueType === 'integer' && !Number.isInteger(val)) {
+                    existingParam.valueType = 'float'
+                  }
                   if (existingParam.observedMin === null || val < existingParam.observedMin) {
                     existingParam.observedMin = val
                   }
@@ -335,8 +344,8 @@ function main() {
     availableVersions,
     stats: {
       ...(existing.stats ?? {}),
-      filesScanned: (existing.stats?.filesScanned ?? 0) + filesScanned,
-      filesParsed: (existing.stats?.filesParsed ?? 0) + filesParsed,
+      filesScanned: filesScanned > 0 ? filesScanned : (existing.stats?.filesScanned ?? 0),
+      filesParsed: filesParsed > 0 ? filesParsed : (existing.stats?.filesParsed ?? 0),
       uniqueModels: Object.keys(models).length,
     },
     models,

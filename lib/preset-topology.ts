@@ -90,11 +90,14 @@ interface FlowRoutingLoopAnalysis {
 
 function inspectFlowRoutingLoops(flow: TopologyFlowInput): FlowRoutingLoopAnalysis {
   const hasPath1Input = flow.blocks.some((b) => b.type === 'input' && b.path === 1)
+  // [hx-tier1-stage1-topology]
   const routing = flow.blocks
     .filter((b) => b.type === 'split' || b.type === 'join')
-    .sort((a, b) =>
-      a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
-    )
+    .sort((a, b) => {
+      if (a.position !== b.position) return a.position - b.position
+      if (a.type !== b.type) return a.type === 'split' ? -1 : 1
+      return a.blockKey.localeCompare(b.blockKey)
+    })
 
   let openKind: 'none' | 'input' | 'split' = hasPath1Input ? 'input' : 'none'
   let openSplitPos = -1
@@ -145,7 +148,12 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       ))
   const crossFlowBridge = Boolean(f0BridgeOut && f1ReadsBridge)
 
-  const f0Split = f0?.blocks.find((b) => b.type === 'split')
+  const flowLoopStats = flows.map((f) => inspectFlowRoutingLoops(f))
+  const f0UnjoinedSplitPos = flowLoopStats[0]?.unjoinedSplitPos ?? -1
+  const f0Split =
+    f0UnjoinedSplitPos >= 0
+      ? f0?.blocks.find((b) => b.type === 'split' && b.position === f0UnjoinedSplitPos)
+      : undefined
   const f0RouteTo =
     typeof f0Split?.slots[0]?.params?.RouteTo === 'number'
       ? (f0Split.slots[0].params.RouteTo as number)
@@ -153,8 +161,6 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
   const f0PathAMutedBySplit = Boolean(
     f0BridgeOut && f0BridgeOut.path === 1 && f0RouteTo !== undefined && f0RouteTo >= 0.99
   )
-
-  const flowLoopStats = flows.map((f) => inspectFlowRoutingLoops(f))
 
   for (let fIdx = 0; fIdx < flows.length; fIdx++) {
     const flow = flows[fIdx]
@@ -244,7 +250,9 @@ export function analyzePresetTopology(flows: TopologyFlowInput[]): PresetTopolog
       let role: PresetBusSummary['role'] = 'main'
       if (isDryCoreBus) {
         role = 'dry'
-      } else if (crossFlowBridge || unjoinedSplitPos >= 0) {
+      } else if (crossFlowBridge) {
+        role = killDry ? 'wet' : 'semi-wet'
+      } else if (unjoinedSplitPos >= 0 && activeWetTime.length > 0) {
         role = killDry ? 'wet' : 'semi-wet'
       }
 

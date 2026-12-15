@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { decodeHspString } from '@/lib/server/hsp-decoder'
 
+// [hx-tier2-stage1-decode]
+const MAX_HSP_BYTES = 2 * 1024 * 1024 // 2 MB safety cap
+
 export async function POST(request: NextRequest) {
   try {
     const contentType = request.headers.get('content-type') ?? ''
@@ -8,17 +11,35 @@ export async function POST(request: NextRequest) {
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData()
-      const file = formData.get('file') as File | null
-      if (!file) {
-        return NextResponse.json({ error: 'Missing .hsp file' }, { status: 400 })
+      const entry = formData.get('file')
+      if (!(entry instanceof File)) {
+        return NextResponse.json({ error: 'Missing .hsp file upload' }, { status: 400 })
       }
-      rawHsp = await file.text()
+      if (entry.size > MAX_HSP_BYTES) {
+        return NextResponse.json(
+          { error: `Preset file too large (${Math.round(entry.size / 1024)} KB; max 2048 KB)` },
+          { status: 413 }
+        )
+      }
+      rawHsp = await entry.text()
     } else {
-      const body = await request.json()
-      if (typeof body?.hspString === 'string') {
+      let body: Record<string, unknown>
+      try {
+        const parsed = await request.json()
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+        }
+        body = parsed as Record<string, unknown>
+      } catch {
+        return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
+      }
+      if (typeof body.hspString === 'string') {
         rawHsp = body.hspString
-      } else if (typeof body?.content === 'string') {
+      } else if (typeof body.content === 'string') {
         rawHsp = body.content
+      }
+      if (Buffer.byteLength(rawHsp, 'utf8') > MAX_HSP_BYTES) {
+        return NextResponse.json({ error: 'Preset content exceeds 2048 KB limit' }, { status: 413 })
       }
     }
 

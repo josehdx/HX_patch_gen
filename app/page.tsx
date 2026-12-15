@@ -101,7 +101,8 @@ function summarizePromptForTitle(rawPrompt: string, modeTag = ''): string {
     .replace(/(["'])\s+song\b/gi, '$1')
     .replace(/\s*—\s*—\s*/g, ' — ')
     .replace(/\s+/g, ' ')
-    .replace(/^[\s,;-—]+|[\s,;-—]+$/g, '')
+    // [hx-tier2-stage2-page]
+    .replace(/^[\s,;—-]+|[\s,;—-]+$/g, '')
 
   if (!text) return 'Untitled Preset'
   text = text[0].toUpperCase() + text.slice(1)
@@ -111,20 +112,20 @@ function summarizePromptForTitle(rawPrompt: string, modeTag = ''): string {
     const quoteMatch = /["']([^"']{2,28})["']/.exec(text)
     if (quoteMatch && quoteMatch.index + quoteMatch[0].length > maxBase) {
       const quoted = quoteMatch[1].trim()
-      let prefixPart = text.slice(0, quoteMatch.index).replace(/^[\s,;-—]+|[\s,;-—]+$/g, '')
+      let prefixPart = text.slice(0, quoteMatch.index).replace(/^[\s,;—-]+|[\s,;—-]+$/g, '')
       const prefixBudget = Math.max(12, maxBase - quoted.length - 5)
       if (prefixPart.length > prefixBudget) {
         let cutPrefix = prefixPart.slice(0, prefixBudget)
         const lastSpace = cutPrefix.lastIndexOf(' ')
         if (lastSpace >= 8) cutPrefix = cutPrefix.slice(0, lastSpace)
-        prefixPart = `${cutPrefix.replace(/[\s,;-—]+$/g, '')}…`
+        prefixPart = `${cutPrefix.replace(/[\s,;—-]+$/g, '')}…`
       }
       text = prefixPart ? `${prefixPart} — "${quoted}"` : `"${quoted}"`
     } else {
       let cut = text.slice(0, maxBase)
       const lastSpace = cut.lastIndexOf(' ')
       if (lastSpace >= 16) cut = cut.slice(0, lastSpace)
-      text = `${cut.replace(/[\s,;-—]+$/g, '')}…`
+      text = `${cut.replace(/[\s,;—-]+$/g, '')}…`
     }
   }
 
@@ -205,6 +206,7 @@ export default function Home() {
   const chatEndRef = useRef<HTMLDivElement>(null)
   const promptTextareaRef = useRef<HTMLTextAreaElement>(null)
   const lastAutoHeightRef = useRef<number>(72)
+  const resizeCleanupRef = useRef<(() => void) | null>(null)
 
   const isCurrentChatLoading = Boolean(activeConvId && inFlightIds.has(activeConvId))
 
@@ -300,14 +302,27 @@ export default function Home() {
       setManualInputHeight(nextH)
     }
 
-    const onUp = () => {
+    resizeCleanupRef.current?.()
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointerup', cleanup)
+      window.removeEventListener('pointercancel', cleanup)
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null
+      }
     }
+    resizeCleanupRef.current = cleanup
 
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', cleanup)
+    window.addEventListener('pointercancel', cleanup)
   }
+
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.()
+    }
+  }, [])
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -407,10 +422,12 @@ export default function Home() {
     const requestLockStructure = lockStructure
     const modeTag = requestPreset ? (requestLockStructure ? '(Locked)' : '(Unlocked)') : ''
 
+    const prevConvId = activeConvIdRef.current
+    const prevMsgs = messages
     const userMsg: ChatMessage = { id: uuidv4(), role: 'user', content: text }
-    const nextMsgs = [...messages, userMsg]
+    const nextMsgs = [...prevMsgs, userMsg]
     setMessages(nextMsgs)
-    const convId = persistConversation(nextMsgs, requestPreset, activeConvIdRef.current, {
+    const convId = persistConversation(nextMsgs, requestPreset, prevConvId, {
       modeTag,
       activate: true,
     })
@@ -460,12 +477,29 @@ export default function Home() {
       }
     } catch (err) {
       if (deletedConvIdsRef.current.has(convId)) return
-      if ((err as Error)?.name === 'AbortError') {
+      // Roll back the orphaned user turn so retries never strand consecutive user messages
+      if (prevMsgs.length === 0 && !prevConvId) {
+        deleteConversation(convId)
+        setConversations(loadConversations())
         if (activeConvIdRef.current === convId) {
-          setError('Generation stopped.')
+          updateActiveConvId(null)
+          setMessages([])
         }
-      } else if (activeConvIdRef.current === convId) {
-        setError(err instanceof Error ? err.message : 'Request failed')
+      } else {
+        persistConversation(prevMsgs, requestPreset, convId, { modeTag, activate: false })
+        if (activeConvIdRef.current === convId) {
+          setMessages(prevMsgs)
+        }
+      }
+      if (activeConvIdRef.current === convId || (!prevConvId && activeConvIdRef.current === null)) {
+        if (!overrideText) {
+          setInput((cur) => (cur.trim() ? cur : text))
+        }
+        if ((err as Error)?.name === 'AbortError') {
+          setError('Generation stopped.')
+        } else {
+          setError(err instanceof Error ? err.message : 'Request failed')
+        }
       }
     } finally {
       inFlightControllersRef.current.delete(convId)
@@ -798,17 +832,19 @@ export default function Home() {
 
                   {msg.sources && msg.sources.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 text-[11px]">
-                      {msg.sources.map((s, idx) => (
-                        <a
-                          key={idx}
-                          href={s.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-lg border border-white/10 bg-surface-2 px-2.5 py-1 text-fg-3 hover:text-fg truncate max-w-xs"
-                        >
-                          {s.title}
-                        </a>
-                      ))}
+                      {msg.sources
+                        .filter((s) => /^https?:\/\//i.test(String(s?.url ?? '').trim()))
+                        .map((s, idx) => (
+                          <a
+                            key={idx}
+                            href={s.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="rounded-lg border border-white/10 bg-surface-2 px-2.5 py-1 text-fg-3 hover:text-fg truncate max-w-xs"
+                          >
+                            {s.title}
+                          </a>
+                        ))}
                     </div>
                   )}
                 </div>

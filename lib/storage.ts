@@ -1,5 +1,5 @@
 import { v4 as uuidv4 } from 'uuid'
-import type { AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
+import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
 
 const LIBRARY_KEY = 'hx_stadium_library'
 const CONV_KEY = 'hx_stadium_conversations'
@@ -8,14 +8,54 @@ const AI_SETTINGS_KEY = 'hx_stadium_ai_settings'
 const MAX_CONVERSATIONS = 50
 const MAX_LIBRARY = 30
 
+// [hx-tier2-stage1-storage]
+export const DEFAULT_MODEL_BY_PROVIDER: Record<AiProvider, string> = {
+  gemini: 'gemini-3.5-flash-lite',
+  anthropic: 'claude-sonnet-4-6',
+  openai: 'gpt-5-mini',
+  local: 'qwen3.5',
+}
+
+export function getDefaultModelForProvider(provider: string): string {
+  if (provider === 'anthropic' || provider === 'openai' || provider === 'local' || provider === 'gemini') {
+    return DEFAULT_MODEL_BY_PROVIDER[provider]
+  }
+  return DEFAULT_MODEL_BY_PROVIDER.gemini
+}
+
 export function migrateDeprecatedModelId(provider: string, model?: string): string {
   const cleaned = (model ?? '').trim().replace(/^models\//i, '')
   if (provider === 'gemini') {
     if (!cleaned || /^gemini-(?:1\.|2\.[05])/i.test(cleaned)) {
-      return 'gemini-3.5-flash-lite'
+      return DEFAULT_MODEL_BY_PROVIDER.gemini
     }
   }
-  return cleaned
+  return cleaned || getDefaultModelForProvider(provider)
+}
+
+function safeLocalStorageSet(key: string, value: string): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    localStorage.setItem(key, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function safeLocalStorageRemove(key: string): void {
+  if (typeof window === 'undefined') return
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    /* ignore storage access errors */
+  }
+}
+
+function stripDocumentFromHsp(hsp: HspPresetResult): HspPresetResult {
+  if (!hsp.document) return hsp
+  const { document: _omitted, ...rest } = hsp
+  return rest
 }
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
@@ -55,7 +95,7 @@ export function getAiSettings(): AiSettings {
       model:
         typeof parsed?.model === 'string' && parsed.model.trim()
           ? migrateDeprecatedModelId(provider, parsed.model)
-          : DEFAULT_AI_SETTINGS.model,
+          : getDefaultModelForProvider(provider),
       apiKey: typeof parsed?.apiKey === 'string' ? parsed.apiKey : '',
       tavilyApiKey: typeof parsed?.tavilyApiKey === 'string' ? parsed.tavilyApiKey : '',
       localBaseUrl:
@@ -78,8 +118,7 @@ export function getAiSettings(): AiSettings {
 }
 
 export function saveAiSettings(settings: AiSettings): void {
-  if (typeof window === 'undefined') return
-  localStorage.setItem(AI_SETTINGS_KEY, JSON.stringify(settings))
+  safeLocalStorageSet(AI_SETTINGS_KEY, JSON.stringify(settings))
 }
 
 export type AppTheme = 'dark' | 'oled' | 'oxblood' | 'tweed'
@@ -93,7 +132,7 @@ export function getTheme(): AppTheme {
 
 export function setTheme(theme: AppTheme): void {
   if (typeof window === 'undefined') return
-  localStorage.setItem(THEME_KEY, theme)
+  safeLocalStorageSet(THEME_KEY, theme)
   document.documentElement.setAttribute('data-theme', theme)
 }
 
@@ -117,18 +156,32 @@ export function saveToLibrary(hsp: HspPresetResult): LibraryPresetItem {
     timestamp: Date.now(),
     hsp,
   }
-  const next = [item, ...loadLibrary()].slice(0, MAX_LIBRARY)
-  localStorage.setItem(LIBRARY_KEY, JSON.stringify(next))
+  let next = [item, ...loadLibrary()].slice(0, MAX_LIBRARY)
+  if (!safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
+    // Strip redundant HspDocument copies from older entries first, then trim oldest items
+    next = next.map((entry, idx) =>
+      idx === 0 ? entry : { ...entry, hsp: stripDocumentFromHsp(entry.hsp) }
+    )
+    while (next.length > 1 && !safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
+      next = next.slice(0, -1)
+    }
+    if (next.length === 1) {
+      safeLocalStorageSet(
+        LIBRARY_KEY,
+        JSON.stringify([{ ...next[0], hsp: stripDocumentFromHsp(next[0].hsp) }])
+      )
+    }
+  }
   return item
 }
 
 export function deleteLibraryItem(id: string): void {
   const next = loadLibrary().filter((i) => i.id !== id)
-  localStorage.setItem(LIBRARY_KEY, JSON.stringify(next))
+  safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))
 }
 
 export function clearLibrary(): void {
-  localStorage.removeItem(LIBRARY_KEY)
+  safeLocalStorageRemove(LIBRARY_KEY)
 }
 
 export function loadConversations(): Conversation[] {
@@ -143,8 +196,35 @@ export function loadConversations(): Conversation[] {
   }
 }
 
+function compactConversationForStorage(conv: Conversation, keepLastDocument: boolean): Conversation {
+  return {
+    ...conv,
+    lastHsp: conv.lastHsp
+      ? keepLastDocument
+        ? conv.lastHsp
+        : stripDocumentFromHsp(conv.lastHsp)
+      : null,
+    messages: conv.messages.map((m) =>
+      m.hsp ? { ...m, hsp: stripDocumentFromHsp(m.hsp) } : m
+    ),
+  }
+}
+
 function saveConversations(convs: Conversation[]): void {
-  localStorage.setItem(CONV_KEY, JSON.stringify(convs.slice(0, MAX_CONVERSATIONS)))
+  let trimmed = convs.slice(0, MAX_CONVERSATIONS)
+  if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
+
+  // Pass 1: Deduplicate redundant HspDocument blobs inside message history (keep lastHsp.document on active/recent chats)
+  trimmed = trimmed.map((c, idx) => compactConversationForStorage(c, idx < 5))
+  if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
+
+  // Pass 2: Progressively prune oldest conversations until storage fits
+  while (trimmed.length > 1 && !safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) {
+    trimmed = trimmed.slice(0, -1)
+  }
+  if (trimmed.length === 1) {
+    safeLocalStorageSet(CONV_KEY, JSON.stringify([compactConversationForStorage(trimmed[0], false)]))
+  }
 }
 
 export function upsertConversation(conv: Conversation): void {
@@ -161,7 +241,7 @@ export function deleteConversation(id: string): void {
 }
 
 export function clearAllConversations(): void {
-  localStorage.removeItem(CONV_KEY)
+  safeLocalStorageRemove(CONV_KEY)
 }
 
 export function autoTitle(messages: ChatMessage[]): string {

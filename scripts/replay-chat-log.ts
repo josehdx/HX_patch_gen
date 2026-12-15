@@ -1,8 +1,10 @@
 import fs from 'fs'
 import path from 'path'
+// [hx-tier3-stage1-replay]
 import {
   applyGenerateHelixPreset,
   applyModifyHelixTemplate,
+  compileDeterministicAdvancedSplits,
   type HspResult,
 } from '../lib/server/ai-tools'
 import { decodeHspString } from '../lib/server/hsp-decoder'
@@ -94,7 +96,13 @@ function main() {
     const a = args[i]
     if (a === '--self-test' || a === '--no-log') continue
     if (a === '--write-hsp') {
-      writeHspOut = args[++i] ?? ''
+      const nextArg = args[i + 1]
+      if (!nextArg || nextArg.startsWith('-')) {
+        console.error('[ERROR] --write-hsp requires an output file path.')
+        process.exit(1)
+      }
+      writeHspOut = nextArg
+      i++
       continue
     }
     if (a === '-h' || a === '--help') {
@@ -120,13 +128,24 @@ function main() {
       ? path.resolve(process.cwd(), explicitLogPath)
       : path.join(process.cwd(), 'logs', 'chat', 'chat_latest.json')
     if (!fs.existsSync(targetPath)) {
+      if (explicitLogPath) {
+        console.error(`[ERROR] Chat debug log not found: ${targetPath}`)
+        process.exit(1)
+      }
       console.log(
         `[INFO] No recorded chat debug log found at ${targetPath}; running --self-test offline replay check instead.`
       )
       logDoc = buildSyntheticSelfTestLog()
       sourceLabel = 'built-in --self-test fallback (no live chat_latest.json yet)'
     } else {
-      logDoc = JSON.parse(fs.readFileSync(targetPath, 'utf8')) as StoredChatDebugLog
+      try {
+        logDoc = JSON.parse(fs.readFileSync(targetPath, 'utf8')) as StoredChatDebugLog
+      } catch (err) {
+        console.error(
+          `[ERROR] Failed to parse chat debug log ${targetPath}: ${err instanceof Error ? err.message : String(err)}`
+        )
+        process.exit(1)
+      }
       sourceLabel = targetPath
     }
   }
@@ -145,6 +164,24 @@ function main() {
     : undefined
   let latestHsp: HspResult | undefined
 
+  const inspectedModelSet = new Set<string>()
+  for (const tc of logDoc.toolCalls ?? []) {
+    if (tc.name !== 'get_helix_model_params') continue
+    const rawIds = tc.input?.modelIds
+    if (Array.isArray(rawIds)) {
+      for (const id of rawIds) {
+        if (typeof id === 'string' && id.trim()) inspectedModelSet.add(id.trim().toLowerCase())
+      }
+    }
+    const outModels = tc.outputSummary?.models
+    if (Array.isArray(outModels)) {
+      for (const id of outModels) {
+        if (typeof id === 'string' && id.trim()) inspectedModelSet.add(id.trim().toLowerCase())
+      }
+    }
+  }
+  const inspectedModelIds = Array.from(inspectedModelSet)
+
   const mutationCalls = (logDoc.toolCalls ?? []).filter(
     (tc) => tc.name === 'generate_helix_preset' || tc.name === 'modify_helix_template'
   )
@@ -154,14 +191,20 @@ function main() {
   for (const tc of mutationCalls) {
     if (tc.name === 'generate_helix_preset') {
       let capturedGen: HspResult | undefined
+      const genInput = structuredClone(tc.input) as Record<string, unknown>
+      compileDeterministicAdvancedSplits(genInput, logDoc.userPrompt ?? '', {
+        targetVersion,
+        inspectedModelIds,
+      })
       const genRes = applyGenerateHelixPreset(
-        structuredClone(tc.input),
+        genInput,
         {
           currentPresetDocument: workingDoc,
           lockStructure,
           targetVersion,
           provider,
           latestUserMessage: logDoc.userPrompt ?? '',
+          inspectedModelIds,
         },
         (hsp) => {
           capturedGen = hsp
@@ -216,16 +259,22 @@ function main() {
           targetVersion,
           provider,
           latestUserMessage: logDoc.userPrompt ?? '',
+          inspectedModelIds,
         },
         (hsp) => {
           captured = hsp
         }
       )
       if (!captured || !captured.document) {
+        const isExpectedGuard =
+          modRes?.needsClarification === true ||
+          modRes?.clarificationRequired === true ||
+          modRes?.lockedTopologyBlocked === true
         stepResults.push({
           seq: tc.seq,
           tool: tc.name,
-          ok: false,
+          ok: isExpectedGuard,
+          ...(isExpectedGuard ? { clarificationOrLockGuard: true } : {}),
           result: modRes,
         })
         continue

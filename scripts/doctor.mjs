@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { execFileSync } from 'child_process'
 import fs from 'fs'
+// [hx-tier3-stage1-doctor]
+import os from 'os'
 import path from 'path'
 
 const root = process.cwd()
@@ -62,17 +64,21 @@ async function main() {
   // 2. Version, Lockfile, & Auto-Version Hook
   const lockPath = path.join(root, 'package-lock.json')
   if (fs.existsSync(pkgPath)) {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
-    const lockOk =
-      !fs.existsSync(lockPath) ||
-      (() => {
-        const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
-        return lock.version === ver && lock.packages?.['']?.version === ver
-      })()
-    if (pkg.version === ver && lockOk) {
-      pass(`Version sync verified: VERSION.txt == package.json == package-lock.json (${ver})`)
-    } else {
-      fail(`Version mismatch across VERSION.txt (${ver}), package.json (${pkg.version}), or package-lock.json`)
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+      const lockOk =
+        !fs.existsSync(lockPath) ||
+        (() => {
+          const lock = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+          return lock.version === ver && lock.packages?.['']?.version === ver
+        })()
+      if (pkg.version === ver && lockOk) {
+        pass(`Version sync verified: VERSION.txt == package.json == package-lock.json (${ver})`)
+      } else {
+        fail(`Version mismatch across VERSION.txt (${ver}), package.json (${pkg.version}), or package-lock.json`)
+      }
+    } catch (err) {
+      fail(`Malformed package.json or package-lock.json: ${err instanceof Error ? err.message : String(err)}`)
     }
   } else {
     fail('Missing package.json')
@@ -125,14 +131,18 @@ async function main() {
   const catPath = path.join(root, 'lib', 'server', 'data', 'stadium-catalog.json')
   const semPath = path.join(root, 'lib', 'server', 'data', 'stadium-param-semantics.json')
   if (fs.existsSync(catPath) && fs.existsSync(semPath)) {
-    const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'))
-    const sem = JSON.parse(fs.readFileSync(semPath, 'utf8'))
-    const catCount = Object.keys(cat.models || {}).length
-    const semCount = Object.keys(sem.models || {}).length
-    if (catCount >= 760 && semCount >= 640) {
-      pass(`Verified catalog loaded: ${catCount} models (${semCount} semantics entries)`)
-    } else {
-      fail(`Unexpected catalog counts: models=${catCount}, semantics=${semCount}`)
+    try {
+      const cat = JSON.parse(fs.readFileSync(catPath, 'utf8'))
+      const sem = JSON.parse(fs.readFileSync(semPath, 'utf8'))
+      const catCount = Object.keys(cat.models || {}).length
+      const semCount = Object.keys(sem.models || {}).length
+      if (catCount >= 760 && semCount >= 640) {
+        pass(`Verified catalog loaded: ${catCount} models (${semCount} semantics entries)`)
+      } else {
+        fail(`Unexpected catalog counts: models=${catCount}, semantics=${semCount}`)
+      }
+    } catch (err) {
+      fail(`Malformed catalog or semantics JSON: ${err instanceof Error ? err.message : String(err)}`)
     }
   } else {
     fail('Missing stadium-catalog.json or stadium-param-semantics.json')
@@ -176,11 +186,14 @@ async function main() {
     warn(`logs/ directory is not writable: ${err instanceof Error ? err.message : String(err)}`)
   }
 
-  const lmsRunnerPath = path.join(root, 'scripts', 'run_lmstudio_qwen.sh')
-  if (fs.existsSync(lmsRunnerPath)) {
-    pass('LM Studio Qwen 3.5 auto-loader present (scripts/run_lmstudio_qwen.sh)')
+  const hostLmsRunnerPath = path.join(os.homedir(), 'Documents', 'run_lmstudio.sh')
+  const legacyLmsRunnerPath = path.join(root, 'scripts', 'run_lmstudio_qwen.sh')
+  if (fs.existsSync(hostLmsRunnerPath)) {
+    pass('LM Studio orchestrator present (~/Documents/run_lmstudio.sh)')
+  } else if (fs.existsSync(legacyLmsRunnerPath)) {
+    pass('Legacy LM Studio auto-loader present (scripts/run_lmstudio_qwen.sh)')
   } else {
-    fail('Missing scripts/run_lmstudio_qwen.sh')
+    warn('No LM Studio launcher found (optional for Cloud BYOK; expected ~/Documents/run_lmstudio.sh)')
   }
 
   // 6. Environment Keys (masked) & Local LLM / SearXNG Probes
@@ -209,14 +222,18 @@ async function main() {
     info('No .env.local file yet (optional if keys are entered in UI Settings or using Local LLM)')
   }
 
-  for (const [label, url] of [
+  const serviceProbes = [
     ['Ollama (:11434)', 'http://127.0.0.1:11434/v1/models'],
     ['LM Studio (:1234)', 'http://127.0.0.1:1234/v1/models'],
     ['LM Studio Headless (:1235)', 'http://127.0.0.1:1235/v1/models'],
     ['Local SearXNG (:8080)', 'http://127.0.0.1:8080/search?q=helix&format=json'],
-  ]) {
-    if (await probeEndpoint(url)) {
-      pass(`Local service reachable: ${label}`)
+  ]
+  const probeResults = await Promise.all(
+    serviceProbes.map(async ([label, url]) => ({ label, ok: await probeEndpoint(url) }))
+  )
+  for (const res of probeResults) {
+    if (res.ok) {
+      pass(`Local service reachable: ${res.label}`)
     }
   }
 

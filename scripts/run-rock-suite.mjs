@@ -25,14 +25,24 @@ function getArg(flag, fallback = "") {
   return fallback;
 }
 
+// [hx-final-polish-s1-rock-suite]
 const APP_URL = (getArg("--url", process.env.HX_APP_URL || "http://localhost:3000")).replace(/\/$/, "");
 const PROVIDER = getArg("--provider", process.env.HX_PROVIDER || "local");
 const MODEL = getArg("--model", process.env.HX_MODEL || "");
-const LM_URL = getArg("--lm-url", process.env.HX_LM_URL || "http://127.0.0.1:1234/v1");
+const LM_URL =
+  getArg("--lm-url", "") ||
+  getArg("--base-url", "") ||
+  process.env.HX_LM_URL ||
+  "http://127.0.0.1:1234/v1";
 const WEB_MODE = getArg("--web", process.env.HX_WEB_MODE || "auto");
 const TARGET_VERSION = getArg("--version", process.env.HX_TARGET_VERSION || "1.4.0");
-const CASES_FILTER = getArg("--cases", process.env.HX_CASES || "");
-const TIMEOUT_MS = Number(getArg("--timeout-ms", process.env.HX_TIMEOUT_MS || "600000"));
+const CASES_FILTER =
+  getArg("--cases", "") ||
+  getArg("--case", "") ||
+  process.env.HX_CASES ||
+  "";
+const rawTimeoutMs = Number(getArg("--timeout-ms", process.env.HX_TIMEOUT_MS || "600000"));
+const TIMEOUT_MS = Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 5000 ? rawTimeoutMs : 600000;
 
 const TEST_CASES = [
   {
@@ -249,12 +259,21 @@ function inspectPreset(doc, replyText, tc) {
 
 async function resolveModel() {
   if (MODEL) return MODEL;
+  if (PROVIDER === "anthropic") return "claude-sonnet-4-6";
+  if (PROVIDER === "openai") return "gpt-5-mini";
   if (PROVIDER !== "local") return "gemini-3.5-flash-lite";
   try {
-    const r = await fetch(`${LM_URL.replace(/\/$/, "")}/models`);
-    const j = await r.json();
-    const ids = (j?.data || []).map((m) => m?.id).filter((id) => id && !/embed|nomic/i.test(id));
-    if (ids.length > 0) return ids[0];
+    const r = await fetch(`${LM_URL.replace(/\/$/, "")}/models`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (r.ok) {
+      const j = await r.json();
+      const ids = (j?.data || [])
+        .filter((m) => String(m?.type || "").toLowerCase() !== "embedding")
+        .map((m) => m?.id)
+        .filter((id) => id && !/embed|nomic|phonon/i.test(id));
+      if (ids.length > 0) return ids[0];
+    }
   } catch {}
   return "qwen3.5";
 }

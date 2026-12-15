@@ -61,7 +61,31 @@ function readReleaseVersion(): string {
   return process.env.NEXT_PUBLIC_APP_VERSION || '1.9.6'
 }
 
+// [hx-final-polish-s1-debug-logger]
+const GET_PARAM_META_KEYS = new Set([
+  'note',
+  'error',
+  'budgetNotice',
+  'skippedAlreadyFetched',
+  'alreadyFetchedModelIds',
+])
+
+function redactSecretString(raw: string): string {
+  return raw
+    .replace(
+      /\b((?:GOOGLE_GENERATIVE_AI_API_KEY|GEMINI_API_KEY|ANTHROPIC_API_KEY|OPENAI_API_KEY|TAVILY_API_KEY|API_KEY|SECRET|TOKEN|PASSWORD|AUTHORIZATION)\s*[:=]\s*)([^\s"'`]+)/gi,
+      '$1[REDACTED]'
+    )
+    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}\b/gi, '$1[REDACTED]')
+    .replace(/\b(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{10,})\b/g, '[REDACTED]')
+    .replace(/\b(tvly-[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]')
+    .replace(/\b(AIza[0-9A-Za-z_-]{20,})\b/g, '[REDACTED]')
+}
+
 function redactSecrets(value: unknown): unknown {
+  if (typeof value === 'string') {
+    return redactSecretString(value)
+  }
   if (Array.isArray(value)) {
     return value.map(redactSecrets)
   }
@@ -135,12 +159,12 @@ export function summarizeToolOutputForLog(
   }
 
   if (toolName === 'get_helix_model_params') {
-    const keys = Object.keys(output)
+    const modelKeys = Object.keys(output).filter((k) => !GET_PARAM_META_KEYS.has(k))
     return {
       ok,
       summary: {
-        requestedCount: keys.length,
-        models: keys.slice(0, 12),
+        requestedCount: modelKeys.length,
+        models: modelKeys.slice(0, 12),
       },
     }
   }

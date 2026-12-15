@@ -2,7 +2,7 @@ rpshnosj{
   "meta": {
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1796919951,
+    "date": 1797307618,
     "name": "03 Parallel Split Rig"
   },
   "preset": {
@@ -224,7 +224,7 @@ rpshnosj{
                   "value": 0
                 },
                 "LowCut": {
-                  "value": 19.9
+                  "value": 80
                 },
                 "Mic": {
                   "value": 5

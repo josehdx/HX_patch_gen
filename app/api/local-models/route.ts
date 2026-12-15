@@ -19,7 +19,16 @@ function normalizeLoopbackOpenAIBaseUrl(raw: string): string {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json()
+    let body: Record<string, unknown>
+    try {
+      const parsedBody = await request.json()
+      if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+        return NextResponse.json({ ok: false, error: 'Request body must be a JSON object' }, { status: 400 })
+      }
+      body = parsedBody as Record<string, unknown>
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Invalid JSON request body' }, { status: 400 })
+    }
     const rawBaseUrl = typeof body?.baseUrl === 'string' ? body.baseUrl : ''
     if (!rawBaseUrl.trim()) {
       return NextResponse.json({ ok: false, error: 'Missing baseUrl' }, { status: 400 })
@@ -47,9 +56,16 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    const data = (await res.json()) as { data?: Array<{ id?: string }> }
+    // [hx-tier2-stage1-local-models]
+    const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
     const models = Array.isArray(data?.data)
-      ? data.data.map((m) => m.id).filter((id): id is string => typeof id === 'string' && id.length > 0)
+      ? data.data
+          .filter((m) => {
+            const id = typeof m?.id === 'string' ? m.id.trim() : ''
+            const typ = String(m?.type ?? '').toLowerCase()
+            return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
+          })
+          .map((m) => String(m.id).trim())
       : []
 
     return NextResponse.json({ ok: true, models })

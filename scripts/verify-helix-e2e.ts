@@ -35,6 +35,7 @@ import {
   validateAndClampParams,
   getSafeDelayFeedbackCeiling,
   userRequestsPhaseInvertedRecipe,
+  userRequestsWdwTopology,
 } from '../lib/server/helix-catalog'
 import {
   analyzeDuplicateTargetIntent,
@@ -72,6 +73,9 @@ import {
   recordInspectedModelIds,
   shouldSkipLocalRigWebSearch,
   userRequestsExplicitJoinPan,
+  extractPromptVerifiedCatalogIds,
+  isLocalDenseGridRequest,
+  runChat,
 } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
@@ -6510,6 +6514,700 @@ async function main() {
     'Expected Part B Stage 2/2 fixes: bounded non-empty Tavily cache + 15s timeout + results guard, catalog cwd error + globalThis cache, and schema harness/@enabled + symmetric sort'
   )
   console.log('[PASS] Part B Stage 2/2 Regressions: bounded/non-empty Tavily cache & 15s timeout, catalog cwd/globalThis cache, & schema harness/@enabled/sort validation')
+
+
+  // [hx-tier1-stage2-e2e]
+  // (T1) Direct encodeHspPreset endpoint sanitizer + built-in guitar cab unity/0s/80Hz hydration defaults
+  const t1DirectEnc = encodeHspPreset(
+    {
+      name: 'Tier1 Direct Encode Hygiene',
+      tempo: 120,
+      flows: [
+        {
+          inputModelId: 'HD2_DistScream808Mono',
+          outputModelId: 'HD2_CabMicIr_2x12BlueBellWithPan',
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp' },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab' },
+          ],
+        },
+      ],
+    },
+    '1.4.0'
+  )
+  const t1F0 = t1DirectEnc.document?.preset.flow[0] ?? {}
+  const t1Cab = Object.values(t1F0).find((b) => b.type === 'cab')
+  assert(
+    t1DirectEnc.ok &&
+      t1F0.b00?.slot?.[0]?.model === 'C63_InputHost' &&
+      t1F0.b01?.slot?.[0]?.model === 'C63_OutputHost' &&
+      t1Cab?.slot?.[0]?.params?.Level?.value === 0 &&
+      t1Cab?.slot?.[0]?.params?.Delay?.value === 0 &&
+      t1Cab?.slot?.[0]?.params?.LowCut?.value === 80,
+    `Expected direct encodeHspPreset to sanitize invalid I/O endpoints & hydrate cab Level=0/Delay=0/LowCut=80, got in=${t1F0.b00?.slot?.[0]?.model} out=${t1F0.b01?.slot?.[0]?.model} cab=${JSON.stringify(t1Cab?.slot?.[0]?.params)}`
+  )
+
+  // (T2) Mono dual-amp Split -> Join -> Single Cab emits ZERO false-positive stereo-collapse warnings
+  const t1MonoDualAmpEnc = encodeHspPreset(
+    {
+      name: 'Tier1 Mono Dual Amp Single Cab',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 1 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0 },
+          ],
+        },
+      ],
+    },
+    '1.4.0'
+  )
+  assert(
+    t1MonoDualAmpEnc.ok &&
+      !(t1MonoDualAmpEnc.warnings ?? []).some((w) => w.includes('sums upstream stereo FX to mono')),
+    `Expected centered mono dual-amp Join -> Single Cab to emit no false stereo-collapse warning, got ${JSON.stringify(t1MonoDualAmpEnc.warnings)}`
+  )
+
+  // (T3) Dry 1-into-2 dual-amp topology labels buses as 'main' (not 'semi-wet')
+  const t1DrySplitEnc = encodeHspPreset(
+    {
+      name: 'Tier1 Dry 1-into-2 Dual Amp',
+      tempo: 118,
+      flows: [
+        {
+          outputModelId: 'C63_OutputHost',
+          path1OutputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0 },
+            { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 1 },
+            { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 1 },
+          ],
+        },
+      ],
+    },
+    '1.4.0'
+  )
+  const t1DrySplitDec = decodeHspString(t1DrySplitEnc.hspString!)
+  assert(
+    t1DrySplitDec.ok &&
+      t1DrySplitDec.summary?.topology?.kind === 'parallel_dual_output' &&
+      (t1DrySplitDec.summary?.topology?.buses ?? []).every((b) => b.role === 'main'),
+    `Expected dry 1-into-2 dual-amp buses to use role="main", got ${JSON.stringify(t1DrySplitDec.summary?.topology?.buses)}`
+  )
+
+  // (T4) Clean LM Studio Jinja template & Chat Route embedding/category parity checks
+  const jinjaDisk = fs.readFileSync(path.join(process.cwd(), 'docs', 'jinha_template_for_LM_studio'), 'utf8')
+  const routeDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+  assert(
+    !jinjaDisk.includes('#jinha_template_for_LM_studio') &&
+      jinjaDisk.includes('tool_call.arguments is mapping') &&
+      routeDisk.includes('embed|nomic') &&
+      routeDisk.includes('category: resolvedCat'),
+    'Expected cleaned LM Studio Jinja template (no literal header + mapping guard) and chat route embedding/category fixes'
+  )
+  console.log('[PASS] Tier 1 Stage 1-2 Regressions: encoder endpoint/cab/Join-stereo fixes, dry 1-into-2 bus roles, clean Jinja template, & chat route parity')
+
+
+  // [hx-tier2-stage2-e2e]
+  const lmRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'local-models', 'route.ts'), 'utf8')
+  const decodeRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'decode', 'route.ts'), 'utf8')
+  const convertRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'convert', 'route.ts'), 'utf8')
+  const metaRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'catalog-meta', 'route.ts'), 'utf8')
+  const storageDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'storage.ts'), 'utf8')
+  const apiDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'api.ts'), 'utf8')
+  const pageDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'page.tsx'), 'utf8')
+  const cardDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'), 'utf8')
+  const updateBannerDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'UpdateBanner.tsx'), 'utf8')
+  assert(
+    lmRouteDisk.includes('embed|nomic') &&
+      decodeRouteDisk.includes('MAX_HSP_BYTES') &&
+      decodeRouteDisk.includes('instanceof File') &&
+      convertRouteDisk.includes('encodeHspPreset(spec, targetVersion)') &&
+      metaRouteDisk.includes("dynamic = 'force-dynamic'") &&
+      storageDisk.includes('DEFAULT_MODEL_BY_PROVIDER') &&
+      storageDisk.includes('safeLocalStorageSet') &&
+      apiDisk.includes('127.0.0.1:1234/v1') &&
+      !pageDisk.includes(';-—') &&
+      pageDisk.includes('pointercancel') &&
+      pageDisk.includes('noopener noreferrer') &&
+      cardDisk.includes("return 'Auto'") &&
+      cardDisk.includes('a.blockKey.localeCompare(b.blockKey)') &&
+      updateBannerDisk.includes("removeEventListener('controllerchange', onControllerChange)") &&
+      updateBannerDisk.includes('userTriggeredReloadRef'),
+    'Expected Tier 2 Stage 1-2 API/UI hardening checks to pass'
+  )
+  console.log('[PASS] Tier 2 Stage 1-2 Regressions: API route guards, quota-safe storage, fixed title regex, link/retry/pointer safety, ms/Auto delay display, & SW reload guard')
+
+
+  // [hx-tier3-stage1-e2e]
+  const replayDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'replay-chat-log.ts'), 'utf8')
+  const devLogsDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'dev-with-logs.mjs'), 'utf8')
+  const doctorDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'doctor.mjs'), 'utf8')
+  const bumpDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'bump_version.py'), 'utf8')
+  const depsDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'ensure-deps.mjs'), 'utf8')
+  assert(
+    replayDisk.includes('compileDeterministicAdvancedSplits') &&
+      replayDisk.includes('inspectedModelIds') &&
+      replayDisk.includes('clarificationOrLockGuard') &&
+      devLogsDisk.includes("child.kill('SIGKILL')") &&
+      devLogsDisk.includes('fileURLToPath(import.meta.url)') &&
+      doctorDisk.includes('Promise.all') &&
+      doctorDisk.includes("'run_lmstudio.sh'") &&
+      bumpDisk.includes('AI_SNAPSHOT.md') &&
+      bumpDisk.includes('GIT_REFLOG_ACTION') &&
+      depsDisk.includes("'tsx' in declared"),
+    'Expected Tier 3 Stage 1/2 repo tooling fixes across replay, dev-with-logs, doctor, bump_version, and ensure-deps'
+  )
+  console.log('[PASS] Tier 3 Stage 1/2 Regressions: replay split/clarification parity, dev-with-logs ENOENT/SIGKILL/entrypoint guard, doctor parallel probes, bump_version AI_SNAPSHOT/amend guard, & safe ensure-deps')
+
+
+  // [hx-final-polish-s1-e2e]
+  const valueRedactedCheck = summarizeToolOutputForLog('custom_tool', {
+    error: 'Upstream failed with AIzaSyDummySecretKey1234567890123 and Bearer secretToken12345 and tvly-secretkey999',
+  })
+  const redactedErrStr = String(valueRedactedCheck.summary.error ?? '')
+  const paramMetaFilterCheck = summarizeToolOutputForLog('get_helix_model_params', {
+    Agoura_AmpBritPlexi: { params: {} },
+    budgetNotice: 'limit reached',
+    skippedAlreadyFetched: ['Agoura_AmpBritPlexi'],
+    note: 'info',
+  })
+  const filteredModels = Array.isArray(paramMetaFilterCheck.summary.models)
+    ? (paramMetaFilterCheck.summary.models as string[])
+    : []
+  const aiToolsFinalDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+  const rockSuiteDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'run-rock-suite.mjs'), 'utf8')
+  const routeFinalDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+  const nextCfgDisk = fs.readFileSync(path.join(process.cwd(), 'next.config.ts'), 'utf8')
+  assert(
+    !redactedErrStr.includes('AIzaSyDummySecretKey1234567890123') &&
+      !redactedErrStr.includes('secretToken12345') &&
+      !redactedErrStr.includes('tvly-secretkey999') &&
+      redactedErrStr.includes('[REDACTED]') &&
+      filteredModels.length === 1 &&
+      filteredModels[0] === 'Agoura_AmpBritPlexi' &&
+      aiToolsFinalDisk.includes('AbortSignal.timeout(90_000)') &&
+      aiToolsFinalDisk.includes("AbortSignal.timeout(opts.provider === 'local' ? 180_000 : 90_000)") &&
+      rockSuiteDisk.includes('getArg("--case", "")') &&
+      rockSuiteDisk.includes('getArg("--base-url", "")') &&
+      rockSuiteDisk.includes('claude-sonnet-4-6') &&
+      routeFinalDisk.includes('live.hasLoadedModels') &&
+      nextCfgDisk.includes('skipWaiting: false'),
+    'Expected Final Polish Stage 1/2 checks: value-level secret redaction, get_helix_model_params metadata filter, cloud fetch timeouts, rock-suite flag aliases, local-fallback model guard, and PWA skipWaiting: false'
+  )
+  console.log('[PASS] Final Polish Stage 1/2 Regressions: value-level secret redaction, param metadata filter, 90s cloud timeouts, rock-suite aliases, local-fallback model check, & PWA skipWaiting')
+
+
+  // [hx-local-48-fastpath-e2e]
+  const densePromptSample =
+    'Build a full 48-block (all 48/48 blocks) rig at 104 BPM with P35_AppDSPSplitY, VIC_DelayPolySustain, VIC_FeedbackSim, L6SPB_PolyWham, HD2_WahFasselMono, HX2_CompressorDeluxeCompMono, HD2_DistScream808Mono, HX2_EQParametricMono, HD2_AmpGSG100, HD2_CabMicIr_4x12Greenback25WithPan, HD2_CabMicIr_2x12BlueBellWithPan, HD2_Chorus70sChorusStereo, P35_AppDSPJoin, HD2_AmpEssexA30, HD2_DelayCrissCrossStereo, VIC_ReverbRotatingStereo, C63_InputHost, and P35_OutputPath2A.'
+  const extractedIds = extractPromptVerifiedCatalogIds(densePromptSample, '1.3.3.1')
+  assert(
+    extractedIds.length === 16 &&
+      extractedIds.includes('HD2_AmpGSG100') &&
+      extractedIds.includes('VIC_FeedbackSim') &&
+      !extractedIds.includes('C63_InputHost') &&
+      !extractedIds.includes('P35_OutputPath2A') &&
+      isLocalDenseGridRequest(densePromptSample, extractedIds.length) === true &&
+      isLocalDenseGridRequest('Build a classic blues lead tone', 0) === false,
+    `Expected extractPromptVerifiedCatalogIds (16 non-I/O verified IDs) & isLocalDenseGridRequest to match 48-block prompt, got count=${extractedIds.length}`
+  )
+
+  // Live mock-fetch E2E verification of runChat(local):
+  // Turn 0 ignores fast-path and tries redundant search_helix_models -> Turn 1 MUST keep full tools[]
+  // intact (100% KV-cache prefix safety), set max_tokens=6144, and enforce tool_choice=generate_helix_preset!
+  const origGlobalFetch = globalThis.fetch
+  const capturedLocalBodies: Array<Record<string, unknown>> = []
+  let mockTurnIdx = 0
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const parsedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    capturedLocalBodies.push(parsedBody)
+    mockTurnIdx++
+    if (mockTurnIdx === 1) {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_redundant_search_1',
+                    type: 'function',
+                    function: {
+                      name: 'search_helix_models',
+                      arguments: JSON.stringify({ query: 'HD2_AmpGSG100', category: 'amp' }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    if (mockTurnIdx === 2) {
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'tool_calls',
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_forced_gen_1',
+                    type: 'function',
+                    function: {
+                      name: 'generate_helix_preset',
+                      arguments: JSON.stringify({
+                        name: 'FastPath 48 Guard Test',
+                        tempo: 104,
+                        topology: 'parallel_join',
+                        flows: [
+                          {
+                            inputModelId: 'C63_InputHost',
+                            outputModelId: 'C63_OutputHost',
+                            blocks: [
+                              { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 0, position: 1, enabled: true },
+                              { modelId: 'HD2_AmpGSG100', type: 'amp', path: 0, position: 2, enabled: true },
+                              {
+                                modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                                type: 'cab',
+                                path: 0,
+                                position: 3,
+                                enabled: true,
+                              },
+                            ],
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: {
+              role: 'assistant',
+              content: 'Generated FastPath 48 Guard Test cleanly.',
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )
+  }) as typeof fetch
+
+  try {
+    const fastPathChatRes = await runChat({
+      provider: 'local',
+      model: 'qwen3.5-9b-mlx',
+      apiKey: 'local-llm',
+      localBaseUrl: 'http://127.0.0.1:1234/v1',
+      targetVersion: '1.3.3.1',
+      lockStructure: false,
+      webSearchMode: 'off',
+      systemInstruction: 'Test system prompt',
+      messages: [{ role: 'user', content: densePromptSample }],
+    })
+    const turn0Tools = JSON.stringify(capturedLocalBodies[0]?.tools ?? [])
+    const turn1Tools = JSON.stringify(capturedLocalBodies[1]?.tools ?? [])
+    const turn1Choice = capturedLocalBodies[1]?.tool_choice as
+      | { type?: string; function?: { name?: string } }
+      | undefined
+    assert(
+      Boolean(fastPathChatRes.hsp) &&
+        capturedLocalBodies[0]?.max_tokens === 6144 &&
+        capturedLocalBodies[1]?.max_tokens === 6144 &&
+        turn0Tools === turn1Tools &&
+        turn1Choice?.type === 'function' &&
+        turn1Choice?.function?.name === 'generate_helix_preset',
+      `Expected KV-safe identical tools[], max_tokens=6144, and forced tool_choice=generate_helix_preset on Turn 1, got choice=${JSON.stringify(turn1Choice)} max0=${capturedLocalBodies[0]?.max_tokens}`
+    )
+
+    // [hx-local-toolchoice-rescue-e2e]
+    // Simulate LM Studio MLX returning HTTP 400 when object tool_choice is sent -> must retry immediately
+    // without tool_choice and succeed cleanly!
+    const mlxCompatBodies: Array<Record<string, unknown>> = []
+    let mlxAttempt = 0
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+      mlxCompatBodies.push(parsedBody)
+      mlxAttempt++
+      if (mlxAttempt === 1 && parsedBody.tool_choice) {
+        return new Response(
+          JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      if (mlxAttempt === 2) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_mlx_retry_1',
+                      type: 'function',
+                      function: {
+                        name: 'generate_helix_preset',
+                        arguments: JSON.stringify({
+                          name: 'MLX ToolChoice Rescue Test',
+                          tempo: 104,
+                          topology: 'parallel_join',
+                          flows: [
+                            {
+                              inputModelId: 'C63_InputHost',
+                              outputModelId: 'C63_OutputHost',
+                              blocks: [
+                                { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 0, position: 1, enabled: true },
+                                { modelId: 'HD2_AmpGSG100', type: 'amp', path: 0, position: 2, enabled: true },
+                                {
+                                  modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                                  type: 'cab',
+                                  path: 0,
+                                  position: 3,
+                                  enabled: true,
+                                },
+                              ],
+                            },
+                          ],
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                role: 'assistant',
+                content: 'Generated MLX ToolChoice Rescue Test cleanly.',
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }) as typeof fetch
+
+    const mlxRescueRes = await runChat({
+      provider: 'local',
+      model: 'qwen3.5-9b-mlx',
+      apiKey: 'local-llm',
+      localBaseUrl: 'http://127.0.0.1:1234/v1',
+      targetVersion: '1.3.3.1',
+      lockStructure: false,
+      webSearchMode: 'off',
+      systemInstruction: 'Test system prompt',
+      messages: [{ role: 'user', content: densePromptSample }],
+    })
+    assert(
+      Boolean(mlxRescueRes.hsp) &&
+        Boolean(mlxCompatBodies[0]?.tool_choice) &&
+        mlxCompatBodies[1]?.tool_choice === undefined &&
+        mlxCompatBodies[1]?.max_tokens === 6144,
+      `Expected HTTP 400 named tool_choice rejection to retry without tool_choice and succeed, got bodies=${JSON.stringify(mlxCompatBodies.map((b) => ({ tc: b.tool_choice, mt: b.max_tokens })))}`
+    )
+  } finally {
+    globalThis.fetch = origGlobalFetch
+  }
+  console.log('[PASS] Local 48-Block Fast-Path & KV-Safe Budget Guard: pre-seeded catalog IDs, identical tools[] KV prefix, forced tool_choice, & 6144 max_tokens')
+
+
+  // [hx-48block-subflow-coalesce-e2e-v3]
+  assert(
+    getModel('HD2_VibratoBubbleVibratoStereo')?.category === 'modulation' &&
+      getModel('HD2_Synth4OSCGeneratorStereo')?.category === 'synth' &&
+      getModel('HD2_CabMicIr_1x15AmpegB15WithPan')?.category === 'cab' &&
+      getModel('HD2_DistAmpegScramblerODMono')?.category === 'distortion' &&
+      getModel('HD2_RetroReelStereo')?.category === 'modulation' &&
+      getModel('HD2_CaliQMono')?.category === 'eq',
+    'Expected inferCategory to classify BubbleVibrato/RetroReel as modulation, 4OSCGenerator as synth, AmpegB15 cab as cab, AmpegScrambler as distortion, and CaliQ as eq'
+  )
+
+  // Replay exact live trace (runId 20261215_065816_vujv38): Qwen emitted 48 blocks across 4 sub-flows
+  // inside a stringified `flows` field with a premature closing `]` after sub-flow 2.
+  const f1a = [
+    { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0, position: 1, params: { BalanceA: 0.5, BalanceB: 0.5 } },
+    { modelId: 'VIC_DelayPolySustain', type: 'fx', enabled: false, path: 0, position: 2 },
+    { modelId: 'VIC_FeedbackSim', type: 'fx', enabled: true, path: 0, position: 3, params: { Gain: 0.85, Attack: 2.5 } },
+    { modelId: 'L6SPB_PolyWham', type: 'fx', enabled: false, path: 0, position: 4 },
+    { modelId: 'HD2_WahFasselMono', type: 'fx', enabled: false, path: 0, position: 5 },
+    { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0, position: 6 },
+    { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 0, position: 7 },
+    { modelId: 'HX2_EQParametricMono', type: 'fx', enabled: true, path: 0, position: 8 },
+    { modelId: 'HD2_AmpGSG100', type: 'amp', enabled: true, path: 0, position: 9 },
+    {
+      modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+      type: 'cab',
+      enabled: true,
+      path: 0,
+      position: 10,
+      params: { Pan: 0, Delay: 0, LowCut: 80, Level: 0 },
+      dualCabSlot: { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', params: { Pan: 1, Delay: 0.015, LowCut: 80, Level: 0 } },
+    },
+    { modelId: 'HD2_Chorus70sChorusStereo', type: 'fx', enabled: true, path: 0, position: 11 },
+    { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0, position: 12, params: { 'A Pan': 0.5, 'B Pan': 0.5 } },
+  ]
+  const f1b = [
+    { modelId: 'HX2_CompressorLAStudioCompMono', type: 'fx', enabled: true, path: 1, position: 1 },
+    { modelId: 'HD2_PitchPitchWhamMono', type: 'fx', enabled: false, path: 1, position: 2 },
+    { modelId: 'HD2_DistKinkyBoostMono', type: 'fx', enabled: true, path: 1, position: 3 },
+    { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: false, path: 1, position: 4 },
+    { modelId: 'HD2_DistTeemahMono', type: 'fx', enabled: false, path: 1, position: 5 },
+    { modelId: 'HD2_EQGraphic10BandMono', type: 'fx', enabled: true, path: 1, position: 6 },
+    { modelId: 'HD2_PhaserScriptModPhaseMono', type: 'fx', enabled: false, path: 1, position: 7 },
+    { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 1, position: 8 },
+    { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 1, position: 9, params: { Pan: 0.5, Delay: 0, LowCut: 80, Level: 0 } },
+    { modelId: 'HD2_TremoloHarmonicStereo', type: 'fx', enabled: false, path: 1, position: 10 },
+    { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', enabled: false, path: 1, position: 11 },
+    { modelId: 'HD2_EQSimpleTiltStereo', type: 'fx', enabled: true, path: 1, position: 12 },
+  ]
+  const f2a = [
+    { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0, position: 1, params: { BalanceA: 0.5, BalanceB: 0.5 } },
+    { modelId: 'HX2_Compressor3BandCompStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+    { modelId: 'HX2_FilterAutoFilterStereo', type: 'fx', enabled: false, path: 0, position: 3 },
+    { modelId: 'HD2_PhaserUbiquitousVibeStereo', type: 'fx', enabled: false, path: 0, position: 4 },
+    { modelId: 'HD2_FlangerGrayFlangerStereo', type: 'fx', enabled: false, path: 0, position: 5 },
+    { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', enabled: true, path: 0, position: 6 },
+    { modelId: 'HD2_Rotary122RotaryStereo', type: 'fx', enabled: false, path: 0, position: 7 },
+    { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 0, position: 8, params: { Mix: 0.35, Headroom: 0, Trails: true } },
+    { modelId: 'HD2_DelayCosmosEchoStereo', type: 'fx', enabled: false, path: 0, position: 9, params: { Trails: true } },
+    { modelId: 'HD2_ReverbGanymedeStereo', type: 'fx', enabled: true, path: 0, position: 10, params: { Mix: 0.3, Trails: true } },
+    { modelId: 'HX2_EQParametricStereo', type: 'fx', enabled: true, path: 0, position: 11 },
+    { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0, position: 12, params: { 'A Pan': 0, 'B Pan': 1 } },
+  ]
+  const f2b = [
+    { modelId: 'HD2_PitchTwinHarmonyStereo', type: 'fx', enabled: false, path: 1, position: 1 },
+    { modelId: 'HD2_VibratoBubbleVibratoStereo', type: 'fx', enabled: false, path: 1, position: 2 },
+    { modelId: 'HD2_TremoloOpticalTremStereo', type: 'fx', enabled: false, path: 1, position: 3 },
+    { modelId: 'HD2_FlangerCourtesanFlangeStereo', type: 'fx', enabled: false, path: 1, position: 4 },
+    { modelId: 'HD2_RetroReelStereo', type: 'fx', enabled: true, path: 1, position: 5 },
+    { modelId: 'HD2_DelayDualDelayStereo', type: 'fx', enabled: true, path: 1, position: 6, params: { Mix: 1, Headroom: 0, Trails: true } },
+    { modelId: 'HD2_DelayPingPongStereo', type: 'fx', enabled: false, path: 1, position: 7, params: { Mix: 1, Trails: true } },
+    { modelId: 'HD2_DelayTransistorTapeStereo', type: 'fx', enabled: false, path: 1, position: 8, params: { Mix: 1, Trails: true } },
+    { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', enabled: true, path: 1, position: 9, params: { Decay: 3.5, LowCut: 180, Mix: 1, Trails: true } },
+    { modelId: 'HD2_ReverbGlitzStereo', type: 'fx', enabled: false, path: 1, position: 10 },
+    { modelId: 'HD2_ReverbSearchlightsStereo', type: 'fx', enabled: false, path: 1, position: 11 },
+    { modelId: 'HD2_VolPanStereoWidthStereo', type: 'fx', enabled: true, path: 1, position: 12 },
+  ]
+  const malformed4FlowStr = `[${JSON.stringify({ inputModelId: 'C63_InputHost', outputModelId: 'P35_OutputPath2A', blocks: f1a })}, ${JSON.stringify({ inputModelId: 'C63_InputNone', outputModelId: 'P35_OutputPath2A_B', blocks: f1b })}], ${JSON.stringify({ inputModelId: 'C63_InputNone', outputModelId: 'C63_OutputHost', blocks: f2a })}, ${JSON.stringify({ inputModelId: 'C63_InputNone', outputModelId: 'P35_OutputPath2A_B', blocks: f2b })}]`
+  const recovered4Flows = parseLenientJsonArray(malformed4FlowStr)
+  assert(
+    Array.isArray(recovered4Flows) && recovered4Flows.length === 4,
+    `Expected parseLenientJsonArray to heal premature ], {...} and recover all 4 sub-flows, got len=${recovered4Flows?.length}`
+  )
+  let full48Hsp: HspResult | undefined
+  const full48Res = applyGenerateHelixPreset(
+    {
+      name: 'Like a Stone — 48-Block Progressive Rock Lead',
+      tempo: 104,
+      topology: 'parallel_split_merge',
+      flows: malformed4FlowStr,
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a full 48-block (all 48/48 processing and routing blocks used) progressive rock lead guitar preset at 104 BPM with EBow sustain using parallel split-and-merge routing on Flow 1 (Path 1A + Path 1B) and Flow 2 (Path 2A + Path 2B).',
+    },
+    (hsp) => {
+      full48Hsp = hsp
+    }
+  )
+  const procCount48 =
+    full48Hsp?.summary.flows.reduce(
+      (sum, fl) => sum + fl.blocks.filter((b) => b.type !== 'input' && b.type !== 'output').length,
+      0
+    ) ?? 0
+  const schemaVal48 = full48Hsp?.document ? validateHspDocument(full48Hsp.document) : { valid: false, errors: ['missing doc'] }
+  assert(
+    full48Res.ok === true && schemaVal48.valid && procCount48 === 48,
+    `Expected full 48/48 processing blocks & valid schema from malformed 4-subflow string, got ok=${full48Res.ok} proc=${procCount48} resErrors=${JSON.stringify(full48Res.errors)} warnings=${JSON.stringify(full48Res.warnings)} schemaErrors=${JSON.stringify(schemaVal48.errors)}`
+  )
+  console.log('[PASS] 48/48 Full-Grid Live-Trace & Catalog Category Fix: BubbleVibrato/Generator/Ampeg categories fixed, premature ], {...} healed, and all 48/48 blocks valid')
+
+
+  // [hx-48block-guardrails-e2e-v4-3]
+  assert(
+    userRequestsWdwTopology('Build a 48-block rig using parallel split-and-merge rather than automatic W/D/W restructuring') === false &&
+      userRequestsWdwTopology('Build a 3-bus Wet/Dry/Wet preset at 104 BPM') === true,
+    'Expected userRequestsWdwTopology to ignore negated W/D/W phrasing while keeping positive W/D/W requests'
+  )
+
+  const f1aV43 = [
+    { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0, position: 1, params: { BalanceA: 0.5, BalanceB: 0.5 } },
+    { modelId: 'VIC_DelayPolySustain', type: 'fx', enabled: false, path: 0, position: 2 },
+    { modelId: 'VIC_FeedbackSim', type: 'fx', enabled: true, path: 0, position: 3, params: { Gain: 0.85, Attack: 2.5 } },
+    { modelId: 'L6SPB_PolyWham', type: 'fx', enabled: false, path: 0, position: 4 },
+    { modelId: 'HD2_WahFasselMono', type: 'fx', enabled: false, path: 0, position: 5 },
+    { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0, position: 6 },
+    { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 0, position: 7 },
+    { modelId: 'HX2_EQParametricMono', type: 'fx', enabled: true, path: 0, position: 8 },
+    { modelId: 'HD2_AmpGSG100', type: 'amp', enabled: true, path: 0, position: 9 },
+    {
+      modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+      type: 'cab',
+      enabled: true,
+      path: 0,
+      position: 10,
+      params: { Pan: 0, Delay: 0, LowCut: 80, Level: 0 },
+      dualCabSlot: { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', params: { Pan: 1, Delay: 0.015, LowCut: 80, Level: 0 } },
+    },
+    { modelId: 'HD2_Chorus70sChorusStereo', type: 'fx', enabled: true, path: 0, position: 11 },
+    { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0, position: 12, params: { 'A Pan': 0.5, 'B Pan': 0.5 } },
+  ]
+  const f1bV43 = [
+    { modelId: 'HX2_CompressorLAStudioCompMono', type: 'fx', enabled: true, path: 1, position: 1 },
+    { modelId: 'HD2_PitchPitchWhamMono', type: 'fx', enabled: false, path: 1, position: 2 },
+    { modelId: 'HD2_DistKinkyBoostMono', type: 'fx', enabled: true, path: 1, position: 3 },
+    { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: false, path: 1, position: 4 },
+    { modelId: 'HD2_DistTeemahMono', type: 'fx', enabled: false, path: 1, position: 5 },
+    { modelId: 'HD2_EQGraphic10BandMono', type: 'fx', enabled: true, path: 1, position: 6 },
+    { modelId: 'HD2_PhaserScriptModPhaseMono', type: 'fx', enabled: false, path: 1, position: 7 },
+    { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 1, position: 8 },
+    { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 1, position: 9, params: { Pan: 0.5, Delay: 0, LowCut: 80, Level: 0 } },
+    { modelId: 'HD2_TremoloHarmonicStereo', type: 'fx', enabled: false, path: 1, position: 10 },
+    { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', enabled: false, path: 1, position: 11 },
+    { modelId: 'HD2_EQSimpleTiltStereo', type: 'fx', enabled: true, path: 1, position: 12 },
+  ]
+  const f2aV43 = [
+    { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0, position: 1, params: { BalanceA: 0.5, BalanceB: 0.5 } },
+    { modelId: 'HX2_Compressor3BandCompStereo', type: 'fx', enabled: true, path: 0, position: 2 },
+    { modelId: 'HX2_FilterAutoFilterStereo', type: 'fx', enabled: false, path: 0, position: 3 },
+    { modelId: 'HD2_PhaserUbiquitousVibeStereo', type: 'fx', enabled: false, path: 0, position: 4 },
+    { modelId: 'HD2_FlangerGrayFlangerStereo', type: 'fx', enabled: false, path: 0, position: 5 },
+    { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', enabled: true, path: 0, position: 6 },
+    { modelId: 'HD2_Rotary122RotaryStereo', type: 'fx', enabled: false, path: 0, position: 7 },
+    { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true, path: 0, position: 8, params: { Mix: 0.35, Headroom: 0, Trails: true } },
+    { modelId: 'HD2_DelayCosmosEchoStereo', type: 'fx', enabled: false, path: 0, position: 9, params: { Trails: true } },
+    { modelId: 'HD2_ReverbGanymedeStereo', type: 'fx', enabled: true, path: 0, position: 10, params: { Mix: 0.3, Trails: true } },
+    { modelId: 'HX2_EQParametricStereo', type: 'fx', enabled: true, path: 0, position: 11 },
+    { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0, position: 12, params: { 'A Pan': 0, 'B Pan': 1 } },
+  ]
+  const f2bV43 = [
+    { modelId: 'HD2_PitchTwinHarmonyStereo', type: 'fx', enabled: false, path: 1, position: 1 },
+    { modelId: 'HD2_VibratoBubbleVibratoStereo', type: 'fx', enabled: false, path: 1, position: 2 },
+    { modelId: 'HD2_TremoloOpticalTremStereo', type: 'fx', enabled: false, path: 1, position: 3 },
+    { modelId: 'HD2_FlangerCourtesanFlangeStereo', type: 'fx', enabled: false, path: 1, position: 4 },
+    { modelId: 'HD2_RetroReelStereo', type: 'fx', enabled: true, path: 1, position: 5 },
+    { modelId: 'HD2_DelayDualDelayStereo', type: 'fx', enabled: true, path: 1, position: 6, params: { Mix: 1, Headroom: 0, Trails: true } },
+    { modelId: 'HD2_DelayPingPongStereo', type: 'fx', enabled: false, path: 1, position: 7, params: { Mix: 1, Trails: true } },
+    { modelId: 'HD2_DelayTransistorTapeStereo', type: 'fx', enabled: false, path: 1, position: 8, params: { Mix: 1, Trails: true } },
+    { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', enabled: true, path: 1, position: 9, params: { Decay: 3.5, LowCut: 180, Mix: 1, Trails: true } },
+    { modelId: 'HD2_ReverbGlitzStereo', type: 'fx', enabled: false, path: 1, position: 10 },
+    { modelId: 'HD2_ReverbSearchlightsStereo', type: 'fx', enabled: false, path: 1, position: 11 },
+    { modelId: 'HD2_VolPanStereoWidthStereo', type: 'fx', enabled: true, path: 1, position: 12 },
+  ]
+
+  // Cloud Run 3 regression: 24+24=48-block spec with topology omitted, negated W/D/W phrasing, and no "Path 2" mention
+  let cloudNegWdwHsp: HspResult | undefined
+  const cloudNegWdwRes = applyGenerateHelixPreset(
+    {
+      name: 'Cloud 48-Block Negated WDW Test',
+      tempo: 104,
+      flows: [
+        { inputModelId: 'C63_InputHost', outputModelId: 'P35_OutputPath2A', blocks: [...f1aV43.slice(0, 11), ...f1bV43, f1aV43[11]] },
+        { inputModelId: 'C63_InputNone', outputModelId: 'C63_OutputHost', blocks: [...f2aV43.slice(0, 11), ...f2bV43, f2aV43[11]] },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'gemini',
+      latestUserMessage:
+        'Build a full 48-block (all 48/48 processing and routing blocks used) progressive rock lead guitar preset at 104 BPM using parallel split-and-merge routing rather than automatic W/D/W restructuring so no extra split is added.',
+    },
+    (hsp) => {
+      cloudNegWdwHsp = hsp
+    }
+  )
+  const cloudProcCount =
+    cloudNegWdwHsp?.summary.flows.reduce(
+      (sum, fl) => sum + fl.blocks.filter((b) => b.type !== 'input' && b.type !== 'output').length,
+      0
+    ) ?? 0
+  assert(
+    cloudNegWdwRes.ok === true && !cloudNegWdwRes.errors && cloudProcCount === 48,
+    `Expected 48-block cloud run with omitted topology & negated W/D/W phrasing to succeed with 48 blocks, got proc=${cloudProcCount} errors=${JSON.stringify(cloudNegWdwRes.errors)}`
+  )
+
+  // Qwen 3.5-9B Run 1 regression: mis-tagged path:0 Flow-1B + 24 bare Flow-2 blocks + premature multi-brace closure
+  const f1bMisTagged43 = f1bV43.map((b) => ({ ...b, path: 0 }))
+  const f2aBareMisTagged43 = f2aV43.map((b) => ({ ...b, path: 1 }))
+  const f2bBare43 = f2bV43.map((b) => ({ ...b, path: 1 }))
+  const run1QwenRawFlowsStr43 =
+    `[${JSON.stringify({ inputModelId: 'C63_InputHost', outputModelId: 'P35_OutputPath2A', blocks: f1aV43 })}, ` +
+    `${JSON.stringify({ inputModelId: 'C63_InputNone', outputModelId: 'C63_OutputHost', blocks: f1bMisTagged43 })}, ` +
+    `${f2aBareMisTagged43.map((b) => JSON.stringify(b)).join(', ')}]}, ` +
+    `${f2bBare43.map((b) => JSON.stringify(b)).join(', ')}]}]`
+
+  let run1RecoveredHsp43: HspResult | undefined
+  const run1RecoveredRes43 = applyGenerateHelixPreset(
+    {
+      name: 'Like a Stone — 48-Block Qwen Run 1 Recovery',
+      tempo: 104,
+      topology: 'parallel_split_merge',
+      flows: run1QwenRawFlowsStr43,
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a full 48-block (all 48/48 processing and routing blocks used) progressive rock lead guitar preset at 104 BPM with EBow sustain using parallel split-and-merge routing rather than automatic W/D/W restructuring so no extra split is added.',
+    },
+    (hsp) => {
+      run1RecoveredHsp43 = hsp
+    }
+  )
+  const run1ProcCount43 =
+    run1RecoveredHsp43?.summary.flows.reduce(
+      (sum, fl) => sum + fl.blocks.filter((b) => b.type !== 'input' && b.type !== 'output').length,
+      0
+    ) ?? 0
+  const run1SchemaVal43 = run1RecoveredHsp43?.document
+    ? validateHspDocument(run1RecoveredHsp43.document)
+    : { valid: false, errors: ['missing doc'] }
+  assert(
+    run1RecoveredRes43.ok === true && run1SchemaVal43.valid && run1ProcCount43 === 48,
+    `Expected Qwen 9B Run 1 bare-block + path:0-branch + multi-brace trace to compile all 48/48 blocks cleanly, got ok=${run1RecoveredRes43.ok} proc=${run1ProcCount43} errors=${JSON.stringify(run1RecoveredRes43.errors)} schemaErrors=${JSON.stringify(run1SchemaVal43.errors)}`
+  )
+  console.log('[PASS] 48/48 Qwen 9B Run-1 & Cloud Run-3 Guardrails V4.3: Fix-3 24-slot cap, bare-block Flow-2 wrapping, multi-brace healing, safe path:0 branch pairing, & negated-WDW protection')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

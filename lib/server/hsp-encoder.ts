@@ -12,6 +12,7 @@ import {
 import {
   isUnsupportedHardwareLoopOrLooperModel,
   isInternalNonSelectableModel,
+  isBassCabModel,
   isLegacyPre350CabModelId,
   isRightSlotNoCabSpecifier,
   resolveLegacyPre350CabModel,
@@ -135,8 +136,18 @@ function toParamMap(
     delete cleanedRaw.BalanceA
     delete cleanedRaw.BalanceB
   }
+  // [hx-tier1-stage2-encoder]
+  const builtInCabDefaults: Record<string, number | boolean | string> =
+    modelId.startsWith('HD2_CabMicIr_')
+      ? {
+          Level: 0,
+          Delay: 0,
+          ...(!isBassCabModel(modelId) ? { LowCut: 80 } : {}),
+        }
+      : {}
   const safeInput: Record<string, number | boolean | string> = {
     ...routingDefaults,
+    ...builtInCabDefaults,
     ...cleanedRaw,
   }
   const mEntry = getModel(modelId)
@@ -375,8 +386,36 @@ function normalizeIncomingFlowsSpec(
   const parsedArr = tryParseJsonArray(rawFlowsInput)
   if (!parsedArr || parsedArr.length === 0) return []
 
+  // [hx-48block-encoder-bareblocks-v4]
+  const normalizedArr: unknown[] = []
+  let strayBlocks: HighLevelBlockSpec[] = []
+  const flushStrayBlocks = () => {
+    if (strayBlocks.length === 0) return
+    normalizedArr.push({
+      inputModelId: 'C63_InputNone',
+      outputModelId: 'C63_OutputHost',
+      blocks: strayBlocks,
+    })
+    strayBlocks = []
+  }
+  for (const item of parsedArr) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      !Array.isArray(item) &&
+      !('blocks' in (item as Record<string, unknown>)) &&
+      typeof (item as Record<string, unknown>).modelId === 'string'
+    ) {
+      strayBlocks.push(structuredClone(item as HighLevelBlockSpec))
+    } else {
+      flushStrayBlocks()
+      normalizedArr.push(item)
+    }
+  }
+  flushStrayBlocks()
+
   let flows: HighLevelFlowSpec[] = []
-  for (const rawItem of parsedArr) {
+  for (const rawItem of normalizedArr) {
     let obj: unknown = rawItem
     if (typeof obj === 'string') {
       try {
@@ -395,18 +434,30 @@ function normalizeIncomingFlowsSpec(
     const in0Ep = canonicalizeEndpointModelId(cloned.inputModelId)
     if (in0Ep) {
       cloned.inputModelId = in0Ep.kind === 'input' ? in0Ep.modelId : 'C63_InputNone'
+    } else if (typeof cloned.inputModelId === 'string' && cloned.inputModelId.trim()) {
+      warnings.push(`Ignored invalid inputModelId "${cloned.inputModelId}"; falling back to default input endpoint.`)
+      delete cloned.inputModelId
     }
     const in1Ep = canonicalizeEndpointModelId(cloned.path1InputModelId)
     if (in1Ep) {
       cloned.path1InputModelId = in1Ep.kind === 'input' ? in1Ep.modelId : undefined
+    } else if (typeof cloned.path1InputModelId === 'string' && cloned.path1InputModelId.trim()) {
+      warnings.push(`Removed invalid path1InputModelId "${cloned.path1InputModelId}".`)
+      delete cloned.path1InputModelId
     }
     const out0Ep = canonicalizeEndpointModelId(cloned.outputModelId)
     if (out0Ep && out0Ep.kind === 'output') {
       cloned.outputModelId = out0Ep.modelId
+    } else if (typeof cloned.outputModelId === 'string' && cloned.outputModelId.trim()) {
+      warnings.push(`Replaced invalid outputModelId "${cloned.outputModelId}" with "C63_OutputHost".`)
+      cloned.outputModelId = 'C63_OutputHost'
     }
     const out1Ep = canonicalizeEndpointModelId(cloned.path1OutputModelId)
     if (out1Ep && out1Ep.kind === 'output') {
       cloned.path1OutputModelId = out1Ep.modelId
+    } else if (typeof cloned.path1OutputModelId === 'string' && cloned.path1OutputModelId.trim()) {
+      warnings.push(`Removed invalid path1OutputModelId "${cloned.path1OutputModelId}".`)
+      delete cloned.path1OutputModelId
     }
 
     const keptBlocks: HighLevelBlockSpec[] = []
@@ -494,6 +545,39 @@ function normalizeIncomingFlowsSpec(
     flows.push(cloned)
   }
 
+  // [hx-48block-encoder-coalesce-v3]
+  if (
+    flows.length === 4 &&
+    (flows[0].blocks ?? []).length > 0 &&
+    (flows[1].blocks ?? []).length > 0 &&
+    (flows[2].blocks ?? []).length > 0 &&
+    (flows[3].blocks ?? []).length > 0 &&
+    (flows[0].blocks ?? []).every((b) => (b.path ?? 0) === 0) &&
+    (flows[1].blocks ?? []).every((b) => b.path === 1) &&
+    (flows[2].blocks ?? []).every((b) => (b.path ?? 0) === 0) &&
+    (flows[3].blocks ?? []).every((b) => b.path === 1)
+  ) {
+    const combineSpanPair = (fl0: HighLevelFlowSpec, fl1: HighLevelFlowSpec): HighLevelFlowSpec => {
+      const b0 = fl0.blocks ?? []
+      const b1 = fl1.blocks ?? []
+      let jIdx = -1
+      for (let i = b0.length - 1; i >= 0; i--) {
+        if (inferBlockType(normalizeRoutingModelAlias(b0[i].modelId), b0[i].type) === 'join') {
+          jIdx = i
+          break
+        }
+      }
+      return {
+        ...fl0,
+        blocks: jIdx >= 0 ? [...b0.slice(0, jIdx), ...b1, ...b0.slice(jIdx)] : [...b0, ...b1],
+      }
+    }
+    flows.splice(0, 4, combineSpanPair(flows[0], flows[1]), combineSpanPair(flows[2], flows[3]))
+    warnings.push(
+      "Coalesced 4 parallel Path A/B sub-flows (1A+1B, 2A+2B) into Helix Stadium Native's 2-flow grid."
+    )
+  }
+
   if (flows.length > 2) {
     const origCount = flows.length
     const countType = (fl: HighLevelFlowSpec, t: 'split' | 'join'): number =>
@@ -547,6 +631,8 @@ function normalizeIncomingFlowsSpec(
         blocks: mergedBlocks,
         ...(left.inputModelId ? { inputModelId: left.inputModelId } : {}),
         ...(left.inputParams ? { inputParams: left.inputParams } : {}),
+        ...(left.path1InputModelId ? { path1InputModelId: left.path1InputModelId } : {}),
+        ...(left.path1InputParams ? { path1InputParams: left.path1InputParams } : {}),
         ...(right.outputModelId
           ? { outputModelId: right.outputModelId }
           : left.outputModelId
@@ -556,6 +642,16 @@ function normalizeIncomingFlowsSpec(
           ? { outputParams: right.outputParams }
           : left.outputParams
             ? { outputParams: left.outputParams }
+            : {}),
+        ...(right.path1OutputModelId
+          ? { path1OutputModelId: right.path1OutputModelId }
+          : left.path1OutputModelId
+            ? { path1OutputModelId: left.path1OutputModelId }
+            : {}),
+        ...(right.path1OutputParams
+          ? { path1OutputParams: right.path1OutputParams }
+          : left.path1OutputParams
+            ? { path1OutputParams: left.path1OutputParams }
             : {}),
       }
       flows.splice(mergeIdx, 2, combined)
@@ -1018,8 +1114,8 @@ export function encodeHspPreset(
             bridgeSplitAt = lastJoinIdx + 2
           } else {
             const maxKeep = Math.max(0, 12 - prefixCols)
-            const minKeep = Math.max(0, trailingCount - 12)
-            bridgeSplitAt = lastJoinIdx + 1 + Math.min(maxKeep, Math.max(minKeep, maxKeep))
+            const keepOnPath1 = Math.min(maxKeep, trailingCount)
+            bridgeSplitAt = lastJoinIdx + 1 + keepOnPath1
           }
         }
       }
@@ -1214,6 +1310,7 @@ export function encodeHspPreset(
       for (let fallback = 12; fallback >= 1; fallback--) {
         if (!used.has(fallback)) return fallback
       }
+      warnings.push(`Flow ${flowIdx}: all 12 column slots are occupied; position ${p} will overlap.`)
       return p
     }
 
@@ -1537,7 +1634,21 @@ export function encodeHspPreset(
         }
 
         if (sb.type === 'join') {
-          stereoActive = true
+          const jp = (sb.blk.params ?? {}) as Record<string, unknown>
+          const aPan = typeof jp['A Pan'] === 'number' ? jp['A Pan'] : 0.5
+          const bPan = typeof jp['B Pan'] === 'number' ? jp['B Pan'] : 0.5
+          const prevSplitPos =
+            splitStereoStates.length > 0
+              ? splitStereoStates[splitStereoStates.length - 1].position
+              : 0
+          const branchHasStereo = stagedBlocks.some(
+            (cand) =>
+              cand.path === 1 &&
+              cand.position >= prevSplitPos &&
+              cand.position <= sb.position &&
+              (Boolean(cand.blk.dualCabSlot) || isStereoEffectModel(cand.effectiveModelId))
+          )
+          stereoActive = stereoActive || branchHasStereo || Math.abs(aPan - bPan) >= 0.05
           continue
         }
 
@@ -1729,9 +1840,11 @@ export function encodeHspPreset(
     type AssignedStagedBlock = (typeof stagedBlocks)[number] & { assignedKey?: string }
     const stagedRoutingSorted = (stagedBlocks as AssignedStagedBlock[])
       .filter((sb) => sb.type === 'split' || sb.type === 'join')
-      .sort((a, b) =>
-        a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
-      )
+      .sort((a, b) => {
+        if (a.position !== b.position) return a.position - b.position
+        if (a.type !== b.type) return a.type === 'split' ? -1 : 1
+        return (a.assignedKey ?? '').localeCompare(b.assignedKey ?? '')
+      })
 
     let simOpen = false
     let firstUnsplitJoin: AssignedStagedBlock | undefined
@@ -1820,7 +1933,7 @@ export function encodeHspPreset(
     }
     const hasUnmergedPathB = Boolean(openOrigin)
 
-    if (hasUnmergedPathB || flowSpec.path1OutputModelId) {
+    if (hasUnmergedPathB) {
       const nextFlowUsesBridgeInput =
         flowIdx === 0 &&
         flowsSpec.length === 2 &&

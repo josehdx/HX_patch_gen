@@ -1,11 +1,25 @@
-import type { DecodedPresetSummary, HspPresetResult, Message } from './types'
+import type { AiProvider, DecodedPresetSummary, HspPresetResult, Message } from './types'
 import type { HspDocument } from './server/helix-schema'
 import { getAiSettings } from './storage'
+
+// [hx-tier2-stage1-api]
+export interface ChatFallbackEvent {
+  fromProvider: string
+  fromModel: string
+  toProvider: string
+  toModel: string
+  reason: string
+  statusCode?: number
+}
 
 export interface ChatResponse {
   message: string
   hsp?: HspPresetResult
   sources?: { title: string; url: string }[]
+  activeProvider?: AiProvider
+  activeModel?: string
+  fallbackUsed?: boolean
+  fallbackEvents?: ChatFallbackEvent[]
 }
 
 const BASE = '/api'
@@ -35,7 +49,7 @@ export async function sendChat(
         model: aiSettings.model,
         apiKey: aiSettings.apiKey,
         tavilyApiKey: aiSettings.tavilyApiKey ?? '',
-        localBaseUrl: aiSettings.localBaseUrl ?? 'http://127.0.0.1:11434/v1',
+        localBaseUrl: aiSettings.localBaseUrl ?? 'http://127.0.0.1:1234/v1',
         webSearchMode: aiSettings.webSearchMode ?? 'auto',
         searxngUrl: aiSettings.searxngUrl ?? 'http://127.0.0.1:8080',
       },
@@ -58,6 +72,10 @@ export async function sendChat(
     message: data.message ?? '',
     hsp: data.hsp,
     sources: data.sources,
+    ...(data.activeProvider ? { activeProvider: data.activeProvider } : {}),
+    ...(typeof data.activeModel === 'string' ? { activeModel: data.activeModel } : {}),
+    ...(data.fallbackUsed === true ? { fallbackUsed: true } : {}),
+    ...(Array.isArray(data.fallbackEvents) ? { fallbackEvents: data.fallbackEvents } : {}),
   }
 }
 
@@ -75,9 +93,17 @@ export async function decodeHspFile(
     method: 'POST',
     body: formData,
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data?.error ?? `Failed to decode .hsp file (${res.status})`)
+  let data: Record<string, any> | null = null
+  try {
+    data = await res.json()
+  } catch {
+    data = null
+  }
+  if (!res.ok || !data) {
+    throw new Error(
+      (typeof data?.error === 'string' && data.error) ||
+        `Failed to decode .hsp file (HTTP ${res.status})`
+    )
   }
   const hspString = await file.text()
   return {
@@ -89,7 +115,13 @@ export async function decodeHspFile(
 }
 
 export function downloadHspFile(filename: string, hspString: string): void {
-  const safeName = filename.endsWith('.hsp') ? filename : `${filename}.hsp`
+  const baseCleaned = filename
+    .trim()
+    .replace(/\.hsp$/i, '')
+    .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+    .replace(/\s+/g, ' ')
+    .slice(0, 80)
+  const safeName = `${baseCleaned || 'Helix_Stadium_Preset'}.hsp`
   const blob = new Blob([hspString], { type: 'application/octet-stream' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

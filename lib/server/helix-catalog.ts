@@ -141,19 +141,22 @@ function mapBinaryBlockToModelId(rawName: string): string {
   return rawName
 }
 
+// [hx-48block-catalog-infer-fix]
 function inferCategory(modelId: string, blockType: string): HelixModelCategory {
   const lower = modelId.toLowerCase()
-  if (blockType === 'amp' || lower.includes('amp') || lower.includes('preamp')) return 'amp'
-  if (blockType === 'cab' || blockType === 'ir' || lower.includes('cab') || lower.includes('ir_') || lower.includes('impulseresponse')) return 'cab'
   if (lower.includes('harness')) return 'other'
+  if (blockType === 'cab' || blockType === 'ir' || lower.includes('cab') || lower.includes('ir_') || lower.includes('impulseresponse')) return 'cab'
   if (blockType === 'input' || blockType === 'output' || blockType === 'split' || blockType === 'join' || lower.includes('split') || lower.includes('join') || lower.includes('input') || lower.includes('output') || lower.includes('looper') || lower.includes('send') || lower.includes('return')) return 'routing'
+  if (blockType === 'amp' || /(?:^|_)(?:amp|preamp)(?!eg)/.test(lower)) return 'amp'
   if (lower.includes('wah')) return 'wah'
-  if (lower.includes('dist') || lower.includes('fuzz') || lower.includes('drive') || lower.includes('scream') || lower.includes('rat') || lower.includes('klon') || lower.includes('tube')) return 'distortion'
+  if (/(?:^|_)(?:synth|fm)|generator|growl/.test(lower)) return 'synth'
+  if (/(?:^|_)(?:vibrato|chorus|flang|phas|trem|rotary|ringmod|retroreel|doubletake|polydetune)/.test(lower)) return 'modulation'
+  if (lower.includes('dist') || lower.includes('fuzz') || lower.includes('drive') || lower.includes('scream') || lower.includes('minotaur') || lower.includes('teemah') || /(?:^|_|\d)rat/.test(lower) || lower.includes('klon') || lower.includes('tube')) return 'distortion'
   if (lower.includes('delay') || lower.includes('echo') || lower.includes('dly')) return 'delay'
   if (lower.includes('reverb') || lower.includes('verb') || lower.includes('hall') || lower.includes('plate') || lower.includes('spring') || lower.includes('room')) return 'reverb'
   if (lower.includes('chorus') || lower.includes('flang') || lower.includes('phas') || lower.includes('trem') || lower.includes('vib') || lower.includes('rotary') || lower.includes('mod')) return 'modulation'
   if (lower.includes('dyn') || lower.includes('comp') || lower.includes('gate') || lower.includes('limit') || lower.includes('feedbacksim')) return 'dynamics'
-  if (lower.includes('eq') || lower.includes('shelf') || lower.includes('graphic') || lower.includes('parametric')) return 'eq'
+  if (lower.includes('eq') || lower.includes('shelf') || lower.includes('graphic') || lower.includes('parametric') || lower.includes('caliq')) return 'eq'
   if (lower.includes('filter') || lower.includes('tron') || lower.includes('autofilter')) return 'filter'
   if (lower.includes('pitch') || lower.includes('wham') || lower.includes('octav') || lower.includes('poly')) return 'pitch'
   if (lower.includes('synth') || lower.includes('fm') || lower.includes('growl')) return 'synth'
@@ -2249,11 +2252,23 @@ export function userRequestsSymmetricWhammyBar(text: string): boolean {
  * Returns true ONLY when the user explicitly asks to keep the Whammy pedal parked in its
  * dry/unshifted position (0 semitones) until swept manually with an expression pedal.
  */
+// [hx-48block-negated-wdw-guard-v4]
 export function userRequestsWdwTopology(text: string): boolean {
   if (!text || !text.trim()) return false
-  return /\b(wet\s*[\/\-]\s*dry\s*[\/\-]\s*wet|w\s*\/\s*d\s*\/\s*w|\bwdw\b|3[\s-]*bus\s+(?:parallel\s+)?wet|kill[\s-]*dry\s+wet[\s\/\-]*dry)\b/i.test(
-    text
-  )
+  const wdwRe =
+    /\b(wet\s*[\/\-]\s*dry\s*[\/\-]\s*wet|w\s*\/\s*d\s*\/\s*w|\bwdw\b|3[\s-]*bus\s+(?:parallel\s+)?wet|kill[\s-]*dry\s+wet[\s\/\-]*dry)\b/gi
+  const negPrefixRe =
+    /(?:\b(?:not|no|without|avoid|skip|never)\b|\brather\s+than\b|\binstead\s+of\b|\bdo\s+not\s+use\b|\bdon't\s+use\b)[^.;\n]{0,45}$/i
+  let hasPositiveHit = false
+  let m: RegExpExecArray | null
+  while ((m = wdwRe.exec(text)) !== null) {
+    const prefix = text.slice(Math.max(0, m.index - 55), m.index)
+    if (!negPrefixRe.test(prefix)) {
+      hasPositiveHit = true
+      break
+    }
+  }
+  return hasPositiveHit
 }
 
 export function userRequestsWhammyDryStart(text: string): boolean {

@@ -154,12 +154,19 @@ def sync_repo_version(
                 f'### Changed\n'
                 f'- {bullet}\n'
             )
-            lines = chg_old.splitlines(keepends=True)
-            if lines and lines[0].startswith('# '):
-                rest = ''.join(lines[1:]).lstrip('\n')
-                chg_new = f'{lines[0]}\n{entry}\n{rest}'
+            # [hx-tier3-stage1-bump]
+            first_sec = re.search(r'^## \[', chg_old, flags=re.M)
+            if first_sec:
+                prefix = chg_old[:first_sec.start()].rstrip('\n')
+                suffix = chg_old[first_sec.start():]
+                chg_new = f'{prefix}\n\n{entry}\n{suffix}' if prefix else f'{entry}\n{suffix}'
             else:
-                chg_new = f'{entry}\n{chg_old}'
+                lines = chg_old.splitlines(keepends=True)
+                if lines and lines[0].startswith('# '):
+                    rest = ''.join(lines[1:]).lstrip('\n')
+                    chg_new = f'{lines[0]}\n{entry}\n{rest}'
+                else:
+                    chg_new = f'{entry}\n{chg_old}'
             updates.append((chg_p, chg_new))
 
     readme_p = root / 'README.md'
@@ -191,6 +198,24 @@ def sync_repo_version(
         )
         if ev_new != ev_old:
             updates.append((env_ex_p, ev_new))
+
+    snap_p = root / 'AI_SNAPSHOT.md'
+    if snap_p.exists():
+        sn_old = snap_p.read_text(encoding='utf-8')
+        sn_new = re.sub(
+            r'(# HX_patch_gen Project Snapshot & Readiness Scorecard \(v)\d+\.\d+\.\d+(,)',
+            lambda m: f'{m.group(1)}{target_ver}{m.group(2)}',
+            sn_old,
+            count=1,
+        )
+        sn_new = re.sub(
+            r'(-- VERSION\.txt --\n)\d+\.\d+\.\d+',
+            lambda m: f'{m.group(1)}{target_ver}',
+            sn_new,
+            count=1,
+        )
+        if sn_new != sn_old:
+            updates.append((snap_p, sn_new))
 
     touched = [p.relative_to(root).as_posix() for p, _ in updates]
     if not dry_run:
@@ -235,6 +260,9 @@ def run_pre_commit(root: Path) -> int:
     if os.environ.get('SKIP_VERSION_BUMP', '0') == '1':
         print('[INFO] SKIP_VERSION_BUMP=1 — skipping automatic version bump.')
         return 0
+    if 'amend' in os.environ.get('GIT_REFLOG_ACTION', '').lower():
+        print('[INFO] Commit --amend detected — skipping automatic version bump.')
+        return 0
     if not shutil.which('git') or not (root / '.git').exists():
         return 0
     staged_res = subprocess.run(
@@ -251,9 +279,12 @@ def run_pre_commit(root: Path) -> int:
     head_ver = git_head_version(root)
     meta_files = {
         'VERSION.txt', 'package.json', 'package-lock.json',
-        'HX_dir_structure.txt', 'CHANGELOG.md', 'README.md', '.env.example',
+        'HX_dir_structure.txt', 'CHANGELOG.md', 'README.md', '.env.example', 'AI_SNAPSHOT.md',
     }
     non_meta = [f for f in staged if f not in meta_files]
+    if not non_meta and staged == ['AI_SNAPSHOT.md']:
+        print('[INFO] Snapshot-only commit (AI_SNAPSHOT.md) — preserving current version.')
+        return 0
     shown = ', '.join(f'`{f}`' for f in (non_meta or staged)[:6])
     extra = f' (+{len(non_meta) - 6} more)' if len(non_meta) > 6 else ''
     auto_note = f'Automated pre-commit version bump covering {shown}{extra}.'

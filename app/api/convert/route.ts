@@ -4,11 +4,21 @@ import { HspDocument, serializeHspDocument, validateHspDocument } from '@/lib/se
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json()
+    // [hx-tier2-stage1-convert]
+    let body: Record<string, unknown>
+    try {
+      const parsed = await request.json()
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+      }
+      body = parsed as Record<string, unknown>
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
+    }
 
     // Support direct HspDocument serialization/validation
-    if (body && typeof body === 'object' && 'meta' in body && 'preset' in body) {
-      const doc = body as HspDocument
+    if ('meta' in body && 'preset' in body) {
+      const doc = body as unknown as HspDocument
       const validation = validateHspDocument(doc)
       if (!validation.valid) {
         return NextResponse.json(
@@ -25,7 +35,11 @@ export async function POST(request: NextRequest) {
     }
 
     // Otherwise treat as HighLevelPresetSpec
-    const spec = (body?.spec ?? body) as HighLevelPresetSpec
+    const spec = (body?.spec ?? body) as unknown as HighLevelPresetSpec
+    const targetVersion =
+      typeof body?.targetVersion === 'string' && body.targetVersion.trim()
+        ? body.targetVersion.trim()
+        : undefined
     if (!spec || typeof spec !== 'object' || !Array.isArray(spec.flows)) {
       return NextResponse.json(
         { error: 'Invalid request body: expected HighLevelPresetSpec or HspDocument' },
@@ -33,7 +47,7 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    const encoded = encodeHspPreset(spec)
+    const encoded = encodeHspPreset(spec, targetVersion)
     if (!encoded.ok) {
       return NextResponse.json(
         { ok: false, errors: encoded.errors, error: encoded.errors.join('; ') },
@@ -46,6 +60,7 @@ export async function POST(request: NextRequest) {
       hspString: encoded.hspString,
       filename: encoded.filename,
       validation: { valid: true, errors: [] },
+      ...(encoded.warnings && encoded.warnings.length > 0 ? { warnings: encoded.warnings } : {}),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to encode .hsp preset'

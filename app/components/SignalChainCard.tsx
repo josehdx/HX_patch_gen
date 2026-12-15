@@ -40,11 +40,22 @@ function getNodeStyle(block: DecodedBlockSummary): string {
   return TYPE_STYLES[block.type] ?? 'border-white/20 bg-[#161922] text-fg-2'
 }
 
-function formatParamValue(val: number | boolean | string): string {
+// [hx-tier2-stage2-signal-card]
+function formatParamValue(val: number | boolean | string, paramKey?: string): string {
   if (typeof val === 'boolean') return val ? 'On' : 'Off'
   if (typeof val === 'number') {
+    const keyLow = (paramKey ?? '').toLowerCase()
+    if (keyLow === 'delay' && val < 0) return 'Auto'
+    if (
+      (keyLow === 'delay' || keyLow === 'predelay' || keyLow === 'attack') &&
+      val > 0 &&
+      val < 0.1
+    ) {
+      const ms = val * 1000
+      return Number.isInteger(ms) ? `${ms} ms` : `${Number(ms.toFixed(1))} ms`
+    }
     if (Number.isInteger(val)) return String(val)
-    return val.toFixed(2)
+    return Number(val.toFixed(3)).toString()
   }
   return String(val)
 }
@@ -100,6 +111,11 @@ function BlockNode({ block }: { block: DecodedBlockSummary }) {
                 Bypassed
               </span>
             )}
+            {typeof block.trails === 'boolean' && (
+              <span className="rounded bg-black/30 px-1.5 py-0.5 text-[10px] text-fg-3">
+                Trails: {block.trails ? 'On' : 'Off'}
+              </span>
+            )}
           </div>
           <div className="font-mono text-xs font-medium text-fg truncate mt-0.5">
             {primarySlot?.modelId ?? block.blockKey}
@@ -110,7 +126,7 @@ function BlockNode({ block }: { block: DecodedBlockSummary }) {
             </div>
           )}
         </div>
-        {primarySlot && Object.keys(primarySlot.params).length > 0 && (
+        {block.slots.some((s) => Object.keys(s.params).length > 0) && (
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
@@ -134,7 +150,7 @@ function BlockNode({ block }: { block: DecodedBlockSummary }) {
                 {Object.entries(slot.params).map(([k, v]) => (
                   <div key={k} className="flex items-center justify-between gap-1 truncate">
                     <span className="text-fg-3 truncate">{k}</span>
-                    <span className="font-mono text-fg">{formatParamValue(v)}</span>
+                    <span className="font-mono text-fg">{formatParamValue(v, k)}</span>
                   </div>
                 ))}
               </div>
@@ -167,9 +183,11 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
 
   const routingSorted = flow.blocks
     .filter((b) => b.type === 'split' || b.type === 'join')
-    .sort((a, b) =>
-      a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
-    )
+    .sort((a, b) => {
+      if (a.position !== b.position) return a.position - b.position
+      if (a.type !== b.type) return a.type === 'split' ? -1 : 1
+      return a.blockKey.localeCompare(b.blockKey)
+    })
 
   let activeB = Boolean(pathBInput)
   const pathBActiveAtCol = new Map<number, boolean>()
@@ -224,7 +242,8 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
     const isRouting = block.type === 'split' || block.type === 'join'
     const isDualCab = block.type === 'cab' && block.slots.length > 1
     const modelId = block.slots[0]?.modelId ?? ''
-    const isBridgeIn = block.type === 'input' && modelId === 'C63_InputNone'
+    const isBridgeIn =
+      block.type === 'input' && (modelId === 'C63_InputNone' || modelId === 'P35_InputNone')
     const isBridgeOut = block.type === 'output' && modelId.startsWith('P35_OutputPath2')
     const style = getNodeStyle(block)
     const wireLeft = col > 0 && !(pathIdx === 1 && isSplitBelow)
@@ -532,6 +551,11 @@ export default function SignalChainCard({
                   >
                     {selectedBlockInfo.block.enabled ? 'ON' : 'BYPASSED'}
                   </span>
+                  {typeof selectedBlockInfo.block.trails === 'boolean' && (
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-fg-3">
+                      Trails: {selectedBlockInfo.block.trails ? 'On' : 'Off'}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -560,7 +584,7 @@ export default function SignalChainCard({
                         >
                           <span className="text-[10px] text-fg-3 truncate">{k}</span>
                           <span className="font-mono text-xs font-semibold text-fg mt-0.5">
-                            {formatParamValue(v)}
+                            {formatParamValue(v, k)}
                           </span>
                         </div>
                       ))}

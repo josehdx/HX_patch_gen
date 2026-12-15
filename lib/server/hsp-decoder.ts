@@ -26,6 +26,7 @@ export interface DecodedBlockSummary {
   slots: Array<{
     modelId: string
     category: HelixModelCategory | 'unknown'
+    enabled?: boolean
     params: Record<string, number | boolean | string>
   }>
 }
@@ -72,12 +73,27 @@ export function decodeHspString(rawInput: string | Buffer): DecodeHspResult {
               flatParams[pName] = pVal.value
             }
           }
+          // [hx-tier1-stage1-decoder]
           const resolvedCat =
             catalogEntry?.category ??
-            (block.type === 'cab' || isLegacyPre350CabModelId(s.model) ? 'cab' : 'unknown')
+            (block.type === 'cab' || block.type === 'ir' || isLegacyPre350CabModelId(s.model)
+              ? 'cab'
+              : block.type === 'amp'
+                ? 'amp'
+                : block.type === 'split' || block.type === 'join' || block.type === 'input' || block.type === 'output'
+                  ? 'routing'
+                  : 'unknown')
+          const rawSlotEnabled = (s as unknown as { '@enabled'?: unknown })['@enabled']
+          const slotEnabled =
+            typeof rawSlotEnabled === 'boolean'
+              ? rawSlotEnabled
+              : rawSlotEnabled && typeof rawSlotEnabled === 'object' && typeof (rawSlotEnabled as { value?: unknown }).value === 'boolean'
+                ? Boolean((rawSlotEnabled as { value: boolean }).value)
+                : undefined
           return {
             modelId: s.model,
             category: resolvedCat as HelixModelCategory | 'unknown',
+            ...(slotEnabled !== undefined ? { enabled: slotEnabled } : {}),
             params: flatParams,
           }
         })

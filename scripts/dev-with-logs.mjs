@@ -3,7 +3,9 @@ import assert from 'assert'
 import { spawn } from 'child_process'
 import fs from 'fs'
 import os from 'os'
+// [hx-tier3-stage1-dev-logs]
 import path from 'path'
+import { fileURLToPath } from 'url'
 
 const ANSI_REGEX =
   // eslint-disable-next-line no-control-regex
@@ -82,8 +84,18 @@ export function createDevLogSession({
 
   const writeRawToBoth = (block) => {
     if (!block) return
-    fs.appendFileSync(runFile, block, 'utf8')
-    fs.appendFileSync(latestFile, block, 'utf8')
+    try {
+      fs.appendFileSync(runFile, block, 'utf8')
+      fs.appendFileSync(latestFile, block, 'utf8')
+    } catch {
+      try {
+        fs.mkdirSync(runsDir, { recursive: true })
+        fs.appendFileSync(runFile, block, 'utf8')
+        fs.appendFileSync(latestFile, block, 'utf8')
+      } catch {
+        // Never crash the dev server wrapper if logs/dev/ is cleaned concurrently
+      }
+    }
   }
 
   const formatSanitizedLine = (streamLabel, rawLine) => {
@@ -296,9 +308,17 @@ function main() {
         }
       }
     }
+    const sigExitCode = sig === 'SIGTERM' ? 143 : sig === 'SIGHUP' ? 129 : 130
     setTimeout(() => {
-      session?.finalize({ exitCode: child.exitCode ?? 130, signal: sig })
-      process.exit(130)
+      if (!child.killed && child.exitCode === null) {
+        try {
+          child.kill('SIGKILL')
+        } catch {
+          // ignore
+        }
+      }
+      session?.finalize({ exitCode: child.exitCode ?? sigExitCode, signal: sig })
+      process.exit(sigExitCode)
     }, 5000).unref()
   }
 
@@ -320,4 +340,6 @@ function main() {
   })
 }
 
-main()
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  main()
+}

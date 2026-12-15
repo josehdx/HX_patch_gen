@@ -3,7 +3,8 @@ import type { NextConfig } from 'next'
 const withPWA = require('next-pwa')({
   dest: 'public',
   register: true,
-  skipWaiting: true,
+  // [hx-final-polish-s1-next-config]
+  skipWaiting: false,
   disable: process.env.NODE_ENV === 'development',
 })
 

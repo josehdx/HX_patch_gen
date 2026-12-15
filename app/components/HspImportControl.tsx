@@ -1,4 +1,5 @@
 'use client'
+// [hx-tier2-stage2-import]
 
 import { useRef, useState } from 'react'
 import { decodeHspFile } from '@/lib/api'
@@ -62,18 +63,34 @@ export default function HspImportControl({
         </button>
       ) : (
         <div
+          role="button"
+          tabIndex={0}
+          aria-disabled={loading}
           onDragOver={(e) => {
             e.preventDefault()
-            setDragging(true)
+            if (!loading) setDragging(true)
           }}
-          onDragLeave={() => setDragging(false)}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDragging(false)
+            }
+          }}
           onDrop={(e) => {
             e.preventDefault()
             setDragging(false)
+            if (loading) return
             const file = e.dataTransfer.files?.[0]
             if (file) handleFile(file)
           }}
-          onClick={() => inputRef.current?.click()}
+          onClick={() => {
+            if (!loading) inputRef.current?.click()
+          }}
+          onKeyDown={(e) => {
+            if (!loading && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault()
+              inputRef.current?.click()
+            }
+          }}
           className={`cursor-pointer rounded-2xl border border-dashed p-4 text-center transition-colors ${
             dragging
               ? 'border-accent bg-accent/10 text-fg'

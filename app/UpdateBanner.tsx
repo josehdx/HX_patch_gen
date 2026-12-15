@@ -1,41 +1,58 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
+// [hx-tier2-stage2-update-banner]
 export default function UpdateBanner() {
   const [waiting, setWaiting] = useState<ServiceWorker | null>(null)
+  const userTriggeredReloadRef = useRef(false)
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return
+    let active = true
+    let activeReg: ServiceWorkerRegistration | null = null
+
+    const onUpdateFound = () => {
+      const newSW = activeReg?.installing
+      if (!newSW) return
+      newSW.addEventListener('statechange', () => {
+        if (active && newSW.state === 'installed' && navigator.serviceWorker.controller) {
+          setWaiting(newSW)
+        }
+      })
+    }
 
     const handleRegistration = (reg: ServiceWorkerRegistration) => {
-      // Already waiting on load (e.g. user had tab open during deploy)
+      if (!active) return
+      activeReg = reg
       if (reg.waiting) {
         setWaiting(reg.waiting)
         return
       }
-      reg.addEventListener('updatefound', () => {
-        const newSW = reg.installing
-        if (!newSW) return
-        newSW.addEventListener('statechange', () => {
-          if (newSW.state === 'installed' && navigator.serviceWorker.controller) {
-            setWaiting(newSW)
-          }
-        })
-      })
+      reg.addEventListener('updatefound', onUpdateFound)
     }
 
-    navigator.serviceWorker.ready.then(handleRegistration)
+    navigator.serviceWorker.ready.then(handleRegistration).catch(() => {})
 
-    // Reload when new SW takes control
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      window.location.reload()
-    })
+    // Only reload when the user explicitly clicked Refresh (never interrupt an in-flight generation)
+    const onControllerChange = () => {
+      if (userTriggeredReloadRef.current) {
+        window.location.reload()
+      }
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', onControllerChange)
+
+    return () => {
+      active = false
+      activeReg?.removeEventListener('updatefound', onUpdateFound)
+      navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange)
+    }
   }, [])
 
   if (!waiting) return null
 
   const update = () => {
+    userTriggeredReloadRef.current = true
     waiting.postMessage({ type: 'SKIP_WAITING' })
   }
 

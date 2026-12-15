@@ -13,6 +13,8 @@ import {
 import {
   getAvailableVersions,
   getDefaultVersion,
+  getModel,
+  isLegacyPre350CabModelId,
   userMentionsIntroLicense,
   userRequestsSymmetricWhammyBar,
   userRequestsWdwTopology,
@@ -88,10 +90,11 @@ function resolveModel(provider: AiProvider, clientModel?: string): string {
   return normalized
 }
 
+// [hx-final-polish-s1-route-fallback]
 async function resolveLiveLocalTarget(
   baseUrl: string,
   requestedModel: string
-): Promise<{ baseUrl: string; model: string }> {
+): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
     try {
       const res = await fetch(`${candidateBase}/models`, {
@@ -101,10 +104,14 @@ async function resolveLiveLocalTarget(
       if (!res.ok) return null
       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
       if (!Array.isArray(data?.data)) return null
+      // [hx-tier1-stage1-route]
       return data.data
-        .filter((m) => String(m?.type ?? '').toLowerCase() !== 'embedding')
+        .filter((m) => {
+          const id = String(m?.id ?? '').trim()
+          const typ = String(m?.type ?? '').toLowerCase()
+          return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
+        })
         .map((m) => String(m?.id ?? '').trim())
-        .filter(Boolean)
     } catch {
       return null
     }
@@ -112,7 +119,7 @@ async function resolveLiveLocalTarget(
 
   let activeBase = baseUrl
   let loaded = await probeModels(activeBase)
-  if (loaded === null) {
+  if (!loaded || loaded.length === 0) {
     const candidates = [
       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
       'http://127.0.0.1:1234/v1',
@@ -121,7 +128,7 @@ async function resolveLiveLocalTarget(
     ].filter((u) => Boolean(u) && u !== activeBase)
     for (const alt of candidates) {
       const altModels = await probeModels(alt)
-      if (altModels !== null) {
+      if (altModels && altModels.length > 0) {
         activeBase = alt
         loaded = altModels
         break
@@ -130,10 +137,10 @@ async function resolveLiveLocalTarget(
   }
 
   if (!loaded || loaded.length === 0) {
-    return { baseUrl: activeBase, model: requestedModel }
+    return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
   }
   if (loaded.includes(requestedModel)) {
-    return { baseUrl: activeBase, model: requestedModel }
+    return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
   }
 
   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
@@ -149,18 +156,27 @@ async function resolveLiveLocalTarget(
     return false
   })
   if (matched) {
-    return { baseUrl: activeBase, model: matched }
+    return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
   }
   if (loaded.length === 1) {
-    return { baseUrl: activeBase, model: loaded[0] }
+    return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
   }
-  return { baseUrl: activeBase, model: requestedModel }
+  return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
 }
 
 export async function POST(request: NextRequest) {
   console.log('[chat] request received')
 
-  const body = await request.json()
+  let body: Record<string, unknown>
+  try {
+    const parsedBody = await request.json()
+    if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+      return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+    }
+    body = parsedBody as Record<string, unknown>
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
+  }
   const {
     messages,
     currentPresetSummary: rawCurrentPresetSummary,
@@ -168,7 +184,7 @@ export async function POST(request: NextRequest) {
     lockStructure,
     targetVersion: rawTargetVersion,
     aiConfig: rawAiConfig,
-  } = body
+  } = body as Record<string, any>
   const aiConfig = {
     provider: rawAiConfig?.provider ?? body.provider,
     model: rawAiConfig?.model ?? body.model,
@@ -202,14 +218,32 @@ export async function POST(request: NextRequest) {
                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
                         ? enObj.value
                         : true
+                  const blkType = String(blk.type ?? 'fx')
+                  const rawTrails = (
+                    blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+                  )?.params?.Trails?.value
                   return {
                     flowIndex,
                     blockKey,
-                    type: String(blk.type ?? 'fx'),
-                    path: Number(blk.path ?? 0),
+                    type: blkType,
+                    path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
                     position: Number(blk.position ?? 0),
                     enabled: blkEnabled,
+                    ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
+                    ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
+                    ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
                     slots: rawSlots.map((s) => {
+                      const modelId = String(s?.model ?? '')
+                      const catalogEntry = getModel(modelId)
+                      const resolvedCat =
+                        catalogEntry?.category ??
+                        (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
+                          ? 'cab'
+                          : blkType === 'amp'
+                            ? 'amp'
+                            : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
+                              ? 'routing'
+                              : 'unknown')
                       const rawParams =
                         s && typeof s.params === 'object' && s.params
                           ? (s.params as Record<string, unknown>)
@@ -225,7 +259,8 @@ export async function POST(request: NextRequest) {
                         }
                       }
                       return {
-                        modelId: String(s?.model ?? ''),
+                        modelId,
+                        category: resolvedCat,
                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
                         params: flatParams,
                       }
@@ -256,12 +291,21 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
   }
 
-  const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = messages.map(
-    (m: { role: 'user' | 'assistant'; content: string }) => ({
-      role: m.role,
-      content: m.content,
-    })
-  )
+  const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
+  for (const rawMsg of messages) {
+    if (
+      !rawMsg ||
+      typeof rawMsg !== 'object' ||
+      (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
+      typeof rawMsg.content !== 'string'
+    ) {
+      return NextResponse.json(
+        { error: 'Each message must have role ("user"|"assistant") and string content' },
+        { status: 400 }
+      )
+    }
+    cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
+  }
 
   const provider = resolveProvider(
     aiConfig?.provider,
@@ -381,7 +425,7 @@ export async function POST(request: NextRequest) {
       {
         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
       },
-      { status: 500 }
+      { status: 400 }
     )
   }
 
@@ -445,12 +489,8 @@ export async function POST(request: NextRequest) {
         const candLocalBase = normalizeLocalBaseUrl(
           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
         )
-        const probeRes = await fetch(`${candLocalBase}/models`, {
-          method: 'GET',
-          signal: AbortSignal.timeout(1200),
-        }).catch(() => null)
-        if (probeRes && probeRes.ok) {
-          const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
+        const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
+        if (live.hasLoadedModels) {
           secondaryTargets.push({
             provider: 'local',
             model: live.model,
