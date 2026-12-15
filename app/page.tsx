@@ -1,6 +1,8 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+// [hx-gp-osc-v5-4]
+import GpConnectionLed from './components/GpConnectionLed'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { v4 as uuidv4 } from 'uuid'
@@ -724,9 +726,9 @@ export default function Home() {
             >
               Menu
             </button>
-            <h1 className="text-sm font-semibold text-fg">
+            <div className="flex items-center gap-2.5"><h1 className="text-sm font-semibold text-fg">
               Helix Stadium Native Patch AI
-            </h1>
+            </h1><GpConnectionLed compact /></div>
           </div>
 
           <div className="flex items-center gap-2">

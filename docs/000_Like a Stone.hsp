@@ -9,9 +9,9 @@ rpshnosj{
   },
   "preset": {
     "cursor": {
-      "flow": 1,
-      "path": 1,
-      "position": 13
+      "flow": 0,
+      "path": 0,
+      "position": 4
     },
     "flow": [
       {
@@ -86,7 +86,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 1,
+          "position": 9,
           "slot": [
             {
               "model": "L6SPB_AcousGtrSimStereo",
@@ -168,7 +168,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 2,
+          "position": 1,
           "slot": [
             {
               "model": "VIC_DelayPolySustain",
@@ -321,7 +321,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 3,
+          "position": 2,
           "slot": [
             {
               "model": "VIC_FeedbackSim",
@@ -458,7 +458,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 4,
+          "position": 3,
           "slot": [
             {
               "model": "L6SPB_PolyWham",
@@ -555,7 +555,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 6,
+          "position": 5,
           "slot": [
             {
               "model": "HD2_WahFasselMono",
@@ -630,7 +630,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 7,
+          "position": 6,
           "slot": [
             {
               "model": "HD2_DistScream808Mono",
@@ -709,7 +709,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 8,
+          "position": 7,
           "slot": [
             {
               "model": "HD2_AmpGSG100",
@@ -960,7 +960,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 9,
+          "position": 8,
           "slot": [
             {
               "@enabled": true,
@@ -1068,18 +1068,15 @@ rpshnosj{
         },
         "b11": {
           "@enabled": {
-            "snapshots": [
-              true,
-              true,
-              true,
-              null,
-              null,
-              true,
-              true,
-              true
-            ],
+            "controller": {
+              "max": true,
+              "midisource": 84082814,
+              "min": false
+            },
+            "snapshots": null,
             "value": true
           },
+          "endpoint": "b07",
           "harness": {
             "@enabled": {
               "value": true
@@ -1384,7 +1381,7 @@ rpshnosj{
             }
           },
           "path": 0,
-          "position": 5,
+          "position": 4,
           "slot": [
             {
               "@enabled": true,

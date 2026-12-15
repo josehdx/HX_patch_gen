@@ -1,10 +1,15 @@
 // [hx-gp-osc-v5-1]
+// [hx-gp-osc-v5-4]
 // [hx-gp-osc-v5-3]
 // [hx-gp-osc-v5-3-port54344]
 // [hx-gp-osc-v5-2]
 'use client'
 
 import { type ChangeEvent, useEffect, useRef, useState } from 'react'
+import GpConnectionLed, {
+  GP_OSC_LED_TARGET_STORAGE_KEY,
+  GP_OSC_SETTINGS_UPDATED_EVENT,
+} from './GpConnectionLed'
 import type { DecodedPresetSummary } from '@/lib/types'
 import {
   buildGpOscBindingProfileJson,
@@ -51,6 +56,22 @@ export default function GpOscDrawer({
   useEffect(() => {
     setPortDraft(String(settings.port))
   }, [settings.port])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        GP_OSC_LED_TARGET_STORAGE_KEY,
+        JSON.stringify({ host: settings.host, port: settings.port }),
+      )
+      window.dispatchEvent(
+        new CustomEvent(GP_OSC_SETTINGS_UPDATED_EVENT, {
+          detail: { host: settings.host, port: settings.port },
+        }),
+      )
+    } catch {
+      // ignore localStorage errors
+    }
+  }, [settings.host, settings.port])
 
   const commitPortDraft = (rawDraft: string) => {
     const parsed = Math.round(Number(rawDraft))
@@ -148,6 +169,7 @@ export default function GpOscDrawer({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="font-semibold text-emerald-200">Gig Performer OSC Bridge</span>
+          <GpConnectionLed host={settings.host} port={settings.port} />
           <span className="rounded-md border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-fg-2">
             {settings.bindings.length} / {GP_OSC_MAX_BINDINGS}
           </span>

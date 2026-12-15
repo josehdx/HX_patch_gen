@@ -472,3 +472,20 @@ export function extractGpBindingsFromHspString(
     },
   }
 }
+
+// [hx-gp-osc-v5-4]
+export const DEFAULT_GP_OSC_REPLY_PORT = 54341
+
+export type GpOscConnectionState = 'connected' | 'listening' | 'offline'
+
+export interface GpOscStatusResponse {
+  state: GpOscConnectionState
+  host: string
+  port: number
+  replyPort: number
+  bpm: number | null
+  latencyMs: number | null
+  replyAddress: string | null
+  detail: string
+  checkedAt: string
+}

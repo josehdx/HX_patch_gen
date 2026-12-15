@@ -5813,8 +5813,9 @@ export function applyModifyHelixTemplate(
       )
       if (!acousEntry) return
       const [, acousBlk] = acousEntry
+      // [hx-acous-pos-fix] Bypass electric core blocks anywhere on the same path (before or after Acoustic Sim)
       for (const [bKey, blk] of Object.entries(flObj ?? {})) {
-        if (blk === acousBlk || blk.path !== acousBlk.path || blk.position <= acousBlk.position) {
+        if (blk === acousBlk || blk.path !== acousBlk.path) {
           continue
         }
         const compKey = `${fIdx}:${bKey}`
