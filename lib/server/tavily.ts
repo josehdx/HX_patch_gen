@@ -14,7 +14,20 @@ export interface SearchRigToneOptions {
   searxngUrl?: string
 }
 
+// [hx-partb-stage2-tavily]
+const SEARCH_CACHE_MAX_ENTRIES = 200
 const searchCache = new Map<string, SearchResult>()
+
+function setBoundedSearchCache(key: string, value: SearchResult): void {
+  if (value.sources.length === 0) return
+  if (searchCache.has(key)) {
+    searchCache.delete(key)
+  } else if (searchCache.size >= SEARCH_CACHE_MAX_ENTRIES) {
+    const oldestKey = searchCache.keys().next().value
+    if (oldestKey !== undefined) searchCache.delete(oldestKey)
+  }
+  searchCache.set(key, value)
+}
 
 function stripHtml(html: string): string {
   return html
@@ -48,15 +61,21 @@ async function searchDuckDuckGo(query: string): Promise<SearchResult> {
   const chunks: string[] = []
 
   const linkRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
-  const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi
+  const snippetRegex = /<(?:a|div|span)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i
 
   const links = [...html.matchAll(linkRegex)].slice(0, 5)
-  const snippets = [...html.matchAll(snippetRegex)].slice(0, 5)
 
   for (let i = 0; i < links.length; i++) {
-    const rawHref = links[i][1]
-    const title = stripHtml(links[i][2])
-    const snippet = snippets[i] ? stripHtml(snippets[i][1]) : ''
+    const match = links[i]
+    const rawHref = match[1]
+    const title = stripHtml(match[2])
+    const linkEnd = (match.index ?? 0) + match[0].length
+    const nextStart =
+      i + 1 < links.length && typeof links[i + 1].index === 'number'
+        ? links[i + 1].index!
+        : Math.min(html.length, linkEnd + 2500)
+    const snippetMatch = snippetRegex.exec(html.slice(linkEnd, nextStart))
+    const snippet = snippetMatch ? stripHtml(snippetMatch[1]) : ''
     let cleanUrl = rawHref
     try {
       const u = new URL(rawHref, 'https://duckduckgo.com')
@@ -116,7 +135,7 @@ async function searchTavily(query: string, apiKey: string): Promise<SearchResult
       search_depth: 'advanced',
       max_results: 5,
     }),
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(15000),
   })
 
   if (!res.ok) {
@@ -124,12 +143,14 @@ async function searchTavily(query: string, apiKey: string): Promise<SearchResult
   }
 
   const data = (await res.json()) as {
-    results: { title: string; url: string; content: string }[]
+    results?: Array<{ title?: string; url?: string; content?: string }>
   }
+  const results = Array.isArray(data?.results) ? data.results : []
 
-  const sources = data.results.map((r) => ({ title: r.title, url: r.url }))
-  const text = data.results
-    .map((r) => `${r.title}\n${r.content}`)
+  const sources = results.map((r) => ({ title: r?.title ?? '', url: r?.url ?? '' })).filter((r) => r.url)
+  const text = results
+    .map((r) => `${r?.title ?? ''}\n${r?.content ?? ''}`.trim())
+    .filter(Boolean)
     .join('\n\n---\n\n')
     .slice(0, 4000)
 
@@ -171,7 +192,7 @@ export async function searchRigTone(
   }
 
   console.log(`[search_rig_tone] engine=${effectiveEngine} query="${query}" sources=${result.sources.length}`)
-  searchCache.set(cacheKey, result)
+  setBoundedSearchCache(cacheKey, result)
   return result
 }
 

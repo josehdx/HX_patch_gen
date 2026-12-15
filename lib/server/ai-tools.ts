@@ -704,7 +704,7 @@ function loadEffectPlaybookSections(): ParsedPlaybookSection[] {
     const mdPath = path.join(process.cwd(), 'docs', 'preset_effect_couplings_and_recipes.md')
     if (!fs.existsSync(mdPath)) return []
     const stat = fs.statSync(mdPath)
-    if (stat.mtimeMs === cachedPlaybookMtimeMs && cachedPlaybookSections.length > 0) {
+    if (stat.mtimeMs === cachedPlaybookMtimeMs) {
       return cachedPlaybookSections
     }
     const raw = fs.readFileSync(mdPath, 'utf8')
@@ -980,7 +980,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
-  - **Built-In Input Gate & Trim + Default Cab Pairing**: Use \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` (or \`updates[]\` on \`b00\`) for high-gain noise gating without spending an FX block slot, and always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\`) unless the user explicitly asks for amp-only / external IR.
+  - **Conditional Input Gate, Default Wah Bypass & Unity Cab Pairing**: Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
   - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
     - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
@@ -1089,16 +1089,32 @@ export function buildCompactLocalParams(
       entry.max = formatCompactValue(rawMax)
     }
 
-    // Prefer neutral 0 default for Whammy Heel endpoints instead of template sampleValue=5
-    const safeDefault =
+    const isCab = model.type === 'cab' || model.category === 'cab'
+    const isBuiltInCab = isCab && model.model.startsWith('HD2_CabMicIr_')
+
+    // Prefer neutral 0 default for Whammy Heel endpoints and unity/80Hz defaults for built-in guitar cabs
+    let safeDefault =
       whammySpec && pName === whammySpec.heelKey
         ? 0
         : getSafeDefaultParamValue(model, pName, pDef)
+    if (isBuiltInCab) {
+      if (lowerParam === 'level' && typeof safeDefault === 'number' && safeDefault > 0) {
+        safeDefault = 0
+      } else if (lowerParam === 'delay' && typeof safeDefault === 'number' && safeDefault > 0) {
+        safeDefault = 0
+      } else if (lowerParam === 'pan') {
+        safeDefault = 0.5
+      } else if (
+        lowerParam === 'lowcut' &&
+        !isBassCabModel(model.model) &&
+        (typeof safeDefault !== 'number' || safeDefault < 60)
+      ) {
+        safeDefault = 80
+      }
+    }
     if (safeDefault !== undefined) {
       entry.default = formatCompactValue(safeDefault)
     }
-
-    const isCab = model.type === 'cab' || model.category === 'cab'
     const isDelay = model.type === 'delay' || model.category === 'delay'
     const isReverb = model.type === 'reverb' || model.category === 'reverb'
     const isPitch = model.category === 'pitch'
@@ -1125,7 +1141,7 @@ export function buildCompactLocalParams(
       entry.hint =
         model.model === 'HX2_ImpulseResponseWithPan'
           ? '0..0.05s phase/Haas offset (ms auto-converted)'
-          : '0..0.05s Haas (ms auto-converted) or "Auto" air-delay from Distance'
+          : '0s on Single Cab & Dual slot 0; 0.008..0.022s Haas ONLY on Dual slot 1 (or "Auto")'
     } else if (isCab && lowerParam === 'distance') {
       entry.unit = 'in'
       entry.hint = '1.0..12.0 in (0.25" increments)'
@@ -1134,7 +1150,7 @@ export function buildCompactLocalParams(
     } else if (isCab && lowerParam === 'polarity') {
       entry.hint = 'false/0=Normal, true/1=Inverted (fixes Cab+IR phase thinness)'
     } else if (isCab && lowerParam === 'pan') {
-      entry.hint = '0=L, 0.5=C (recommended for Single Cab), 1=R'
+      entry.hint = '0.5 ONLY on Single Cab; Dual Cab: slot 0=0.0 (L), slot 1=1.0 (R)'
     } else if (lowerParam.startsWith('syncselect')) {
       entry.hint = HELIX_NOTE_SYNC_HINT
     } else if (isDelay && DELAY_TIME_PARAM_NAMES.has(lowerParam)) {
@@ -6470,40 +6486,92 @@ export function enforceStage4ToneSafetyOnFlows(
       }
     }
 
-    // 4B-1: Auto-engage C63_InputHost noiseGate on modern high-gain guitar flows
-    const highGainAmps = fl.blocks.filter(
+    // [hx-sonic-audit-stage2-guards]
+    // 4B-1..4B-3: Boosted-British high-gain recognition & conditional gate release on swells/cleans
+    const isWomanToneIntent =
+      /\bwoman\s+tone\b/i.test(userIntentText) || /\bclapton\b[\s\S]{0,60}\bcream\b/i.test(userIntentText)
+    const isPeterGreenIntent =
+      /\bpeter\s+green\b/i.test(userIntentText) ||
+      (/\bblack\s+magic\s+woman\b/i.test(userIntentText) && /\bfleetwood\s+mac\b/i.test(userIntentText)) ||
+      (/\bout[-\s]*of[-\s]*phase\b/i.test(userIntentText) && /\b(?:les\s+paul|blues|pickup|magnet)\b/i.test(userIntentText))
+    const isVaiLeadIntent = /\b(?:for\s+the\s+love\s+of\s+god|steve\s+vai)\b/i.test(userIntentText)
+
+    const flowHasActiveDrive = fl.blocks.some(
+      (b) => b && b.enabled !== false && getModel(b.modelId)?.category === 'distortion'
+    )
+    const isBoostedBritishHighGainAmp = (
+      b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined
+    ): boolean => {
+      if (!b || b.enabled === false || typeof b.modelId !== 'string') return false
+      if (!/(?:Brit2203|BritPlexi|BritSL100|SoloLead|Placater)/i.test(b.modelId)) return false
+      if (isWomanToneIntent || isPeterGreenIntent) return false
+      const ap = (b.params ?? {}) as Record<string, unknown>
+      const drvVals = [ap.Drive, ap.BrtDrive, ap.BrightDrv, ap.NormDrv, ap.NrmDrive, ap.LeadDrive]
+        .map((v) => (v !== undefined ? toNormKnob(v) : undefined))
+        .filter((v): v is number => typeof v === 'number')
+      const maxDrv = drvVals.length > 0 ? Math.max(...drvVals) : 0.5
+      return flowHasActiveDrive ? maxDrv >= 0.5 : maxDrv >= 0.68
+    }
+
+    const modernHighGainAmps = fl.blocks.filter(
       (b) => b && b.enabled !== false && isModernHighGainAmpModel(b.modelId)
     )
+    const highGainAmps = fl.blocks.filter(
+      (b) => b && b.enabled !== false && (isModernHighGainAmpModel(b.modelId) || isBoostedBritishHighGainAmp(b))
+    )
+    const isSustainOrSwellFlow =
+      wantsEbowGen ||
+      /\b(?:e[-\s]*bow|natural\s+(?:guitar\s+)?feedback|simulat(?:e|es|ed|ing)\s+(?:natural\s+)?feedback|feedback\s+simulat(?:ion|or)|autoswell|auto[-\s]*swell|violin[-\s]*swell)\b/i.test(
+        userIntentText
+      ) ||
+      fl.blocks.some(
+        (b) =>
+          b &&
+          typeof b.modelId === 'string' &&
+          (b.modelId === 'VIC_FeedbackSim' || b.modelId === 'VIC_DelayPolySustain' || /AutoSwell/i.test(b.modelId))
+      )
+    const userExplicitlyRequestedGateOn =
+      /\b(?:enable|turn\s+on|with\s+an?|use\s+an?|add\s+an?)\s+(?:input\s+)?(?:noise\s+)?gate\b|\bnoise\s*gate\s*[:=]?\s*(?:on|true|enabled)\b/i.test(
+        userIntentText
+      )
     const hasDedicatedGateFx = fl.blocks.some(
       (b) => b && b.enabled !== false && /(?:gate|horizondrive)/i.test(b.modelId)
     )
     const usesHostInput =
       !fl.inputModelId || normalizeRoutingModelAlias(fl.inputModelId) === 'C63_InputHost'
+
     if (
       highGainAmps.length > 0 &&
+      !isSustainOrSwellFlow &&
       usesHostInput &&
       (flowIdx === 0 || fl.inputModelId === 'C63_InputHost') &&
       !userDisabledGate &&
       !hasDedicatedGateFx &&
       fl.inputParams?.noiseGate === undefined
     ) {
-      fl.inputParams = {
-        noiseGate: true,
-        threshold: -48,
-        decay: 0.1,
-        ...(fl.inputParams ?? {}),
-      }
+      fl.inputParams = { noiseGate: true, threshold: -48, decay: 0.1, ...(fl.inputParams ?? {}) }
       warnings.push(
         `Auto-enabled C63_InputHost noiseGate (-48 dB, 100 ms decay) on Path ${flowIdx + 1}A for high-gain amp "${highGainAmps[0].modelId}".`
       )
+    } else if (
+      usesHostInput &&
+      fl.inputParams?.noiseGate === true &&
+      !userExplicitlyRequestedGateOn &&
+      (isSustainOrSwellFlow || (highGainAmps.length === 0 && !flowHasActiveDrive))
+    ) {
+      fl.inputParams = { ...fl.inputParams, noiseGate: false }
+      warnings.push(
+        isSustainOrSwellFlow
+          ? `Disabled unrequested C63_InputHost noiseGate on Path ${flowIdx + 1}A so EBow/feedback/swell tails are not chopped.`
+          : `Disabled unrequested C63_InputHost noiseGate on clean/low-gain Path ${flowIdx + 1}A to preserve natural note decay.`
+      )
     }
 
-    // 4B-2: High-gain pre-amp overdrive clean-boost staging & amp Drive mush ceiling
     if (highGainAmps.length > 0) {
       const firstHgIdx = fl.blocks.findIndex(
-        (b) => b && b.enabled !== false && isModernHighGainAmpModel(b.modelId)
+        (b) => b && b.enabled !== false && (isModernHighGainAmpModel(b.modelId) || isBoostedBritishHighGainAmp(b))
       )
-      for (const ampBlk of highGainAmps) {
+      for (const ampBlk of modernHighGainAmps) {
         const ampEntry = getModel(ampBlk.modelId)
         if (!ampEntry || !ampBlk.params || typeof ampBlk.params !== 'object') continue
         const ap = ampBlk.params as Record<string, number | boolean | string>
@@ -6519,11 +6587,12 @@ export function enforceStage4ToneSafetyOnFlows(
         }
       }
       if (firstHgIdx > 0) {
+        const targetIsModernHg = isModernHighGainAmpModel(fl.blocks[firstHgIdx].modelId)
+        const odGainLimit = targetIsModernHg ? 0.3 : 0.38
+        const odStagedGain = targetIsModernHg ? 0.15 : 0.2
         for (let i = 0; i < firstHgIdx; i++) {
           const odBlk = fl.blocks[i]
-          if (!odBlk || odBlk.enabled === false || !isOverdriveTightenerPedal(odBlk.modelId)) {
-            continue
-          }
+          if (!odBlk || odBlk.enabled === false || !isOverdriveTightenerPedal(odBlk.modelId)) continue
           const odEntry = getModel(odBlk.modelId)
           if (!odEntry) continue
           const op: Record<string, number | boolean | string> = { ...(odBlk.params ?? {}) }
@@ -6531,8 +6600,8 @@ export function enforceStage4ToneSafetyOnFlows(
           for (const gKey of ['Gain', 'Drive']) {
             if (!(gKey in odEntry.params) || !(gKey in op)) continue
             const normOdGain = toNormKnob(op[gKey])
-            if (normOdGain !== undefined && normOdGain > 0.3 && !userExplicitPedalGain) {
-              op[gKey] = 0.15
+            if (normOdGain !== undefined && normOdGain > odGainLimit && !userExplicitPedalGain) {
+              op[gKey] = odStagedGain
               restaged = true
             }
           }
@@ -6540,15 +6609,264 @@ export function enforceStage4ToneSafetyOnFlows(
             for (const lKey of ['Level', 'Output']) {
               if (!(lKey in odEntry.params)) continue
               const normLvl = op[lKey] !== undefined ? toNormKnob(op[lKey]) : undefined
-              if (normLvl === undefined || normLvl < 0.65) {
-                op[lKey] = 0.75
-              }
+              if (normLvl === undefined || normLvl < 0.65) op[lKey] = 0.75
             }
             odBlk.params = op
             warnings.push(
-              `Staged overdrive "${odBlk.modelId}" as a clean tightener boost (Gain=0.15, Level>=0.75) into high-gain amp "${highGainAmps[0].modelId}".`
+              `Staged overdrive "${odBlk.modelId}" as a clean tightener boost (Gain=${odStagedGain}, Level>=0.75) into high-gain amp "${fl.blocks[firstHgIdx].modelId}".`
             )
           }
+        }
+      }
+    }
+
+    // 4B-4: Wah default bypass, Amp Level/Fizz ceiling, Single/Dual Cab sanity, and Artist Voicings
+    const userWantsActiveWah =
+      /\b(?:cocked[-\s]*wah|fixed[-\s]*wah|parked[-\s]*wah|half[-\s]*cocked|wah\s+(?:on|engaged|enabled|active|pedal\s+at)|engage\s+(?:the\s+)?wah|with\s+(?:an?\s+)?active\s+wah|auto[-\s]*wah|touch[-\s]*wah|envelope\s+filter)\b/i.test(
+        userIntentText
+      )
+    const userExplicitBrightFizz =
+      /\b(?:treble|presence)\s*(?:at|to|:|=)\s*(?:0\.[89]\d*|1(?:\.0)?\b|[89](?:\.\d)?\b|10\b|[89]\d%|100%)/i.test(
+        userIntentText
+      )
+    const userExplicitPositiveGain =
+      /\b(?:amp|cab|output|master)\s+level\s*(?:at|to|:|=)\s*\+?\d/i.test(userIntentText)
+    const userExplicitLowCutSub60 =
+      /\blow\s*cut\s*(?:at|to|:|=)?\s*(?:off|19(?:\.9)?|2\d|3\d|4\d|5\d)\b/i.test(userIntentText)
+    const userExplicitSingleCabPan =
+      /\bpan(?:ned)?\b[^.\n]{0,35}\bcab\b|\bcab\b[^.\n]{0,35}\bpan(?:ned)?\b/i.test(userIntentText)
+    const flowHasBassGear = fl.blocks.some(
+      (b) => b && typeof b.modelId === 'string' && (isBassAmpModel(b.modelId) || isBassCabModel(b.modelId))
+    )
+    const flowCabCount = fl.blocks.filter(
+      (b) => b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+    ).length
+
+    if (
+      !userExplicitPositiveGain &&
+      fl.outputParams &&
+      typeof fl.outputParams.gain === 'number' &&
+      fl.outputParams.gain > 0
+    ) {
+      fl.outputParams = { ...fl.outputParams, gain: 0 }
+      warnings.push(`Clamped unrequested positive master output gain on Path ${flowIdx + 1}A back to 0.0 dB unity.`)
+    }
+
+    for (const blk of fl.blocks) {
+      if (!blk || typeof blk.modelId !== 'string') continue
+      const mEntry = getModel(blk.modelId)
+      const cat = String(mEntry?.category ?? blk.type ?? '').toLowerCase()
+
+      const isPedalWah =
+        (cat === 'wah' || /^(?:HD2|HX2)_Wah/i.test(blk.modelId)) &&
+        !/auto|env|touch|murf|filter/i.test(blk.modelId)
+      if (isPedalWah && !userWantsActiveWah && blk.enabled !== false) {
+        blk.enabled = false
+        warnings.push(
+          `Loaded Wah "${blk.modelId}" bypassed (OFF) by default so a static pedal position does not comb-filter the base tone.`
+        )
+      }
+
+      if (blk.type === 'amp' || cat === 'amp') {
+        const ap: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        let mutatedAmp = false
+        const lvlDef = mEntry?.params?.Level
+        const lvlMin = lvlDef?.min ?? lvlDef?.observedMin
+        if (
+          !userExplicitPositiveGain &&
+          typeof ap.Level === 'number' &&
+          typeof lvlMin === 'number' &&
+          lvlMin < 0 &&
+          ap.Level > 2
+        ) {
+          ap.Level = 0
+          mutatedAmp = true
+          warnings.push(`Normalized "${blk.modelId}" dB Level to 0 dB unity.`)
+        }
+        const normTreb = ap.Treble !== undefined ? toNormKnob(ap.Treble) : undefined
+        const normPres = ap.Presence !== undefined ? toNormKnob(ap.Presence) : undefined
+        if (
+          !userExplicitBrightFizz &&
+          normTreb !== undefined &&
+          normPres !== undefined &&
+          normTreb > 0.8 &&
+          normPres > 0.8
+        ) {
+          ap.Treble = 0.72
+          ap.Presence = 0.68
+          const normBass = ap.Bass !== undefined ? toNormKnob(ap.Bass) : undefined
+          if (normBass !== undefined && normBass < 0.32 && /Brit(?:2203|Plexi)/i.test(blk.modelId)) {
+            ap.Bass = 0.45
+          }
+          mutatedAmp = true
+          warnings.push(`Tamed simultaneous extreme Treble+Presence (>0.80) on "${blk.modelId}" to 0.72/0.68.`)
+        }
+        if (isWomanToneIntent) {
+          if (normTreb !== undefined && normTreb > 0.5) {
+            ap.Treble = 0.38
+            mutatedAmp = true
+          }
+          if (normPres !== undefined && normPres > 0.45) {
+            ap.Presence = 0.3
+            mutatedAmp = true
+          }
+        }
+        if (mutatedAmp) blk.params = ap
+      }
+
+      if (isWomanToneIntent && cat === 'distortion' && blk.enabled !== false) {
+        const op: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        if (mEntry && 'Tone' in mEntry.params) {
+          const normTone = op.Tone !== undefined ? toNormKnob(op.Tone) : undefined
+          if (normTone === undefined || normTone > 0.45) {
+            op.Tone = 0.3
+            blk.params = op
+            warnings.push(`Rolled off "${blk.modelId}" Tone to 0.30 for Woman Tone midrange.`)
+          }
+        }
+      }
+
+      const isBuiltInCab = (blk.type === 'cab' || cat === 'cab') && blk.modelId.startsWith('HD2_CabMicIr_')
+      if (isBuiltInCab) {
+        const cp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        let mutatedCab = false
+        if (!userExplicitPositiveGain && typeof cp.Level === 'number' && cp.Level > 2) {
+          cp.Level = 0
+          mutatedCab = true
+        }
+        if (
+          !flowHasBassGear &&
+          !isBassCabModel(blk.modelId) &&
+          !userExplicitLowCutSub60 &&
+          (typeof cp.LowCut !== 'number' || cp.LowCut < 60)
+        ) {
+          cp.LowCut = 80
+          mutatedCab = true
+        }
+        if (isWomanToneIntent && (typeof cp.HighCut !== 'number' || cp.HighCut > 5000)) {
+          cp.HighCut = 4500
+          mutatedCab = true
+          warnings.push(`Set "${blk.modelId}" HighCut to 4500 Hz for Woman Tone rolloff.`)
+        }
+        if (!blk.dualCabSlot) {
+          if (typeof cp.Delay === 'number' && cp.Delay > 0) {
+            cp.Delay = 0
+            mutatedCab = true
+            warnings.push(`Zeroed positive Haas Delay on single-slot cab "${blk.modelId}".`)
+          }
+          if (
+            !userExplicitSingleCabPan &&
+            spec.topology !== 'wdw' &&
+            flowCabCount === 1 &&
+            typeof cp.Pan === 'number' &&
+            Math.abs(cp.Pan - 0.5) > 0.01
+          ) {
+            cp.Pan = 0.5
+            mutatedCab = true
+            warnings.push(`Centered single-slot cab "${blk.modelId}" Pan to 0.5.`)
+          }
+        } else {
+          const dcp: Record<string, number | boolean | string> = { ...(blk.dualCabSlot.params ?? {}) }
+          let mutatedDual = false
+          if (!userExplicitPositiveGain && typeof dcp.Level === 'number' && dcp.Level > 2) {
+            dcp.Level = 0
+            mutatedDual = true
+          }
+          if (
+            !flowHasBassGear &&
+            !isBassCabModel(blk.dualCabSlot.modelId) &&
+            !userExplicitLowCutSub60 &&
+            (typeof dcp.LowCut !== 'number' || dcp.LowCut < 60)
+          ) {
+            dcp.LowCut = 80
+            mutatedDual = true
+          }
+          if (isWomanToneIntent && (typeof dcp.HighCut !== 'number' || dcp.HighCut > 5000)) {
+            dcp.HighCut = 4500
+            mutatedDual = true
+          }
+          const p0 = typeof cp.Pan === 'number' ? cp.Pan : undefined
+          const p1 = typeof dcp.Pan === 'number' ? dcp.Pan : undefined
+          const alreadySymmetricLr =
+            p0 !== undefined &&
+            p1 !== undefined &&
+            ((p0 <= 0.35 && p1 >= 0.65) || (p1 <= 0.35 && p0 >= 0.65))
+          if (!alreadySymmetricLr) {
+            cp.Pan = 0.0
+            dcp.Pan = 1.0
+            mutatedCab = true
+            mutatedDual = true
+            warnings.push(`Balanced Dual Cab "${blk.modelId}" stereo pans to 0.0 (Left) / 1.0 (Right).`)
+          }
+          if (mutatedDual) blk.dualCabSlot.params = dcp
+        }
+        if (mutatedCab) blk.params = cp
+      }
+
+      if (isVaiLeadIntent && cat === 'eq' && /Parametric/i.test(blk.modelId) && blk.params) {
+        const ep: Record<string, number | boolean | string> = { ...blk.params }
+        if (typeof ep.MidGain === 'number' && ep.MidGain < -1.5) {
+          ep.MidFreq = 850
+          ep.MidGain = 1.5
+          if (typeof ep.HighGain === 'number' && ep.HighGain > 3) ep.HighGain = 1.0
+          if (typeof ep.HighShelfGain === 'number' && ep.HighShelfGain > 3) ep.HighShelfGain = 1.0
+          blk.params = ep
+          warnings.push(`Restored vocal midrange body on "${blk.modelId}" (+1.5 dB @ 850 Hz).`)
+        }
+      }
+      if (
+        cat === 'delay' &&
+        blk.modelId !== 'VIC_DelayPolySustain' &&
+        mEntry &&
+        'TempoSync1' in mEntry.params &&
+        'SyncSelect1' in mEntry.params &&
+        typeof spec.tempo === 'number' &&
+        spec.tempo > 0 &&
+        !/\b(?:\d{2,4}\s*ms|slap(?:back)?|unsync(?:ed)?|free[-\s]*time)\b/i.test(userIntentText)
+      ) {
+        const dp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        const rawTime = typeof dp.Time === 'number' ? dp.Time : typeof dp.TimeA === 'number' ? dp.TimeA : undefined
+        if (dp.TempoSync1 === false && (rawTime === undefined || rawTime >= 0.22)) {
+          dp.TempoSync1 = true
+          if (dp.SyncSelect1 === undefined) dp.SyncSelect1 = 6
+          delete dp.Time
+          delete dp.TimeA
+          blk.params = dp
+          warnings.push(`Locked "${blk.modelId}" TempoSync1=true to preset tempo (${spec.tempo} BPM).`)
+        }
+      }
+    }
+
+    if (flowIdx === 0 && isPeterGreenIntent) {
+      const firstAmpIdx = fl.blocks.findIndex(
+        (b) => b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+      )
+      if (firstAmpIdx >= 0) {
+        const preEq = fl.blocks
+          .slice(0, firstAmpIdx)
+          .find((b) => b && b.enabled !== false && /EQParametric/i.test(b.modelId))
+        const pgEqParams = { LowCut: 240, MidFreq: 1650, MidGain: 4.0, MidQ: 1.8, HighCut: 5200, Level: 0 }
+        if (preEq) {
+          const ep = (preEq.params ?? {}) as Record<string, unknown>
+          if (!(typeof ep.MidGain === 'number' && ep.MidGain >= 1.5)) {
+            preEq.modelId = 'HX2_EQParametricMono'
+            preEq.type = 'fx'
+            preEq.params = pgEqParams
+            warnings.push('Tuned pre-amp HX2_EQParametricMono to Peter Green out-of-phase voicing.')
+          }
+        } else if (fl.blocks.length < 12 && getModel('HX2_EQParametricMono')) {
+          const ampPath = (fl.blocks[firstAmpIdx].path ?? 0) as 0 | 1
+          fl.blocks.splice(firstAmpIdx, 0, {
+            modelId: 'HX2_EQParametricMono',
+            type: 'fx',
+            enabled: true,
+            path: ampPath,
+            params: pgEqParams,
+          })
+          for (const b of fl.blocks) {
+            if (b) delete b.position
+          }
+          warnings.push('Inserted pre-amp HX2_EQParametricMono for Peter Green out-of-phase voicing.')
         }
       }
     }
@@ -6842,34 +7160,112 @@ export function enforceStage4ToneSafetyOnFlows(
           }
         }
 
-        if (
-          spanP0.length === 0 &&
+        const totalSplitsOnFlow = fl.blocks.filter(isSplitBlk).length
+        const isPureWetPathB =
           spanP1.length > 0 &&
-          !wantsPartialParallelMix &&
           spanP1.every((b) => {
             const cat = getModel(b.modelId)?.category
-            return cat === 'delay' || cat === 'reverb'
+            return cat === 'delay' || cat === 'reverb' || cat === 'modulation'
           })
-        ) {
-          const joinParams = (fl.blocks[jIdx].params ?? {}) as Record<string, unknown>
-          const hasAttenuatedJoinB =
-            typeof joinParams['B Level'] === 'number' && joinParams['B Level'] < 0
-          for (const wb of spanP1) {
+        const splitModelNorm = normalizeRoutingModelAlias(String(fl.blocks[sIdx]?.modelId ?? ''))
+        const applyWetBranchKillDry = (
+          wetBlocks: HighLevelPresetSpec['flows'][number]['blocks'],
+          joinBlk: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined
+        ) => {
+          const joinParams = (joinBlk?.params ?? {}) as Record<string, unknown>
+          const hasAttenuatedJoinB = typeof joinParams['B Level'] === 'number' && joinParams['B Level'] < 0
+          for (const wb of wetBlocks) {
             const wm = getModel(wb.modelId)
-            if (!wm || !('Mix' in wm.params)) continue
+            if (!wm) continue
             const wp: Record<string, number | boolean | string> = { ...(wb.params ?? {}) }
-            const curMix = wp.Mix !== undefined ? toNormKnob(wp.Mix) : undefined
-            if (curMix === undefined || curMix < 0.99) {
-              wp.Mix = 1.0
-              if ('Level' in wm.params && wp.Level === undefined && !hasAttenuatedJoinB) {
-                wp.Level = -3
+            let changedWet = false
+            if ('Mix' in wm.params) {
+              const curMix = wp.Mix !== undefined ? toNormKnob(wp.Mix) : undefined
+              if (curMix === undefined || curMix < 0.99) {
+                wp.Mix = 1.0
+                changedWet = true
               }
+            }
+            if ('DryThru' in wm.params && wp.DryThru !== false) {
+              wp.DryThru = false
+              changedWet = true
+            }
+            if (changedWet) {
+              if ('Level' in wm.params && wp.Level === undefined && !hasAttenuatedJoinB) wp.Level = -3
               wb.params = wp
               warnings.push(
                 `Enforced Mix=1.0 (100% kill-dry) on parallel Path B "${wb.modelId}" so dry signal does not double against Path A.`
               )
             }
           }
+        }
+
+        if (
+          totalSplitsOnFlow === 1 &&
+          !isXOverSplit &&
+          splitModelNorm !== 'P35_AppDSPSplitDyn' &&
+          !wantsDualParallelAmps &&
+          !wantsParallelClean &&
+          !wantsRawDi &&
+          spanP0HasAmp &&
+          spanP0HasCab &&
+          isPureWetPathB
+        ) {
+          let lastCoreIdxInP0 = -1
+          for (let i = 0; i < spanP0.length; i++) {
+            const c = String(getModel(spanP0[i].modelId)?.category ?? spanP0[i].type ?? '').toLowerCase()
+            if (c !== 'delay' && c !== 'reverb' && c !== 'modulation') lastCoreIdxInP0 = i
+          }
+          if (lastCoreIdxInP0 >= 0) {
+            const coreToHoist = spanP0.slice(0, lastCoreIdxInP0 + 1).map((b) => {
+              const nb = { ...b, path: 0 as const }
+              delete nb.position
+              return nb
+            })
+            const remainingP0 = spanP0.slice(lastCoreIdxInP0 + 1).map((b) => {
+              const nb = { ...b, path: 0 as const }
+              delete nb.position
+              return nb
+            })
+            const upgradedP1 = spanP1.map((b) => {
+              let mid = b.modelId
+              if (mid.endsWith('Mono') && getModel(mid.slice(0, -4) + 'Stereo')) {
+                mid = mid.slice(0, -4) + 'Stereo'
+              }
+              const nb = { ...b, modelId: mid, path: 1 as const }
+              delete nb.position
+              return nb
+            })
+            const splitNode = { ...fl.blocks[sIdx], path: 0 as const }
+            delete splitNode.position
+            const joinNode = { ...fl.blocks[jIdx], path: 0 as const }
+            delete joinNode.position
+            fl.blocks = [
+              ...fl.blocks.slice(0, sIdx),
+              ...coreToHoist,
+              splitNode,
+              ...remainingP0,
+              ...upgradedP1,
+              joinNode,
+              ...fl.blocks.slice(jIdx + 1),
+            ]
+            for (const b of fl.blocks) {
+              if (b) delete b.position
+            }
+            warnings.push(
+              'Relocated parallel Split after Amp+Cab so Path B stereo modulation/delay/reverb processes amped/cabbed tone instead of raw DI.'
+            )
+            if (remainingP0.length === 0 && !wantsPartialParallelMix) {
+              applyWetBranchKillDry(upgradedP1, joinNode)
+            }
+            const newJIdx = fl.blocks.indexOf(joinNode)
+            idx = (newJIdx >= 0 ? newJIdx : jIdx) + 1
+            continue
+          }
+        }
+
+        if (spanP0.length === 0 && isPureWetPathB && !wantsPartialParallelMix) {
+          applyWetBranchKillDry(spanP1, fl.blocks[jIdx])
         }
 
         idx = jIdx + 1
@@ -6938,6 +7334,36 @@ export function enforceStage4ToneSafetyOnFlows(
       warnings.push(
         `Replaced duplicate cascaded "${prevModel}" on Path 2A with "VIC_DynPlateStereo" (deduplicated serial cross-flow delay into Delay -> Plate Reverb).`
       )
+    }
+
+    // 4D-4b: Remove disabled post-cab drives and duplicate cross-flow Reverbs across Path 1 -> Path 2 (Case 3)
+    const f0HasAmpOrCab = f0Blocks.some((b) => {
+      const c = String(getModel(b?.modelId ?? '')?.category ?? b?.type ?? '').toLowerCase()
+      return c === 'amp' || c === 'cab'
+    })
+    const f1HasAmp = f1Blocks.some((b) => {
+      const c = String(getModel(b?.modelId ?? '')?.category ?? b?.type ?? '').toLowerCase()
+      return c === 'amp'
+    })
+    const f0HasActiveReverb = f0Blocks.some(
+      (b) => b && b.enabled !== false && getModel(b.modelId)?.category === 'reverb'
+    )
+    const userWantsDualReverbs =
+      /\b(?:two|dual|second|double|stacked)\s+(?:[\w-]+\s+)?reverbs?\b/i.test(userIntentText)
+    if (f0BridgesSerial && f0HasAmpOrCab && !f1HasAmp && f1Blocks.length > 0) {
+      f1.blocks = f1Blocks.filter((b) => {
+        if (!b || typeof b.modelId !== 'string') return false
+        const cat = String(getModel(b.modelId)?.category ?? b.type ?? '').toLowerCase()
+        if (b.enabled === false && cat === 'distortion') {
+          warnings.push(`Removed bypassed post-cab drive "${b.modelId}" from Flow 1.`)
+          return false
+        }
+        if (f0HasActiveReverb && !userWantsDualReverbs && cat === 'reverb') {
+          warnings.push(`Removed duplicate serial cross-flow Reverb "${b.modelId}" on Flow 1.`)
+          return false
+        }
+        return true
+      })
     }
   }
 
@@ -7089,6 +7515,52 @@ export function enforceStage4ToneSafetyOnFlows(
           ? 'Auto-inserted VIC_FeedbackSim (Feedbacker, ON) at start of Flow 0 for natural feedback simulation.'
           : 'Auto-inserted VIC_FeedbackSim (Feedbacker, bypassed/OFF by default for on-demand harmonic bloom after hitting notes) at start of Flow 0 for natural feedback simulation.'
       )
+    }
+    const f0 = spec.flows[0]
+    if (
+      f0.inputParams?.noiseGate === true &&
+      !/\b(?:enable|turn\s+on|with\s+an?)\s+(?:input\s+)?(?:noise\s+)?gate\b/i.test(userIntentText)
+    ) {
+      f0.inputParams = { ...f0.inputParams, noiseGate: false }
+    }
+    if (!/\b(?:delay|echo|reverb|hall|ambient|wash)\b/i.test(userIntentText)) {
+      for (const fl of spec.flows) {
+        for (const blk of fl?.blocks ?? []) {
+          if (!blk || !blk.params) continue
+          const m = getModel(blk.modelId)
+          if (!m) continue
+          const p = { ...blk.params }
+          let tamed = false
+          if (m.category === 'delay') {
+            for (const fk of ['Feedback', 'FeedbackA', 'FeedbackB']) {
+              const nv = p[fk] !== undefined ? toNormKnob(p[fk]) : undefined
+              if (nv !== undefined && nv > 0.38) {
+                p[fk] = 0.32
+                tamed = true
+              }
+            }
+            const nm = p.Mix !== undefined ? toNormKnob(p.Mix) : undefined
+            if (nm !== undefined && nm > 0.28) {
+              p.Mix = 0.22
+              tamed = true
+            }
+          } else if (m.category === 'reverb') {
+            if (typeof p.Decay === 'number' && p.Decay > 2.2) {
+              p.Decay = 1.8
+              tamed = true
+            }
+            const nm = p.Mix !== undefined ? toNormKnob(p.Mix) : undefined
+            if (nm !== undefined && nm > 0.26) {
+              p.Mix = 0.2
+              tamed = true
+            }
+          }
+          if (tamed) {
+            blk.params = p
+            warnings.push(`Tamed unrequested "${blk.modelId}" wash on natural feedback preset.`)
+          }
+        }
+      }
     }
   }
 }
@@ -9815,6 +10287,40 @@ export function applyGenerateHelixPreset(
   }
   enforceStage3BlockReadinessOnFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
   ensureMatchingCabForGeneratedFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
+  // [hx-sonic-audit-stage1-defaults-prompts]
+  if (Array.isArray(spec.flows)) {
+    for (const fl of spec.flows) {
+      if (!fl || !Array.isArray(fl.blocks)) continue
+      const flowHasBass = fl.blocks.some(
+        (b) =>
+          b &&
+          typeof b.modelId === 'string' &&
+          (isBassAmpModel(b.modelId) || isBassCabModel(b.modelId))
+      )
+      for (const blk of fl.blocks) {
+        if (!blk || typeof blk.modelId !== 'string') continue
+        const isBuiltInCabBlk =
+          (blk.type === 'cab' || getModel(blk.modelId)?.category === 'cab') &&
+          blk.modelId.startsWith('HD2_CabMicIr_')
+        if (!isBuiltInCabBlk) continue
+        const cp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        if (cp.Level === undefined) cp.Level = 0
+        if (cp.Delay === undefined) cp.Delay = 0
+        if (cp.LowCut === undefined && !flowHasBass && !isBassCabModel(blk.modelId)) {
+          cp.LowCut = 80
+        }
+        blk.params = cp
+        if (blk.dualCabSlot && blk.dualCabSlot.modelId.startsWith('HD2_CabMicIr_')) {
+          const dcp: Record<string, number | boolean | string> = { ...(blk.dualCabSlot.params ?? {}) }
+          if (dcp.Level === undefined) dcp.Level = 0
+          if (dcp.LowCut === undefined && !flowHasBass && !isBassCabModel(blk.dualCabSlot.modelId)) {
+            dcp.LowCut = 80
+          }
+          blk.dualCabSlot.params = dcp
+        }
+      }
+    }
+  }
   enforceStage4ToneSafetyOnFlows(spec, genUserIntentText, targetVersion, whammyPreWarnings)
   const encoded = encodeHspPreset(spec, targetVersion)
   if (whammyPreWarnings.length > 0) {
@@ -10020,11 +10526,10 @@ async function fetchZeroKeyRigFallback(
     if (ddgRes.ok) {
       const html = await ddgRes.text()
       const linkRe = /<a[^>]+class=['"][^'"]*result-link[^'"]*['"][^>]+href=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi
-      const snipRe = /<td[^>]+class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/gi
-      const links: { url: string; title: string }[] = []
-      const snips: string[] = []
+      const snipRe = /<td[^>]+class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/i
+      const matches: Array<{ url: string; title: string; start: number; end: number }> = []
       let m: RegExpExecArray | null
-      while ((m = linkRe.exec(html)) !== null && links.length < 5) {
+      while ((m = linkRe.exec(html)) !== null && matches.length < 5) {
         let u = m[1]
         const uddg = u.match(/[?&]uddg=([^&]+)/)
         if (uddg?.[1]) {
@@ -10035,17 +10540,20 @@ async function fetchZeroKeyRigFallback(
           }
         }
         const title = stripHtmlTagsBasic(m[2])
-        if (/^https?:\/\//i.test(u) && title) links.push({ url: u, title })
+        if (/^https?:\/\//i.test(u) && title) {
+          matches.push({ url: u, title, start: m.index, end: m.index + m[0].length })
+        }
       }
-      while ((m = snipRe.exec(html)) !== null && snips.length < 5) {
-        const sn = stripHtmlTagsBasic(m[1])
-        if (sn) snips.push(sn)
-      }
-      for (let i = 0; i < links.length; i++) {
-        if (seenUrls.has(links[i].url)) continue
-        seenUrls.add(links[i].url)
-        sources.push(links[i])
-        snippets.push(`- ${links[i].title}: ${snips[i] ?? ''}`.trim())
+      for (let i = 0; i < matches.length; i++) {
+        const cur = matches[i]
+        if (seenUrls.has(cur.url)) continue
+        const nextStart = i + 1 < matches.length ? matches[i + 1].start : Math.min(html.length, cur.end + 2500)
+        const slice = html.slice(cur.end, nextStart)
+        const sm = snipRe.exec(slice)
+        const sn = sm ? stripHtmlTagsBasic(sm[1]) : ''
+        seenUrls.add(cur.url)
+        sources.push({ url: cur.url, title: cur.title })
+        snippets.push(sn ? `- ${cur.title}: ${sn}` : `- ${cur.title}`)
       }
     }
   } catch {
@@ -10118,10 +10626,15 @@ async function executeHelixToolCore(
         `[search_rig_tone] anchored query from ${JSON.stringify(rawQuery)} -> ${JSON.stringify(effectiveQuery)}`
       )
     }
+    // [hx-partb-stage1-bugs-perf]
     let res = await searchRigTone(effectiveQuery, {
       mode: opts.webSearchMode,
       tavilyApiKey: opts.tavilyApiKey,
       searxngUrl: opts.searxngUrl,
+    }).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err ?? 'unknown error')
+      console.warn(`[search_rig_tone] primary search failed (${msg}); falling back to zero-key search`)
+      return { text: '', sources: [] as { title: string; url: string }[] }
     })
     if (res.sources.length === 0 && opts.webSearchMode !== 'off') {
       const fb = await fetchZeroKeyRigFallback(effectiveQuery, anchored.userSubject)
@@ -10433,6 +10946,26 @@ function formatDeterministicClarificationMessage(
   return `${header}\n\n${lines.join('\n')}\n\nReply with the model name, block key, or option (e.g., **Option 1** / **Option A** or **Option 2** / **Option B**) so I can apply your changes.`
 }
 
+export function recordInspectedModelIds(
+  target: Set<string>,
+  toolName: string,
+  args: Record<string, unknown>,
+  output: Record<string, unknown>
+): void {
+  if (toolName !== 'get_helix_model_params') return
+  const reqIds = normalizeRequestedParamModelIds(args.modelIds)
+  for (const id of reqIds) {
+    target.add(id.toLowerCase())
+    const entry = output[id]
+    if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+      const resolvedId = (entry as { resolvedModelId?: unknown }).resolvedModelId
+      if (typeof resolvedId === 'string' && resolvedId.trim()) {
+        target.add(resolvedId.trim().toLowerCase())
+      }
+    }
+  }
+}
+
 async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
   const ai = new GoogleGenAI({ apiKey: opts.apiKey })
   const contents: Content[] = opts.messages.map((m) => ({
@@ -10441,6 +10974,10 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
   }))
 
   const collectedSources: { title: string; url: string }[] = []
+  const seenCloudParamModelIds = new Set<string>(
+    (opts.inspectedModelIds ?? []).map((id) => String(id).trim().toLowerCase()).filter(Boolean)
+  )
+  let cloudSplitInvariantRetried = false
   let generatedHsp: HspResult | undefined
   let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
   const latestUserMessage = getLatestUserMessage(opts.messages)
@@ -10478,21 +11015,40 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
     for (const fc of functionCalls) {
       const name = fc.name ?? ''
       const args = (fc.args ?? {}) as Record<string, unknown>
-      const output = await executeHelixTool(
-        name,
-        args,
-        {
-          ...opts,
-          currentPresetDocument: activePresetDoc,
-          latestUserMessage,
-          messages: opts.messages,
-        },
-        collectedSources,
-        (hsp) => {
-          generatedHsp = hsp
-          if (hsp.document) activePresetDoc = hsp.document
-        }
-      )
+      let output: Record<string, unknown>
+      const inspectedList = Array.from(seenCloudParamModelIds)
+      if (name === 'generate_helix_preset' && args && typeof args === 'object') {
+        compileDeterministicAdvancedSplits(args, latestUserMessage, {
+          targetVersion: opts.targetVersion,
+          inspectedModelIds: inspectedList,
+        })
+      }
+      const advSplitErr =
+        name === 'generate_helix_preset' && !cloudSplitInvariantRetried
+          ? validateAdvancedSplitSaveInvariants(args, latestUserMessage)
+          : undefined
+      if (advSplitErr) {
+        cloudSplitInvariantRetried = true
+        output = { ok: false, error: advSplitErr }
+      } else {
+        output = await executeHelixTool(
+          name,
+          args,
+          {
+            ...opts,
+            currentPresetDocument: activePresetDoc,
+            latestUserMessage,
+            messages: opts.messages,
+            inspectedModelIds: inspectedList,
+          },
+          collectedSources,
+          (hsp) => {
+            generatedHsp = hsp
+            if (hsp.document) activePresetDoc = hsp.document
+          }
+        )
+        recordInspectedModelIds(seenCloudParamModelIds, name, args, output)
+      }
       if (output && output.needsClarification === true) {
         clarificationRequested = true
         pendingClarification = output
@@ -10527,6 +11083,10 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
     opts.messages.map((m) => ({ role: m.role, content: m.content }))
 
   const collectedSources: { title: string; url: string }[] = []
+  const seenCloudParamModelIds = new Set<string>(
+    (opts.inspectedModelIds ?? []).map((id) => String(id).trim().toLowerCase()).filter(Boolean)
+  )
+  let cloudSplitInvariantRetried = false
   let generatedHsp: HspResult | undefined
   let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
   const latestUserMessage = getLatestUserMessage(opts.messages)
@@ -10586,21 +11146,42 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
     }> = []
 
     for (const tu of toolUses) {
-      const output = await executeHelixTool(
-        tu.name ?? '',
-        tu.input ?? {},
-        {
-          ...opts,
-          currentPresetDocument: activePresetDoc,
-          latestUserMessage,
-          messages: opts.messages,
-        },
-        collectedSources,
-        (hsp) => {
-          generatedHsp = hsp
-          if (hsp.document) activePresetDoc = hsp.document
-        }
-      )
+      const name = tu.name ?? ''
+      const args = (tu.input ?? {}) as Record<string, unknown>
+      let output: Record<string, unknown>
+      const inspectedList = Array.from(seenCloudParamModelIds)
+      if (name === 'generate_helix_preset' && args && typeof args === 'object') {
+        compileDeterministicAdvancedSplits(args, latestUserMessage, {
+          targetVersion: opts.targetVersion,
+          inspectedModelIds: inspectedList,
+        })
+      }
+      const advSplitErr =
+        name === 'generate_helix_preset' && !cloudSplitInvariantRetried
+          ? validateAdvancedSplitSaveInvariants(args, latestUserMessage)
+          : undefined
+      if (advSplitErr) {
+        cloudSplitInvariantRetried = true
+        output = { ok: false, error: advSplitErr }
+      } else {
+        output = await executeHelixTool(
+          name,
+          args,
+          {
+            ...opts,
+            currentPresetDocument: activePresetDoc,
+            latestUserMessage,
+            messages: opts.messages,
+            inspectedModelIds: inspectedList,
+          },
+          collectedSources,
+          (hsp) => {
+            generatedHsp = hsp
+            if (hsp.document) activePresetDoc = hsp.document
+          }
+        )
+        recordInspectedModelIds(seenCloudParamModelIds, name, args, output)
+      }
       if (output && output.needsClarification === true) {
         clarificationRequested = true
         pendingClarification = output
@@ -10867,7 +11448,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Use \`Pan: 0.5\` ONLY on single cabs; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}`
       : `${opts.systemInstruction}${lockStructureRules}`
 
   const conversation: Array<Record<string, unknown>> = [
@@ -10901,8 +11482,14 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   let endedOnEmptyAssistantTurn = false
   let localTruncationRetried = false
   let localIncompletePresetRetried = false
+  const localLoopStartMs = Date.now()
+  const localMaxWallMs = Math.max(60_000, Number(process.env.HX_LOCAL_MAX_WALL_MS || 480_000))
 
   for (let turn = 0; turn < maxTurns; turn++) {
+    if (opts.provider === 'local' && turn > 0 && Date.now() - localLoopStartMs > localMaxWallMs) {
+      console.warn(`[chat] local wall-clock budget exceeded (${Math.round((Date.now() - localLoopStartMs) / 1000)}s > ${Math.round(localMaxWallMs / 1000)}s); stopping loop`)
+      break
+    }
     const wasClarificationTurn = clarificationRequested
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -10919,6 +11506,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           : { tools }),
         ...(opts.provider === 'local'
           ? {
+              temperature: 0.3,
               max_tokens: /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model)
                 ? 4096
                 : opts.lockStructure && activePresetDoc
@@ -11322,6 +11910,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 if (hsp.document) activePresetDoc = hsp.document
               }
             )
+            recordInspectedModelIds(seenLocalParamModelIds, tc.function.name, args, output)
           }
           if (opts.provider === 'local' && isSaveTool && output && output.ok === true) {
             lastLocalSaveSignature = saveSignature
@@ -11453,7 +12042,10 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       })
     }
 
-    try {
+    const skipLocalLlmSummary =
+      opts.provider === 'local' &&
+      /^(?:1|true|yes|on)$/i.test(String(process.env.HX_LOCAL_FAST_SUMMARY ?? ''))
+    if (!skipLocalLlmSummary) try {
       const summaryRes = await fetch(endpoint, {
         method: 'POST',
         headers: {

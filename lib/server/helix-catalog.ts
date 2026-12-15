@@ -174,7 +174,13 @@ function loadCatalog(): {
   let availableVersions: string[] = ['1.3.3.1']
   let defaultVersion = '1.3.3.1'
 
+  // [hx-partb-stage2-catalog]
   const catalogPath = path.join(DATA_DIR, 'stadium-catalog.json')
+  if (!fs.existsSync(catalogPath)) {
+    throw new Error(
+      `Helix Stadium catalog not found at "${catalogPath}" (process.cwd()="${process.cwd()}"). Run from the HX_patch_gen repository root.`
+    )
+  }
   if (fs.existsSync(catalogPath)) {
     const raw = JSON.parse(fs.readFileSync(catalogPath, 'utf8')) as RawStadiumCatalog
     if (Array.isArray(raw.availableVersions) && raw.availableVersions.length > 0) {
@@ -469,7 +475,13 @@ function loadCatalog(): {
   }
 }
 
-const catalogState = loadCatalog()
+type LoadedCatalogState = ReturnType<typeof loadCatalog>
+const globalCatalogHolder = globalThis as typeof globalThis & {
+  __hxStadiumCatalogState?: LoadedCatalogState
+}
+const catalogState: LoadedCatalogState =
+  globalCatalogHolder.__hxStadiumCatalogState ??
+  (globalCatalogHolder.__hxStadiumCatalogState = loadCatalog())
 
 export function getAvailableVersions(): string[] {
   return [...catalogState.availableVersions]

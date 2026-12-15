@@ -38,3 +38,6 @@ tsconfig.tsbuildinfo
 # Python bytecode cache
 __pycache__/
 *.py[cod]
+
+# Project Snaoshot
+AI_AUDIT_BUNDLE.md

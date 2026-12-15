@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.44] — 2026-12-15
+### Changed
+- Automated pre-commit version bump covering `.gitignore`, `AI_SNAPSHOT.md`, `CLAUDE.md`, `docs/preset_effect_couplings_and_recipes.md`, `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts` (+3 more).
+
 ## [1.9.43] — 2026-12-14
 ### Changed
 - Automated pre-commit version bump covering `AI_SNAPSHOT.md`, `lib/server/ai-tools.ts`, `scripts/verify-helix-e2e.ts`.

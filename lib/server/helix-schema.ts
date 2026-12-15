@@ -215,6 +215,18 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
         errors.push(`flow[${flowIdx}].${blockKey}.type "${String(block.type)}" is invalid`)
       }
 
+      // [hx-partb-stage2-schema]
+      if (!block.harness || typeof block.harness !== 'object' || Array.isArray(block.harness)) {
+        errors.push(`flow[${flowIdx}].${blockKey}.harness must be an object`)
+      }
+      if (
+        !block['@enabled'] ||
+        typeof block['@enabled'] !== 'object' ||
+        typeof block['@enabled'].value !== 'boolean'
+      ) {
+        errors.push(`flow[${flowIdx}].${blockKey}['@enabled'].value must be a boolean`)
+      }
+
       // Check coordinate uniqueness within flow
       const coord = `${block.path}:${block.position}`
       if (occupiedCoords.has(coord)) {
@@ -288,9 +300,11 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
       errors.push(`flow[${flowIdx}] is missing a path 0 output block (position 13)`)
     }
 
-    const sortedRouting = [...routingBlocks].sort((a, b) =>
-      a.position !== b.position ? a.position - b.position : a.type === 'split' ? -1 : 1
-    )
+    const sortedRouting = [...routingBlocks].sort((a, b) => {
+      if (a.position !== b.position) return a.position - b.position
+      if (a.type !== b.type) return a.type === 'split' ? -1 : 1
+      return a.blockKey.localeCompare(b.blockKey)
+    })
     let activeParallelB = hasPath1Input
     let activeOriginLabel = hasPath1Input ? 'path 1 input at position 0' : ''
     for (const rb of sortedRouting) {

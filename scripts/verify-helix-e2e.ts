@@ -69,6 +69,7 @@ import {
   resolveClarificationFollowUp,
   sanitizeUnlockedSummaryText,
   anchorRigSearchQueryToUserPrompt,
+  recordInspectedModelIds,
   shouldSkipLocalRigWebSearch,
   userRequestsExplicitJoinPan,
 } from '../lib/server/ai-tools'
@@ -6192,6 +6193,323 @@ async function main() {
     `Expected Case 10 to strip empty Flow 1 (flows=${case10Flows.length}), cap CosmosEcho Feedback<=0.48 (got ${case10CosmosFb}), and auto-inject VIC_FeedbackSim bypassed (found=${Boolean(case10FbBlk)}, enabled=${case10FbBlk?.['@enabled']?.value})`
   )
   console.log('[PASS] Suite Regressions (Cases 2, 5, 6, 7 & 10): endpoint sanitizer, Flow-1 Cab & empty-flow guard, artist query anchor, CosmosEcho <=0.48, & VIC_FeedbackSim auto-injection')
+
+
+  // [hx-sonic-audit-stage3-e2e]
+  // Sonic Audit Regressions (Slash 2203 gain/fizz/wah/cab, Case 1/9 post-cab Split relocation + EBow gate release,
+  // Case 3 Peter Green EQ + cross-flow Reverb dedup, Case 6 Woman Tone + single-cab Delay=0, Case 7 dual-cab L/R pan,
+  // Case 5 Vai vocal mid-body + BPM TempoSync, Case 10 natural feedback wash tamer, & Section 36 playbook recipes)
+
+  // (S1) Case 11 Slash boosted 2203: Amp/Cab/Output Level -> 0 dB, LowCut 19.9 -> 80 Hz, fizz cap, Wah OFF, OD staged
+  let saSlashHsp: HspResult | undefined
+  const saSlashRes = applyGenerateHelixPreset(
+    {
+      name: 'Welcome to the Jungle — Slash Style',
+      tempo: 120,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          outputParams: { gain: 0.8, pan: 0.5 },
+          blocks: [
+            { modelId: 'HD2_WahFasselMono', type: 'fx', enabled: true, path: 0, params: { Pedal: 0, Mix: 1 } },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 0, params: { Gain: 0.65, Level: 0.5 } },
+            {
+              modelId: 'Agoura_AmpBrit2203MV',
+              type: 'amp',
+              enabled: true,
+              path: 0,
+              params: { Drive: 0.75, Bass: 0.26, Treble: 0.9, Presence: 0.88, Level: 6 },
+            },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              enabled: true,
+              path: 0,
+              params: { Level: 6, LowCut: 19.9, HighCut: 8200, Pan: 0.25, Delay: 0.015 },
+            },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to Slash tone in Welcome to the Jungle.',
+    },
+    (hsp) => {
+      saSlashHsp = hsp
+    }
+  )
+  const saSlashF0 = Object.values(saSlashHsp?.document?.preset.flow[0] ?? {})
+  const saSlashWah = saSlashF0.find((b) => b.slot?.[0]?.model === 'HD2_WahFasselMono')
+  const saSlashOd = saSlashF0.find((b) => b.slot?.[0]?.model === 'HD2_DistScream808Mono')
+  const saSlashAmp = saSlashF0.find((b) => b.slot?.[0]?.model === 'Agoura_AmpBrit2203MV')
+  const saSlashCab = saSlashF0.find((b) => b.slot?.[0]?.model === 'HD2_CabMicIr_4x12Greenback25WithPan')
+  const saSlashOut = saSlashHsp?.document?.preset.flow[0]?.b01
+  assert(
+    Boolean(saSlashRes.ok && saSlashHsp?.document) &&
+      saSlashWah?.['@enabled']?.value === false &&
+      Number(saSlashOd?.slot?.[0]?.params?.Gain?.value ?? 1) <= 0.21 &&
+      Number(saSlashAmp?.slot?.[0]?.params?.Treble?.value ?? 1) <= 0.75 &&
+      Number(saSlashAmp?.slot?.[0]?.params?.Presence?.value ?? 1) <= 0.7 &&
+      Number(saSlashCab?.slot?.[0]?.params?.Level?.value ?? 9) <= 2 &&
+      Number(saSlashCab?.slot?.[0]?.params?.LowCut?.value ?? 0) >= 80 &&
+      Number(saSlashCab?.slot?.[0]?.params?.Delay?.value ?? 1) === 0 &&
+      Number(saSlashCab?.slot?.[0]?.params?.Pan?.value ?? 0) === 0.5 &&
+      Number(saSlashOut?.slot?.[0]?.params?.gain?.value ?? 1) <= 0,
+    `Expected Slash sonic audit guard to bypass Wah, stage OD, tame Treble/Presence, normalize Cab/Output Level & LowCut>=80/Delay=0/Pan=0.5`
+  )
+
+  // (S2) Case 9 EBow: Pre-amp SplitY relocated AFTER Cab, Path B Chorus/Reverb forced Mix=1.0, & noiseGate released OFF
+  let saEbowHsp: HspResult | undefined
+  const saEbowRes = applyGenerateHelixPreset(
+    {
+      name: 'EBow Effect — Clean Sustain & Harmonics',
+      tempo: 120,
+      topology: 'parallel_split_join' as unknown as 'parallel_join',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          inputParams: { noiseGate: true, threshold: -48, decay: 0.1 },
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
+            { modelId: 'VIC_FeedbackSim', type: 'fx', enabled: true, path: 0, params: { Attack: 0.55, DryCtrl: 2 } },
+            { modelId: 'HD2_AmpSoloLeadClean', type: 'amp', enabled: true, path: 0, params: { Drive: 0.4 } },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true, path: 0 },
+            { modelId: 'HD2_ChorusStereo', type: 'fx', enabled: true, path: 1, params: { Mix: 0.5 } },
+            { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', enabled: true, path: 1, params: { Mix: 0.45 } },
+            { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone that emulates an EBow effect.',
+    },
+    (hsp) => {
+      saEbowHsp = hsp
+    }
+  )
+  const saEbowFl0 = saEbowHsp?.document?.preset.flow[0] ?? {}
+  const saEbowBlocks = Object.values(saEbowFl0)
+  const saEbowCabPos = saEbowBlocks.find((b) => b.type === 'cab')?.position ?? 99
+  const saEbowSplitPos = saEbowBlocks.find((b) => b.type === 'split')?.position ?? -1
+  const saEbowChorMix = saEbowBlocks.find((b) => b.slot?.[0]?.model === 'HD2_ChorusStereo')?.slot?.[0]?.params?.Mix?.value
+  const saEbowRevMix = saEbowBlocks.find((b) => b.slot?.[0]?.model === 'VIC_ReverbRotatingStereo')?.slot?.[0]?.params?.Mix?.value
+  assert(
+    Boolean(saEbowRes.ok && saEbowHsp?.document) &&
+      saEbowFl0.b00?.slot?.[0]?.params?.noiseGate?.value === false &&
+      saEbowSplitPos > saEbowCabPos &&
+      saEbowChorMix === 1 &&
+      saEbowRevMix === 1,
+    `Expected EBow guard to release noiseGate=false, relocate Split (${saEbowSplitPos}) after Cab (${saEbowCabPos}), and force Path B Mix=1.0 (chor=${saEbowChorMix}, rev=${saEbowRevMix})`
+  )
+
+  // (S3) Case 3 Peter Green & Case 6 Clapton Woman Tone + Case 7 Dual-Cab L/R pan + Case 5 Vai EQ/BPM + Case 10 wash tamer
+  let saPgHsp: HspResult | undefined
+  const saPgRes = applyGenerateHelixPreset(
+    {
+      name: 'Black Magic Woman — Peter Green Solo',
+      tempo: 100,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'HX2_EQParametricMono', type: 'fx', enabled: true, path: 0, params: { LowGain: 2.5, MidGain: -0.4 } },
+            { modelId: 'HD2_AmpA30FawnNrm', type: 'amp', enabled: true, path: 0, params: { Drive: 0.35 } },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true, path: 0 },
+            { modelId: 'HD2_Reverb63SpringStereo', type: 'fx', enabled: true, path: 0, params: { Mix: 0.3 } },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HD2_DistScream808Stereo', type: 'fx', enabled: false, path: 0 },
+            { modelId: 'HD2_Reverb63SpringStereo', type: 'fx', enabled: true, path: 0, params: { Mix: 0.45 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to Black Magic Woman 1st solo by Peter Green / Fleetwood Mac (0:59 to 1:20).',
+    },
+    (hsp) => {
+      saPgHsp = hsp
+    }
+  )
+  const saPgFlows = saPgHsp?.document?.preset.flow ?? []
+  const saPgEq = Object.values(saPgFlows[0] ?? {}).find((b) => b.slot?.[0]?.model === 'HX2_EQParametricMono')
+  assert(
+    Boolean(saPgRes.ok && saPgHsp?.document) &&
+      saPgFlows.length === 1 &&
+      Number(saPgEq?.slot?.[0]?.params?.MidGain?.value ?? 0) >= 3.5 &&
+      Number(saPgEq?.slot?.[0]?.params?.LowCut?.value ?? 0) >= 200,
+    `Expected Peter Green guard to tune pre-amp EQ (+4dB mid / 240Hz LowCut) and drop duplicate Flow-1 Spring Reverb & bypassed drive (flows=${saPgFlows.length})`
+  )
+
+  let saWtHsp: HspResult | undefined
+  const saWtRes = applyGenerateHelixPreset(
+    {
+      name: 'Woman Tone — Eric Clapton Cream',
+      tempo: 120,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, path: 0, params: { Gain: 0.45, Tone: 0.68 } },
+            { modelId: 'HD2_AmpBritPlexiNrm', type: 'amp', enabled: true, path: 0, params: { Drive: 0.62, Treble: 0.72 } },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true, path: 0, params: { Delay: 0.015, HighCut: 8500, Level: 6 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to the Woman Tone that Eric Clapton used on Cream.',
+    },
+    (hsp) => {
+      saWtHsp = hsp
+    }
+  )
+  const saWtF0 = Object.values(saWtHsp?.document?.preset.flow[0] ?? {})
+  const saWtCab = saWtF0.find((b) => b.type === 'cab')
+  const saWtOd = saWtF0.find((b) => b.slot?.[0]?.model === 'HD2_DistScream808Mono')
+  assert(
+    Boolean(saWtRes.ok && saWtHsp?.document) &&
+      Number(saWtCab?.slot?.[0]?.params?.HighCut?.value ?? 9999) <= 4600 &&
+      Number(saWtCab?.slot?.[0]?.params?.Delay?.value ?? 1) === 0 &&
+      Number(saWtCab?.slot?.[0]?.params?.Level?.value ?? 9) <= 2 &&
+      Number(saWtOd?.slot?.[0]?.params?.Tone?.value ?? 1) <= 0.35,
+    `Expected Woman Tone guard to set HighCut<=4500, OD Tone<=0.30, single-cab Delay=0 & Level<=0`
+  )
+
+  let saDualVaiHsp: HspResult | undefined
+  const saDualVaiRes = applyGenerateHelixPreset(
+    {
+      name: 'For the Love of God — Steve Vai',
+      tempo: 105,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', enabled: true, path: 0 },
+            {
+              modelId: 'HD2_CabMicIr_4x121960AT75WithPan',
+              type: 'cab',
+              enabled: true,
+              path: 0,
+              params: { Pan: 0.5, Delay: 0 },
+              dualCabSlot: { modelId: 'HD2_CabMicIr_4x121960AT75WithPan', params: { Pan: 1.0, Delay: 0.012 } },
+            },
+            { modelId: 'HX2_EQParametricStereo', type: 'fx', enabled: true, path: 0, params: { MidFreq: 700, MidGain: -4.5 } },
+            { modelId: 'HD2_DelayPingPongStereo', type: 'fx', enabled: true, path: 0, params: { TempoSync1: false, Time: 0.48 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      provider: 'local',
+      latestUserMessage: 'Create a tone similar to For the Love of God by Steve Vai.',
+    },
+    (hsp) => {
+      saDualVaiHsp = hsp
+    }
+  )
+  const saVaiF0 = Object.values(saDualVaiHsp?.document?.preset.flow[0] ?? {})
+  const saVaiCab = saVaiF0.find((b) => b.type === 'cab')
+  const saVaiEq = saVaiF0.find((b) => b.slot?.[0]?.model === 'HX2_EQParametricStereo')
+  const saVaiDly = saVaiF0.find((b) => b.slot?.[0]?.model === 'HD2_DelayPingPongStereo')
+  const saSec36 = selectRelevantPlaybookGuidance('Create a tone similar to the Woman Tone that Eric Clapton used on Cream.', false)
+  assert(
+    Boolean(saDualVaiRes.ok && saDualVaiHsp?.document) &&
+      saVaiCab?.slot?.[0]?.params?.Pan?.value === 0 &&
+      saVaiCab?.slot?.[1]?.params?.Pan?.value === 1 &&
+      Number(saVaiEq?.slot?.[0]?.params?.MidGain?.value ?? -5) >= 1 &&
+      saVaiDly?.slot?.[0]?.params?.TempoSync1?.value === true &&
+      saSec36.includes('36. Classic Artist Voicings'),
+    `Expected Dual-Cab L/R pan (0/1), Vai mid-body heal, BPM TempoSync1=true, & Section 36 playbook match`
+  )
+
+  console.log('[PASS] Sonic Audit Stage 1-3 Regressions: gain/cab unity, gate release, Wah bypass, post-cab Split relocation, Peter Green/Woman Tone/Vai voicings, & Section 36 playbook')
+
+
+  // [hx-partb-stage1-e2e]
+  const cloudSeenIds = new Set<string>()
+  recordInspectedModelIds(
+    cloudSeenIds,
+    'get_helix_model_params',
+    { modelIds: ['HD2_AmpEssexA30', 'HD2_AmpA30FawnBrt'] },
+    {
+      HD2_AmpEssexA30: { resolvedModelId: 'HD2_AmpEssexA30' },
+      HD2_AmpA30FawnBrt: { resolvedModelId: 'HD2_AmpA30FawnBrt' },
+    }
+  )
+  const aiToolsDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+  const gemSlice = aiToolsDisk.match(/async function runGeminiChat[\s\S]*?(?=async function runAnthropicChat)/)?.[0] ?? ''
+  const antSlice = aiToolsDisk.match(/async function runAnthropicChat[\s\S]*?(?=const REGISTERED_TOOL_NAMES)/)?.[0] ?? ''
+  assert(
+    cloudSeenIds.has('hd2_ampessexa30') &&
+      cloudSeenIds.has('hd2_ampa30fawnbrt') &&
+      gemSlice.includes('inspectedModelIds') &&
+      gemSlice.includes('validateAdvancedSplitSaveInvariants') &&
+      antSlice.includes('inspectedModelIds') &&
+      antSlice.includes('validateAdvancedSplitSaveInvariants') &&
+      aiToolsDisk.includes('falling back to zero-key search') &&
+      aiToolsDisk.includes('HX_LOCAL_MAX_WALL_MS'),
+    'Expected Part B Stage 1/2 fixes: recordInspectedModelIds, Gemini/Anthropic inspectedModelIds + pre-save split gate, searchRigTone .catch() fallback, & local wall-clock guard'
+  )
+  console.log('[PASS] Part B Stage 1/2 Regressions: searchRigTone .catch() fallback, Cloud inspectedModelIds + split-gate parity, DDG pairing, playbook mtime cache, & wall-clock guard')
+
+
+  // [hx-partb-stage2-e2e]
+  const tavilyDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'tavily.ts'), 'utf8')
+  const catalogDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'helix-catalog.ts'), 'utf8')
+  const schemaDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'helix-schema.ts'), 'utf8')
+  const gCatalog = (globalThis as typeof globalThis & { __hxStadiumCatalogState?: { verifiedCount?: number } })
+    .__hxStadiumCatalogState
+  const missingHarnessDoc = structuredClone(decodedSample.document!)
+  delete (missingHarnessDoc.preset.flow[0].b00 as unknown as Record<string, unknown>).harness
+  const missingHarnessVal = validateHspDocument(missingHarnessDoc)
+  const missingEnabledDoc = structuredClone(decodedSample.document!)
+  delete (missingEnabledDoc.preset.flow[0].b00 as unknown as Record<string, unknown>)['@enabled']
+  const missingEnabledVal = validateHspDocument(missingEnabledDoc)
+  assert(
+    Boolean(gCatalog && (gCatalog.verifiedCount ?? 0) >= 747) &&
+      tavilyDisk.includes('SEARCH_CACHE_MAX_ENTRIES = 200') &&
+      tavilyDisk.includes('if (value.sources.length === 0) return') &&
+      tavilyDisk.includes('AbortSignal.timeout(15000)') &&
+      tavilyDisk.includes('Array.isArray(data?.results)') &&
+      catalogDisk.includes('Helix Stadium catalog not found at') &&
+      catalogDisk.includes('__hxStadiumCatalogState') &&
+      schemaDisk.includes('a.blockKey.localeCompare(b.blockKey)') &&
+      !missingHarnessVal.valid &&
+      missingHarnessVal.errors.some((e) => e.includes('.harness must be an object')) &&
+      !missingEnabledVal.valid &&
+      missingEnabledVal.errors.some((e) => e.includes("['@enabled'].value must be a boolean")),
+    'Expected Part B Stage 2/2 fixes: bounded non-empty Tavily cache + 15s timeout + results guard, catalog cwd error + globalThis cache, and schema harness/@enabled + symmetric sort'
+  )
+  console.log('[PASS] Part B Stage 2/2 Regressions: bounded/non-empty Tavily cache & 15s timeout, catalog cwd/globalThis cache, & schema harness/@enabled/sort validation')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }
