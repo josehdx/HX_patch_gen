@@ -8534,6 +8534,30 @@ export function applyGenerateHelixPreset(
   }
   if (Array.isArray(spec.flows)) {
     spec.flows = coalesceParallelSubflows(spec.flows) as HighLevelPresetSpec['flows']
+    // [hx-48block-pathgrouped-inspan-v4-5]
+    for (const fl of spec.flows) {
+      if (!fl || !Array.isArray(fl.blocks) || fl.blocks.length < 3) continue
+      const isSp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(b && (b.type === 'split' || normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')))
+      const isJn = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+        Boolean(b && (b.type === 'join' || normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'))
+      const sIdx = fl.blocks.findIndex(isSp)
+      const jIdx = sIdx >= 0 ? fl.blocks.findIndex((b, idx) => idx > sIdx && isJn(b)) : -1
+      if (sIdx >= 0 && jIdx > sIdx) {
+        const hasP1InSpan = fl.blocks.slice(sIdx + 1, jIdx).some((b) => b && b.path === 1)
+        const hasLaterSplit = fl.blocks.slice(jIdx + 1).some(isSp)
+        const trailingP1 = fl.blocks.slice(jIdx + 1).filter((b) => b && b.path === 1)
+        if (!hasP1InSpan && !hasLaterSplit && trailingP1.length > 0) {
+          const trailingNonP1 = fl.blocks.slice(jIdx + 1).filter((b) => !b || b.path !== 1)
+          fl.blocks = [
+            ...fl.blocks.slice(0, jIdx),
+            ...trailingP1,
+            fl.blocks[jIdx],
+            ...trailingNonP1,
+          ]
+        }
+      }
+    }
   }
   if (Array.isArray(spec.flows)) {
     for (const fl of spec.flows) {
@@ -10277,6 +10301,12 @@ export function applyGenerateHelixPreset(
   const explicitHaasSec = haasMatch
     ? Math.min(0.05, Math.max(0, Number(haasMatch[1]) / 1000))
     : null
+  // [hx-48block-fix4-dualcab-scope-v4-4]
+  let presetAlreadyHasDualCab =
+    Array.isArray(spec.flows) &&
+    spec.flows.some(
+      (fl) => Array.isArray(fl?.blocks) && fl.blocks.some((b) => Boolean(b?.dualCabSlot))
+    )
   if (Array.isArray(spec.flows)) {
     for (const fl of spec.flows) {
       if (!fl || !Array.isArray(fl.blocks)) continue
@@ -10284,11 +10314,12 @@ export function applyGenerateHelixPreset(
         if (!blk || typeof blk.modelId !== 'string') continue
         const isCab = blk.type === 'cab' || getModel(blk.modelId)?.category === 'cab'
         if (!isCab) continue
-        if (wantsDualCabIntent && !blk.dualCabSlot) {
+        if (wantsDualCabIntent && !blk.dualCabSlot && !presetAlreadyHasDualCab) {
           blk.dualCabSlot = {
             modelId: blk.modelId,
             params: { ...(blk.params ?? {}) },
           }
+          presetAlreadyHasDualCab = true
         }
         if (blk.dualCabSlot) {
           if (wantsLrCabPan) {

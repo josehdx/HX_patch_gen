@@ -1460,6 +1460,25 @@ export function encodeHspPreset(
       if (sp.joinIdx !== null) spanByJoinIdx.set(sp.joinIdx, sp)
     }
 
+    // [hx-48block-pathb-nowrap-v4-4]
+    const resolveSpanStart1 = (sp: ParallelLoopSpan, cur1: number): number => {
+      const defaultStart = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
+      const baseStart = Math.max(cur1, defaultStart)
+      if (
+        sp.p1Indices.length > 0 &&
+        countFreePositions(usedPositions1, baseStart, 12) < sp.p1Indices.length
+      ) {
+        const minAllowed = sp.splitIdx !== null ? Math.max(1, sp.splitPos ?? 1) : 1
+        for (let cand = baseStart - 1; cand >= minAllowed; cand--) {
+          if (countFreePositions(usedPositions1, cand, 12) >= sp.p1Indices.length) {
+            return cand
+          }
+        }
+        return minAllowed
+      }
+      return baseStart
+    }
+
     let remainingUnpos0 = preItems.filter((it) => it.path === 0 && !it.explicit).length
     let cursor0 = 1
     let cursor1 = 1
@@ -1477,8 +1496,7 @@ export function encodeHspPreset(
         } else if (item.type === 'join') {
           const sp = spanByJoinIdx.get(item.idx)
           if (sp) {
-            const start1 = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
-            let c1 = Math.max(cursor1, start1)
+            let c1 = resolveSpanStart1(sp, cursor1)
             for (const p1Idx of sp.p1Indices) {
               const p1Pos = findNextFreePosition(usedPositions1, c1)
               usedPositions1.add(p1Pos)
@@ -1508,8 +1526,7 @@ export function encodeHspPreset(
         const sp = spanByJoinIdx.get(item.idx)
         let maxSpanPos1 = 0
         if (sp) {
-          const start1 = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
-          let c1 = Math.max(cursor1, start1)
+          let c1 = resolveSpanStart1(sp, cursor1)
           for (const p1Idx of sp.p1Indices) {
             const p1Pos = findNextFreePosition(usedPositions1, c1)
             usedPositions1.add(p1Pos)
@@ -1544,8 +1561,7 @@ export function encodeHspPreset(
 
     for (const sp of parallelSpans) {
       if (sp.placed) continue
-      const start1 = sp.splitIdx !== null ? Math.min(12, (sp.splitPos ?? 0) + 1) : 1
-      let c1 = Math.max(cursor1, start1)
+      let c1 = resolveSpanStart1(sp, cursor1)
       for (const p1Idx of sp.p1Indices) {
         const p1Pos = findNextFreePosition(usedPositions1, c1)
         usedPositions1.add(p1Pos)
@@ -2012,7 +2028,8 @@ export function encodeHspPreset(
       device_id: 2490624,
       device_version: 0,
       date: Math.floor(Date.now() / 1000),
-      name: spec.name.trim() || 'Untitled Preset',
+      // [hx-48block-nullsafe-name-v4-5]
+      name: String(spec.name ?? '').trim() || 'Untitled Preset',
     },
     preset: {
       cursor: { flow: 0, path: 0, position: 1 },

@@ -7209,6 +7209,120 @@ async function main() {
   )
   console.log('[PASS] 48/48 Qwen 9B Run-1 & Cloud Run-3 Guardrails V4.3: Fix-3 24-slot cap, bare-block Flow-2 wrapping, multi-brace healing, safe path:0 branch pairing, & negated-WDW protection')
 
+
+  // [hx-48block-polish-e2e-v4-4]
+  // Verify: (1) unpositioned 12-block Path B span starts at position 1 without wrapping the 12th block to position 1,
+  //         (2) Fix 4 Dual Cab + Haas does NOT duplicate Path 1B's single cab when Path 1A already has a Dual Cab.
+  let polish48Hsp: HspResult | undefined
+  const polish48Res = applyGenerateHelixPreset(
+    {
+      name: '48-Block Path B Order & Single Cab Scope Test',
+      tempo: 104,
+      topology: 'parallel_join',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            ...f1aV43.slice(0, 11).map((b) => ({ ...b, position: undefined })),
+            ...f1bV43.map((b) => ({ ...b, position: undefined })),
+            { ...f1aV43[11], position: undefined },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            ...f2aV43.slice(0, 11).map((b) => ({ ...b, position: undefined })),
+            ...f2bV43.map((b) => ({ ...b, position: undefined })),
+            { ...f2aV43[11], position: undefined },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage:
+        'Build a 48-block preset with a stereo Dual Cab (15 ms Haas delay) on Path 1A and a single cab on Path 1B, plus Path 2A and Path 2B.',
+    },
+    (hsp) => {
+      polish48Hsp = hsp
+    }
+  )
+  const p0F0 = Object.values(polish48Hsp?.document?.preset.flow[0] ?? {})
+  const p1F0 = p0F0.filter((b) => b.path === 1 && b.type !== 'input' && b.type !== 'output').sort((a, b) => a.position - b.position)
+  const p1F1 = Object.values(polish48Hsp?.document?.preset.flow[1] ?? {})
+    .filter((b) => b.path === 1 && b.type !== 'input' && b.type !== 'output')
+    .sort((a, b) => a.position - b.position)
+  const path1BCab = p1F0.find((b) => b.type === 'cab')
+  assert(
+    polish48Res.ok === true &&
+      p1F0.length === 12 &&
+      p1F0[0]?.position === 1 &&
+      p1F0[0]?.slot?.[0]?.model === 'HX2_CompressorLAStudioCompMono' &&
+      p1F0[11]?.position === 12 &&
+      p1F0[11]?.slot?.[0]?.model === 'HD2_EQSimpleTiltStereo' &&
+      p1F1.length === 12 &&
+      p1F1[0]?.position === 1 &&
+      p1F1[11]?.position === 12 &&
+      p1F1[11]?.slot?.[0]?.model === 'HD2_VolPanStereoWidthStereo' &&
+      path1BCab?.slot?.length === 1,
+    `Expected 12-block Path B spans to start at pos 1 without wrapping b24 and Path 1B cab to remain single-slot, got f0First=${p1F0[0]?.slot?.[0]?.model}@${p1F0[0]?.position} f0Last=${p1F0[11]?.slot?.[0]?.model}@${p1F0[11]?.position} f1Last=${p1F1[11]?.slot?.[0]?.model}@${p1F1[11]?.position} p1bCabSlots=${path1BCab?.slot?.length}`
+  )
+  console.log('[PASS] 48/48 Polish V4.4: 12-block Path B spans start at pos 1 (no b24 wrap) & Fix 4 preserves Path 1B single cab')
+
+
+  // [hx-48block-cloud-v4-5-e2e]
+  // Replay Gemini 3.5 Flash-Lite 48-block trace (runId 20261215_091701_ylz4e1):
+  // (1) Both flows list all 12 path:0 blocks (Split..Join) first, then all 12 path:1 blocks AFTER P35_AppDSPJoin.
+  // (2) Omitting `name` (undefined) must fall back to "Untitled Preset" instead of throwing TypeError on `.trim()`.
+  let gemini48Hsp: HspResult | undefined
+  const gemini48Res = applyGenerateHelixPreset(
+    {
+      tempo: 104,
+      topology: 'standard',
+      flows: [
+        {
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [...f1aV43, ...f1bV43],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [...f2aV43, ...f2bV43],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'gemini',
+      latestUserMessage:
+        'Build a full 48-block progressive rock lead guitar preset at 104 BPM using parallel split-and-merge routing rather than automatic W/D/W restructuring, with a Dual Cab on Path 1A and a single cab on Path 1B.',
+    },
+    (hsp) => {
+      gemini48Hsp = hsp
+    }
+  )
+  const gemProcCount =
+    gemini48Hsp?.summary.flows.reduce(
+      (sum, fl) => sum + fl.blocks.filter((b) => b.type !== 'input' && b.type !== 'output').length,
+      0
+    ) ?? 0
+  const gemSchema = gemini48Hsp?.document
+    ? validateHspDocument(gemini48Hsp.document)
+    : { valid: false, errors: ['missing doc'] }
+  assert(
+    gemini48Res.ok === true &&
+      gemSchema.valid &&
+      gemProcCount === 48 &&
+      gemini48Hsp?.document?.meta?.name === 'Untitled Preset',
+    `Expected path-grouped Gemini 48-block trace with omitted name to pass with 48 blocks, got ok=${gemini48Res.ok} proc=${gemProcCount} name=${gemini48Hsp?.document?.meta?.name} errors=${JSON.stringify(gemini48Res.errors)} schemaErrors=${JSON.stringify(gemSchema.errors)}`
+  )
+  console.log('[PASS] 48/48 Cloud V4.5: path-grouped path:1 blocks normalized before P35_AppDSPJoin & null-safe spec.name.trim()')
+
   console.log('\nAll Stage 6 E2E checks passed!')
 }
 

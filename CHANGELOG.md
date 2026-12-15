@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.46] — 2026-12-15
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/hsp-encoder.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.45] — 2026-12-15
 ### Changed
 - Automated pre-commit version bump covering `app/UpdateBanner.tsx`, `app/api/catalog-meta/route.ts`, `app/api/chat/route.ts`, `app/api/convert/route.ts`, `app/api/decode/route.ts`, `app/api/local-models/route.ts` (+23 more).
