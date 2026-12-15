@@ -22,6 +22,7 @@ import {
   resolveFullAmpHeadForPreamp,
   getCountsByVersion,
   getModel,
+  resolveCatalogModelId,
   isModelRestrictedInIntroLicense,
   resolveMatchingDefaultCabForAmp,
   userExplicitlyRequestsNoCab,
@@ -7322,6 +7323,195 @@ async function main() {
     `Expected path-grouped Gemini 48-block trace with omitted name to pass with 48 blocks, got ok=${gemini48Res.ok} proc=${gemProcCount} name=${gemini48Hsp?.document?.meta?.name} errors=${JSON.stringify(gemini48Res.errors)} schemaErrors=${JSON.stringify(gemSchema.errors)}`
   )
   console.log('[PASS] 48/48 Cloud V4.5: path-grouped path:1 blocks normalized before P35_AppDSPJoin & null-safe spec.name.trim()')
+
+
+  // [hx-audit-d3-1-to-5-e2e-v4-6]
+  // D3.1: Canonical case-insensitive catalog resolution + lowercased inspectedModelIds recovery (2-flow WDW Fix 2)
+  assert(
+    resolveCatalogModelId('hd2_ampbritplexinrm') === 'HD2_AmpBritPlexiNrm' &&
+      resolveCatalogModelId('HD2_AmpA30FawnBrt') === 'HD2_AmpA30FawnBrt' &&
+      resolveCatalogModelId('hd2_delaydualdelaystereo') === 'HD2_DelayDualDelayStereo' &&
+      resolveCatalogModelId('nonexistent_model_xyz') === undefined,
+    'Expected resolveCatalogModelId to map lowercased catalog IDs back to exact canonical casing'
+  )
+
+  let d31LowerInspHsp: HspResult | undefined
+  const d31LowerInspRes = applyGenerateHelixPreset(
+    {
+      name: 'D3.1 Lowercase Inspected Model IDs Recovery',
+      tempo: 112,
+      topology: 'wdw',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          path1OutputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', enabled: true, path: 0 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true, path: 0 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          path1OutputModelId: 'C63_OutputHost',
+          blocks: [],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'gemini',
+      inspectedModelIds: ['hd2_delaydualdelaystereo', 'hd2_reverbganymedestereo'],
+      latestUserMessage: 'Build a 3-bus Wet/Dry/Wet Plexi preset at 112 BPM.',
+    },
+    (hsp) => {
+      d31LowerInspHsp = hsp
+    }
+  )
+  const d31F1Models = Object.values(d31LowerInspHsp?.document?.preset.flow[1] ?? {})
+    .flatMap((b) => (b.slot ?? []).map((s) => s.model))
+  assert(
+    d31LowerInspRes.ok === true &&
+      d31F1Models.includes('HD2_DelayDualDelayStereo') &&
+      d31F1Models.includes('HD2_ReverbGanymedeStereo'),
+    `Expected lowercased inspectedModelIds to resolve to canonical Delay/Reverb models on WDW Flow 1, got ${JSON.stringify(d31F1Models)}`
+  )
+
+  // D3.2 (NoCab right slot preserves slot-0 Pan) + D3.3 (distinct Spring->Hall kept) + D3.5 (TempoSync2 locked)
+  let d3235Hsp: HspResult | undefined
+  const d3235Res = applyGenerateHelixPreset(
+    {
+      name: 'D3.2 NoCab Pan + D3.3 Distinct Reverbs + D3.5 TempoSync2',
+      tempo: 120,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', enabled: true, path: 0 },
+            {
+              modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan',
+              type: 'cab',
+              enabled: true,
+              path: 0,
+              params: { Pan: 0.5, Delay: 0 },
+              dualCabSlot: { modelId: 'HD2_CabMicIr_NoCab', params: { Pan: 0.5 } },
+            },
+            { modelId: 'HD2_Reverb63SpringStereo', type: 'fx', enabled: true, path: 0, params: { Mix: 0.25 } },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            {
+              modelId: 'HD2_DelayCrissCrossStereo',
+              type: 'fx',
+              enabled: true,
+              path: 0,
+              params: { TempoSync1: false, TimeA: 0.5, TempoSync2: false, TimeB: 0.375 },
+            },
+            { modelId: 'VIC_ReverbRotatingStereo', type: 'fx', enabled: true, path: 0, params: { Mix: 0.3 } },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a clean Twin preset with spring reverb feeding stereo crisscross delay and hall reverb at 120 BPM.',
+    },
+    (hsp) => {
+      d3235Hsp = hsp
+    }
+  )
+  const d32Cab = Object.values(d3235Hsp?.document?.preset.flow[0] ?? {}).find((b) => b.type === 'cab')
+  const d33F1Blocks = Object.values(d3235Hsp?.document?.preset.flow[1] ?? {})
+  const d33HallRev = d33F1Blocks.find((b) => b.slot?.[0]?.model === 'VIC_ReverbRotatingStereo')
+  const d35CrissCross = d33F1Blocks.find((b) => b.slot?.[0]?.model === 'HD2_DelayCrissCrossStereo')
+  assert(
+    d3235Res.ok === true &&
+      d32Cab?.slot?.[0]?.params?.Pan?.value === 0.5 &&
+      Boolean(d33HallRev) &&
+      d35CrissCross?.slot?.[0]?.params?.TempoSync1?.value === true &&
+      d35CrissCross?.slot?.[0]?.params?.TempoSync2?.value === true,
+    `Expected NoCab slot-0 Pan=0.5 (got ${d32Cab?.slot?.[0]?.params?.Pan?.value}), distinct Flow-1 Hall reverb kept (${Boolean(d33HallRev)}), and CrissCross TempoSync1/2=true (got ${d35CrissCross?.slot?.[0]?.params?.TempoSync1?.value}/${d35CrissCross?.slot?.[0]?.params?.TempoSync2?.value})`
+  )
+
+  // D3.4: High-gain natural feedback rig gets relaxed gate (-62 dB, 500 ms), while explicit gate-off still disables gate
+  let d34RelaxedHsp: HspResult | undefined
+  const d34RelaxedRes = applyGenerateHelixPreset(
+    {
+      name: 'D3.4 High-Gain Feedback Relaxed Gate',
+      tempo: 118,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          inputParams: { noiseGate: true, threshold: -48, decay: 0.1 },
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'Agoura_AmpEVPanamaRed', type: 'amp', enabled: true, path: 0, params: { Drive: 0.72 } },
+            { modelId: 'HD2_CabMicIr_4x12UberV30WithPan', type: 'cab', enabled: true, path: 0 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a high-gain Panama Red lead preset that simulates natural guitar feedback.',
+    },
+    (hsp) => {
+      d34RelaxedHsp = hsp
+    }
+  )
+  const d34InParams = d34RelaxedHsp?.document?.preset.flow[0]?.b00?.slot?.[0]?.params
+  let d34ExplicitOffHsp: HspResult | undefined
+  const d34ExplicitOffRes = applyGenerateHelixPreset(
+    {
+      name: 'D3.4 High-Gain Feedback Explicit Gate Off',
+      tempo: 118,
+      topology: 'standard',
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          inputParams: { noiseGate: true, threshold: -48, decay: 0.1 },
+          outputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'Agoura_AmpEVPanamaRed', type: 'amp', enabled: true, path: 0, params: { Drive: 0.72 } },
+            { modelId: 'HD2_CabMicIr_4x12UberV30WithPan', type: 'cab', enabled: true, path: 0 },
+          ],
+        },
+      ],
+    },
+    {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      provider: 'local',
+      latestUserMessage: 'Build a high-gain Panama Red natural feedback preset and keep the input noise gate off.',
+    },
+    (hsp) => {
+      d34ExplicitOffHsp = hsp
+    }
+  )
+  const d34OffGate = d34ExplicitOffHsp?.document?.preset.flow[0]?.b00?.slot?.[0]?.params?.noiseGate?.value
+  assert(
+    d34RelaxedRes.ok === true &&
+      d34InParams?.noiseGate?.value === true &&
+      d34InParams?.threshold?.value === -62 &&
+      d34InParams?.decay?.value === 0.5 &&
+      d34ExplicitOffRes.ok === true &&
+      d34OffGate === false,
+    `Expected relaxed gate (-62 dB / 0.5s) on high-gain feedback rig (got gate=${d34InParams?.noiseGate?.value} thr=${d34InParams?.threshold?.value} dec=${d34InParams?.decay?.value}) and explicit gate-off honored (got ${d34OffGate})`
+  )
+  console.log('[PASS] Audit Fixes V4.6.1 (D3.1-D3.5): canonical inspectedModelIds, NoCab pan guard, same-model reverb dedup, relaxed high-gain feedback gate, & TempoSync2 lock')
 
   console.log('\nAll Stage 6 E2E checks passed!')
 }

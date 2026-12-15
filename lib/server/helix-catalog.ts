@@ -584,6 +584,21 @@ export function getModel(modelId: string): HelixCatalogModel | undefined {
   return catalogState.models.get(modelId)
 }
 
+// [hx-audit-d3-1-resolve-model-id-v4-6]
+let catalogLowerIdIndex: Map<string, string> | undefined
+export function resolveCatalogModelId(modelId: string): string | undefined {
+  const trimmed = String(modelId ?? '').trim()
+  if (!trimmed) return undefined
+  if (catalogState.models.has(trimmed)) return trimmed
+  if (!catalogLowerIdIndex) {
+    catalogLowerIdIndex = new Map<string, string>()
+    for (const id of catalogState.models.keys()) {
+      catalogLowerIdIndex.set(id.toLowerCase(), id)
+    }
+  }
+  return catalogLowerIdIndex.get(trimmed.toLowerCase())
+}
+
 const MONO_TOKEN_RE = /Mono(?=$|_|V\d)/
 const STEREO_TOKEN_RE = /Stereo(?=$|_|V\d)/
 

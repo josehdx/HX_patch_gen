@@ -55,6 +55,7 @@ import {
   parseHelixNoteSyncValue,
   reconcileTimeEffectParams,
   reconcileWhammyPitchParams,
+  resolveCatalogModelId,
   resolveChannelSiblingModel,
   resolveNumericBounds,
   searchModels,
@@ -6562,10 +6563,24 @@ export function enforceStage4ToneSafetyOnFlows(
         `Auto-enabled C63_InputHost noiseGate (-48 dB, 100 ms decay) on Path ${flowIdx + 1}A for high-gain amp "${highGainAmps[0].modelId}".`
       )
     } else if (
+      highGainAmps.length > 0 &&
+      isSustainOrSwellFlow &&
+      usesHostInput &&
+      (flowIdx === 0 || fl.inputModelId === 'C63_InputHost') &&
+      !userDisabledGate &&
+      !hasDedicatedGateFx &&
+      !userExplicitlyRequestedGateOn &&
+      fl.inputParams?.noiseGate !== false
+    ) {
+      fl.inputParams = { ...(fl.inputParams ?? {}), noiseGate: true, threshold: -62, decay: 0.5 }
+      warnings.push(
+        `Relaxed C63_InputHost noiseGate to -62 dB / 500 ms decay on high-gain sustain/feedback Path ${flowIdx + 1}A so tails bloom without idle hiss.`
+      )
+    } else if (
       usesHostInput &&
       fl.inputParams?.noiseGate === true &&
       !userExplicitlyRequestedGateOn &&
-      (isSustainOrSwellFlow || (highGainAmps.length === 0 && !flowHasActiveDrive))
+      (userDisabledGate || isSustainOrSwellFlow || (highGainAmps.length === 0 && !flowHasActiveDrive))
     ) {
       fl.inputParams = { ...fl.inputParams, noiseGate: false }
       warnings.push(
@@ -6799,7 +6814,7 @@ export function enforceStage4ToneSafetyOnFlows(
             p0 !== undefined &&
             p1 !== undefined &&
             ((p0 <= 0.35 && p1 >= 0.65) || (p1 <= 0.35 && p0 >= 0.65))
-          if (!alreadySymmetricLr) {
+          if (!alreadySymmetricLr && !isRightSlotNoCabSpecifier(blk.dualCabSlot.modelId)) {
             cp.Pan = 0.0
             dcp.Pan = 1.0
             mutatedCab = true
@@ -6833,14 +6848,43 @@ export function enforceStage4ToneSafetyOnFlows(
         !/\b(?:\d{2,4}\s*ms|slap(?:back)?|unsync(?:ed)?|free[-\s]*time)\b/i.test(userIntentText)
       ) {
         const dp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
-        const rawTime = typeof dp.Time === 'number' ? dp.Time : typeof dp.TimeA === 'number' ? dp.TimeA : undefined
+        let lockedAnySync = false
+        const rawTime =
+          typeof dp.Time === 'number'
+            ? dp.Time
+            : typeof dp.TimeA === 'number'
+              ? dp.TimeA
+              : typeof dp['Left Time'] === 'number'
+                ? dp['Left Time']
+                : undefined
         if (dp.TempoSync1 === false && (rawTime === undefined || rawTime >= 0.22)) {
           dp.TempoSync1 = true
           if (dp.SyncSelect1 === undefined) dp.SyncSelect1 = 6
           delete dp.Time
           delete dp.TimeA
+          delete dp['Left Time']
+          lockedAnySync = true
+        }
+        if ('TempoSync2' in mEntry.params && 'SyncSelect2' in mEntry.params) {
+          const rawTimeB =
+            typeof dp.TimeB === 'number'
+              ? dp.TimeB
+              : typeof dp['Right Time'] === 'number'
+                ? dp['Right Time']
+                : undefined
+          if (dp.TempoSync2 === false && (rawTimeB === undefined || rawTimeB >= 0.22)) {
+            dp.TempoSync2 = true
+            if (dp.SyncSelect2 === undefined) {
+              dp.SyncSelect2 = dp.SyncSelect1 === 8 ? 6 : 8
+            }
+            delete dp.TimeB
+            delete dp['Right Time']
+            lockedAnySync = true
+          }
+        }
+        if (lockedAnySync) {
           blk.params = dp
-          warnings.push(`Locked "${blk.modelId}" TempoSync1=true to preset tempo (${spec.tempo} BPM).`)
+          warnings.push(`Locked "${blk.modelId}" TempoSync to preset tempo (${spec.tempo} BPM).`)
         }
       }
     }
@@ -7372,7 +7416,12 @@ export function enforceStage4ToneSafetyOnFlows(
           warnings.push(`Removed bypassed post-cab drive "${b.modelId}" from Flow 1.`)
           return false
         }
-        if (f0HasActiveReverb && !userWantsDualReverbs && cat === 'reverb') {
+        if (
+          f0HasActiveReverb &&
+          !userWantsDualReverbs &&
+          cat === 'reverb' &&
+          f0Blocks.some((x) => x && x.enabled !== false && x.modelId === b.modelId)
+        ) {
           warnings.push(`Removed duplicate serial cross-flow Reverb "${b.modelId}" on Flow 1.`)
           return false
         }
@@ -7531,11 +7580,23 @@ export function enforceStage4ToneSafetyOnFlows(
       )
     }
     const f0 = spec.flows[0]
+    const f0AlreadyRelaxedGate =
+      typeof f0.inputParams?.threshold === 'number' &&
+      f0.inputParams.threshold <= -60 &&
+      typeof f0.inputParams?.decay === 'number' &&
+      f0.inputParams.decay >= 0.45
+    const f0HasModernHighGain = f0.blocks.some(
+      (b) => b && b.enabled !== false && isModernHighGainAmpModel(b.modelId)
+    )
     if (
       f0.inputParams?.noiseGate === true &&
       !/\b(?:enable|turn\s+on|with\s+an?)\s+(?:input\s+)?(?:noise\s+)?gate\b/i.test(userIntentText)
     ) {
-      f0.inputParams = { ...f0.inputParams, noiseGate: false }
+      if ((f0HasModernHighGain || f0AlreadyRelaxedGate) && !userDisabledGate) {
+        f0.inputParams = { ...f0.inputParams, noiseGate: true, threshold: -62, decay: 0.5 }
+      } else {
+        f0.inputParams = { ...f0.inputParams, noiseGate: false }
+      }
     }
     if (!/\b(?:delay|echo|reverb|hall|ambient|wash)\b/i.test(userIntentText)) {
       for (const fl of spec.flows) {
@@ -7809,7 +7870,10 @@ export function compileDeterministicAdvancedSplits(
   if (!clean) return warnings
 
   const targetVer = opts?.targetVersion ?? '1.3.3.1'
-  const inspectedList = Array.isArray(opts?.inspectedModelIds) ? opts!.inspectedModelIds! : []
+  // [hx-audit-d3-1-to-5-v4-6]
+  const inspectedList = (Array.isArray(opts?.inspectedModelIds) ? opts!.inspectedModelIds! : []).map(
+    (id) => resolveCatalogModelId(id) ?? id
+  )
 
   const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
   const isWdw =
@@ -9184,7 +9248,9 @@ export function applyGenerateHelixPreset(
                 if (b?.modelId) usedIds.add(b.modelId)
               }
             }
-            const inspectedList = Array.isArray(opts.inspectedModelIds) ? opts.inspectedModelIds : []
+            const inspectedList = (
+              Array.isArray(opts.inspectedModelIds) ? opts.inspectedModelIds : []
+            ).map((id) => resolveCatalogModelId(id) ?? id)
             const unusedInspectedAmp = inspectedList.find((mid) => {
               if (usedIds.has(mid)) return false
               const m = getModel(mid)
@@ -9830,7 +9896,9 @@ export function applyGenerateHelixPreset(
           })
         }
 
-        const inspectedList = Array.isArray(opts.inspectedModelIds) ? opts.inspectedModelIds : []
+        const inspectedList = (
+          Array.isArray(opts.inspectedModelIds) ? opts.inspectedModelIds : []
+        ).map((id) => resolveCatalogModelId(id) ?? id)
         if (delayWet.length === 0) {
           const inspDelay = inspectedList.find((mid) => {
             const m = getModel(mid)
@@ -12119,9 +12187,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 /\b(?:no\s+amp(?:s|lifier)?|without\s+(?:an?\s+)?amp|amp[-\s]*less|acoustic\s+sim)\b/i.test(
                   latestUserMessage
                 )
-              const inspectedAmps = [...seenLocalParamModelIds].filter(
-                (id) => getModel(id)?.category === 'amp'
-              )
+              const inspectedAmps = [...seenLocalParamModelIds]
+                .map((id) => resolveCatalogModelId(id) ?? id)
+                .filter((id) => getModel(id)?.category === 'amp')
               const promptWantsAmp =
                 !explicitNoAmpOrDirectAcoustic &&
                 /\b(?:amp(?:s|lifier)?|jcm\s*800|2203|matchless|dc[-\s]*30|plexi|rectifier|fender|vox|ac30|5150)\b/i.test(
