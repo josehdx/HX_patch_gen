@@ -1,4 +1,8 @@
 import { execFileSync } from 'child_process'
+// [hx-gp-osc-v5-5]
+import { allocateHspControllers } from '../lib/server/gp-controller-allocator'
+import { buildGigPerformerRackspaceXml, buildZipArchiveBuffer, resolveHelixVst3ParamIndex } from '../lib/server/gp-rackspace-builder'
+
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -7687,6 +7691,59 @@ async function main() {
   console.log('[PASS] Gig Performer OSC Bridge V5.2: .hsp controller extractor (16K/16S/127CC), linear Hz scaling, & shared-CC active-block precedence verified')
 
   console.log('\nAll Stage 6 E2E checks passed!')
+
+  // [hx-gp-osc-v5-5]
+  {
+    const rawSample = fs.readFileSync(path.join(process.cwd(), 'docs', '000_Like a Stone.hsp'), 'utf8')
+    // Mode A: autofill=false, overrideExisting=false -> preserves existing map untouched
+    const keepOnly = allocateHspControllers(rawSample, { autofill: false, overrideExisting: false })
+    assert(
+      keepOnly.stats.autofilledCount === 0 &&
+        keepOnly.stats.clearedCount === 0 &&
+        keepOnly.stats.totalAllocatedSlots <= 160 &&
+        keepOnly.stats.totalAllocatedSlots >= 1,
+      `V5.5 keepOnly failed: ${JSON.stringify(keepOnly.stats)}`
+    )
+
+    // Mode B: autofill=false, overrideExisting=true -> clears all controllers cleanly (0 widgets)
+    const wiped = allocateHspControllers(rawSample, { autofill: false, overrideExisting: true })
+    assert(
+      wiped.stats.totalAllocatedSlots === 0 && wiped.bindings.length === 0 && wiped.stats.clearedCount >= 1,
+      `V5.5 wipe-only failed: ${JSON.stringify(wiped.stats)}`
+    )
+
+    // Mode C: autofill=true on wiped preset -> assigns <= 160 slots (<=16K, <=16S, <=128CC)
+    const refilled = allocateHspControllers(wiped.updatedHspString, { autofill: true, overrideExisting: false })
+    assert(
+      refilled.stats.totalAllocatedSlots > 0 &&
+        refilled.stats.totalAllocatedSlots <= 160 &&
+        refilled.stats.knobsUsed <= 16 &&
+        refilled.stats.switchesUsed <= 16 &&
+        refilled.stats.midiCcsUsed <= 128,
+      `V5.5 autofill cap failed: ${JSON.stringify(refilled.stats)}`
+    )
+
+    // Mode D: overrideExisting=true + autofill=true -> rebuilds <=160 map & valid VST3 Rackspace XML + PKZIP
+    const rebuilt = allocateHspControllers(rawSample, { autofill: true, overrideExisting: true })
+    const rebuiltDoc = JSON.parse(rebuilt.updatedHspString.slice(8))
+    const builtXml = buildGigPerformerRackspaceXml(rebuiltDoc, rebuilt.bindings, '000_Slash_Jungle_Test')
+    assert(
+      builtXml.widgetCount === rebuilt.stats.totalAllocatedSlots &&
+        builtXml.widgetCount <= 160 &&
+        builtXml.rackspaceXml.includes('<RACKSPACE name="000_Slash_Jungle_Test"') &&
+        builtXml.rackspaceXml.includes('uid="944b106e"') &&
+        resolveHelixVst3ParamIndex('HX_K01') === 4 &&
+        resolveHelixVst3ParamIndex('HX_S01') === 20 &&
+        resolveHelixVst3ParamIndex('HX_CC024') === 92,
+      `V5.5 XML builder failed: widgets=${builtXml.widgetCount} stats=${JSON.stringify(rebuilt.stats)}`
+    )
+    const zipBuf = buildZipArchiveBuffer([
+      { filename: '000_Slash_Jungle_Test.rackspace', data: Buffer.from(builtXml.rackspaceXml, 'utf8') },
+      { filename: '000_Slash_Jungle_Test.hsp', data: Buffer.from(rebuilt.updatedHspString, 'utf8') },
+    ])
+    assert(zipBuf.readUInt32LE(0) === 0x04034b50 && zipBuf.length > 2048, 'V5.5 PKZIP header invalid')
+    console.log('[PASS] Gig Performer Rackspace Exporter V5.5a: <=160 cap, optional autofill, override re-index, VST3 XML & PKZIP verified')
+  }
 }
 
 main().catch((err) => {

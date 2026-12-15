@@ -1,8 +1,15 @@
+// [hx-gp-osc-v5-5c]
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { DecodedBlockSummary, DecodedFlowSummary, HspPresetResult } from '@/lib/types'
-import { downloadHspFile, pingGigPerformerWidget, pushPresetToGigPerformer } from '@/lib/api'
+import {
+  downloadBase64ZipFile,
+  downloadHspFile,
+  exportGigPerformerRackspace,
+  pingGigPerformerWidget,
+  pushPresetToGigPerformer,
+} from '@/lib/api'
 import { analyzePresetTopology } from '@/lib/preset-topology'
 // [hx-gp-osc-card-v5]
 // [hx-gp-osc-card-v5-1]
@@ -10,6 +17,30 @@ import { getGpOscSettings, getLastGpPushedValues, saveGpOscSettings, saveLastGpP
 // [hx-gp-osc-v5-2]
 import { buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, type GpOscPushMode, type GpOscSettings } from '@/lib/gp-osc-types'
 import GpOscDrawer, { type GpOscStatus } from './GpOscDrawer'
+
+type RackspaceExportMode = 'keep' | 'autofill' | 'override'
+
+const RACKSPACE_EXPORT_MODES: Array<{
+  value: RackspaceExportMode
+  title: string
+  desc: string
+}> = [
+  {
+    value: 'keep',
+    title: 'Keep .hsp Map (No Autofill)',
+    desc: 'Keep existing .hsp assignments untouched (0 widgets if none exist).',
+  },
+  {
+    value: 'autofill',
+    title: 'Autofill Free Slots (<=160)',
+    desc: 'Preserve existing map and auto-assign unassigned params up to 160.',
+  },
+  {
+    value: 'override',
+    title: 'Override & Rebuild (<=160)',
+    desc: 'Clear existing .hsp controllers and rebuild a clean priority map up to 160.',
+  },
+]
 
 interface SignalChainCardProps {
   preset: HspPresetResult
@@ -388,6 +419,40 @@ export default function SignalChainCard({
   const [gpPanelOpen, setGpPanelOpen] = useState(false)
   const [gpSettings, setGpSettings] = useState<GpOscSettings>(() => getGpOscSettings())
   const [gpStatus, setGpStatus] = useState<GpOscStatus>({ state: 'idle' })
+  const [activeHspString, setActiveHspString] = useState<string>(hspString)
+  const [prevPropHsp, setPrevPropHsp] = useState<string>(hspString)
+  const [exportPopoverOpen, setExportPopoverOpen] = useState(false)
+  const [exportMode, setExportMode] = useState<RackspaceExportMode>(() => (lockStructure ? 'keep' : 'autofill'))
+  const [exportingRackspace, setExportingRackspace] = useState(false)
+  const exportPopoverRef = useRef<HTMLDivElement | null>(null)
+  const radioGroupName = useId()
+
+  if (hspString !== prevPropHsp) {
+    setPrevPropHsp(hspString)
+    setActiveHspString(hspString)
+  }
+
+  useEffect(() => {
+    setExportMode(lockStructure ? 'keep' : 'autofill')
+  }, [lockStructure])
+
+  useEffect(() => {
+    if (!exportPopoverOpen) return
+    const onDocMouseDown = (ev: MouseEvent) => {
+      if (exportPopoverRef.current && !exportPopoverRef.current.contains(ev.target as Node)) {
+        setExportPopoverOpen(false)
+      }
+    }
+    const onDocKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setExportPopoverOpen(false)
+    }
+    document.addEventListener('mousedown', onDocMouseDown)
+    document.addEventListener('keydown', onDocKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown)
+      document.removeEventListener('keydown', onDocKeyDown)
+    }
+  }, [exportPopoverOpen])
 
   const updateGpSettings = (next: GpOscSettings) => {
     setGpSettings(next)
@@ -401,7 +466,7 @@ export default function SignalChainCard({
   }
 
   const handleExtractFromHsp = () => {
-    const extracted = extractGpBindingsFromHspString(hspString)
+    const extracted = extractGpBindingsFromHspString(activeHspString)
     if (!extracted.ok) {
       setGpStatus({ state: 'error', message: extracted.error ?? 'Failed to extract .hsp controller map.' })
       return
@@ -420,6 +485,49 @@ export default function SignalChainCard({
       state: 'ok',
       message: `Extracted ${extracted.bindings.length} real .hsp bindings (${st.knobs} Knobs, ${st.switches} Switches, ${st.midiCcs} MIDI CCs / ${st.uniqueMidiCcs} unique)${sharedNote}.`,
     })
+  }
+
+  const handleExportRackspace = async () => {
+    const autofill = exportMode === 'autofill' || exportMode === 'override'
+    const overrideExisting = exportMode === 'override'
+    setExportingRackspace(true)
+    setGpStatus({
+      state: 'sending',
+      message: `Building VST3 Rackspace "${summary.name}.rackspace" (mode=${exportMode})...`,
+    })
+    try {
+      const res = await exportGigPerformerRackspace({
+        hspString: activeHspString,
+        presetName: summary.name,
+        autofill,
+        overrideExisting,
+      })
+      downloadBase64ZipFile(res.zipFilename, res.zipBase64)
+      setActiveHspString(res.updatedHspString)
+      updateGpSettings({ ...gpSettings, bindings: res.bindings })
+      setExportPopoverOpen(false)
+      const st = res.stats
+      const modeDetails = [
+        `${st.widgetCount} widgets`,
+        `${st.knobsUsed}/16 Knobs`,
+        `${st.switchesUsed}/16 Switches`,
+        `${st.midiCcsUsed}/128 CCs`,
+        ...(st.autofilledCount > 0 ? [`+${st.autofilledCount} autofilled`] : ['no autofill']),
+        ...(st.clearedCount > 0 ? [`${st.clearedCount} overridden`] : []),
+        ...(st.cappedSkippedCount > 0 ? [`${st.cappedSkippedCount} capped at 160`] : []),
+      ].join(' · ')
+      setGpStatus({
+        state: 'ok',
+        message: `Exported "${res.zipFilename}" (${modeDetails}). Active .hsp & OSC bindings synced.`,
+      })
+    } catch (err) {
+      setGpStatus({
+        state: 'error',
+        message: err instanceof Error ? err.message : 'Failed to export Gig Performer rackspace.',
+      })
+    } finally {
+      setExportingRackspace(false)
+    }
   }
 
   const handlePingGp = async (oscHandle: string) => {
@@ -450,7 +558,7 @@ export default function SignalChainCard({
     setGpStatus({ state: 'sending', message: dryRun ? `Previewing (${effectiveMode}) OSC packets...` : `Sending (${effectiveMode}) OSC to ${active.host}:${active.port}...` })
     try {
       const res = await pushPresetToGigPerformer({
-        hspString,
+        hspString: activeHspString,
         ...(effectiveMode === 'diff' && previousHspString ? { previousHspString } : {}),
         ...(effectiveMode === 'diff' && Object.keys(lastVals).length > 0 ? { previousValues: lastVals } : {}),
         host: active.host,
@@ -539,7 +647,7 @@ export default function SignalChainCard({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-xl border border-white/10 bg-black/25 p-0.5 text-[11px]">
             <button
               type="button"
@@ -593,9 +701,79 @@ export default function SignalChainCard({
           >
             {gpStatus.state === 'sending' ? 'Pushing…' : 'Push to GP'}
           </button>
+          <div ref={exportPopoverRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setExportPopoverOpen((prev) => !prev)}
+              disabled={exportingRackspace}
+              title="Export Gig Performer 5.0 VST3 .rackspace + matching .hsp bundle (.zip)"
+              className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+                exportPopoverOpen
+                  ? 'border-purple-400/70 bg-purple-600/90 text-white'
+                  : 'border-purple-400/45 bg-purple-500/15 text-purple-200 hover:bg-purple-500/25'
+              }`}
+            >
+              {exportingRackspace ? 'Exporting…' : 'Export Rackspace'}
+            </button>
+            {exportPopoverOpen && (
+              <div className="absolute right-0 top-full z-30 mt-2 w-80 rounded-xl border border-purple-400/35 bg-[#12141c] p-3 shadow-2xl space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-purple-200">
+                    Export GP5 Rackspace (.zip)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setExportPopoverOpen(false)}
+                    className="rounded px-1.5 py-0.5 text-[11px] text-fg-4 hover:text-fg"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <p className="text-[11px] text-fg-3 leading-snug">
+                  Bundles <span className="font-mono text-fg-2">{summary.name}.rackspace</span> (VST3) + matching <span className="font-mono text-fg-2">.hsp</span> (hard cap: 160 slots).
+                </p>
+                <div className="space-y-1.5" role="radiogroup" aria-label="Controller assignment mode">
+                  {RACKSPACE_EXPORT_MODES.map((opt) => {
+                    const active = exportMode === opt.value
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`flex items-start gap-2 rounded-lg border p-2 cursor-pointer transition-colors ${
+                          active
+                            ? 'border-purple-400/60 bg-purple-500/15'
+                            : 'border-white/10 bg-white/5 hover:border-white/20'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={radioGroupName}
+                          value={opt.value}
+                          checked={active}
+                          onChange={() => setExportMode(opt.value)}
+                          className="mt-0.5 accent-purple-500"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium text-fg text-[11px]">{opt.title}</div>
+                          <div className="text-[10px] text-fg-3 leading-snug mt-0.5">{opt.desc}</div>
+                        </div>
+                      </label>
+                    )
+                  })}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleExportRackspace()}
+                  disabled={exportingRackspace}
+                  className="w-full rounded-lg border border-purple-400/55 bg-purple-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-purple-500 disabled:opacity-50 transition-colors"
+                >
+                  {exportingRackspace ? 'Building .zip…' : 'Download Rackspace (.zip)'}
+                </button>
+              </div>
+            )}
+          </div>
           <button
             type="button"
-            onClick={() => downloadHspFile(filename, hspString)}
+            onClick={() => downloadHspFile(filename, activeHspString)}
             className="rounded-xl bg-accent px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 transition-opacity"
           >
             Download .hsp

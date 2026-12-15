@@ -2,7 +2,12 @@ import type { AiProvider, DecodedPresetSummary, HspPresetResult, Message } from 
 import type { HspDocument } from './server/helix-schema'
 import { getAiSettings } from './storage'
 // [hx-gp-osc-api-v5]
-import type { GpOscSyncRequest, GpOscSyncResponse } from './gp-osc-types'
+import type {
+  GpOscSyncRequest,
+  GpOscSyncResponse,
+  GpRackspaceExportMeta,
+  GpRackspaceExportRequest,
+} from './gp-osc-types'
 
 // [hx-tier2-stage1-api]
 export interface ChatFallbackEvent {
@@ -151,4 +156,47 @@ export async function pushPresetToGigPerformer(payload: GpOscSyncRequest): Promi
 
 export async function pingGigPerformerWidget(host: string, port: number, oscHandle: string, testValue = 0.75): Promise<GpOscSyncResponse> {
   return pushPresetToGigPerformer({ host, port, bindings: [], testHandle: oscHandle, testValue })
+}
+
+// [hx-gp-osc-v5-5b]
+export interface GpRackspaceExportResponse extends GpRackspaceExportMeta {
+  zipBase64: string
+}
+
+export async function exportGigPerformerRackspace(
+  payload: GpRackspaceExportRequest
+): Promise<GpRackspaceExportResponse> {
+  const res = await fetch(`${BASE}/gp-export-rackspace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  let data: (GpRackspaceExportResponse & { error?: string }) | null = null
+  try {
+    data = (await res.json()) as GpRackspaceExportResponse & { error?: string }
+  } catch {
+    data = null
+  }
+  if (!res.ok || !data || !data.ok) {
+    throw new Error(
+      (data && typeof data.error === 'string' && data.error) ||
+        `Failed to export Gig Performer rackspace (HTTP ${res.status})`
+    )
+  }
+  return data
+}
+
+export function downloadBase64ZipFile(filename: string, zipBase64: string): void {
+  const binary = atob(zipBase64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  const blob = new Blob([bytes], { type: 'application/zip' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
 }

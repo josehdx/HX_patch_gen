@@ -489,3 +489,36 @@ export interface GpOscStatusResponse {
   detail: string
   checkedAt: string
 }
+
+// [hx-gp-osc-v5-5]
+export const GP_NATIVE_CONTROLLER_CAP = 160
+
+export interface GpRackspaceExportRequest {
+  hspString: string
+  presetName?: string
+  autofill: boolean
+  overrideExisting: boolean
+}
+
+export interface GpRackspaceExportStats {
+  totalAllocatedSlots: number
+  knobsUsed: number
+  switchesUsed: number
+  midiCcsUsed: number
+  preservedCount: number
+  autofilledCount: number
+  clearedCount: number
+  cappedSkippedCount: number
+  widgetCount: number
+}
+
+export interface GpRackspaceExportMeta {
+  ok: boolean
+  rackspaceName: string
+  hspFilename: string
+  rackspaceFilename: string
+  zipFilename: string
+  updatedHspString: string
+  bindings: GpOscBinding[]
+  stats: GpRackspaceExportStats
+}

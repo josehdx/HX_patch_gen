@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.51] — 2026-12-15
+### Changed
+- Automated pre-commit version bump covering `app/api/gp-export-rackspace/route.ts`, `app/components/GpOscDrawer.tsx`, `app/components/SignalChainCard.tsx`, `lib/api.ts`, `lib/gp-osc-types.ts`, `lib/server/gp-controller-allocator.ts` (+2 more).
+
 ## [1.9.50] — 2026-12-15
 ### Changed
 - Automated pre-commit version bump covering `app/api/gp-status/route.ts`, `app/components/GpConnectionLed.tsx`, `app/components/GpOscDrawer.tsx`, `app/page.tsx`, `docs/000_Like a Stone.hsp`, `lib/gp-osc-types.ts` (+2 more).
