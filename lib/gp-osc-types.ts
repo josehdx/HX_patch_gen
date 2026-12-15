@@ -85,9 +85,12 @@ export interface GpOscBindingProfile {
   bindings: GpOscBinding[]
 }
 
+// [hx-gp-osc-v5-3-port54344]
+export const DEFAULT_GP_OSC_PORT = 54344
+
 export const DEFAULT_GP_OSC_SETTINGS: GpOscSettings = {
   host: '127.0.0.1',
-  port: 8000,
+  port: DEFAULT_GP_OSC_PORT,
   sendTempo: false,
   variationIndex: null,
   pushMode: 'diff',

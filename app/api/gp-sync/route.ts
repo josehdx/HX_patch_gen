@@ -5,7 +5,8 @@ import { decodeHspString } from '@/lib/server/hsp-decoder'
 import type { HspDocument } from '@/lib/server/helix-schema'
 import { writeGpSyncDebugLog } from '@/lib/server/debug-logger'
 import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, normalizeGpOscHost, sanitizeOscHandle, sendOscBuffersUdp } from '@/lib/server/gp-osc'
-import { clampGpBatchDelayMs, clampGpBatchSize, GP_OSC_MAX_BINDINGS, sanitizeGpOscBinding, type GpOscBinding, type GpOscPushMode, type GpOscSyncResponse } from '@/lib/gp-osc-types'
+// [hx-gp-osc-v5-3-port54344]
+import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_PORT, GP_OSC_MAX_BINDINGS, sanitizeGpOscBinding, type GpOscBinding, type GpOscPushMode, type GpOscSyncResponse } from '@/lib/gp-osc-types'
 
 export const runtime = 'nodejs'
 const MAX_BINDINGS = GP_OSC_MAX_BINDINGS
@@ -26,7 +27,7 @@ export async function POST(request: NextRequest) {
     }
 
     const rawHost = typeof body.host === 'string' && body.host.trim() ? body.host.trim() : '127.0.0.1'
-    const rawPort = typeof body.port === 'number' ? body.port : Number(body.port ?? 8000)
+    const rawPort = typeof body.port === 'number' ? body.port : Number(body.port ?? DEFAULT_GP_OSC_PORT)
     const port = Number.isInteger(rawPort) ? rawPort : Math.round(rawPort)
     if (!isAllowedGpOscHost(rawHost)) {
       return NextResponse.json({ ok: false, error: `Blocked OSC host "${rawHost}". Use 127.0.0.1, localhost, or a private LAN IPv4 address.` }, { status: 400 })

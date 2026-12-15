@@ -1,13 +1,16 @@
 // [hx-gp-osc-v5-1]
+// [hx-gp-osc-v5-3]
+// [hx-gp-osc-v5-3-port54344]
 // [hx-gp-osc-v5-2]
 'use client'
 
-import { type ChangeEvent, useRef, useState } from 'react'
+import { type ChangeEvent, useEffect, useRef, useState } from 'react'
 import type { DecodedPresetSummary } from '@/lib/types'
 import {
   buildGpOscBindingProfileJson,
   clampGpBatchDelayMs,
   clampGpBatchSize,
+  DEFAULT_GP_OSC_PORT,
   GP_OSC_MAX_BINDINGS,
   parseGpOscBindingProfileJson,
   type GpOscBinding,
@@ -43,6 +46,27 @@ export default function GpOscDrawer({
 }: GpOscDrawerProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [filterText, setFilterText] = useState('')
+  const [portDraft, setPortDraft] = useState<string>(() => String(settings.port))
+
+  useEffect(() => {
+    setPortDraft(String(settings.port))
+  }, [settings.port])
+
+  const commitPortDraft = (rawDraft: string) => {
+    const parsed = Math.round(Number(rawDraft))
+    const validPort =
+      Number.isFinite(parsed) && parsed >= 1024 && parsed <= 65535
+        ? parsed
+        : parsed > 65535
+          ? 65535
+          : parsed > 0 && parsed < 1024
+            ? 1024
+            : settings.port || DEFAULT_GP_OSC_PORT
+    setPortDraft(String(validPort))
+    if (validPort !== settings.port) {
+      onUpdateSettings({ ...settings, port: validPort })
+    }
+  }
 
   const blockOptions = summary.flows.flatMap((f) =>
     f.blocks
@@ -150,7 +174,29 @@ export default function GpOscDrawer({
         </label>
         <label className="space-y-1">
           <span className="text-[10px] text-fg-3">OSC Port</span>
-          <input type="number" min={1024} max={65535} value={settings.port} onChange={(e) => onUpdateSettings({ ...settings, port: Math.max(1024, Math.min(65535, Number(e.target.value) || 8000)) })} className="w-full rounded-lg border border-white/10 bg-surface-2 px-2 py-1 font-mono text-xs text-fg focus:border-emerald-400 focus:outline-none" />
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={5}
+            value={portDraft}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 5)
+              setPortDraft(digits)
+              const n = Number(digits)
+              if (Number.isInteger(n) && n >= 1024 && n <= 65535) {
+                onUpdateSettings({ ...settings, port: n })
+              }
+            }}
+            onBlur={() => commitPortDraft(portDraft)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                commitPortDraft(portDraft)
+              }
+            }}
+            placeholder={String(DEFAULT_GP_OSC_PORT)}
+            className="w-full rounded-lg border border-white/10 bg-surface-2 px-2 py-1 font-mono text-xs text-fg focus:border-emerald-400 focus:outline-none"
+          />
         </label>
         <label className="space-y-1">
           <span className="text-[10px] text-fg-3">Default Push Mode</span>
