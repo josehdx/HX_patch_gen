@@ -8,6 +8,10 @@ import {
   runChat,
   selectRelevantPlaybookGuidance,
   stripPresetContext,
+  // [hx-acoustic-sim-v5-6a]
+  buildAcousticSimSystemPromptDirective,
+  detectAcousticGuitarIntent,
+  setActiveAcousticAuditContext,
   SYSTEM_PROMPT_FULL,
 } from '@/lib/server/ai-tools'
 import {
@@ -314,6 +318,8 @@ export async function POST(request: NextRequest) {
   const rawUserPrompt = stripPresetContext(
     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
   )
+  setActiveAcousticAuditContext({ userText: rawUserPrompt, researchText: '' })
+  const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
 
   if (currentPresetSummary && cleanMessages.length > 0) {
     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
@@ -519,7 +525,7 @@ export async function POST(request: NextRequest) {
       onFallbackAttemptReset: () => {
         recordedTools.length = 0
       },
-      systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}`,
+      systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
       currentPresetDocument: currentPresetDocument ?? undefined,
       lockStructure: Boolean(lockStructure),
       targetVersion,

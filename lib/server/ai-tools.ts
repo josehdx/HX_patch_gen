@@ -71,9 +71,53 @@ import {
   serializeHspDocument,
   validateHspDocument,
 } from './helix-schema'
-import { encodeHspPreset, HighLevelPresetSpec, sanitizeHspFilename } from './hsp-encoder'
+// [hx-acoustic-sim-v5-6a]
+import {
+  encodeHspPreset as rawEncodeHspPreset,
+  HighLevelPresetSpec,
+  sanitizeHspFilename,
+} from './hsp-encoder'
 import { DecodedPresetSummary, decodeHspString } from './hsp-decoder'
-import { searchRigTone } from './tavily'
+import { searchRigTone as rawSearchRigTone } from './tavily'
+import {
+  appendAcousticResearchContext,
+  buildAcousticSimSystemPromptDirective,
+  detectAcousticGuitarIntent,
+  enforceAcousticSimOnPresetDocument,
+  enforceAcousticSimOnSpec,
+  getActiveAcousticAuditContext,
+  setActiveAcousticAuditContext,
+} from './acoustic-sim-guard'
+
+export {
+  buildAcousticSimSystemPromptDirective,
+  detectAcousticGuitarIntent,
+  enforceAcousticSimOnPresetDocument,
+  enforceAcousticSimOnSpec,
+  setActiveAcousticAuditContext,
+}
+
+function encodeHspPreset(spec: HighLevelPresetSpec, targetVersion?: string) {
+  const ctx = getActiveAcousticAuditContext()
+  const guardedSpec = enforceAcousticSimOnSpec(spec, {
+    targetVersion,
+    userText: ctx.userText,
+    researchText: ctx.researchText,
+  })
+  return rawEncodeHspPreset(guardedSpec, targetVersion)
+}
+
+async function searchRigTone(
+  ...args: Parameters<typeof rawSearchRigTone>
+): ReturnType<typeof rawSearchRigTone> {
+  const res = await rawSearchRigTone(...args)
+  try {
+    appendAcousticResearchContext(JSON.stringify(res))
+  } catch {
+    /* ignore serialization errors */
+  }
+  return res
+}
 
 export interface HspResult {
   filename: string
@@ -2614,6 +2658,64 @@ function sanitizeUnrequestedJoinHardPan(
 }
 
 export function applyModifyHelixTemplate(
+  input: Record<string, unknown>,
+  opts: ModifyHelixTemplateOptions,
+  onHspGenerated?: (hsp: HspResult) => void
+): Record<string, unknown> {
+  const ctx = getActiveAcousticAuditContext()
+  const effectiveUserText =
+    (opts.messages && opts.messages.length > 0
+      ? opts.messages
+          .filter((m) => m.role === 'user')
+          .slice(-2)
+          .map((m) => stripPresetContext(m.content))
+          .join('\n')
+      : stripPresetContext(opts.latestUserMessage ?? '')) || ctx.userText
+
+  let capturedHsp: HspResult | undefined
+  const res = applyModifyHelixTemplateCore(input, opts, (hsp) => {
+    capturedHsp = hsp
+  })
+
+  if (res && res.ok === true && capturedHsp) {
+    const doc = JSON.parse(capturedHsp.hspString.slice(8)) as HspDocument
+    const enforced = enforceAcousticSimOnPresetDocument(doc, {
+      lockStructure: Boolean(opts.lockStructure),
+      targetVersion: opts.targetVersion,
+      userText: effectiveUserText,
+      researchText: ctx.researchText,
+    })
+    if (enforced.applied) {
+      const nextHspString = serializeHspDocument(doc)
+      const redecoded = decodeHspString(nextHspString)
+      if (redecoded.ok && redecoded.summary && redecoded.document) {
+        capturedHsp = {
+          ...capturedHsp,
+          hspString: nextHspString,
+          summary: redecoded.summary,
+          document: redecoded.document,
+        }
+        const prevWarnings = Array.isArray(res.warnings) ? (res.warnings as string[]) : []
+        res.warnings = [...prevWarnings, ...enforced.warnings]
+        res.finalBlocks = redecoded.summary.flows.flatMap((f) =>
+          f.blocks.map((b) => ({
+            flowIndex: f.flowIndex,
+            blockKey: b.blockKey,
+            type: b.type,
+            path: b.path,
+            position: b.position,
+            enabled: b.enabled,
+            models: b.slots.map((s) => s.modelId),
+          }))
+        )
+      }
+    }
+    onHspGenerated?.(capturedHsp)
+  }
+  return res
+}
+
+function applyModifyHelixTemplateCore(
   input: Record<string, unknown>,
   opts: ModifyHelixTemplateOptions,
   onHspGenerated?: (hsp: HspResult) => void
@@ -11680,6 +11782,31 @@ export function isLocalDenseGridRequest(rawText: string, verifiedCount: number):
   )
 }
 
+// [hx-local-anti-loop-v5-6e]
+export function hasLocalRepetitionLoop(text: string): boolean {
+  if (!text || text.length < 320) return false
+  const lineCounts = new Map<string, number>()
+  for (const raw of text.split(/\r?\n/)) {
+    const norm = raw.trim().toLowerCase().replace(/\s+/g, ' ')
+    if (norm.length < 24) continue
+    const next = (lineCounts.get(norm) ?? 0) + 1
+    if (next >= 4) return true
+    lineCounts.set(norm, next)
+  }
+  const compact = text.toLowerCase().replace(/\s+/g, ' ')
+  if (compact.length >= 480) {
+    const tail = compact.slice(-1600)
+    const chunkCounts = new Map<string, number>()
+    for (let i = 0; i <= tail.length - 80; i += 20) {
+      const chunk = tail.slice(i, i + 80)
+      const next = (chunkCounts.get(chunk) ?? 0) + 1
+      if (next >= 4) return true
+      chunkCounts.set(chunk, next)
+    }
+  }
+  return false
+}
+
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const tools = getActiveToolDeclarations(opts).map((fn) => ({
     type: 'function' as const,
@@ -11767,9 +11894,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   let pendingClarification: Record<string, unknown> | undefined
   let endedOnEmptyAssistantTurn = false
   // [hx-local-toolchoice-rescue]
+  // [hx-local-save-tool-lock-v5-6d]
   let localTruncationRetried = false
   let localIncompletePresetRetried = false
   let localObjectToolChoiceSupported = true
+  let localPenaltiesSupported = true
+  let localForceSaveAfterLoop = false
+  let lastLocalSentTools = tools
   const localLoopStartMs = Date.now()
   const localMaxWallMs = Math.max(60_000, Number(process.env.HX_LOCAL_MAX_WALL_MS || 480_000))
 
@@ -11782,50 +11913,71 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     const targetLocalSaveToolName = activePresetDoc
       ? 'modify_helix_template'
       : 'generate_helix_preset'
-    const forceLocalSaveToolChoice =
+    const localSaveBudgetReached =
       opts.provider === 'local' &&
-      localObjectToolChoiceSupported &&
       !clarificationRequested &&
       !generatedHsp &&
       tools.some((t) => t.function.name === targetLocalSaveToolName) &&
       ((localDiscoveryCalls >= 7 && (localParamTurns >= 2 || localBlockedDiscoveryTurns >= 1)) ||
+        localParamTurns >= 2 ||
+        localForceSaveAfterLoop ||
         (hasPreSeededFastPath && turn >= 1) ||
         turn >= maxTurns - 2)
+    const forceLocalSaveToolChoice = localSaveBudgetReached && localObjectToolChoiceSupported
+    const saveOnlyTools = tools.filter((t) => t.function.name === targetLocalSaveToolName)
     if (forceLocalSaveToolChoice) {
       console.log(
         `[local-budget-guard] turn=${turn} forcing tool_choice=${targetLocalSaveToolName} (discoveryCalls=${localDiscoveryCalls}, blockedDiscoveryTurns=${localBlockedDiscoveryTurns}, paramTurns=${localParamTurns}, preSeeded=${preSeededPromptModelIds.length})`
+      )
+    } else if (localSaveBudgetReached && !localObjectToolChoiceSupported && saveOnlyTools.length === 1) {
+      console.log(
+        `[local-budget-guard] turn=${turn} restricting tools[] to [${targetLocalSaveToolName}] (discoveryCalls=${localDiscoveryCalls}, blockedDiscoveryTurns=${localBlockedDiscoveryTurns}, paramTurns=${localParamTurns}, preSeeded=${preSeededPromptModelIds.length})`
       )
     }
     const localMaxTokens = isDenseLocalGrid
       ? 6144
       : /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model)
-        ? 4096
+        ? 2560
         : opts.lockStructure && activePresetDoc
           ? 1024
           : 2048
-    const buildLocalOrOpenAiPayload = (allowObjectChoice: boolean): Record<string, unknown> => ({
-      model: opts.model,
-      ...(clarificationRequested
-        ? opts.provider === 'local'
-          ? { tools, stop: ['<tool_call>'] }
-          : { tools, tool_choice: 'none' }
-        : forceLocalSaveToolChoice && allowObjectChoice
+    const buildLocalOrOpenAiPayload = (allowObjectChoice: boolean): Record<string, unknown> => {
+      const restrictToSaveTool =
+        localSaveBudgetReached && !allowObjectChoice && saveOnlyTools.length === 1
+      const effectiveTools = restrictToSaveTool ? saveOnlyTools : tools
+      if (opts.provider === 'local') {
+        lastLocalSentTools = effectiveTools
+      }
+      return {
+        model: opts.model,
+        ...(clarificationRequested
+          ? opts.provider === 'local'
+            ? { tools: effectiveTools, stop: ['<tool_call>'] }
+            : { tools: effectiveTools, tool_choice: 'none' }
+          : forceLocalSaveToolChoice && allowObjectChoice
+            ? {
+                tools: effectiveTools,
+                tool_choice: {
+                  type: 'function',
+                  function: { name: targetLocalSaveToolName },
+                },
+              }
+            : { tools: effectiveTools }),
+        ...(opts.provider === 'local'
           ? {
-              tools,
-              tool_choice: {
-                type: 'function',
-                function: { name: targetLocalSaveToolName },
-              },
+              temperature: 0.3,
+              max_tokens: localMaxTokens,
+              ...(localPenaltiesSupported
+                ? {
+                    presence_penalty: 0.4,
+                    frequency_penalty: isDenseLocalGrid ? 0.05 : 0.15,
+                  }
+                : {}),
             }
-          : { tools }),
-      ...(opts.provider === 'local'
-        ? {
-            temperature: 0.3,
-            max_tokens: localMaxTokens,
-          }
-        : {}),
-      messages: conversation,
-    })
+          : {}),
+        messages: conversation,
+      }
+    }
 
     let res = await fetch(endpoint, {
       method: 'POST',
@@ -11833,27 +11985,56 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${opts.apiKey}`,
       },
-      body: JSON.stringify(buildLocalOrOpenAiPayload(true)),
+      body: JSON.stringify(buildLocalOrOpenAiPayload(localObjectToolChoiceSupported)),
       signal: AbortSignal.timeout(opts.provider === 'local' ? 180_000 : 90_000),
     })
 
-    if (!res.ok && opts.provider === 'local' && forceLocalSaveToolChoice && res.status === 400) {
+    if (
+      !res.ok &&
+      opts.provider === 'local' &&
+      res.status === 400 &&
+      (forceLocalSaveToolChoice || localPenaltiesSupported)
+    ) {
       const firstErrBody = await res.text()
-      if (/tool_choice|unsupported|invalid|does not support|string|expected/i.test(firstErrBody)) {
-        console.warn(
-          `[local-budget-guard] LM Studio rejected named tool_choice (${res.status}); disabling named tool_choice and retrying turn=${turn} cleanly.`
-        )
-        localObjectToolChoiceSupported = false
+      const rejectedToolChoice =
+        forceLocalSaveToolChoice &&
+        /tool_choice|unsupported|invalid|does not support|string|expected/i.test(firstErrBody)
+      const rejectedPenalties =
+        localPenaltiesSupported &&
+        /presence_penalty|frequency_penalty|repeat_penalty/i.test(firstErrBody)
+      if (rejectedToolChoice || rejectedPenalties) {
+        if (rejectedToolChoice) {
+          console.warn(
+            `[local-budget-guard] LM Studio rejected named tool_choice (${res.status}); disabling named tool_choice, restricting tools[] to [${targetLocalSaveToolName}], and retrying turn=${turn} cleanly.`
+          )
+          localObjectToolChoiceSupported = false
+        }
+        if (rejectedPenalties) {
+          console.warn(
+            `[local-budget-guard] LM Studio rejected sampling penalties (${res.status}); disabling presence/frequency penalties and retrying turn=${turn} cleanly.`
+          )
+          localPenaltiesSupported = false
+        }
         res = await fetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${opts.apiKey}`,
           },
-          body: JSON.stringify(buildLocalOrOpenAiPayload(false)),
+          body: JSON.stringify(
+            buildLocalOrOpenAiPayload(rejectedToolChoice ? false : localObjectToolChoiceSupported)
+          ),
           signal: AbortSignal.timeout(180_000),
         })
       } else {
+        if (
+          firstErrBody.toLowerCase().includes('does not support tools') ||
+          firstErrBody.toLowerCase().includes('tool')
+        ) {
+          throw new Error(
+            `Local model "${opts.model}" does not support tool calling (${res.status}). Select a tool-calling model such as Qwen 2.5/3 or Llama 3.1+ and ensure context length is at least 16k.`
+          )
+        }
         throw new Error(`Local LLM API error (${res.status}): ${firstErrBody}`)
       }
     }
@@ -11989,18 +12170,34 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     }
 
     if (toolCalls.length === 0) {
+      const rawAssistantText = typeof msg.content === 'string' ? msg.content : ''
+      const isLengthTruncated = data.choices?.[0]?.finish_reason === 'length'
+      const isRepetitionLoop =
+        opts.provider === 'local' && hasLocalRepetitionLoop(rawAssistantText)
+      const isStalledPlanningProse =
+        opts.provider === 'local' &&
+        !clarificationRequested &&
+        (localParamTurns > 0 || localDiscoveryCalls > 0) &&
+        /\b(?:signal chain plan|let me generate|now i will generate|let's try:\s*path|path 1a\s*=|path 2a\s*=)\b/i.test(
+          rawAssistantText
+        )
       if (
         opts.provider === 'local' &&
         !generatedHsp &&
-        data.choices?.[0]?.finish_reason === 'length' &&
-        !localTruncationRetried
+        !localTruncationRetried &&
+        (isLengthTruncated || isRepetitionLoop || isStalledPlanningProse)
       ) {
         localTruncationRetried = true
+        localForceSaveAfterLoop = true
+        finalText = ''
+        console.warn(
+          `[local-anti-loop] turn=${turn} detected ${isRepetitionLoop ? 'repetition loop' : isLengthTruncated ? 'length truncation' : 'stalled planning prose'} without tool call; locking save tool and retrying cleanly.`
+        )
         conversation.push({
           role: 'user',
           content: activePresetDoc
-            ? 'Your previous tool call was truncated due to length/repetition. Call modify_helix_template with ONLY the 1-6 blocks you are actually changing (OMIT slotIndex except 0 or 1 on dual-cab blocks, and NEVER repeat the same blockKey).'
-            : 'Your previous tool call was truncated due to length. Call generate_helix_preset with flows as a real JSON array of 1 or 2 flow objects (flows[0] = Path 1, flows[1] = Path 2; NEVER stringify flows and NEVER pass >2 flows), omitting unchanged default parameters.',
+            ? 'STOP writing planning prose or repeating options. Call modify_helix_template IMMEDIATELY with ONLY the 1-6 blocks you are changing (OMIT slotIndex except 0 or 1 on dual-cab blocks, and emit ZERO preceding prose).'
+            : 'STOP writing planning prose or debating serial vs parallel routing. Pick ONE clean single-path serial chain on Path 1A (unless parallel or W/D/W was explicitly requested) and call generate_helix_preset IMMEDIATELY with flows as a real JSON array of 1 or 2 flow objects and ZERO preceding text.',
         })
         continue
       }
@@ -12421,9 +12618,15 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           model: opts.model,
           ...(opts.provider === 'local'
             ? {
-                tools,
+                tools: lastLocalSentTools,
                 stop: ['<tool_call>'],
                 max_tokens: /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model) ? 1800 : 900,
+                ...(localPenaltiesSupported
+                  ? {
+                      presence_penalty: 0.35,
+                      frequency_penalty: 0.15,
+                    }
+                  : {}),
               }
             : { tools, tool_choice: 'none' }),
           messages: summaryMessages,

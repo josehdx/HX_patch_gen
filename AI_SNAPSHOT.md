@@ -1,9 +1,9 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.51, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.52, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
 - **Catalog Parameter Verification:** `758/764` verified models (99.2%)
-- **Compiler & Safety Guard Suite:** `11/11` active deterministic guards | `66` Stage 6 E2E `[PASS]` milestones | `36` Playbook recipes
+- **Compiler & Safety Guard Suite:** `11/11` active deterministic guards | `69` Stage 6 E2E `[PASS]` milestones | `36` Playbook recipes
 - **Cloud Loop Parity Check:** `inspectedModelIds` passed in Gemini/Claude = `True` | pre-save split retry gate in Gemini/Claude = `True`
 
 ### Blocks Readiness by Category
@@ -20,14 +20,13 @@
 ### Empirical Build Telemetry from Repo Logs (`logs/chat/runs` & `logs/replay/runs`)
 | Provider | Topology / Workflow | Runs | Save OK | Turn-1 Save | Replay Pass | Avg Heals | Avg Time |
 |---|---|---:|---:|---:|---:|---:|---:|
-| `cloud` | `template_unlocked` | 1 | 1/1 (100%) | 1/1 | n/a | 1.0 | 102.4s |
-| `cloud` | `wdw_3bus` | 2 | 1/2 (50%) | 0/2 | n/a | 23.0 | 105.8s |
-| `local` | `template_locked` | 4 | 1/4 (25%) | 1/4 | n/a | 0.0 | 98.6s |
+| `local` | `serial_dual_cab` | 1 | 1/1 (100%) | 1/1 | n/a | 2.0 | 129.3s |
 
 ## Git Status, Commits, Version & Redacted Env
 ```
 
 -- git log -n 8 --oneline --
+e237b42 sync
 f6d308b sync
 dafbcfb sync
 ac4ee78 sync
@@ -35,10 +34,9 @@ ac4ee78 sync
 f263613 sync
 aeed62f sync
 f4e66bb sync
-1d833f1 sync
 
 -- VERSION.txt --
-1.9.51
+1.9.52
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -50,7 +48,7 @@ DATABASE_URL=<SET>
 ```
   app/UpdateBanner.tsx                                           2198 bytes
   app/api/catalog-meta/route.ts                                   764 bytes
-  app/api/chat/route.ts                                         28385 bytes
+  app/api/chat/route.ts                                         28775 bytes
   app/api/convert/route.ts                                       2555 bytes
   app/api/decode/route.ts                                        2254 bytes
   app/api/gp-export-rackspace/route.ts                           3262 bytes
@@ -61,14 +59,15 @@ DATABASE_URL=<SET>
   app/components/GpOscDrawer.tsx                                20172 bytes
   app/components/HspImportControl.tsx                            3485 bytes
   app/components/SettingsModal.tsx                              16642 bytes
-  app/components/SignalChainCard.tsx                            42669 bytes
-  app/globals.css                                               11142 bytes
+  app/components/SignalChainCard.tsx                            43037 bytes
+  app/globals.css                                               11191 bytes
   app/layout.tsx                                                 1047 bytes
-  app/page.tsx                                                  39431 bytes
+  app/page.tsx                                                  42396 bytes
   lib/api.ts                                                     6210 bytes
   lib/gp-osc-types.ts                                           18001 bytes
   lib/preset-topology.ts                                        17618 bytes
-  lib/server/ai-tools.ts                                       548717 bytes
+  lib/server/acoustic-sim-guard.ts                              20924 bytes
+  lib/server/ai-tools.ts                                       556498 bytes
   lib/server/data/03_binary_blocks_filtered.txt                 29008 bytes
   lib/server/data/04_binary_registry_slice.txt                  23776 bytes
   lib/server/data/stadium-catalog.json                        1599815 bytes
@@ -92,20 +91,20 @@ DATABASE_URL=<SET>
   scripts/run-rock-suite.mjs                                    13256 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  364870 bytes
+  scripts/verify-helix-e2e.ts                                  383180 bytes
   docs/000_Like a Stone.hsp                                     62083 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10072 bytes
   docs/jinha_template_for_LM_studio                              7856 bytes
   docs/physics_layer_override_user_prompts.md                    3867 bytes
-  docs/preset_effect_couplings_and_recipes.md                   92705 bytes
+  docs/preset_effect_couplings_and_recipes.md                   94118 bytes
   docs/test-presets/01_Agoura_Rock_SinglePath.hsp               12548 bytes
   docs/test-presets/02_DualCab_Ambient_Stereo.hsp               13370 bytes
   docs/test-presets/03_Parallel_Split_Rig.hsp                   12891 bytes
 ```
 
 ## Core Route, Storage, Settings, Logger & Suite Runner
-### `app/api/chat/route.ts` (28385 bytes)
+### `app/api/chat/route.ts` (28775 bytes)
 ```ts
     1: import { NextRequest, NextResponse } from 'next/server'
     2: import {
@@ -117,597 +116,603 @@ DATABASE_URL=<SET>
     8:   runChat,
     9:   selectRelevantPlaybookGuidance,
    10:   stripPresetContext,
-   11:   SYSTEM_PROMPT_FULL,
-   12: } from '@/lib/server/ai-tools'
-   13: import {
-   14:   getAvailableVersions,
-   15:   getDefaultVersion,
-   16:   getModel,
-   17:   isLegacyPre350CabModelId,
-   18:   userMentionsIntroLicense,
-   19:   userRequestsSymmetricWhammyBar,
-   20:   userRequestsWdwTopology,
-   21: } from '@/lib/server/helix-catalog'
-   22: import { analyzePresetTopology } from '@/lib/preset-topology'
-   23: import {
-   24:   summarizeToolOutputForLog,
-   25:   writeChatDebugLog,
-   26:   type RecordedToolCall,
-   27: } from '@/lib/server/debug-logger'
-   28: import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
-   29: 
-   30: export const maxDuration = 300
-   31: 
-   32: const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+   11:   // [hx-acoustic-sim-v5-6a]
+   12:   buildAcousticSimSystemPromptDirective,
+   13:   detectAcousticGuitarIntent,
+   14:   setActiveAcousticAuditContext,
+   15:   SYSTEM_PROMPT_FULL,
+   16: } from '@/lib/server/ai-tools'
+   17: import {
+   18:   getAvailableVersions,
+   19:   getDefaultVersion,
+   20:   getModel,
+   21:   isLegacyPre350CabModelId,
+   22:   userMentionsIntroLicense,
+   23:   userRequestsSymmetricWhammyBar,
+   24:   userRequestsWdwTopology,
+   25: } from '@/lib/server/helix-catalog'
+   26: import { analyzePresetTopology } from '@/lib/preset-topology'
+   27: import {
+   28:   summarizeToolOutputForLog,
+   29:   writeChatDebugLog,
+   30:   type RecordedToolCall,
+   31: } from '@/lib/server/debug-logger'
+   32: import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
    33: 
-   34: function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
-   35:   const norm = (raw ?? '').trim().toLowerCase()
-   36:   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
-   37:     return norm
-   38:   }
-   39:   if (hasExplicitLocalUrl) {
-   40:     return 'local'
-   41:   }
-   42:   return 'gemini'
-   43: }
-   44: 
-   45: function normalizeLocalBaseUrl(raw?: string): string {
-   46:   const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
-   47:   const parsed = new URL(candidate)
-   48:   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-   49:     throw new Error('Local LLM URL must use http:// or https://')
-   50:   }
-   51:   if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
-   52:     throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
-   53:   }
-   54:   let base = parsed.toString().replace(/\/+$/, '')
-   55:   if (!base.endsWith('/v1')) base = `${base}/v1`
-   56:   return base
-   57: }
-   58: 
-   59: function resolveApiKey(provider: AiProvider, clientKey?: string): string {
-   60:   const trimmed = (clientKey ?? '').trim()
-   61:   if (provider === 'local') return trimmed || 'local-llm'
-   62:   if (trimmed) return trimmed
-   63:   if (provider === 'gemini') {
-   64:     return (
-   65:       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-   66:       process.env.GEMINI_API_KEY ||
-   67:       ''
-   68:     ).trim()
-   69:   }
-   70:   if (provider === 'anthropic') {
-   71:     return (process.env.ANTHROPIC_API_KEY || '').trim()
-   72:   }
-   73:   return (process.env.OPENAI_API_KEY || '').trim()
-   74: }
-   75: 
-   76: function resolveModel(provider: AiProvider, clientModel?: string): string {
-   77:   const trimmed = (clientModel ?? '').trim()
-   78:   if (provider === 'local') return trimmed || 'qwen3.5'
-   79:   const candidate =
-   80:     trimmed ||
-   81:     (provider === 'gemini'
-   82:       ? process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
-   83:       : provider === 'anthropic'
-   84:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
-   85:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
-   86:   const normalized = normalizeCloudModelForProvider(provider, candidate)
-   87:   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
-   88:     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
-   89:   }
-   90:   return normalized
-   91: }
-   92: 
-   93: // [hx-final-polish-s1-route-fallback]
-   94: async function resolveLiveLocalTarget(
-   95:   baseUrl: string,
-   96:   requestedModel: string
-   97: ): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
-   98:   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
-   99:     try {
-  100:       const res = await fetch(`${candidateBase}/models`, {
-  101:         method: 'GET',
-  102:         signal: AbortSignal.timeout(1500),
-  103:       })
-  104:       if (!res.ok) return null
-  105:       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
-  106:       if (!Array.isArray(data?.data)) return null
-  107:       // [hx-tier1-stage1-route]
-  108:       return data.data
-  109:         .filter((m) => {
-  110:           const id = String(m?.id ?? '').trim()
-  111:           const typ = String(m?.type ?? '').toLowerCase()
-  112:           return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
-  113:         })
-  114:         .map((m) => String(m?.id ?? '').trim())
-  115:     } catch {
-  116:       return null
-  117:     }
-  118:   }
-  119: 
-  120:   let activeBase = baseUrl
-  121:   let loaded = await probeModels(activeBase)
-  122:   if (!loaded || loaded.length === 0) {
-  123:     const candidates = [
-  124:       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
-  125:       'http://127.0.0.1:1234/v1',
-  126:       'http://127.0.0.1:1235/v1',
-  127:       'http://127.0.0.1:11434/v1',
-  128:     ].filter((u) => Boolean(u) && u !== activeBase)
-  129:     for (const alt of candidates) {
-  130:       const altModels = await probeModels(alt)
-  131:       if (altModels && altModels.length > 0) {
-  132:         activeBase = alt
-  133:         loaded = altModels
-  134:         break
-  135:       }
-  136:     }
-  137:   }
-  138: 
-  139:   if (!loaded || loaded.length === 0) {
-  140:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
+   34: export const maxDuration = 300
+   35: 
+   36: const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+   37: 
+   38: function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
+   39:   const norm = (raw ?? '').trim().toLowerCase()
+   40:   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
+   41:     return norm
+   42:   }
+   43:   if (hasExplicitLocalUrl) {
+   44:     return 'local'
+   45:   }
+   46:   return 'gemini'
+   47: }
+   48: 
+   49: function normalizeLocalBaseUrl(raw?: string): string {
+   50:   const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
+   51:   const parsed = new URL(candidate)
+   52:   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+   53:     throw new Error('Local LLM URL must use http:// or https://')
+   54:   }
+   55:   if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
+   56:     throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
+   57:   }
+   58:   let base = parsed.toString().replace(/\/+$/, '')
+   59:   if (!base.endsWith('/v1')) base = `${base}/v1`
+   60:   return base
+   61: }
+   62: 
+   63: function resolveApiKey(provider: AiProvider, clientKey?: string): string {
+   64:   const trimmed = (clientKey ?? '').trim()
+   65:   if (provider === 'local') return trimmed || 'local-llm'
+   66:   if (trimmed) return trimmed
+   67:   if (provider === 'gemini') {
+   68:     return (
+   69:       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+   70:       process.env.GEMINI_API_KEY ||
+   71:       ''
+   72:     ).trim()
+   73:   }
+   74:   if (provider === 'anthropic') {
+   75:     return (process.env.ANTHROPIC_API_KEY || '').trim()
+   76:   }
+   77:   return (process.env.OPENAI_API_KEY || '').trim()
+   78: }
+   79: 
+   80: function resolveModel(provider: AiProvider, clientModel?: string): string {
+   81:   const trimmed = (clientModel ?? '').trim()
+   82:   if (provider === 'local') return trimmed || 'qwen3.5'
+   83:   const candidate =
+   84:     trimmed ||
+   85:     (provider === 'gemini'
+   86:       ? process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+   87:       : provider === 'anthropic'
+   88:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
+   89:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
+   90:   const normalized = normalizeCloudModelForProvider(provider, candidate)
+   91:   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
+   92:     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
+   93:   }
+   94:   return normalized
+   95: }
+   96: 
+   97: // [hx-final-polish-s1-route-fallback]
+   98: async function resolveLiveLocalTarget(
+   99:   baseUrl: string,
+  100:   requestedModel: string
+  101: ): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
+  102:   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
+  103:     try {
+  104:       const res = await fetch(`${candidateBase}/models`, {
+  105:         method: 'GET',
+  106:         signal: AbortSignal.timeout(1500),
+  107:       })
+  108:       if (!res.ok) return null
+  109:       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
+  110:       if (!Array.isArray(data?.data)) return null
+  111:       // [hx-tier1-stage1-route]
+  112:       return data.data
+  113:         .filter((m) => {
+  114:           const id = String(m?.id ?? '').trim()
+  115:           const typ = String(m?.type ?? '').toLowerCase()
+  116:           return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
+  117:         })
+  118:         .map((m) => String(m?.id ?? '').trim())
+  119:     } catch {
+  120:       return null
+  121:     }
+  122:   }
+  123: 
+  124:   let activeBase = baseUrl
+  125:   let loaded = await probeModels(activeBase)
+  126:   if (!loaded || loaded.length === 0) {
+  127:     const candidates = [
+  128:       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
+  129:       'http://127.0.0.1:1234/v1',
+  130:       'http://127.0.0.1:1235/v1',
+  131:       'http://127.0.0.1:11434/v1',
+  132:     ].filter((u) => Boolean(u) && u !== activeBase)
+  133:     for (const alt of candidates) {
+  134:       const altModels = await probeModels(alt)
+  135:       if (altModels && altModels.length > 0) {
+  136:         activeBase = alt
+  137:         loaded = altModels
+  138:         break
+  139:       }
+  140:     }
   141:   }
-  142:   if (loaded.includes(requestedModel)) {
-  143:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
-  144:   }
-  145: 
-  146:   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
-  147:   const reqLow = requestedModel.toLowerCase()
-  148:   const reqNorm = norm(requestedModel)
-  149:   const matched = loaded.find((id) => {
-  150:     const idLow = id.toLowerCase()
-  151:     const idNorm = norm(id)
-  152:     if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
-  153:     if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
-  154:       return true
-  155:     }
-  156:     return false
-  157:   })
-  158:   if (matched) {
-  159:     return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
-  160:   }
-  161:   if (loaded.length === 1) {
-  162:     return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
-  163:   }
-  164:   return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
-  165: }
-  166: 
-  167: export async function POST(request: NextRequest) {
-  168:   console.log('[chat] request received')
-  169: 
-  170:   let body: Record<string, unknown>
-  171:   try {
-  172:     const parsedBody = await request.json()
-  173:     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
-  174:       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
-  175:     }
-  176:     body = parsedBody as Record<string, unknown>
-  177:   } catch {
-  178:     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
-  179:   }
-  180:   const {
-  181:     messages,
-  182:     currentPresetSummary: rawCurrentPresetSummary,
-  183:     currentPresetDocument,
-  184:     lockStructure,
-  185:     targetVersion: rawTargetVersion,
-  186:     aiConfig: rawAiConfig,
-  187:   } = body as Record<string, any>
-  188:   const aiConfig = {
-  189:     provider: rawAiConfig?.provider ?? body.provider,
-  190:     model: rawAiConfig?.model ?? body.model,
-  191:     apiKey: rawAiConfig?.apiKey ?? body.apiKey,
-  192:     tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
-  193:     localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
-  194:     webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
-  195:     searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
-  196:     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
-  197:     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
-  198:     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
-  199:   }
-  200:   const currentPresetSummary =
-  201:     rawCurrentPresetSummary ??
-  202:     (currentPresetDocument &&
-  203:     typeof currentPresetDocument === 'object' &&
-  204:     Array.isArray(currentPresetDocument.preset?.flow)
-  205:       ? (() => {
-  206:           const flows = (currentPresetDocument.preset.flow as Array<Record<string, Record<string, unknown>>>).map(
-  207:             (fl, flowIndex) => {
-  208:               const entries = Object.entries(fl ?? {})
-  209:                 .filter(([, blk]) => blk && typeof blk === 'object')
-  210:                 .map(([blockKey, blk]) => {
-  211:                   const rawSlots = Array.isArray(blk.slot)
-  212:                     ? (blk.slot as Array<Record<string, unknown>>)
-  213:                     : []
-  214:                   const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
-  215:                   const blkEnabled =
-  216:                     typeof enObj === 'boolean'
-  217:                       ? enObj
-  218:                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
-  219:                         ? enObj.value
-  220:                         : true
-  221:                   const blkType = String(blk.type ?? 'fx')
-  222:                   const rawTrails = (
-  223:                     blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
-  224:                   )?.params?.Trails?.value
-  225:                   return {
-  226:                     flowIndex,
-  227:                     blockKey,
-  228:                     type: blkType,
-  229:                     path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
-  230:                     position: Number(blk.position ?? 0),
-  231:                     enabled: blkEnabled,
-  232:                     ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
-  233:                     ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
-  234:                     ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
-  235:                     slots: rawSlots.map((s) => {
-  236:                       const modelId = String(s?.model ?? '')
-  237:                       const catalogEntry = getModel(modelId)
-  238:                       const resolvedCat =
-  239:                         catalogEntry?.category ??
-  240:                         (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
-  241:                           ? 'cab'
-  242:                           : blkType === 'amp'
-  243:                             ? 'amp'
-  244:                             : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
-  245:                               ? 'routing'
-  246:                               : 'unknown')
-  247:                       const rawParams =
-  248:                         s && typeof s.params === 'object' && s.params
-  249:                           ? (s.params as Record<string, unknown>)
-  250:                           : {}
-  251:                       const flatParams: Record<string, number | boolean | string> = {}
-  252:                       for (const [pk, pv] of Object.entries(rawParams)) {
-  253:                         const v =
-  254:                           pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
-  255:                             ? (pv as Record<string, unknown>).value
-  256:                             : pv
-  257:                         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
-  258:                           flatParams[pk] = v
-  259:                         }
-  260:                       }
-  261:                       return {
-  262:                         modelId,
-  263:                         category: resolvedCat,
-  264:                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
-  265:                         params: flatParams,
-  266:                       }
-  267:                     }),
-  268:                   }
-  269:                 })
-  270:                 .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
-  271:               return { flowIndex, blocks: entries }
-  272:             }
-  273:           )
-  274:           return {
-  275:             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
-  276:             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
-  277:             flows,
-  278:             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
-  279:           }
-  280:         })()
-  281:       : null)
-  282: 
-  283:   const availableVersions = getAvailableVersions()
-  284:   const defaultVersion = getDefaultVersion()
-  285:   const targetVersion =
-  286:     typeof rawTargetVersion === 'string' && availableVersions.includes(rawTargetVersion)
-  287:       ? rawTargetVersion
-  288:       : defaultVersion
-  289: 
-  290:   if (!Array.isArray(messages) || messages.length === 0) {
-  291:     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
-  292:   }
+  142: 
+  143:   if (!loaded || loaded.length === 0) {
+  144:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
+  145:   }
+  146:   if (loaded.includes(requestedModel)) {
+  147:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+  148:   }
+  149: 
+  150:   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
+  151:   const reqLow = requestedModel.toLowerCase()
+  152:   const reqNorm = norm(requestedModel)
+  153:   const matched = loaded.find((id) => {
+  154:     const idLow = id.toLowerCase()
+  155:     const idNorm = norm(id)
+  156:     if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
+  157:     if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
+  158:       return true
+  159:     }
+  160:     return false
+  161:   })
+  162:   if (matched) {
+  163:     return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
+  164:   }
+  165:   if (loaded.length === 1) {
+  166:     return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
+  167:   }
+  168:   return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+  169: }
+  170: 
+  171: export async function POST(request: NextRequest) {
+  172:   console.log('[chat] request received')
+  173: 
+  174:   let body: Record<string, unknown>
+  175:   try {
+  176:     const parsedBody = await request.json()
+  177:     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+  178:       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+  179:     }
+  180:     body = parsedBody as Record<string, unknown>
+  181:   } catch {
+  182:     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
+  183:   }
+  184:   const {
+  185:     messages,
+  186:     currentPresetSummary: rawCurrentPresetSummary,
+  187:     currentPresetDocument,
+  188:     lockStructure,
+  189:     targetVersion: rawTargetVersion,
+  190:     aiConfig: rawAiConfig,
+  191:   } = body as Record<string, any>
+  192:   const aiConfig = {
+  193:     provider: rawAiConfig?.provider ?? body.provider,
+  194:     model: rawAiConfig?.model ?? body.model,
+  195:     apiKey: rawAiConfig?.apiKey ?? body.apiKey,
+  196:     tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
+  197:     localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
+  198:     webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
+  199:     searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
+  200:     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
+  201:     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
+  202:     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
+  203:   }
+  204:   const currentPresetSummary =
+  205:     rawCurrentPresetSummary ??
+  206:     (currentPresetDocument &&
+  207:     typeof currentPresetDocument === 'object' &&
+  208:     Array.isArray(currentPresetDocument.preset?.flow)
+  209:       ? (() => {
+  210:           const flows = (currentPresetDocument.preset.flow as Array<Record<string, Record<string, unknown>>>).map(
+  211:             (fl, flowIndex) => {
+  212:               const entries = Object.entries(fl ?? {})
+  213:                 .filter(([, blk]) => blk && typeof blk === 'object')
+  214:                 .map(([blockKey, blk]) => {
+  215:                   const rawSlots = Array.isArray(blk.slot)
+  216:                     ? (blk.slot as Array<Record<string, unknown>>)
+  217:                     : []
+  218:                   const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
+  219:                   const blkEnabled =
+  220:                     typeof enObj === 'boolean'
+  221:                       ? enObj
+  222:                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
+  223:                         ? enObj.value
+  224:                         : true
+  225:                   const blkType = String(blk.type ?? 'fx')
+  226:                   const rawTrails = (
+  227:                     blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+  228:                   )?.params?.Trails?.value
+  229:                   return {
+  230:                     flowIndex,
+  231:                     blockKey,
+  232:                     type: blkType,
+  233:                     path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
+  234:                     position: Number(blk.position ?? 0),
+  235:                     enabled: blkEnabled,
+  236:                     ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
+  237:                     ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
+  238:                     ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
+  239:                     slots: rawSlots.map((s) => {
+  240:                       const modelId = String(s?.model ?? '')
+  241:                       const catalogEntry = getModel(modelId)
+  242:                       const resolvedCat =
+  243:                         catalogEntry?.category ??
+  244:                         (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
+  245:                           ? 'cab'
+  246:                           : blkType === 'amp'
+  247:                             ? 'amp'
+  248:                             : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
+  249:                               ? 'routing'
+  250:                               : 'unknown')
+  251:                       const rawParams =
+  252:                         s && typeof s.params === 'object' && s.params
+  253:                           ? (s.params as Record<string, unknown>)
+  254:                           : {}
+  255:                       const flatParams: Record<string, number | boolean | string> = {}
+  256:                       for (const [pk, pv] of Object.entries(rawParams)) {
+  257:                         const v =
+  258:                           pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
+  259:                             ? (pv as Record<string, unknown>).value
+  260:                             : pv
+  261:                         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
+  262:                           flatParams[pk] = v
+  263:                         }
+  264:                       }
+  265:                       return {
+  266:                         modelId,
+  267:                         category: resolvedCat,
+  268:                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
+  269:                         params: flatParams,
+  270:                       }
+  271:                     }),
+  272:                   }
+  273:                 })
+  274:                 .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
+  275:               return { flowIndex, blocks: entries }
+  276:             }
+  277:           )
+  278:           return {
+  279:             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
+  280:             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
+  281:             flows,
+  282:             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
+  283:           }
+  284:         })()
+  285:       : null)
+  286: 
+  287:   const availableVersions = getAvailableVersions()
+  288:   const defaultVersion = getDefaultVersion()
+  289:   const targetVersion =
+  290:     typeof rawTargetVersion === 'string' && availableVersions.includes(rawTargetVersion)
+  291:       ? rawTargetVersion
+  292:       : defaultVersion
   293: 
-  294:   const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
-  295:   for (const rawMsg of messages) {
-  296:     if (
-  297:       !rawMsg ||
-  298:       typeof rawMsg !== 'object' ||
-  299:       (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
-  300:       typeof rawMsg.content !== 'string'
-  301:     ) {
-  302:       return NextResponse.json(
-  303:         { error: 'Each message must have role ("user"|"assistant") and string content' },
-  304:         { status: 400 }
-  305:       )
-  306:     }
-  307:     cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
-  308:   }
-  309: 
-  310:   const provider = resolveProvider(
-  311:     aiConfig?.provider,
-  312:     Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
-  313:   )
-  314:   const rawUserPrompt = stripPresetContext(
-  315:     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
-  316:   )
-  317: 
-  318:   if (currentPresetSummary && cleanMessages.length > 0) {
-  319:     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
-  320:       currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
-  321:     }
-  322:     const lastIdx = cleanMessages.length - 1
-  323:     if (cleanMessages[lastIdx].role === 'user') {
-  324:       const resolvedClarification = resolveClarificationFollowUp(
-  325:         cleanMessages,
-  326:         currentPresetSummary
-  327:       )
-  328:       const recentUserText = cleanMessages
-  329:         .filter((m) => m.role === 'user')
-  330:         .slice(-2)
-  331:         .map((m) => stripPresetContext(m.content))
-  332:         .join('\n')
-  333:       const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
-  334: 
-  335:       const lockNote = lockStructure
-  336:         ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=4 models (never re-fetch models already inspected). Keep structure, models, input/output, split/join bypass, and stereo pan/balance intact; update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
-  337:         : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
-  338: 
-  339:       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
-  340:       let duplicateNote = ''
-  341:       if (duplicateGroups.length > 0) {
-  342:         const famSummary = duplicateGroups
-  343:           .map(
-  344:             (g) =>
-  345:               `${g.category}: ${g.blocks
-  346:                 .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
-  347:                 .join(', ')}`
-  348:           )
-  349:           .join(' | ')
-  350:         if (resolvedClarification) {
-  351:           const chosenDesc = resolvedClarification.selectedBlocks
-  352:             .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
-  353:             .join(', ')
-  354:           const pitchGuidance =
-  355:             resolvedClarification.category === 'pitch'
-  356:               ? wantsSymmetricWhammy
-  357:                 ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
-  358:                 : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
-  359:               : ''
-  360:           const priorCue = resolvedClarification.priorUserRequest
-  361:             ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
-  362:             : ''
-  363:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
-  364:         } else {
-  365:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
-  366:         }
-  367:       }
-  368: 
-  369:       const symmetricWhammyNote = wantsSymmetricWhammy
-  370:         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
-  371:         : ''
-  372: 
-  373:       const wantsWdw = userRequestsWdwTopology(recentUserText)
-  374:       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
-  375:       const f0SplitModel =
-  376:         currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
-  377:       const f0SplitHint =
-  378:         f0SplitModel === 'P35_AppDSPSplitAB'
-  379:           ? ' (plus Path 1 [flowIndex:0] Split A/B RouteTo if needed)'
-  380:           : ' (leave Path 1 [flowIndex:0] Split Y untouched—it already splits evenly and has no RouteTo param)'
-  381:       const wdwConversionNote = !wantsWdw
-  382:         ? ''
-  383:         : hasExistingWdwSkeleton
-  384:           ? `\n[W/D/W Conversion Requested]: Keep Path 1 (flowIndex:0) dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Path 2 (flowIndex:1) blocks${f0SplitHint}. On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).`
-  385:           : lockStructure
-  386:             ? `\n[Locked Topology Boundary]: Active preset uses "${currentPresetSummary.topology?.shortBadge ?? '1-Flow Serial'}" routing without a 2-flow, 3-bus W/D/W split skeleton. Converting it to Wet/Dry/Wet requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host outputs—DO NOT call modify_helix_template; tell the user directly to uncheck Lock Structure and re-send the request.`
-  387:             : '\n[Unlocked Topology Rebuild -> W/D/W]: Active preset lacks a 2-flow, 3-bus W/D/W skeleton and lockStructure=false. Call generate_helix_preset with topology: "wdw", carrying over the active preset\'s amp, cab, drives, and tempo to rebuild it into a 2-flow, 3-bus Kill-Dry W/D/W rig.'
-  388: 
-  389:       const serializedPresetContext =
-  390:         provider === 'local'
-  391:           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
-  392:           : JSON.stringify(currentPresetSummary)
-  393:       cleanMessages[lastIdx] = {
-  394:         ...cleanMessages[lastIdx],
-  395:         content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
-  396:       }
-  397:     }
-  398:   }
-  399:   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
-  400:   let model = resolveModel(provider, aiConfig?.model)
-  401:   const tavilyApiKey = (
-  402:     (aiConfig?.tavilyApiKey ?? '').trim() ||
-  403:     (process.env.TAVILY_API_KEY ?? '').trim()
-  404:   )
-  405:   const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
-  406:   const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
-  407: 
-  408:   let localBaseUrl: string | undefined
-  409:   if (provider === 'local') {
-  410:     try {
-  411:       localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
-  412:     } catch (err) {
-  413:       return NextResponse.json(
-  414:         { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
-  415:         { status: 400 }
-  416:       )
-  417:     }
-  418:     const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
-  419:     localBaseUrl = resolvedLocal.baseUrl
-  420:     model = resolvedLocal.model
-  421:   }
-  422: 
-  423:   if (!apiKey && provider !== 'local') {
-  424:     return NextResponse.json(
-  425:       {
-  426:         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
-  427:       },
-  428:       { status: 400 }
-  429:     )
-  430:   }
-  431: 
-  432:   console.log(
-  433:     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
-  434:   )
-  435: 
-  436:   const reqStartMs = Date.now()
-  437:   const recordedTools: RecordedToolCall[] = []
-  438:   const inputSummaryMeta = currentPresetSummary
-  439:     ? {
-  440:         name: String(currentPresetSummary.name ?? ''),
-  441:         tempo: Number(currentPresetSummary.tempo ?? 120),
-  442:         ...(currentPresetSummary.topology?.shortBadge
-  443:           ? { topology: String(currentPresetSummary.topology.shortBadge) }
-  444:           : {}),
-  445:       }
-  446:     : null
-  447: 
-  448:   const secondaryTargets: CloudFallbackTarget[] = []
-  449:   if (provider !== 'local' && aiConfig.enableFallback !== false) {
-  450:     if (Array.isArray(aiConfig.fallbackTargets)) {
-  451:       for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
-  452:         if (!ft || typeof ft !== 'object') continue
-  453:         const fp = resolveProvider(String(ft.provider ?? ''))
-  454:         const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
-  455:         const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
-  456:         if (fp === 'local') {
-  457:           try {
-  458:             const fbBase = normalizeLocalBaseUrl(
-  459:               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
-  460:             )
-  461:             const live = await resolveLiveLocalTarget(fbBase, fm)
-  462:             secondaryTargets.push({
-  463:               provider: 'local',
-  464:               model: live.model,
-  465:               apiKey: 'local-llm',
-  466:               localBaseUrl: live.baseUrl,
-  467:             })
-  468:           } catch {
-  469:             // ignore invalid local fallback URL
-  470:           }
-  471:         } else if (fk) {
-  472:           secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
-  473:         }
-  474:       }
-  475:     }
-  476:     for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
-  477:       if (altProv === provider) continue
-  478:       const envKey = resolveApiKey(altProv)
-  479:       if (envKey) {
-  480:         secondaryTargets.push({
-  481:           provider: altProv,
-  482:           model: resolveModel(altProv),
-  483:           apiKey: envKey,
-  484:         })
-  485:       }
-  486:     }
-  487:     if (aiConfig.allowLocalFallback === true) {
-  488:       try {
-  489:         const candLocalBase = normalizeLocalBaseUrl(
-  490:           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
-  491:         )
-  492:         const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
-  493:         if (live.hasLoadedModels) {
-  494:           secondaryTargets.push({
-  495:             provider: 'local',
-  496:             model: live.model,
-  497:             apiKey: 'local-llm',
-  498:             localBaseUrl: live.baseUrl,
-  499:           })
-  500:         }
-  501:       } catch {
-  502:         // ignore offline local fallback
-  503:       }
-  504:     }
-  505:   }
-  506: 
-  507:   try {
-  508:     const result = await runChat({
-  509:       messages: cleanMessages,
-  510:       provider,
-  511:       model,
-  512:       apiKey,
-  513:       tavilyApiKey,
-  514:       localBaseUrl,
-  515:       webSearchMode,
-  516:       searxngUrl,
-  517:       enableCloudFallback: aiConfig.enableFallback !== false,
-  518:       secondaryTargets,
-  519:       onFallbackAttemptReset: () => {
-  520:         recordedTools.length = 0
-  521:       },
-  522:       systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}`,
-  523:       currentPresetDocument: currentPresetDocument ?? undefined,
-  524:       lockStructure: Boolean(lockStructure),
-  525:       targetVersion,
-  526:       onToolExecuted: ({ name, input, output, durationMs }) => {
-  527:         const { ok, summary } = summarizeToolOutputForLog(name, output)
-  528:         recordedTools.push({
-  529:           seq: recordedTools.length + 1,
-  530:           name,
-  531:           input,
-  532:           durationMs,
-  533:           ok,
-  534:           outputSummary: summary,
-  535:         })
-  536:       },
-  537:     })
-  538: 
-  539:     const effectiveProvider = result.activeProvider ?? provider
-  540:     const effectiveModel = result.activeModel ?? model
-  541: 
-  542:     writeChatDebugLog({
-  543:       provider: effectiveProvider,
-  544:       model: effectiveModel,
-  545:       ...(result.fallbackUsed
-  546:         ? {
-  547:             requestedProvider: provider,
-  548:             requestedModel: model,
-  549:             fallbackUsed: true,
-  550:             fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
-  551:           }
-  552:         : {}),
-  553:       targetVersion,
-  554:       lockStructure: Boolean(lockStructure),
-  555:       webSearchMode,
-  556:       ...(localBaseUrl ? { localBaseUrl } : {}),
-  557:       ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
-  558:       userPrompt: rawUserPrompt,
-  559:       messageCount: cleanMessages.length,
-  560:       inputPresetSummary: inputSummaryMeta,
-  561:       inputPresetDocument: currentPresetDocument ?? null,
-  562:       toolCalls: recordedTools,
-  563:       outputPreset: result.hsp
-  564:         ? {
-  565:             filename: result.hsp.filename,
-  566:             name: result.hsp.summary.name,
-  567:             tempo: result.hsp.summary.tempo,
-  568:             ...(result.hsp.summary.topology?.shortBadge
-  569:               ? { topology: result.hsp.summary.topology.shortBadge }
-  570:               : {}),
-  571:             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
-  572:           }
-  573:         : null,
-  574:       assistantMessage: result.message,
-  575:       sourcesCount: result.sources?.length ?? 0,
-  576:       totalDurationMs: Date.now() - reqStartMs,
-  577:     })
-  578: 
-  579:     console.log('[chat] done')
-  580:     return NextResponse.json(result)
-  581:   } catch (err) {
-  582:     console.error('[chat] error:', err)
-  583:     const message = err instanceof Error ? err.message : 'Internal server error'
-  584:     writeChatDebugLog({
-  585:       provider,
-  586:       model,
-  587:       targetVersion,
-  588:       lockStructure: Boolean(lockStructure),
-  589:       webSearchMode,
-  590:       ...(localBaseUrl ? { localBaseUrl } : {}),
-  591:       userPrompt: rawUserPrompt,
-  592:       messageCount: cleanMessages.length,
-  593:       inputPresetSummary: inputSummaryMeta,
-  594:       inputPresetDocument: currentPresetDocument ?? null,
-  595:       toolCalls: recordedTools,
-  596:       error: message,
-  597:       totalDurationMs: Date.now() - reqStartMs,
-  598:     })
-  599:     return NextResponse.json({ error: message }, { status: 500 })
-  600:   }
-  601: }
+  294:   if (!Array.isArray(messages) || messages.length === 0) {
+  295:     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
+  296:   }
+  297: 
+  298:   const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
+  299:   for (const rawMsg of messages) {
+  300:     if (
+  301:       !rawMsg ||
+  302:       typeof rawMsg !== 'object' ||
+  303:       (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
+  304:       typeof rawMsg.content !== 'string'
+  305:     ) {
+  306:       return NextResponse.json(
+  307:         { error: 'Each message must have role ("user"|"assistant") and string content' },
+  308:         { status: 400 }
+  309:       )
+  310:     }
+  311:     cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
+  312:   }
+  313: 
+  314:   const provider = resolveProvider(
+  315:     aiConfig?.provider,
+  316:     Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
+  317:   )
+  318:   const rawUserPrompt = stripPresetContext(
+  319:     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  320:   )
+  321:   setActiveAcousticAuditContext({ userText: rawUserPrompt, researchText: '' })
+  322:   const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
+  323: 
+  324:   if (currentPresetSummary && cleanMessages.length > 0) {
+  325:     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
+  326:       currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
+  327:     }
+  328:     const lastIdx = cleanMessages.length - 1
+  329:     if (cleanMessages[lastIdx].role === 'user') {
+  330:       const resolvedClarification = resolveClarificationFollowUp(
+  331:         cleanMessages,
+  332:         currentPresetSummary
+  333:       )
+  334:       const recentUserText = cleanMessages
+  335:         .filter((m) => m.role === 'user')
+  336:         .slice(-2)
+  337:         .map((m) => stripPresetContext(m.content))
+  338:         .join('\n')
+  339:       const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
+  340: 
+  341:       const lockNote = lockStructure
+  342:         ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=4 models (never re-fetch models already inspected). Keep structure, models, input/output, split/join bypass, and stereo pan/balance intact; update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
+  343:         : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
+  344: 
+  345:       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
+  346:       let duplicateNote = ''
+  347:       if (duplicateGroups.length > 0) {
+  348:         const famSummary = duplicateGroups
+  349:           .map(
+  350:             (g) =>
+  351:               `${g.category}: ${g.blocks
+  352:                 .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
+  353:                 .join(', ')}`
+  354:           )
+  355:           .join(' | ')
+  356:         if (resolvedClarification) {
+  357:           const chosenDesc = resolvedClarification.selectedBlocks
+  358:             .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
+  359:             .join(', ')
+  360:           const pitchGuidance =
+  361:             resolvedClarification.category === 'pitch'
+  362:               ? wantsSymmetricWhammy
+  363:                 ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
+  364:                 : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
+  365:               : ''
+  366:           const priorCue = resolvedClarification.priorUserRequest
+  367:             ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
+  368:             : ''
+  369:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
+  370:         } else {
+  371:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
+  372:         }
+  373:       }
+  374: 
+  375:       const symmetricWhammyNote = wantsSymmetricWhammy
+  376:         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
+  377:         : ''
+  378: 
+  379:       const wantsWdw = userRequestsWdwTopology(recentUserText)
+  380:       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
+  381:       const f0SplitModel =
+  382:         currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
+  383:       const f0SplitHint =
+  384:         f0SplitModel === 'P35_AppDSPSplitAB'
+  385:           ? ' (plus Path 1 [flowIndex:0] Split A/B RouteTo if needed)'
+  386:           : ' (leave Path 1 [flowIndex:0] Split Y untouched—it already splits evenly and has no RouteTo param)'
+  387:       const wdwConversionNote = !wantsWdw
+  388:         ? ''
+  389:         : hasExistingWdwSkeleton
+  390:           ? `\n[W/D/W Conversion Requested]: Keep Path 1 (flowIndex:0) dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Path 2 (flowIndex:1) blocks${f0SplitHint}. On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).`
+  391:           : lockStructure
+  392:             ? `\n[Locked Topology Boundary]: Active preset uses "${currentPresetSummary.topology?.shortBadge ?? '1-Flow Serial'}" routing without a 2-flow, 3-bus W/D/W split skeleton. Converting it to Wet/Dry/Wet requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host outputs—DO NOT call modify_helix_template; tell the user directly to uncheck Lock Structure and re-send the request.`
+  393:             : '\n[Unlocked Topology Rebuild -> W/D/W]: Active preset lacks a 2-flow, 3-bus W/D/W skeleton and lockStructure=false. Call generate_helix_preset with topology: "wdw", carrying over the active preset\'s amp, cab, drives, and tempo to rebuild it into a 2-flow, 3-bus Kill-Dry W/D/W rig.'
+  394: 
+  395:       const serializedPresetContext =
+  396:         provider === 'local'
+  397:           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
+  398:           : JSON.stringify(currentPresetSummary)
+  399:       cleanMessages[lastIdx] = {
+  400:         ...cleanMessages[lastIdx],
+  401:         content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
+  402:       }
+  403:     }
+  404:   }
+  405:   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
+  406:   let model = resolveModel(provider, aiConfig?.model)
+  407:   const tavilyApiKey = (
+  408:     (aiConfig?.tavilyApiKey ?? '').trim() ||
+  409:     (process.env.TAVILY_API_KEY ?? '').trim()
+  410:   )
+  411:   const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
+  412:   const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
+  413: 
+  414:   let localBaseUrl: string | undefined
+  415:   if (provider === 'local') {
+  416:     try {
+  417:       localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
+  418:     } catch (err) {
+  419:       return NextResponse.json(
+  420:         { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
+  421:         { status: 400 }
+  422:       )
+  423:     }
+  424:     const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
+  425:     localBaseUrl = resolvedLocal.baseUrl
+  426:     model = resolvedLocal.model
+  427:   }
+  428: 
+  429:   if (!apiKey && provider !== 'local') {
+  430:     return NextResponse.json(
+  431:       {
+  432:         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
+  433:       },
+  434:       { status: 400 }
+  435:     )
+  436:   }
+  437: 
+  438:   console.log(
+  439:     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
+  440:   )
+  441: 
+  442:   const reqStartMs = Date.now()
+  443:   const recordedTools: RecordedToolCall[] = []
+  444:   const inputSummaryMeta = currentPresetSummary
+  445:     ? {
+  446:         name: String(currentPresetSummary.name ?? ''),
+  447:         tempo: Number(currentPresetSummary.tempo ?? 120),
+  448:         ...(currentPresetSummary.topology?.shortBadge
+  449:           ? { topology: String(currentPresetSummary.topology.shortBadge) }
+  450:           : {}),
+  451:       }
+  452:     : null
+  453: 
+  454:   const secondaryTargets: CloudFallbackTarget[] = []
+  455:   if (provider !== 'local' && aiConfig.enableFallback !== false) {
+  456:     if (Array.isArray(aiConfig.fallbackTargets)) {
+  457:       for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
+  458:         if (!ft || typeof ft !== 'object') continue
+  459:         const fp = resolveProvider(String(ft.provider ?? ''))
+  460:         const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
+  461:         const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
+  462:         if (fp === 'local') {
+  463:           try {
+  464:             const fbBase = normalizeLocalBaseUrl(
+  465:               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
+  466:             )
+  467:             const live = await resolveLiveLocalTarget(fbBase, fm)
+  468:             secondaryTargets.push({
+  469:               provider: 'local',
+  470:               model: live.model,
+  471:               apiKey: 'local-llm',
+  472:               localBaseUrl: live.baseUrl,
+  473:             })
+  474:           } catch {
+  475:             // ignore invalid local fallback URL
+  476:           }
+  477:         } else if (fk) {
+  478:           secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
+  479:         }
+  480:       }
+  481:     }
+  482:     for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
+  483:       if (altProv === provider) continue
+  484:       const envKey = resolveApiKey(altProv)
+  485:       if (envKey) {
+  486:         secondaryTargets.push({
+  487:           provider: altProv,
+  488:           model: resolveModel(altProv),
+  489:           apiKey: envKey,
+  490:         })
+  491:       }
+  492:     }
+  493:     if (aiConfig.allowLocalFallback === true) {
+  494:       try {
+  495:         const candLocalBase = normalizeLocalBaseUrl(
+  496:           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
+  497:         )
+  498:         const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
+  499:         if (live.hasLoadedModels) {
+  500:           secondaryTargets.push({
+  501:             provider: 'local',
+  502:             model: live.model,
+  503:             apiKey: 'local-llm',
+  504:             localBaseUrl: live.baseUrl,
+  505:           })
+  506:         }
+  507:       } catch {
+  508:         // ignore offline local fallback
+  509:       }
+  510:     }
+  511:   }
+  512: 
+  513:   try {
+  514:     const result = await runChat({
+  515:       messages: cleanMessages,
+  516:       provider,
+  517:       model,
+  518:       apiKey,
+  519:       tavilyApiKey,
+  520:       localBaseUrl,
+  521:       webSearchMode,
+  522:       searxngUrl,
+  523:       enableCloudFallback: aiConfig.enableFallback !== false,
+  524:       secondaryTargets,
+  525:       onFallbackAttemptReset: () => {
+  526:         recordedTools.length = 0
+  527:       },
+  528:       systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
+  529:       currentPresetDocument: currentPresetDocument ?? undefined,
+  530:       lockStructure: Boolean(lockStructure),
+  531:       targetVersion,
+  532:       onToolExecuted: ({ name, input, output, durationMs }) => {
+  533:         const { ok, summary } = summarizeToolOutputForLog(name, output)
+  534:         recordedTools.push({
+  535:           seq: recordedTools.length + 1,
+  536:           name,
+  537:           input,
+  538:           durationMs,
+  539:           ok,
+  540:           outputSummary: summary,
+  541:         })
+  542:       },
+  543:     })
+  544: 
+  545:     const effectiveProvider = result.activeProvider ?? provider
+  546:     const effectiveModel = result.activeModel ?? model
+  547: 
+  548:     writeChatDebugLog({
+  549:       provider: effectiveProvider,
+  550:       model: effectiveModel,
+  551:       ...(result.fallbackUsed
+  552:         ? {
+  553:             requestedProvider: provider,
+  554:             requestedModel: model,
+  555:             fallbackUsed: true,
+  556:             fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
+  557:           }
+  558:         : {}),
+  559:       targetVersion,
+  560:       lockStructure: Boolean(lockStructure),
+  561:       webSearchMode,
+  562:       ...(localBaseUrl ? { localBaseUrl } : {}),
+  563:       ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
+  564:       userPrompt: rawUserPrompt,
+  565:       messageCount: cleanMessages.length,
+  566:       inputPresetSummary: inputSummaryMeta,
+  567:       inputPresetDocument: currentPresetDocument ?? null,
+  568:       toolCalls: recordedTools,
+  569:       outputPreset: result.hsp
+  570:         ? {
+  571:             filename: result.hsp.filename,
+  572:             name: result.hsp.summary.name,
+  573:             tempo: result.hsp.summary.tempo,
+  574:             ...(result.hsp.summary.topology?.shortBadge
+  575:               ? { topology: result.hsp.summary.topology.shortBadge }
+  576:               : {}),
+  577:             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
+  578:           }
+  579:         : null,
+  580:       assistantMessage: result.message,
+  581:       sourcesCount: result.sources?.length ?? 0,
+  582:       totalDurationMs: Date.now() - reqStartMs,
+  583:     })
+  584: 
+  585:     console.log('[chat] done')
+  586:     return NextResponse.json(result)
+  587:   } catch (err) {
+  588:     console.error('[chat] error:', err)
+  589:     const message = err instanceof Error ? err.message : 'Internal server error'
+  590:     writeChatDebugLog({
+  591:       provider,
+  592:       model,
+  593:       targetVersion,
+  594:       lockStructure: Boolean(lockStructure),
+  595:       webSearchMode,
+  596:       ...(localBaseUrl ? { localBaseUrl } : {}),
+  597:       userPrompt: rawUserPrompt,
+  598:       messageCount: cleanMessages.length,
+  599:       inputPresetSummary: inputSummaryMeta,
+  600:       inputPresetDocument: currentPresetDocument ?? null,
+  601:       toolCalls: recordedTools,
+  602:       error: message,
+  603:       totalDurationMs: Date.now() - reqStartMs,
+  604:     })
+  605:     return NextResponse.json({ error: message }, { status: 500 })
+  606:   }
+  607: }
 ```
 
 ### `lib/types.ts` (1777 bytes)
@@ -2475,7 +2480,7 @@ DATABASE_URL=<SET>
   382: main();
 ```
 
-### `lib/server/ai-tools.ts` Slices (total 12779 lines)
+### `lib/server/ai-tools.ts` Slices (total 12982 lines)
 
 `[lib/server/ai-tools.ts lines 1..105]`
 ```ts
@@ -2552,1363 +2557,1363 @@ DATABASE_URL=<SET>
    71:   serializeHspDocument,
    72:   validateHspDocument,
    73: } from './helix-schema'
-   74: import { encodeHspPreset, HighLevelPresetSpec, sanitizeHspFilename } from './hsp-encoder'
-   75: import { DecodedPresetSummary, decodeHspString } from './hsp-decoder'
-   76: import { searchRigTone } from './tavily'
-   77: 
-   78: export interface HspResult {
-   79:   filename: string
-   80:   hspString: string
-   81:   summary: DecodedPresetSummary
-   82:   document?: HspDocument
-   83: }
-   84: 
-   85: export interface CloudFallbackEvent {
-   86:   fromProvider: AiProvider
-   87:   fromModel: string
-   88:   toProvider: AiProvider
-   89:   toModel: string
-   90:   reason: string
-   91:   statusCode?: number
-   92: }
-   93: 
-   94: export interface CloudFallbackTarget {
-   95:   provider: AiProvider
-   96:   model: string
-   97:   apiKey: string
-   98:   localBaseUrl?: string
-   99: }
-  100: 
-  101: export interface RunChatResult {
-  102:   message: string
-  103:   hsp?: HspResult
-  104:   sources?: { title: string; url: string }[]
-  105:   activeProvider?: AiProvider
+   74: // [hx-acoustic-sim-v5-6a]
+   75: import {
+   76:   encodeHspPreset as rawEncodeHspPreset,
+   77:   HighLevelPresetSpec,
+   78:   sanitizeHspFilename,
+   79: } from './hsp-encoder'
+   80: import { DecodedPresetSummary, decodeHspString } from './hsp-decoder'
+   81: import { searchRigTone as rawSearchRigTone } from './tavily'
+   82: import {
+   83:   appendAcousticResearchContext,
+   84:   buildAcousticSimSystemPromptDirective,
+   85:   detectAcousticGuitarIntent,
+   86:   enforceAcousticSimOnPresetDocument,
+   87:   enforceAcousticSimOnSpec,
+   88:   getActiveAcousticAuditContext,
+   89:   setActiveAcousticAuditContext,
+   90: } from './acoustic-sim-guard'
+   91: 
+   92: export {
+   93:   buildAcousticSimSystemPromptDirective,
+   94:   detectAcousticGuitarIntent,
+   95:   enforceAcousticSimOnPresetDocument,
+   96:   enforceAcousticSimOnSpec,
+   97:   setActiveAcousticAuditContext,
+   98: }
+   99: 
+  100: function encodeHspPreset(spec: HighLevelPresetSpec, targetVersion?: string) {
+  101:   const ctx = getActiveAcousticAuditContext()
+  102:   const guardedSpec = enforceAcousticSimOnSpec(spec, {
+  103:     targetVersion,
+  104:     userText: ctx.userText,
+  105:     researchText: ctx.researchText,
 ```
 
-`[lib/server/ai-tools.ts lines 930..1010]`
+`[lib/server/ai-tools.ts lines 974..1054]`
 ```ts
-  930:       const mentionsFbControl =
-  931:         /(?:always[-\s]*on|dry\s*kill|momentary|footswitch|on[-\s]*demand|silence\s*thresh|toggle\s+it|off\s+by\s+default)/i.test(
-  932:           lowerMsg
-  933:         ) &&
-  934:         /feedbacker|e[-\s]*bow/i.test(lowerMsg) &&
-  935:         (!hasAlwaysOnDryKill || /dry[-\s]*kill/i.test(lowerMsg))
-  936:       return !mentionsFbControl
-  937:     }
-  938:     return true
-  939:   })
-  940:   if (missingNotes.length === 0) return message
-  941:   const section = `\n\n### Performance & Triggering Notes\n${missingNotes.map((n) => `- ${n}`).join('\n')}`
-  942:   return `${message.trimEnd()}${section}`
-  943: }
-  944: 
-  945: export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
-  946: 
-  947: Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\` presets using the provided tools.
-  948: 
-  949: ## Platform Rules (Helix Stadium Native v1.4)
-  950: - **Hardware Compatibility & DSP**: Helix Stadium Native supports **Hardware Compatibility: Off** (lifts hardware DSP percentage limits on host CPU) and **Hardware Compatibility: On** (balances DSP across Path 1 and Path 2—placing pre-FX/Amp/Cab on Path 1 and post-FX on Path 2).
-  951: - **Exact 2-Path Coordinate Mapping (NEVER invent a 3rd "Flow 2")**: Helix Stadium Native has **ONLY 2 main signal paths**, each with an upper (A) and lower parallel (B) stereo 2-channel branch (up to **12** processing/Split/Merge slots at \`position: 1..12\` per sub-path; **24** blocks in a single Path 1A->1B serial chain; up to **48** total blocks in a 1A->1B->2A->2B super-serial chain):
-  952:   - **Path 1A** = \`flowIndex: 0, path: 0\` (block prefix \`0:bXX\`)
-  953:   - **Path 1B** = \`flowIndex: 0, path: 1\` (block prefix \`0:bXX\`)
-  954:   - **Path 2A** = \`flowIndex: 1, path: 0\` (block prefix \`1:bXX\`)
-  955:   - **Path 2B** = \`flowIndex: 1, path: 1\` (block prefix \`1:bXX\`)
-  956:   - When describing presets to the user, ALWAYS use official UI names (**Path 1A, Path 1B, Path 2A, Path 2B**) paired with exact JSON keys (\`0:bXX\` / \`1:bXX\`), and NEVER refer to \`flow[1]\` as a third flow.
-  957: - **Strict Parameter & Routing Ground Truth**: NEVER invent, guess, or estimate parameter names or numbers (e.g. Amp Gain/EQ, Cab Mic/Distance, Tremolo Speed/Depth, Reverb Decay/RoomSize) that are not explicitly present in \`[Active Helix Stadium Native Preset Context]\`. Report ONLY the exact values printed in the context. Likewise, ONLY report a Path 1B or Path 2B Input block if an explicit \`(input,Path 1B@0)\` or \`(input,Path 2B@0)\` entry appears in \`blocks\`—otherwise Path B branches directly from its \`Split\` block with no input node of its own.
-  958: - **DAW Host Insert Mode**: In Cubase, Pro Tools, and Logic Pro, inserting Stadium Native as **Mono>Mono** sums final output to mono regardless of stereo blocks; use **Mono>Stereo** or a stereo track to preserve stereo imaging.
-  959: - **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the parameter-verified catalog. Never invent model IDs.
-  960: 
-  961: ## Required Workflow
-  962: 1. **Research (optional)**: If the user asks for a specific artist, song, or album tone, optionally call \`search_rig_tone\` to verify their real-world amp, cab, and pedal chain.
-  963: 2. **Select Models**: Call \`list_helix_models\` or \`search_helix_models\` to find verified models:
-  964:    - Prefer \`Agoura_Amp*\` flagship models when fitting, or \`HD2_Amp*\` models.
-  965:    - Use \`HD2_CabMicIr_*WithPan\` for cabinets (single or dual-cab via \`dualCabSlot\`).
-  966:    - Use \`HD2_*\`, \`HX2_*\`, \`VIC_*\`, or \`L6SPB_*\` for dynamics, drives, EQs, modulations, delays, and reverbs. Copy exact model IDs verbatim from \`search_helix_models\`—never guess or swap prefixes (e.g. do not put \`VIC_\` on an \`HD2_\` model).
-  967: 3. **Inspect Parameters**: Call \`get_helix_model_params\` for your chosen model IDs so you know the exact parameter names, types (\`float\`/\`integer\`/\`boolean\`), and \`min\`/\`max\` ranges. Never guess parameter names or scales.
-  968: 4. **Generate Preset**: Call \`generate_helix_preset\` with the structured \`flows\` and parameters.
-  969: 
-  970: ## Signal-Chain Best Practices (Official v1.4 Mono/Stereo Rules)
-  971: - **Mono-Only Blocks (Collapse Preceding Stereo to Mono)**: All **Amp**, **Preamp**, **Poly** (e.g. \`L6SPB_PolyWham\`, \`VIC_DelayPolySustain\`), **Clone**, and any \`*Mono\` effect blocks are mono-only and collapse any preceding stereo signal on the same Path to mono. Keep pre-amp FX strictly \`*Mono\` (Wah / Pitch / Compressor / Overdrive / Fuzz) before an Amp/Preamp/Clone.
-  972: - **Legacy Subcategory Mono/Stereo Behavior**: Legacy Distortion, Dynamics, and Pitch/Synth models are **mono**; Legacy Modulation & Delay models **vary** (mono, stereo, or mono-in/stereo-out, and adjusting \`Mix\` can narrow the incoming stereo image); Legacy Filter and Reverb models are **stereo**.
-  973: - **Whammy Pitch Rules (\`L6SPB_PolyWham\` \`-36..+24\`, \`HD2_PitchPitchWhamMono\`/\`Stereo\` \`-24..+24\`, whole integers only, \`0\`=original pitch)**:
-  974:   - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
-  975:   - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
-  976: - **Amp (always mono)**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`.
-  977: - **Cab Routing, Cab IRs & Haas / Air-Delay Rules**:
-  978:   - **Single Cab (1 slot used)**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab or mono-summed chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (~80 Hz guitar / 30–45 Hz bass), \`HighCut\` (~8000–10000 Hz), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` to approximate acoustic air-path delay from \`Distance\`); place \`*Stereo\` FX **after** a Single Cab.
-  979:   - **Dual Cab & Mixed \`[Cab + Cab IR]\` Blocks (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), keep \`slot[0]\` \`Delay: 0\`, and optionally add \`8–22 ms\` Haas delay on \`slot[1]\` (\`0.008\`–\`0.022\` s). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)** to revert a Dual Cab to Single Cab.
-  980:   - **Cab IRs, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (processed internally at 2048-sample, 48 kHz, 32-bit float mono, with optional per-snapshot IR recall across up to 8 snapshots; \`.hir\` Marketplace files are unsupported). When blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin, set IR \`Polarity: true\` (\`Inverted\`). \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
-  981: - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
-  982:   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
-  983:   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
-  984:   - **Conditional Input Gate, Default Wah Bypass & Unity Cab Pairing**: Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
-  985:   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
-  986:   - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
-  987:     - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
-  988:     - Match instrument roles strictly: pair dedicated bass heads (\`Agua\`, \`Ampeg\`, \`SVT\`, \`SVBeast\`, \`TucknGo\`, \`CaliBass\`, \`Cali400\`, \`GCougar\`, \`DelSol\`, \`MandarinPlus200\`, \`WoodyBlue\`) with bass cabs (\`8x10SVTAV\`, \`4x10AmpegPro\`, \`4x10Garden\`, \`6x10CaliPower\`, \`1x15AmpegB15\`, \`1x12Epicenter\`, \`2x15Brute\`, keeping \`LowCut <= 45 Hz\`), and never put bass heads/cabs on electric guitar rigs unless explicitly named.
-  989:     - Never use \`HD2_Synth3NoteGenerator*\` or \`HD2_Synth4OSCGenerator*\` for guitar synth pads/swells—they are continuous free-running drone oscillators! Use guitar-tracked \`HD2_SynthSubtractiveStereo\`, \`HD2_FM4SynthString\`, or \`HX2_CompressorAutoSwell*\` + \`VIC_DelayPolySustain\` / shimmer reverb instead.
-  990:     - Always prefer built-in \`HD2_CabMicIr_*WithPan\` cabs over \`HX2_ImpulseResponseWithPan\` (which requires the user to load an external \`.wav\` IR file in the plugin) unless an external IR loader block was explicitly requested.
-  991:   - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
-  992:     - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
-  993:     - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
-  994:     - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` (\`<= 0.48\` on \`Cosmos Echo\`, which self-oscillates around 50%) unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab. On distorted rigs, place non-poly monophonic harmonizers (\`Twin Harmony\`, \`Simple Pitch\`, \`Dual Pitch\`) **after distortion (between Amp and Cab)** for clean tracking, and route any intentionally requested \`3 Note Generator\` / \`4 OSC Generator\` drone onto a **parallel Path B** branch (\`DryLevel: -60 dB\`).
-  995:   - **Never** place a \`*Mono\`, Poly, Preamp, Amp, or Clone block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
-  996: 
-  997: ## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
-  998: - **Set Preset \`tempo\` (BPM)**: When building or modifying a preset for a song, pass the song's recorded BPM in \`tempo\` (syncs global + snapshot tempos).
-  999: - **Tempo-Synced Delays & Modulation**: Prefer note sync (\`TempoSync1: true\` + \`SyncSelect1\`: \`6\`=1/4, \`8\`=1/8D dotted-eighth, \`9\`=1/8, \`12\`=1/16) so delays, tremolos, and rotary speeds lock to song BPM. On dual delays (\`HD2_DelayCrissCrossStereo\`), pan \`PanA: 0.0\` / \`PanB: 1.0\` with complementary subdivisions (e.g. \`SyncSelect1: 6\` + \`SyncSelect2: 8\`), or set \`TempoSync1: false\` when passing exact \`TimeA\`/\`TimeB\` in seconds (e.g. \`0.425\` for 425 ms). Filter repeats with \`LowCut\` (~80–150 Hz) and \`HighCut\` (~3500–5500 Hz). Note: \`VIC_DelayPolySustain\` is a freeze/pad sustain pedal, NOT a rhythmic echo delay—use an actual delay model (e.g. \`HD2_DelayCrissCrossStereo\`) for echo repeats.
- 1000: - **Reverb BPM Scaling (e.g. Dynamic Hall \`VIC_ReverbRotatingStereo\`)**: Reverbs have no \`TempoSync\` switch—scale \`Predelay\` and \`Decay\` in seconds from the song's quarter-note time (\`60 / BPM\`): use \`Predelay: 0.020–0.055\` s (20–55 ms) to separate dry pick attack from hall wash, shorter \`Decay\` (\`1.0–2.2\` s) on fast/tight rhythm tracks, and longer \`Decay\` (\`2.8–4.5\` s) on slow/ambient solos. Keep \`RoomSize\` static (\`0\`=10m, \`1\`=20m, \`2\`=30m; never automate), cut low mud via \`LowCut\` (~150–280 Hz) and negative \`BassBoost\` below \`BassFreq\`, and keep \`Trails: true\` for natural spillover.
- 1001: 
- 1002: ## Signal-Path Identification & Wet/Dry/Wet (W/D/W) Architecture
- 1003: - **Preset Topology Awareness**: Every active preset includes a deterministic \`topology\` summary (\`Single-Path Series\`, \`Parallel Split -> Join\`, \`Dual-Flow Series\`, \`2-Bus Wet/Dry\`, \`3-Bus Dry + Semi-Wet (Hybrid W/D/W)\`, or \`True Wet/Dry/Wet (3-Bus Kill-Dry)\`). Report it accurately whenever asked what signal path a preset uses.
- 1004: - **Generating New W/D/W Presets From Scratch**: Pass \`topology: "wdw"\` in \`generate_helix_preset\`. You can either provide a single core chain (\`[pre-amp *Mono FX, Amp, Cab, Stereo Delay, Stereo Reverb]\` — the encoder automatically builds Path 1A Dry [\`flowIndex: 0\`] + \`P35_AppDSPSplitAB\` -> Path 1B \`P35_OutputPath2A\` -> Path 2 [\`flowIndex: 1\`] \`C63_InputNone\` + \`P35_AppDSPSplitY\` Dual \`Mix: 1.0\` Kill-Dry Wet Buses on Path 2A & 2B) OR specify both \`flows\` explicitly.
- 1005: - **Converting an Existing Preset (e.g. \`000_Like a Stone\`) to True W/D/W**:
- 1006:   - If the preset already has a 2-path 3-bus split skeleton (Path 1 [\`flowIndex: 0\`] \`P35_AppDSPSplitY\` or \`P35_AppDSPSplitAB\` + Path 1B \`P35_OutputPath2A\`/\`2B\`/\`2A_B\` -> Path 2 [\`flowIndex: 1\`] parallel wet branches): use \`modify_helix_template\` to preserve Path 1's existing split (leave \`P35_AppDSPSplitY\` untouched at \`BalanceA/B: 0.5\`—it has NO \`RouteTo\` parameter—or keep \`P35_AppDSPSplitAB\` \`RouteTo: 0.5\`), enable BOTH Path 2 parallel wet branches (e.g. Path 2A \`1:b07\` Reverb AND Path 2B \`1:b14\` Stereo Delay), set \`Mix: 1.0\` (**100% Kill-Dry**) on both wet FX so zero dry signal leaks through Path 2, trim wet \`Level\`s (around \`-6 dB\`), and bypass pre-split Path 2A Tremolo/Rotary if pure un-chopped W/D/W ambience is desired. (When \`lockStructure=false\`, you may also pan Path 2A/2B \`C63_OutputHost\` buses \`pan: 0.0\` Left / \`1.0\` Right if L/C/R separation is requested, or route cross-path outputs to \`P35_OutputPath2A\`, \`P35_OutputPath2B\`, or \`P35_OutputPath2A_B\`.)
- 1007:   - If the active preset is a 1-path chain (or lacks a 3-bus W/D/W skeleton) and \`lockStructure=false\`: call \`generate_helix_preset\` with \`topology: "wdw"\` carrying over the active amp, cab, drives, and tempo.
- 1008:   - If the active preset lacks a 3-bus W/D/W skeleton (e.g. 1-path serial or Split->Merge) and \`lockStructure=true\`: do NOT fake W/D/W by setting \`Mix: 1.0\` on serial FX; explain that adding parallel splits, cross-path \`P35_OutputPath2A\` routing, and extra Host outputs requires unchecking **Lock Structure**.
- 1009: 
- 1010: ## Parallel Split, Merge & Official v1.4 Multi-Path Configurations
+  974:       const mentionsFbControl =
+  975:         /(?:always[-\s]*on|dry\s*kill|momentary|footswitch|on[-\s]*demand|silence\s*thresh|toggle\s+it|off\s+by\s+default)/i.test(
+  976:           lowerMsg
+  977:         ) &&
+  978:         /feedbacker|e[-\s]*bow/i.test(lowerMsg) &&
+  979:         (!hasAlwaysOnDryKill || /dry[-\s]*kill/i.test(lowerMsg))
+  980:       return !mentionsFbControl
+  981:     }
+  982:     return true
+  983:   })
+  984:   if (missingNotes.length === 0) return message
+  985:   const section = `\n\n### Performance & Triggering Notes\n${missingNotes.map((n) => `- ${n}`).join('\n')}`
+  986:   return `${message.trimEnd()}${section}`
+  987: }
+  988: 
+  989: export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
+  990: 
+  991: Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\` presets using the provided tools.
+  992: 
+  993: ## Platform Rules (Helix Stadium Native v1.4)
+  994: - **Hardware Compatibility & DSP**: Helix Stadium Native supports **Hardware Compatibility: Off** (lifts hardware DSP percentage limits on host CPU) and **Hardware Compatibility: On** (balances DSP across Path 1 and Path 2—placing pre-FX/Amp/Cab on Path 1 and post-FX on Path 2).
+  995: - **Exact 2-Path Coordinate Mapping (NEVER invent a 3rd "Flow 2")**: Helix Stadium Native has **ONLY 2 main signal paths**, each with an upper (A) and lower parallel (B) stereo 2-channel branch (up to **12** processing/Split/Merge slots at \`position: 1..12\` per sub-path; **24** blocks in a single Path 1A->1B serial chain; up to **48** total blocks in a 1A->1B->2A->2B super-serial chain):
+  996:   - **Path 1A** = \`flowIndex: 0, path: 0\` (block prefix \`0:bXX\`)
+  997:   - **Path 1B** = \`flowIndex: 0, path: 1\` (block prefix \`0:bXX\`)
+  998:   - **Path 2A** = \`flowIndex: 1, path: 0\` (block prefix \`1:bXX\`)
+  999:   - **Path 2B** = \`flowIndex: 1, path: 1\` (block prefix \`1:bXX\`)
+ 1000:   - When describing presets to the user, ALWAYS use official UI names (**Path 1A, Path 1B, Path 2A, Path 2B**) paired with exact JSON keys (\`0:bXX\` / \`1:bXX\`), and NEVER refer to \`flow[1]\` as a third flow.
+ 1001: - **Strict Parameter & Routing Ground Truth**: NEVER invent, guess, or estimate parameter names or numbers (e.g. Amp Gain/EQ, Cab Mic/Distance, Tremolo Speed/Depth, Reverb Decay/RoomSize) that are not explicitly present in \`[Active Helix Stadium Native Preset Context]\`. Report ONLY the exact values printed in the context. Likewise, ONLY report a Path 1B or Path 2B Input block if an explicit \`(input,Path 1B@0)\` or \`(input,Path 2B@0)\` entry appears in \`blocks\`—otherwise Path B branches directly from its \`Split\` block with no input node of its own.
+ 1002: - **DAW Host Insert Mode**: In Cubase, Pro Tools, and Logic Pro, inserting Stadium Native as **Mono>Mono** sums final output to mono regardless of stereo blocks; use **Mono>Stereo** or a stereo track to preserve stereo imaging.
+ 1003: - **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the parameter-verified catalog. Never invent model IDs.
+ 1004: 
+ 1005: ## Required Workflow
+ 1006: 1. **Research (optional)**: If the user asks for a specific artist, song, or album tone, optionally call \`search_rig_tone\` to verify their real-world amp, cab, and pedal chain.
+ 1007: 2. **Select Models**: Call \`list_helix_models\` or \`search_helix_models\` to find verified models:
+ 1008:    - Prefer \`Agoura_Amp*\` flagship models when fitting, or \`HD2_Amp*\` models.
+ 1009:    - Use \`HD2_CabMicIr_*WithPan\` for cabinets (single or dual-cab via \`dualCabSlot\`).
+ 1010:    - Use \`HD2_*\`, \`HX2_*\`, \`VIC_*\`, or \`L6SPB_*\` for dynamics, drives, EQs, modulations, delays, and reverbs. Copy exact model IDs verbatim from \`search_helix_models\`—never guess or swap prefixes (e.g. do not put \`VIC_\` on an \`HD2_\` model).
+ 1011: 3. **Inspect Parameters**: Call \`get_helix_model_params\` for your chosen model IDs so you know the exact parameter names, types (\`float\`/\`integer\`/\`boolean\`), and \`min\`/\`max\` ranges. Never guess parameter names or scales.
+ 1012: 4. **Generate Preset**: Call \`generate_helix_preset\` with the structured \`flows\` and parameters.
+ 1013: 
+ 1014: ## Signal-Chain Best Practices (Official v1.4 Mono/Stereo Rules)
+ 1015: - **Mono-Only Blocks (Collapse Preceding Stereo to Mono)**: All **Amp**, **Preamp**, **Poly** (e.g. \`L6SPB_PolyWham\`, \`VIC_DelayPolySustain\`), **Clone**, and any \`*Mono\` effect blocks are mono-only and collapse any preceding stereo signal on the same Path to mono. Keep pre-amp FX strictly \`*Mono\` (Wah / Pitch / Compressor / Overdrive / Fuzz) before an Amp/Preamp/Clone.
+ 1016: - **Legacy Subcategory Mono/Stereo Behavior**: Legacy Distortion, Dynamics, and Pitch/Synth models are **mono**; Legacy Modulation & Delay models **vary** (mono, stereo, or mono-in/stereo-out, and adjusting \`Mix\` can narrow the incoming stereo image); Legacy Filter and Reverb models are **stereo**.
+ 1017: - **Whammy Pitch Rules (\`L6SPB_PolyWham\` \`-36..+24\`, \`HD2_PitchPitchWhamMono\`/\`Stereo\` \`-24..+24\`, whole integers only, \`0\`=original pitch)**:
+ 1018:   - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
+ 1019:   - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
+ 1020: - **Amp (always mono)**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`.
+ 1021: - **Cab Routing, Cab IRs & Haas / Air-Delay Rules**:
+ 1022:   - **Single Cab (1 slot used)**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab or mono-summed chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (~80 Hz guitar / 30–45 Hz bass), \`HighCut\` (~8000–10000 Hz), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` to approximate acoustic air-path delay from \`Distance\`); place \`*Stereo\` FX **after** a Single Cab.
+ 1023:   - **Dual Cab & Mixed \`[Cab + Cab IR]\` Blocks (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), keep \`slot[0]\` \`Delay: 0\`, and optionally add \`8–22 ms\` Haas delay on \`slot[1]\` (\`0.008\`–\`0.022\` s). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)** to revert a Dual Cab to Single Cab.
+ 1024:   - **Cab IRs, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (processed internally at 2048-sample, 48 kHz, 32-bit float mono, with optional per-snapshot IR recall across up to 8 snapshots; \`.hir\` Marketplace files are unsupported). When blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin, set IR \`Polarity: true\` (\`Inverted\`). \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
+ 1025: - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
+ 1026:   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
+ 1027:   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
+ 1028:   - **Conditional Input Gate, Default Wah Bypass & Unity Cab Pairing**: Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
+ 1029:   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
+ 1030:   - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
+ 1031:     - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
+ 1032:     - Match instrument roles strictly: pair dedicated bass heads (\`Agua\`, \`Ampeg\`, \`SVT\`, \`SVBeast\`, \`TucknGo\`, \`CaliBass\`, \`Cali400\`, \`GCougar\`, \`DelSol\`, \`MandarinPlus200\`, \`WoodyBlue\`) with bass cabs (\`8x10SVTAV\`, \`4x10AmpegPro\`, \`4x10Garden\`, \`6x10CaliPower\`, \`1x15AmpegB15\`, \`1x12Epicenter\`, \`2x15Brute\`, keeping \`LowCut <= 45 Hz\`), and never put bass heads/cabs on electric guitar rigs unless explicitly named.
+ 1033:     - Never use \`HD2_Synth3NoteGenerator*\` or \`HD2_Synth4OSCGenerator*\` for guitar synth pads/swells—they are continuous free-running drone oscillators! Use guitar-tracked \`HD2_SynthSubtractiveStereo\`, \`HD2_FM4SynthString\`, or \`HX2_CompressorAutoSwell*\` + \`VIC_DelayPolySustain\` / shimmer reverb instead.
+ 1034:     - Always prefer built-in \`HD2_CabMicIr_*WithPan\` cabs over \`HX2_ImpulseResponseWithPan\` (which requires the user to load an external \`.wav\` IR file in the plugin) unless an external IR loader block was explicitly requested.
+ 1035:   - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
+ 1036:     - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
+ 1037:     - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
+ 1038:     - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` (\`<= 0.48\` on \`Cosmos Echo\`, which self-oscillates around 50%) unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab. On distorted rigs, place non-poly monophonic harmonizers (\`Twin Harmony\`, \`Simple Pitch\`, \`Dual Pitch\`) **after distortion (between Amp and Cab)** for clean tracking, and route any intentionally requested \`3 Note Generator\` / \`4 OSC Generator\` drone onto a **parallel Path B** branch (\`DryLevel: -60 dB\`).
+ 1039:   - **Never** place a \`*Mono\`, Poly, Preamp, Amp, or Clone block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
+ 1040: 
+ 1041: ## Song Tempo & Time-Based Effects (Delay, Modulation & Reverb)
+ 1042: - **Set Preset \`tempo\` (BPM)**: When building or modifying a preset for a song, pass the song's recorded BPM in \`tempo\` (syncs global + snapshot tempos).
+ 1043: - **Tempo-Synced Delays & Modulation**: Prefer note sync (\`TempoSync1: true\` + \`SyncSelect1\`: \`6\`=1/4, \`8\`=1/8D dotted-eighth, \`9\`=1/8, \`12\`=1/16) so delays, tremolos, and rotary speeds lock to song BPM. On dual delays (\`HD2_DelayCrissCrossStereo\`), pan \`PanA: 0.0\` / \`PanB: 1.0\` with complementary subdivisions (e.g. \`SyncSelect1: 6\` + \`SyncSelect2: 8\`), or set \`TempoSync1: false\` when passing exact \`TimeA\`/\`TimeB\` in seconds (e.g. \`0.425\` for 425 ms). Filter repeats with \`LowCut\` (~80–150 Hz) and \`HighCut\` (~3500–5500 Hz). Note: \`VIC_DelayPolySustain\` is a freeze/pad sustain pedal, NOT a rhythmic echo delay—use an actual delay model (e.g. \`HD2_DelayCrissCrossStereo\`) for echo repeats.
+ 1044: - **Reverb BPM Scaling (e.g. Dynamic Hall \`VIC_ReverbRotatingStereo\`)**: Reverbs have no \`TempoSync\` switch—scale \`Predelay\` and \`Decay\` in seconds from the song's quarter-note time (\`60 / BPM\`): use \`Predelay: 0.020–0.055\` s (20–55 ms) to separate dry pick attack from hall wash, shorter \`Decay\` (\`1.0–2.2\` s) on fast/tight rhythm tracks, and longer \`Decay\` (\`2.8–4.5\` s) on slow/ambient solos. Keep \`RoomSize\` static (\`0\`=10m, \`1\`=20m, \`2\`=30m; never automate), cut low mud via \`LowCut\` (~150–280 Hz) and negative \`BassBoost\` below \`BassFreq\`, and keep \`Trails: true\` for natural spillover.
+ 1045: 
+ 1046: ## Signal-Path Identification & Wet/Dry/Wet (W/D/W) Architecture
+ 1047: - **Preset Topology Awareness**: Every active preset includes a deterministic \`topology\` summary (\`Single-Path Series\`, \`Parallel Split -> Join\`, \`Dual-Flow Series\`, \`2-Bus Wet/Dry\`, \`3-Bus Dry + Semi-Wet (Hybrid W/D/W)\`, or \`True Wet/Dry/Wet (3-Bus Kill-Dry)\`). Report it accurately whenever asked what signal path a preset uses.
+ 1048: - **Generating New W/D/W Presets From Scratch**: Pass \`topology: "wdw"\` in \`generate_helix_preset\`. You can either provide a single core chain (\`[pre-amp *Mono FX, Amp, Cab, Stereo Delay, Stereo Reverb]\` — the encoder automatically builds Path 1A Dry [\`flowIndex: 0\`] + \`P35_AppDSPSplitAB\` -> Path 1B \`P35_OutputPath2A\` -> Path 2 [\`flowIndex: 1\`] \`C63_InputNone\` + \`P35_AppDSPSplitY\` Dual \`Mix: 1.0\` Kill-Dry Wet Buses on Path 2A & 2B) OR specify both \`flows\` explicitly.
+ 1049: - **Converting an Existing Preset (e.g. \`000_Like a Stone\`) to True W/D/W**:
+ 1050:   - If the preset already has a 2-path 3-bus split skeleton (Path 1 [\`flowIndex: 0\`] \`P35_AppDSPSplitY\` or \`P35_AppDSPSplitAB\` + Path 1B \`P35_OutputPath2A\`/\`2B\`/\`2A_B\` -> Path 2 [\`flowIndex: 1\`] parallel wet branches): use \`modify_helix_template\` to preserve Path 1's existing split (leave \`P35_AppDSPSplitY\` untouched at \`BalanceA/B: 0.5\`—it has NO \`RouteTo\` parameter—or keep \`P35_AppDSPSplitAB\` \`RouteTo: 0.5\`), enable BOTH Path 2 parallel wet branches (e.g. Path 2A \`1:b07\` Reverb AND Path 2B \`1:b14\` Stereo Delay), set \`Mix: 1.0\` (**100% Kill-Dry**) on both wet FX so zero dry signal leaks through Path 2, trim wet \`Level\`s (around \`-6 dB\`), and bypass pre-split Path 2A Tremolo/Rotary if pure un-chopped W/D/W ambience is desired. (When \`lockStructure=false\`, you may also pan Path 2A/2B \`C63_OutputHost\` buses \`pan: 0.0\` Left / \`1.0\` Right if L/C/R separation is requested, or route cross-path outputs to \`P35_OutputPath2A\`, \`P35_OutputPath2B\`, or \`P35_OutputPath2A_B\`.)
+ 1051:   - If the active preset is a 1-path chain (or lacks a 3-bus W/D/W skeleton) and \`lockStructure=false\`: call \`generate_helix_preset\` with \`topology: "wdw"\` carrying over the active amp, cab, drives, and tempo.
+ 1052:   - If the active preset lacks a 3-bus W/D/W skeleton (e.g. 1-path serial or Split->Merge) and \`lockStructure=true\`: do NOT fake W/D/W by setting \`Mix: 1.0\` on serial FX; explain that adding parallel splits, cross-path \`P35_OutputPath2A\` routing, and extra Host outputs requires unchecking **Lock Structure**.
+ 1053: 
+ 1054: ## Parallel Split, Merge & Official v1.4 Multi-Path Configurations
 ```
 
-`[lib/server/ai-tools.ts lines 5961..6041]`
+`[lib/server/ai-tools.ts lines 6063..6143]`
 ```ts
- 5961: }
- 5962: 
- 5963: /**
- 5964:  * Official v1.4 manual rule: Adding an Amp pairs a matching Cab block by default unless the user
- 5965:  * explicitly disables cab pairing ("no cab", "amp only", "external IR") or already placed a cab/IR.
- 5966:  * Also filters Intro-restricted categories when the user states they run Helix Stadium Native Intro.
- 5967:  */
- 5968: /**
- 5969:  * Stage 3A-3D Pre-Encode Enforcement:
- 5970:  * - 3A: Promotes stripped `HD2_Preamp*` blocks to full `HD2_Amp*` heads unless preamp-only was requested.
- 5971:  * - 3B: Enforces Guitar vs. Bass amp/cab role matching and preserves low-end bass cab LowCut (<= 45 Hz).
- 5972:  * - 3C: Replaces unrequested free-running `3 Note Generator` / `4 OSC Generator` drone synths with guitar-tracked synths.
- 5973:  * - 3D: Replaces unrequested empty `HX2_ImpulseResponseWithPan` IR blocks with built-in `HD2_CabMicIr_*WithPan` cabs
- 5974:  *       (or emits a `.wav` IR reminder warning when an external IR loader was explicitly requested).
- 5975:  */
- 5976: export function enforceStage3BlockReadinessOnFlows(
- 5977:   spec: HighLevelPresetSpec,
- 5978:   userIntentText: string,
- 5979:   targetVersion: string,
- 5980:   warnings: string[]
- 5981: ): void {
- 5982:   if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
- 5983: 
- 5984:   const allowPreampOnly = userExplicitlyRequestsPreampBlock(userIntentText)
- 5985:   const allowDroneOsc = userExplicitlyRequestsDroneGenerator(userIntentText)
- 5986:   const allowIrBlock = userExplicitlyRequestsIrBlock(userIntentText)
- 5987:   const instrumentRole = detectPresetInstrumentRole(userIntentText)
- 5988:   const userExplicitlySetHzCut = /\b(?:low\s*cut|high[-\s]*pass|hpf)\s*(?:at|to|:|=)?\s*\d+\s*hz\b/i.test(
- 5989:     userIntentText
- 5990:   )
- 5991:   const userNamedGuitarCabOnBass = /\b(?:4x12|2x12|1x12\s*(?:us|blue|cali|open|fullerton|grammatico)|greenback|brit\s*v30|uber\s*v30)\b/i.test(
- 5992:     userIntentText
- 5993:   )
- 5994:   const userNamedBassCabOnGuitar = /\b(?:8x10|1x15|6x10|4x10\s*(?:ampeg|garden)|svt|epifani|epicenter|calipower|2x15\s*brute)\b/i.test(
- 5995:     userIntentText
- 5996:   )
- 5997: 
- 5998:   for (const fl of spec.flows) {
- 5999:     if (!fl || !Array.isArray(fl.blocks)) continue
- 6000: 
- 6001:     // Pass 1: 3A (Preamp -> Full Amp), 3C (Free-running Drone -> Guitar-tracked Synth), & Guitar WoodyBlue fix
- 6002:     for (let i = 0; i < fl.blocks.length; i++) {
- 6003:       const blk = fl.blocks[i]
- 6004:       if (!blk || typeof blk.modelId !== 'string') continue
- 6005: 
- 6006:       if (!allowPreampOnly && isStrippedAmpPreampModel(blk.modelId)) {
- 6007:         const fullAmpId = resolveFullAmpHeadForPreamp(blk.modelId, targetVersion)
- 6008:         if (fullAmpId) {
- 6009:           warnings.push(
- 6010:             `Promoted stripped preamp "${blk.modelId}" to full amp head "${fullAmpId}" (specify "preamp block only" to omit power-amp modeling).`
- 6011:           )
- 6012:           blk.modelId = fullAmpId
- 6013:           blk.type = 'amp'
- 6014:         }
- 6015:       }
- 6016: 
- 6017:       if (
- 6018:         instrumentRole === 'guitar' &&
- 6019:         /^HD2_(?:Amp|Preamp)WoodyBlue$/i.test(blk.modelId) &&
- 6020:         !/\b(?:woody|acoustic\s*360)\b/i.test(userIntentText)
- 6021:       ) {
- 6022:         if (/\bacoustic\b/i.test(userIntentText)) {
- 6023:           warnings.push(
- 6024:             `Replaced Acoustic 360 bass amp "${blk.modelId}" with direct "L6SPB_AcousGtrSimStereo" for acoustic guitar.`
- 6025:           )
- 6026:           blk.modelId = 'L6SPB_AcousGtrSimStereo'
- 6027:           blk.type = 'fx'
- 6028:           blk.params = { Mode: 1, Body: 0.55, Top: 0.65, Shimmer: 0.35 }
- 6029:         } else {
- 6030:           warnings.push(
- 6031:             `Replaced Acoustic 360 bass amp "${blk.modelId}" with clean guitar amp "Agoura_AmpUSDoubleBlack".`
- 6032:           )
- 6033:           blk.modelId = 'Agoura_AmpUSDoubleBlack'
- 6034:           blk.type = 'amp'
- 6035:           blk.params = {}
- 6036:         }
- 6037:       }
- 6038: 
- 6039:       if (!allowDroneOsc && isFreeRunningOscillatorModel(blk.modelId)) {
- 6040:         const hasDownstreamAmp = fl.blocks
- 6041:           .slice(i + 1)
+ 6063: }
+ 6064: 
+ 6065: /**
+ 6066:  * Official v1.4 manual rule: Adding an Amp pairs a matching Cab block by default unless the user
+ 6067:  * explicitly disables cab pairing ("no cab", "amp only", "external IR") or already placed a cab/IR.
+ 6068:  * Also filters Intro-restricted categories when the user states they run Helix Stadium Native Intro.
+ 6069:  */
+ 6070: /**
+ 6071:  * Stage 3A-3D Pre-Encode Enforcement:
+ 6072:  * - 3A: Promotes stripped `HD2_Preamp*` blocks to full `HD2_Amp*` heads unless preamp-only was requested.
+ 6073:  * - 3B: Enforces Guitar vs. Bass amp/cab role matching and preserves low-end bass cab LowCut (<= 45 Hz).
+ 6074:  * - 3C: Replaces unrequested free-running `3 Note Generator` / `4 OSC Generator` drone synths with guitar-tracked synths.
+ 6075:  * - 3D: Replaces unrequested empty `HX2_ImpulseResponseWithPan` IR blocks with built-in `HD2_CabMicIr_*WithPan` cabs
+ 6076:  *       (or emits a `.wav` IR reminder warning when an external IR loader was explicitly requested).
+ 6077:  */
+ 6078: export function enforceStage3BlockReadinessOnFlows(
+ 6079:   spec: HighLevelPresetSpec,
+ 6080:   userIntentText: string,
+ 6081:   targetVersion: string,
+ 6082:   warnings: string[]
+ 6083: ): void {
+ 6084:   if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
+ 6085: 
+ 6086:   const allowPreampOnly = userExplicitlyRequestsPreampBlock(userIntentText)
+ 6087:   const allowDroneOsc = userExplicitlyRequestsDroneGenerator(userIntentText)
+ 6088:   const allowIrBlock = userExplicitlyRequestsIrBlock(userIntentText)
+ 6089:   const instrumentRole = detectPresetInstrumentRole(userIntentText)
+ 6090:   const userExplicitlySetHzCut = /\b(?:low\s*cut|high[-\s]*pass|hpf)\s*(?:at|to|:|=)?\s*\d+\s*hz\b/i.test(
+ 6091:     userIntentText
+ 6092:   )
+ 6093:   const userNamedGuitarCabOnBass = /\b(?:4x12|2x12|1x12\s*(?:us|blue|cali|open|fullerton|grammatico)|greenback|brit\s*v30|uber\s*v30)\b/i.test(
+ 6094:     userIntentText
+ 6095:   )
+ 6096:   const userNamedBassCabOnGuitar = /\b(?:8x10|1x15|6x10|4x10\s*(?:ampeg|garden)|svt|epifani|epicenter|calipower|2x15\s*brute)\b/i.test(
+ 6097:     userIntentText
+ 6098:   )
+ 6099: 
+ 6100:   for (const fl of spec.flows) {
+ 6101:     if (!fl || !Array.isArray(fl.blocks)) continue
+ 6102: 
+ 6103:     // Pass 1: 3A (Preamp -> Full Amp), 3C (Free-running Drone -> Guitar-tracked Synth), & Guitar WoodyBlue fix
+ 6104:     for (let i = 0; i < fl.blocks.length; i++) {
+ 6105:       const blk = fl.blocks[i]
+ 6106:       if (!blk || typeof blk.modelId !== 'string') continue
+ 6107: 
+ 6108:       if (!allowPreampOnly && isStrippedAmpPreampModel(blk.modelId)) {
+ 6109:         const fullAmpId = resolveFullAmpHeadForPreamp(blk.modelId, targetVersion)
+ 6110:         if (fullAmpId) {
+ 6111:           warnings.push(
+ 6112:             `Promoted stripped preamp "${blk.modelId}" to full amp head "${fullAmpId}" (specify "preamp block only" to omit power-amp modeling).`
+ 6113:           )
+ 6114:           blk.modelId = fullAmpId
+ 6115:           blk.type = 'amp'
+ 6116:         }
+ 6117:       }
+ 6118: 
+ 6119:       if (
+ 6120:         instrumentRole === 'guitar' &&
+ 6121:         /^HD2_(?:Amp|Preamp)WoodyBlue$/i.test(blk.modelId) &&
+ 6122:         !/\b(?:woody|acoustic\s*360)\b/i.test(userIntentText)
+ 6123:       ) {
+ 6124:         if (/\bacoustic\b/i.test(userIntentText)) {
+ 6125:           warnings.push(
+ 6126:             `Replaced Acoustic 360 bass amp "${blk.modelId}" with direct "L6SPB_AcousGtrSimStereo" for acoustic guitar.`
+ 6127:           )
+ 6128:           blk.modelId = 'L6SPB_AcousGtrSimStereo'
+ 6129:           blk.type = 'fx'
+ 6130:           blk.params = { Mode: 1, Body: 0.55, Top: 0.65, Shimmer: 0.35 }
+ 6131:         } else {
+ 6132:           warnings.push(
+ 6133:             `Replaced Acoustic 360 bass amp "${blk.modelId}" with clean guitar amp "Agoura_AmpUSDoubleBlack".`
+ 6134:           )
+ 6135:           blk.modelId = 'Agoura_AmpUSDoubleBlack'
+ 6136:           blk.type = 'amp'
+ 6137:           blk.params = {}
+ 6138:         }
+ 6139:       }
+ 6140: 
+ 6141:       if (!allowDroneOsc && isFreeRunningOscillatorModel(blk.modelId)) {
+ 6142:         const hasDownstreamAmp = fl.blocks
+ 6143:           .slice(i + 1)
 ```
 
-`[lib/server/ai-tools.ts lines 6203..6283]`
+`[lib/server/ai-tools.ts lines 6305..6385]`
 ```ts
- 6203:           const matchedGtrCab = resolveMatchingDefaultCabForAmp(primaryFlowAmpId!, targetVersion)
- 6204:           warnings.push(
- 6205:             `Replaced bass cab "${blk.modelId}" with matching guitar cab "${matchedGtrCab}" for guitar amp "${primaryFlowAmpId}".`
- 6206:           )
- 6207:           blk.modelId = matchedGtrCab
- 6208:         }
- 6209:         if (blk.dualCabSlot && isBassCabModel(blk.dualCabSlot.modelId)) {
- 6210:           const secondGtrAmpId = flowAmps[1]?.modelId ?? primaryFlowAmpId!
- 6211:           blk.dualCabSlot.modelId = resolveMatchingDefaultCabForAmp(secondGtrAmpId, targetVersion)
- 6212:         }
- 6213:       }
- 6214:     }
- 6215:   }
- 6216: }
- 6217: 
- 6218: export function ensureMatchingCabForGeneratedFlows(
- 6219:   spec: HighLevelPresetSpec,
- 6220:   userIntentText: string,
- 6221:   targetVersion: string,
- 6222:   warnings: string[]
- 6223: ): void {
- 6224:   if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
- 6225: 
- 6226:   if (userMentionsIntroLicense(userIntentText)) {
- 6227:     for (const fl of spec.flows) {
- 6228:       if (!fl || !Array.isArray(fl.blocks)) continue
- 6229:       const kept: typeof fl.blocks = []
- 6230:       for (const blk of fl.blocks) {
- 6231:         if (blk && typeof blk.modelId === 'string' && isModelRestrictedInIntroLicense(blk.modelId)) {
- 6232:           warnings.push(
- 6233:             `Omitted Intro-restricted model "${blk.modelId}" (Pitch/Synth, Wah/Filter, and Volume/Pan are unavailable in Helix Stadium Native Intro).`
- 6234:           )
- 6235:           continue
- 6236:         }
- 6237:         kept.push(blk)
- 6238:       }
- 6239:       fl.blocks = kept
- 6240:     }
- 6241:   }
- 6242: 
- 6243:   if (userExplicitlyRequestsNoCab(userIntentText)) return
- 6244: 
- 6245:   const isCabOrIrBlock = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]): boolean => {
- 6246:     if (!b || typeof b.modelId !== 'string') return false
- 6247:     if (b.type === 'cab' || b.type === 'ir') return true
- 6248:     const m = getModel(b.modelId)
- 6249:     if (m && (m.type === 'cab' || m.category === 'cab')) return true
- 6250:     return /cabmicir|impulseresponse/i.test(b.modelId)
- 6251:   }
- 6252: 
- 6253:   const isFullAmpHead = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]): boolean => {
- 6254:     if (!b || typeof b.modelId !== 'string') return false
- 6255:     if (/preamp/i.test(b.modelId)) return false
- 6256:     if (b.type === 'amp') return true
- 6257:     const m = getModel(b.modelId)
- 6258:     if (m && (m.type === 'amp' || m.category === 'amp')) return true
- 6259:     return /^(?:Agoura|HD2)_Amp/i.test(b.modelId)
- 6260:   }
- 6261: 
- 6262:   const presetAlreadyHasCab = spec.flows.some(
- 6263:     (fl) => fl && Array.isArray(fl.blocks) && fl.blocks.some(isCabOrIrBlock)
- 6264:   )
- 6265:   if (presetAlreadyHasCab) return
- 6266: 
- 6267:   for (const fl of spec.flows) {
- 6268:     if (!fl || !Array.isArray(fl.blocks) || fl.blocks.length >= 12) continue
- 6269:     const ampIndices: number[] = []
- 6270:     fl.blocks.forEach((b, idx) => {
- 6271:       if (isFullAmpHead(b)) ampIndices.push(idx)
- 6272:     })
- 6273:     if (ampIndices.length === 0) continue
- 6274: 
- 6275:     const joinIdx = fl.blocks.findIndex(
- 6276:       (b) =>
- 6277:         b &&
- 6278:         (b.type === 'join' ||
- 6279:           normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
- 6280:     )
- 6281:     if (ampIndices.length >= 2 && joinIdx > ampIndices[0]) {
- 6282:       const ampA = fl.blocks[ampIndices[0]]
- 6283:       const ampB = fl.blocks[ampIndices[1]]
-```
-
-`[lib/server/ai-tools.ts lines 6354..6434]`
-```ts
- 6354: }
- 6355: 
- 6356: /**
- 6357:  * Shared `generate_helix_preset` execution pipeline used by both live chat and offline replay
- 6358:  * (`scripts/replay-chat-log.ts`) so replay runs the exact same Join Level/Pan, Delay SyncSelect2,
- 6359:  * Whammy, Auto-Cab, and Intro-license guards as live generation.
- 6360:  */
- 6361: /**
- 6362:  * Stage 4B & 4D Tone-Safety Pre-Encode Enforcement:
- 6363:  * - 4B: Auto-engages `C63_InputHost` `noiseGate: true` (`threshold: -48 dB`) on modern high-gain rigs and
- 6364:  *       stages pre-amp overdrive tighteners (`Gain: 0.15`, `Level >= 0.75`, amp `Drive <= 0.75`) when maxed out.
- 6365:  * - 4D: Caps runaway delay `Feedback` (`> 0.88` -> `0.85`) unless self-oscillation is requested, removes or
- 6366:  *       populates empty raw-DI parallel branches across electric guitar Amps, and enforces `Mix: 1.0` kill-dry
- 6367:  *       on parallel Path B wet loops when Path A is a dry pass-through wire.
- 6368:  */
- 6369: export function enforceStage4ToneSafetyOnFlows(
- 6370:   spec: HighLevelPresetSpec,
- 6371:   userIntentText: string,
- 6372:   targetVersion: string,
- 6373:   warnings: string[]
- 6374: ): void {
- 6375:   if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
+ 6305:           const matchedGtrCab = resolveMatchingDefaultCabForAmp(primaryFlowAmpId!, targetVersion)
+ 6306:           warnings.push(
+ 6307:             `Replaced bass cab "${blk.modelId}" with matching guitar cab "${matchedGtrCab}" for guitar amp "${primaryFlowAmpId}".`
+ 6308:           )
+ 6309:           blk.modelId = matchedGtrCab
+ 6310:         }
+ 6311:         if (blk.dualCabSlot && isBassCabModel(blk.dualCabSlot.modelId)) {
+ 6312:           const secondGtrAmpId = flowAmps[1]?.modelId ?? primaryFlowAmpId!
+ 6313:           blk.dualCabSlot.modelId = resolveMatchingDefaultCabForAmp(secondGtrAmpId, targetVersion)
+ 6314:         }
+ 6315:       }
+ 6316:     }
+ 6317:   }
+ 6318: }
+ 6319: 
+ 6320: export function ensureMatchingCabForGeneratedFlows(
+ 6321:   spec: HighLevelPresetSpec,
+ 6322:   userIntentText: string,
+ 6323:   targetVersion: string,
+ 6324:   warnings: string[]
+ 6325: ): void {
+ 6326:   if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
+ 6327: 
+ 6328:   if (userMentionsIntroLicense(userIntentText)) {
+ 6329:     for (const fl of spec.flows) {
+ 6330:       if (!fl || !Array.isArray(fl.blocks)) continue
+ 6331:       const kept: typeof fl.blocks = []
+ 6332:       for (const blk of fl.blocks) {
+ 6333:         if (blk && typeof blk.modelId === 'string' && isModelRestrictedInIntroLicense(blk.modelId)) {
+ 6334:           warnings.push(
+ 6335:             `Omitted Intro-restricted model "${blk.modelId}" (Pitch/Synth, Wah/Filter, and Volume/Pan are unavailable in Helix Stadium Native Intro).`
+ 6336:           )
+ 6337:           continue
+ 6338:         }
+ 6339:         kept.push(blk)
+ 6340:       }
+ 6341:       fl.blocks = kept
+ 6342:     }
+ 6343:   }
+ 6344: 
+ 6345:   if (userExplicitlyRequestsNoCab(userIntentText)) return
+ 6346: 
+ 6347:   const isCabOrIrBlock = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]): boolean => {
+ 6348:     if (!b || typeof b.modelId !== 'string') return false
+ 6349:     if (b.type === 'cab' || b.type === 'ir') return true
+ 6350:     const m = getModel(b.modelId)
+ 6351:     if (m && (m.type === 'cab' || m.category === 'cab')) return true
+ 6352:     return /cabmicir|impulseresponse/i.test(b.modelId)
+ 6353:   }
+ 6354: 
+ 6355:   const isFullAmpHead = (b: HighLevelPresetSpec['flows'][number]['blocks'][number]): boolean => {
+ 6356:     if (!b || typeof b.modelId !== 'string') return false
+ 6357:     if (/preamp/i.test(b.modelId)) return false
+ 6358:     if (b.type === 'amp') return true
+ 6359:     const m = getModel(b.modelId)
+ 6360:     if (m && (m.type === 'amp' || m.category === 'amp')) return true
+ 6361:     return /^(?:Agoura|HD2)_Amp/i.test(b.modelId)
+ 6362:   }
+ 6363: 
+ 6364:   const presetAlreadyHasCab = spec.flows.some(
+ 6365:     (fl) => fl && Array.isArray(fl.blocks) && fl.blocks.some(isCabOrIrBlock)
+ 6366:   )
+ 6367:   if (presetAlreadyHasCab) return
+ 6368: 
+ 6369:   for (const fl of spec.flows) {
+ 6370:     if (!fl || !Array.isArray(fl.blocks) || fl.blocks.length >= 12) continue
+ 6371:     const ampIndices: number[] = []
+ 6372:     fl.blocks.forEach((b, idx) => {
+ 6373:       if (isFullAmpHead(b)) ampIndices.push(idx)
+ 6374:     })
+ 6375:     if (ampIndices.length === 0) continue
  6376: 
- 6377:   const toNormKnob = (raw: unknown): number | undefined => {
- 6378:     const n = typeof raw === 'number' ? raw : Number(raw)
- 6379:     if (!Number.isFinite(n) || n < 0) return undefined
- 6380:     if (n > 10 && n <= 100) return n / 100
- 6381:     if (n > 1 && n <= 10) return n / 10
- 6382:     return n
- 6383:   }
- 6384: 
- 6385:   const allowDelayOsc = userExplicitlyRequestsDelayOscillation(userIntentText)
- 6386:   const userDisabledGate =
- 6387:     /\b(?:no\s+(?:noise\s+)?gate|without\s+(?:a\s+)?(?:noise\s+)?gate|(?:noise\s+)?gate\s+(?:off|disabled|false))\b/i.test(
- 6388:       userIntentText
- 6389:     )
- 6390:   const userExplicitPedalGain =
- 6391:     /\b(?:scream(?:er)?|808|overdrive|ts[-\s]*[89]|boost|minotaur|horizon|pillars|plumes|sd[-\s]*1)\b[^.\n]{0,45}\b(?:gain|drive)\s*(?:at|to|:|=)\s*(?:0\.[4-9]|1(?:\.0)?\b|[4-9](?:\.\d)?\b|10\b|[4-9]\d%|100%)/i.test(
- 6392:       userIntentText
- 6393:     )
- 6394:   const userExplicitMaxAmpDrive =
- 6395:     /\b(?:amp|5150|panama|revv|rectif|diezel|benzin|ubersonic|omega|granophyre|vitriol|placater|slo|lead)\b[^.\n]{0,45}\b(?:gain|drive|pregain)\s*(?:at|to|:|=)\s*(?:0\.9\d*|1(?:\.0)?\b|9(?:\.\d)?\b|10\b|9\d%|100%)/i.test(
- 6396:       userIntentText
- 6397:     )
- 6398:   const instrumentRole = detectPresetInstrumentRole(userIntentText)
- 6399:   const wantsRawDi = /\b(?:dry\s+di|raw\s+di|direct\s+di|clean\s+di|unprocessed\s+dry)\b/i.test(
- 6400:     userIntentText
- 6401:   )
- 6402:   const wantsParallelClean =
- 6403:     /\b(?:parallel\s+clean|clean\s+(?:and|&|\+|with|in\s+parallel)\s+(?:dirty|high[-\s]*gain|distort|crunch|overdrive)|blend\s+(?:a\s+)?clean)\b/i.test(
- 6404:       userIntentText
- 6405:     )
- 6406:   const wantsPartialParallelMix =
- 6407:     /\b(?:path\s*b|parallel)\b[^.\n]{0,40}\bmix\s*(?:at|to|:|=)?\s*(?:[1-8]?\d%|0\.[1-8])/i.test(
- 6408:       userIntentText
- 6409:     )
- 6410: 
- 6411:   const wantsEbowGen = userRequestsEbowFeedback(userIntentText)
- 6412:   const wantsFbOnGen = userExplicitlyRequestsFeedbackerOn(userIntentText)
- 6413:   const wantsPolyOnGen = userExplicitlyRequestsPolySustainOn(userIntentText)
- 6414:   const wantsMaxFbGainGen =
- 6415:     /\b(?:max(?:imum)?\s+feedback|(?:feedback\s+)?gain\s*(?:at|to|:|=)\s*(?:1\.0\b|10\b|100%)|out\s+of\s+control)\b/i.test(
- 6416:       userIntentText
- 6417:     )
- 6418: 
- 6419:   spec.flows.forEach((fl, flowIdx) => {
- 6420:     if (!fl || !Array.isArray(fl.blocks)) return
- 6421: 
- 6422:     // Stage B Playbook Couplings on fresh generation:
- 6423:     // - VIC_DelayPolySustain: bypassed (OFF) by default with Trails=true unless explicitly requested ON
- 6424:     // - VIC_FeedbackSim: Always ON + DryCtrl=2 for EBow; OFF by default for on-demand feedback unless explicitly requested ON
- 6425:     // - HD2_AmpGSG100: ODDrive/ODLevel auto-enables ODSwitch=true
- 6426:     for (const blk of fl.blocks) {
- 6427:       if (!blk || typeof blk.modelId !== 'string') continue
- 6428:       if (blk.modelId === 'VIC_DelayPolySustain') {
- 6429:         const pp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
- 6430:         if (!wantsPolyOnGen) {
- 6431:           if (blk.enabled !== false) {
- 6432:             warnings.push(
- 6433:               'Loaded VIC_DelayPolySustain bypassed (OFF) by default so you can strike a note/chord first and manually engage freeze (deactivating fades out via Trails=true).'
- 6434:             )
+ 6377:     const joinIdx = fl.blocks.findIndex(
+ 6378:       (b) =>
+ 6379:         b &&
+ 6380:         (b.type === 'join' ||
+ 6381:           normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+ 6382:     )
+ 6383:     if (ampIndices.length >= 2 && joinIdx > ampIndices[0]) {
+ 6384:       const ampA = fl.blocks[ampIndices[0]]
+ 6385:       const ampB = fl.blocks[ampIndices[1]]
 ```
 
-`[lib/server/ai-tools.ts lines 7639..7719]`
+`[lib/server/ai-tools.ts lines 6456..6536]`
 ```ts
- 7639:       }
- 7640:     }
- 7641:   }
- 7642: }
- 7643: 
- 7644: /**
- 7645:  * Pre-save structural invariant check for 1-into-2 unmerged splits and multi-loop sequential
- 7646:  * Split -> Merge chains on local models. Returns a targeted retry error string when violated,
- 7647:  * or undefined when valid / not applicable (leaving single-loop Split -> Merge to Fix 3-canonical
- 7648:  * and W/D/W to the W/D/W compiler).
- 7649:  */
- 7650: /**
- 7651:  * Extracts the first top-level balanced `[...]` JSON array from a stringified LLM tool field,
- 7652:  * stripping trailing hallucinated key-value tokens after the array's closing `]` (Case 3 live trace).
- 7653:  */
- 7654: export function extractBalancedJsonArray(raw: unknown): unknown[] | undefined {
- 7655:   if (Array.isArray(raw)) return raw
- 7656:   if (typeof raw !== 'string') return undefined
- 7657:   let s = raw.trim()
- 7658:   const fence = s.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/i)
- 7659:   if (fence) s = fence[1].trim()
- 7660:   const start = s.indexOf('[')
- 7661:   if (start < 0) return undefined
- 7662: 
- 7663:   const out: string[] = []
- 7664:   const stack: Array<'[' | '{'> = []
- 7665:   let inStr = false
- 7666:   let esc = false
- 7667: 
- 7668:   for (let i = start; i < s.length; i++) {
- 7669:     const ch = s[i]
- 7670:     if (inStr) {
- 7671:       out.push(ch)
- 7672:       if (esc) {
- 7673:         esc = false
- 7674:       } else if (ch === '\\') {
- 7675:         esc = true
- 7676:       } else if (ch === '"') {
- 7677:         inStr = false
- 7678:       }
- 7679:       continue
- 7680:     }
- 7681:     if (ch === '"') {
- 7682:       inStr = true
- 7683:       out.push(ch)
- 7684:       continue
- 7685:     }
- 7686:     if (ch === '[' || ch === '{') {
- 7687:       stack.push(ch)
- 7688:       out.push(ch)
- 7689:       continue
- 7690:     }
- 7691:     if (ch === ']' || ch === '}') {
- 7692:       if (stack.length === 0) continue
- 7693:       const top = stack[stack.length - 1]
- 7694:       const expected = top === '[' ? ']' : '}'
- 7695:       if (ch === expected) {
- 7696:         // Heal premature top-level `], {` or `}}]}, {` mid-array so trailing bare blocks / sub-flows are never truncated
- 7697:         if (ch === ']' && stack.length === 1) {
- 7698:           const rest = s.slice(i + 1).replace(/^[\s\}]+/, '')
- 7699:           if (rest.startsWith(',') && rest.slice(1).trimStart().charCodeAt(0) === 123) {
- 7700:             continue
- 7701:           }
- 7702:         }
- 7703:         stack.pop()
- 7704:         out.push(ch)
- 7705:         if (stack.length === 0) {
- 7706:           try {
- 7707:             const parsed = JSON.parse(out.join(''))
- 7708:             if (Array.isArray(parsed)) return parsed
- 7709:           } catch {
- 7710:             return undefined
- 7711:           }
- 7712:           return undefined
- 7713:         }
- 7714:       } else {
- 7715:         // Stray extra `}` inside an array (e.g. `}}}, {"modelId":...}`) or stray `]` inside an object -> drop it
- 7716:         continue
- 7717:       }
- 7718:       continue
- 7719:     }
+ 6456: }
+ 6457: 
+ 6458: /**
+ 6459:  * Shared `generate_helix_preset` execution pipeline used by both live chat and offline replay
+ 6460:  * (`scripts/replay-chat-log.ts`) so replay runs the exact same Join Level/Pan, Delay SyncSelect2,
+ 6461:  * Whammy, Auto-Cab, and Intro-license guards as live generation.
+ 6462:  */
+ 6463: /**
+ 6464:  * Stage 4B & 4D Tone-Safety Pre-Encode Enforcement:
+ 6465:  * - 4B: Auto-engages `C63_InputHost` `noiseGate: true` (`threshold: -48 dB`) on modern high-gain rigs and
+ 6466:  *       stages pre-amp overdrive tighteners (`Gain: 0.15`, `Level >= 0.75`, amp `Drive <= 0.75`) when maxed out.
+ 6467:  * - 4D: Caps runaway delay `Feedback` (`> 0.88` -> `0.85`) unless self-oscillation is requested, removes or
+ 6468:  *       populates empty raw-DI parallel branches across electric guitar Amps, and enforces `Mix: 1.0` kill-dry
+ 6469:  *       on parallel Path B wet loops when Path A is a dry pass-through wire.
+ 6470:  */
+ 6471: export function enforceStage4ToneSafetyOnFlows(
+ 6472:   spec: HighLevelPresetSpec,
+ 6473:   userIntentText: string,
+ 6474:   targetVersion: string,
+ 6475:   warnings: string[]
+ 6476: ): void {
+ 6477:   if (!Array.isArray(spec.flows) || spec.flows.length === 0) return
+ 6478: 
+ 6479:   const toNormKnob = (raw: unknown): number | undefined => {
+ 6480:     const n = typeof raw === 'number' ? raw : Number(raw)
+ 6481:     if (!Number.isFinite(n) || n < 0) return undefined
+ 6482:     if (n > 10 && n <= 100) return n / 100
+ 6483:     if (n > 1 && n <= 10) return n / 10
+ 6484:     return n
+ 6485:   }
+ 6486: 
+ 6487:   const allowDelayOsc = userExplicitlyRequestsDelayOscillation(userIntentText)
+ 6488:   const userDisabledGate =
+ 6489:     /\b(?:no\s+(?:noise\s+)?gate|without\s+(?:a\s+)?(?:noise\s+)?gate|(?:noise\s+)?gate\s+(?:off|disabled|false))\b/i.test(
+ 6490:       userIntentText
+ 6491:     )
+ 6492:   const userExplicitPedalGain =
+ 6493:     /\b(?:scream(?:er)?|808|overdrive|ts[-\s]*[89]|boost|minotaur|horizon|pillars|plumes|sd[-\s]*1)\b[^.\n]{0,45}\b(?:gain|drive)\s*(?:at|to|:|=)\s*(?:0\.[4-9]|1(?:\.0)?\b|[4-9](?:\.\d)?\b|10\b|[4-9]\d%|100%)/i.test(
+ 6494:       userIntentText
+ 6495:     )
+ 6496:   const userExplicitMaxAmpDrive =
+ 6497:     /\b(?:amp|5150|panama|revv|rectif|diezel|benzin|ubersonic|omega|granophyre|vitriol|placater|slo|lead)\b[^.\n]{0,45}\b(?:gain|drive|pregain)\s*(?:at|to|:|=)\s*(?:0\.9\d*|1(?:\.0)?\b|9(?:\.\d)?\b|10\b|9\d%|100%)/i.test(
+ 6498:       userIntentText
+ 6499:     )
+ 6500:   const instrumentRole = detectPresetInstrumentRole(userIntentText)
+ 6501:   const wantsRawDi = /\b(?:dry\s+di|raw\s+di|direct\s+di|clean\s+di|unprocessed\s+dry)\b/i.test(
+ 6502:     userIntentText
+ 6503:   )
+ 6504:   const wantsParallelClean =
+ 6505:     /\b(?:parallel\s+clean|clean\s+(?:and|&|\+|with|in\s+parallel)\s+(?:dirty|high[-\s]*gain|distort|crunch|overdrive)|blend\s+(?:a\s+)?clean)\b/i.test(
+ 6506:       userIntentText
+ 6507:     )
+ 6508:   const wantsPartialParallelMix =
+ 6509:     /\b(?:path\s*b|parallel)\b[^.\n]{0,40}\bmix\s*(?:at|to|:|=)?\s*(?:[1-8]?\d%|0\.[1-8])/i.test(
+ 6510:       userIntentText
+ 6511:     )
+ 6512: 
+ 6513:   const wantsEbowGen = userRequestsEbowFeedback(userIntentText)
+ 6514:   const wantsFbOnGen = userExplicitlyRequestsFeedbackerOn(userIntentText)
+ 6515:   const wantsPolyOnGen = userExplicitlyRequestsPolySustainOn(userIntentText)
+ 6516:   const wantsMaxFbGainGen =
+ 6517:     /\b(?:max(?:imum)?\s+feedback|(?:feedback\s+)?gain\s*(?:at|to|:|=)\s*(?:1\.0\b|10\b|100%)|out\s+of\s+control)\b/i.test(
+ 6518:       userIntentText
+ 6519:     )
+ 6520: 
+ 6521:   spec.flows.forEach((fl, flowIdx) => {
+ 6522:     if (!fl || !Array.isArray(fl.blocks)) return
+ 6523: 
+ 6524:     // Stage B Playbook Couplings on fresh generation:
+ 6525:     // - VIC_DelayPolySustain: bypassed (OFF) by default with Trails=true unless explicitly requested ON
+ 6526:     // - VIC_FeedbackSim: Always ON + DryCtrl=2 for EBow; OFF by default for on-demand feedback unless explicitly requested ON
+ 6527:     // - HD2_AmpGSG100: ODDrive/ODLevel auto-enables ODSwitch=true
+ 6528:     for (const blk of fl.blocks) {
+ 6529:       if (!blk || typeof blk.modelId !== 'string') continue
+ 6530:       if (blk.modelId === 'VIC_DelayPolySustain') {
+ 6531:         const pp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+ 6532:         if (!wantsPolyOnGen) {
+ 6533:           if (blk.enabled !== false) {
+ 6534:             warnings.push(
+ 6535:               'Loaded VIC_DelayPolySustain bypassed (OFF) by default so you can strike a note/chord first and manually engage freeze (deactivating fades out via Trails=true).'
+ 6536:             )
 ```
 
-`[lib/server/ai-tools.ts lines 7837..7917]`
+`[lib/server/ai-tools.ts lines 7741..7821]`
 ```ts
- 7837:     flows.length === 2 &&
- 7838:     hasSplitOrJoin(flows[0]) &&
- 7839:     isCompanionBranchFor(flows[0], flows[1]) &&
- 7840:     getBlks(flows[1]).some((b) => {
- 7841:       const mid = normalizeRoutingModelAlias(String(b?.modelId ?? ''))
- 7842:       return !isEndpointMid(mid) && (b?.type === 'amp' || getModel(mid)?.category === 'amp')
- 7843:     })
- 7844:   ) {
- 7845:     const merged0 = mergePair(flows[0], flows[1])
- 7846:     if (/^P35_OutputPath2/i.test(String(merged0.outputModelId ?? ''))) merged0.outputModelId = 'C63_OutputHost'
- 7847:     return [merged0]
- 7848:   }
- 7849:   return flows
- 7850: }
- 7851: 
- 7852: export function compileDeterministicAdvancedSplits(
- 7853:   rawSpec: Record<string, unknown>,
- 7854:   userText: string,
- 7855:   opts?: { targetVersion?: string; inspectedModelIds?: string[] }
- 7856: ): string[] {
- 7857:   const warnings: string[] = []
- 7858:   if (!rawSpec || typeof rawSpec !== 'object') return warnings
- 7859:   if (!Array.isArray(rawSpec.flows)) {
- 7860:     const recovered = extractBalancedJsonArray(rawSpec.flows)
- 7861:     if (Array.isArray(recovered)) {
- 7862:       rawSpec.flows = recovered
- 7863:     }
- 7864:   }
- 7865:   if (Array.isArray(rawSpec.flows)) {
- 7866:     rawSpec.flows = coalesceParallelSubflows(rawSpec.flows)
- 7867:   }
- 7868:   const flows = rawSpec.flows
- 7869:   if (!Array.isArray(flows) || flows.length === 0) return warnings
- 7870:   const clean = stripPresetContext(userText || '').trim()
- 7871:   if (!clean) return warnings
- 7872: 
- 7873:   const targetVer = opts?.targetVersion ?? '1.3.3.1'
- 7874:   // [hx-audit-d3-1-to-5-v4-6]
- 7875:   const inspectedList = (Array.isArray(opts?.inspectedModelIds) ? opts!.inspectedModelIds! : []).map(
- 7876:     (id) => resolveCatalogModelId(id) ?? id
- 7877:   )
- 7878: 
- 7879:   const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
- 7880:   const isWdw =
- 7881:     topo === 'wdw' ||
- 7882:     /\b(?:w\/d\/w|wdw|wet\s*\/\s*dry\s*\/\s*wet|3[-\s]*bus\s+(?:kill[-\s]*dry|wet|wdw))\b/i.test(clean)
- 7883:   if (isWdw) return warnings
- 7884: 
- 7885:   const wantsMultiInputs =
- 7886:     /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
- 7887:       clean
- 7888:     )
- 7889:   if (wantsMultiInputs) return warnings
- 7890: 
- 7891:   const wantsSuperSerial =
- 7892:     /\b(?:24[-\s]*blocks?|48[-\s]*blocks?|super[-\s]*serial)\b/i.test(clean)
- 7893:   if (wantsSuperSerial) return warnings
- 7894: 
- 7895:   const isEndpointModel = (b: Record<string, unknown> | undefined): boolean => {
- 7896:     if (!b || typeof b !== 'object') return false
- 7897:     const mid = normalizeRoutingModelAlias(String(b.modelId ?? ''))
- 7898:     return /^(?:P35|C63)_(?:Output|Input)/i.test(mid)
- 7899:   }
- 7900:   const isSplitBlk = (b: Record<string, unknown> | undefined): boolean => {
- 7901:     if (!b || typeof b !== 'object') return false
- 7902:     if (String(b.type ?? '').toLowerCase() === 'split') return true
- 7903:     return normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')
- 7904:   }
- 7905:   const isJoinBlk = (b: Record<string, unknown> | undefined): boolean => {
- 7906:     if (!b || typeof b !== 'object') return false
- 7907:     if (String(b.type ?? '').toLowerCase() === 'join') return true
- 7908:     return normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'
- 7909:   }
- 7910:   const getBlkCat = (b: Record<string, unknown> | undefined): string => {
- 7911:     if (!b || typeof b !== 'object') return ''
- 7912:     return String(getModel(String(b.modelId ?? ''))?.category ?? b.type ?? '').toLowerCase()
- 7913:   }
- 7914:   const isAmpBlk = (b: Record<string, unknown> | undefined): boolean =>
- 7915:     Boolean(b && (String(b.type ?? '').toLowerCase() === 'amp' || getBlkCat(b) === 'amp'))
- 7916:   const isCabBlk = (b: Record<string, unknown> | undefined): boolean =>
- 7917:     Boolean(b && (String(b.type ?? '').toLowerCase() === 'cab' || getBlkCat(b) === 'cab'))
+ 7741:       }
+ 7742:     }
+ 7743:   }
+ 7744: }
+ 7745: 
+ 7746: /**
+ 7747:  * Pre-save structural invariant check for 1-into-2 unmerged splits and multi-loop sequential
+ 7748:  * Split -> Merge chains on local models. Returns a targeted retry error string when violated,
+ 7749:  * or undefined when valid / not applicable (leaving single-loop Split -> Merge to Fix 3-canonical
+ 7750:  * and W/D/W to the W/D/W compiler).
+ 7751:  */
+ 7752: /**
+ 7753:  * Extracts the first top-level balanced `[...]` JSON array from a stringified LLM tool field,
+ 7754:  * stripping trailing hallucinated key-value tokens after the array's closing `]` (Case 3 live trace).
+ 7755:  */
+ 7756: export function extractBalancedJsonArray(raw: unknown): unknown[] | undefined {
+ 7757:   if (Array.isArray(raw)) return raw
+ 7758:   if (typeof raw !== 'string') return undefined
+ 7759:   let s = raw.trim()
+ 7760:   const fence = s.match(/^```(?:json)?\s*\n?([\s\S]*?)\n?\s*```$/i)
+ 7761:   if (fence) s = fence[1].trim()
+ 7762:   const start = s.indexOf('[')
+ 7763:   if (start < 0) return undefined
+ 7764: 
+ 7765:   const out: string[] = []
+ 7766:   const stack: Array<'[' | '{'> = []
+ 7767:   let inStr = false
+ 7768:   let esc = false
+ 7769: 
+ 7770:   for (let i = start; i < s.length; i++) {
+ 7771:     const ch = s[i]
+ 7772:     if (inStr) {
+ 7773:       out.push(ch)
+ 7774:       if (esc) {
+ 7775:         esc = false
+ 7776:       } else if (ch === '\\') {
+ 7777:         esc = true
+ 7778:       } else if (ch === '"') {
+ 7779:         inStr = false
+ 7780:       }
+ 7781:       continue
+ 7782:     }
+ 7783:     if (ch === '"') {
+ 7784:       inStr = true
+ 7785:       out.push(ch)
+ 7786:       continue
+ 7787:     }
+ 7788:     if (ch === '[' || ch === '{') {
+ 7789:       stack.push(ch)
+ 7790:       out.push(ch)
+ 7791:       continue
+ 7792:     }
+ 7793:     if (ch === ']' || ch === '}') {
+ 7794:       if (stack.length === 0) continue
+ 7795:       const top = stack[stack.length - 1]
+ 7796:       const expected = top === '[' ? ']' : '}'
+ 7797:       if (ch === expected) {
+ 7798:         // Heal premature top-level `], {` or `}}]}, {` mid-array so trailing bare blocks / sub-flows are never truncated
+ 7799:         if (ch === ']' && stack.length === 1) {
+ 7800:           const rest = s.slice(i + 1).replace(/^[\s\}]+/, '')
+ 7801:           if (rest.startsWith(',') && rest.slice(1).trimStart().charCodeAt(0) === 123) {
+ 7802:             continue
+ 7803:           }
+ 7804:         }
+ 7805:         stack.pop()
+ 7806:         out.push(ch)
+ 7807:         if (stack.length === 0) {
+ 7808:           try {
+ 7809:             const parsed = JSON.parse(out.join(''))
+ 7810:             if (Array.isArray(parsed)) return parsed
+ 7811:           } catch {
+ 7812:             return undefined
+ 7813:           }
+ 7814:           return undefined
+ 7815:         }
+ 7816:       } else {
+ 7817:         // Stray extra `}` inside an array (e.g. `}}}, {"modelId":...}`) or stray `]` inside an object -> drop it
+ 7818:         continue
+ 7819:       }
+ 7820:       continue
+ 7821:     }
 ```
 
-`[lib/server/ai-tools.ts lines 8363..8443]`
+`[lib/server/ai-tools.ts lines 7939..8019]`
 ```ts
- 8363:       buildLoopJoin(0),
- 8364:       ...coreShared,
- 8365:       buildLoopSplit(1),
- 8366:       ...loop2A,
- 8367:       ...loop2B,
- 8368:       buildLoopJoin(1),
- 8369:     ]
- 8370:     warnings.push(
- 8371:       'Compiled deterministic 2-loop sequential Split -> Merge -> Core -> Split -> Merge topology on flows[0].'
- 8372:     )
- 8373:   }
- 8374: 
- 8375:   return warnings
- 8376: }
- 8377: 
- 8378: export function validateAdvancedSplitSaveInvariants(
- 8379:   rawSpec: Record<string, unknown>,
- 8380:   userText: string
- 8381: ): string | undefined {
- 8382:   if (!rawSpec || typeof rawSpec !== 'object') return undefined
- 8383:   const flows = rawSpec.flows
- 8384:   if (!Array.isArray(flows) || flows.length === 0) return undefined
- 8385:   const clean = stripPresetContext(userText || '').trim()
- 8386:   if (!clean) return undefined
- 8387: 
- 8388:   const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
- 8389:   const isWdw =
- 8390:     topo === 'wdw' ||
- 8391:     /\b(?:w\/d\/w|wdw|wet\s*\/\s*dry\s*\/\s*wet|3[-\s]*bus\s+(?:kill[-\s]*dry|wet|wdw))\b/i.test(clean)
- 8392:   if (isWdw) return undefined
- 8393: 
- 8394:   const wantsMultiInputs =
- 8395:     /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
- 8396:       clean
- 8397:     )
- 8398:   if (wantsMultiInputs) return undefined
- 8399: 
- 8400:   const wantsSuperSerial =
- 8401:     /\b(?:24[-\s]*blocks?|48[-\s]*blocks?|super[-\s]*serial)\b/i.test(clean)
- 8402:   if (wantsSuperSerial) return undefined
- 8403: 
- 8404:   const isSplitBlock = (b: Record<string, unknown> | undefined): boolean => {
- 8405:     if (!b || typeof b !== 'object') return false
- 8406:     if (String(b.type ?? '').toLowerCase() === 'split') return true
- 8407:     return normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')
- 8408:   }
- 8409:   const isJoinBlock = (b: Record<string, unknown> | undefined): boolean => {
- 8410:     if (!b || typeof b !== 'object') return false
- 8411:     if (String(b.type ?? '').toLowerCase() === 'join') return true
- 8412:     return normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'
- 8413:   }
- 8414:   const isAmpBlock = (b: Record<string, unknown> | undefined): boolean => {
- 8415:     if (!b || typeof b !== 'object') return false
- 8416:     if (String(b.type ?? '').toLowerCase() === 'amp') return true
- 8417:     return getModel(String(b.modelId ?? ''))?.category === 'amp'
- 8418:   }
- 8419: 
- 8420:   const wantsMultiLoop =
- 8421:     /\b(?:(?:multiple|two|2|dual)\s+sequential\s+splits?|(?:multiple|two|2|dual)\s+split\s*(?:\/|and|->|to)\s*(?:merge|join)s?(?:\s+loops?|\s+paths?|\s+stages?)?|create\s+multiple\s+splits|more\s+than\s+one\s+split|additional\s+split(?:\/merge)?|split\s*1\b[\s\S]{0,260}\bsplit\s*2|(?:merge|join)\s*1\b[\s\S]{0,260}(?:merge|join)\s*2|first\s+split\b[\s\S]{0,260}(?:second|another|next)\s+split)\b/i.test(
- 8422:       clean
- 8423:     )
- 8424:   const wantsMultiLoopOnFlow0 =
- 8425:     wantsMultiLoop &&
- 8426:     (!/\b(?:path|flow)\s*2[ab]?\b/i.test(clean) ||
- 8427:       /\b(?:on\s+(?:path\s*1|one\s+path|a\s+single\s+path|the\s+same\s+path)|single[-\s]*path)\b/i.test(
- 8428:         clean
- 8429:       ))
- 8430: 
- 8431:   const wantsOneIntoTwo =
- 8432:     /\b(?:1[-\s]*into[-\s]*2|one[-\s]*into[-\s]*two|unmerged\s+(?:parallel\s+)?split|unjoined\s+(?:parallel\s+)?split)\b/i.test(
- 8433:       clean
- 8434:     ) ||
- 8435:     (/\b(?:omit|without|no)\s+(?:a\s+|any\s+|the\s+)?(?:merge|join|mixer|P35_AppDSPJoin)\b/i.test(clean) &&
- 8436:       /\b(?:split|parallel|path\s*1?b)\b/i.test(clean)) ||
- 8437:     /\bseparate\s+path\s*(?:1?a)\s+(?:and|&)\s+(?:path\s*)?(?:1?b)\s+(?:host\s+)?outputs?\b/i.test(
- 8438:       clean
- 8439:     )
- 8440: 
- 8441:   // ── A. 1-into-2 Unmerged Parallel Split Invariants ──
- 8442:   if (wantsOneIntoTwo && !wantsMultiLoop) {
- 8443:     const f0 = (flows[0] && typeof flows[0] === 'object' ? flows[0] : {}) as Record<string, unknown>
+ 7939:     flows.length === 2 &&
+ 7940:     hasSplitOrJoin(flows[0]) &&
+ 7941:     isCompanionBranchFor(flows[0], flows[1]) &&
+ 7942:     getBlks(flows[1]).some((b) => {
+ 7943:       const mid = normalizeRoutingModelAlias(String(b?.modelId ?? ''))
+ 7944:       return !isEndpointMid(mid) && (b?.type === 'amp' || getModel(mid)?.category === 'amp')
+ 7945:     })
+ 7946:   ) {
+ 7947:     const merged0 = mergePair(flows[0], flows[1])
+ 7948:     if (/^P35_OutputPath2/i.test(String(merged0.outputModelId ?? ''))) merged0.outputModelId = 'C63_OutputHost'
+ 7949:     return [merged0]
+ 7950:   }
+ 7951:   return flows
+ 7952: }
+ 7953: 
+ 7954: export function compileDeterministicAdvancedSplits(
+ 7955:   rawSpec: Record<string, unknown>,
+ 7956:   userText: string,
+ 7957:   opts?: { targetVersion?: string; inspectedModelIds?: string[] }
+ 7958: ): string[] {
+ 7959:   const warnings: string[] = []
+ 7960:   if (!rawSpec || typeof rawSpec !== 'object') return warnings
+ 7961:   if (!Array.isArray(rawSpec.flows)) {
+ 7962:     const recovered = extractBalancedJsonArray(rawSpec.flows)
+ 7963:     if (Array.isArray(recovered)) {
+ 7964:       rawSpec.flows = recovered
+ 7965:     }
+ 7966:   }
+ 7967:   if (Array.isArray(rawSpec.flows)) {
+ 7968:     rawSpec.flows = coalesceParallelSubflows(rawSpec.flows)
+ 7969:   }
+ 7970:   const flows = rawSpec.flows
+ 7971:   if (!Array.isArray(flows) || flows.length === 0) return warnings
+ 7972:   const clean = stripPresetContext(userText || '').trim()
+ 7973:   if (!clean) return warnings
+ 7974: 
+ 7975:   const targetVer = opts?.targetVersion ?? '1.3.3.1'
+ 7976:   // [hx-audit-d3-1-to-5-v4-6]
+ 7977:   const inspectedList = (Array.isArray(opts?.inspectedModelIds) ? opts!.inspectedModelIds! : []).map(
+ 7978:     (id) => resolveCatalogModelId(id) ?? id
+ 7979:   )
+ 7980: 
+ 7981:   const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
+ 7982:   const isWdw =
+ 7983:     topo === 'wdw' ||
+ 7984:     /\b(?:w\/d\/w|wdw|wet\s*\/\s*dry\s*\/\s*wet|3[-\s]*bus\s+(?:kill[-\s]*dry|wet|wdw))\b/i.test(clean)
+ 7985:   if (isWdw) return warnings
+ 7986: 
+ 7987:   const wantsMultiInputs =
+ 7988:     /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
+ 7989:       clean
+ 7990:     )
+ 7991:   if (wantsMultiInputs) return warnings
+ 7992: 
+ 7993:   const wantsSuperSerial =
+ 7994:     /\b(?:24[-\s]*blocks?|48[-\s]*blocks?|super[-\s]*serial)\b/i.test(clean)
+ 7995:   if (wantsSuperSerial) return warnings
+ 7996: 
+ 7997:   const isEndpointModel = (b: Record<string, unknown> | undefined): boolean => {
+ 7998:     if (!b || typeof b !== 'object') return false
+ 7999:     const mid = normalizeRoutingModelAlias(String(b.modelId ?? ''))
+ 8000:     return /^(?:P35|C63)_(?:Output|Input)/i.test(mid)
+ 8001:   }
+ 8002:   const isSplitBlk = (b: Record<string, unknown> | undefined): boolean => {
+ 8003:     if (!b || typeof b !== 'object') return false
+ 8004:     if (String(b.type ?? '').toLowerCase() === 'split') return true
+ 8005:     return normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')
+ 8006:   }
+ 8007:   const isJoinBlk = (b: Record<string, unknown> | undefined): boolean => {
+ 8008:     if (!b || typeof b !== 'object') return false
+ 8009:     if (String(b.type ?? '').toLowerCase() === 'join') return true
+ 8010:     return normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'
+ 8011:   }
+ 8012:   const getBlkCat = (b: Record<string, unknown> | undefined): string => {
+ 8013:     if (!b || typeof b !== 'object') return ''
+ 8014:     return String(getModel(String(b.modelId ?? ''))?.category ?? b.type ?? '').toLowerCase()
+ 8015:   }
+ 8016:   const isAmpBlk = (b: Record<string, unknown> | undefined): boolean =>
+ 8017:     Boolean(b && (String(b.type ?? '').toLowerCase() === 'amp' || getBlkCat(b) === 'amp'))
+ 8018:   const isCabBlk = (b: Record<string, unknown> | undefined): boolean =>
+ 8019:     Boolean(b && (String(b.type ?? '').toLowerCase() === 'cab' || getBlkCat(b) === 'cab'))
 ```
 
-`[lib/server/ai-tools.ts lines 8564..8644]`
+`[lib/server/ai-tools.ts lines 8465..8545]`
 ```ts
- 8564:     }
- 8565: 
- 8566:     for (let loopIdx = 0; loopIdx < closedSpans.length; loopIdx++) {
- 8567:       const [sIdx, jIdx] = closedSpans[loopIdx]
- 8568:       const span = blocks.slice(sIdx + 1, jIdx)
- 8569:       const p1InSpan = span.filter((b) => Number(b.path ?? 0) === 1)
- 8570:       if (span.length === 0 || p1InSpan.length === 0) {
- 8571:         return `Multi-loop Split/Merge invariant failed on flows[${fi}] Loop ${loopIdx + 1}: no Path B (path: 1) blocks were placed between Split (index ${sIdx}) and P35_AppDSPJoin (index ${jIdx}). Re-call generate_helix_preset placing parallel Branch B blocks (with path: 1) inside every Split -> P35_AppDSPJoin loop.`
- 8572:       }
- 8573:     }
- 8574:   }
- 8575: 
- 8576:   return undefined
- 8577: }
- 8578: 
- 8579: export function applyGenerateHelixPreset(
- 8580:   input: Record<string, unknown>,
- 8581:   opts: ModifyHelixTemplateOptions,
- 8582:   onHspGenerated?: (hsp: HspResult) => void
- 8583: ): Record<string, unknown> {
- 8584:   const lockedGenBlock = guardLockedGenerateHelixPreset(opts)
- 8585:   if (lockedGenBlock) {
- 8586:     return lockedGenBlock
- 8587:   }
- 8588:   const isLocal = opts.provider === 'local'
- 8589:   const targetVersion = opts.targetVersion || getDefaultVersion()
- 8590:   const rawSpec = input as unknown as HighLevelPresetSpec
- 8591:   const spec = structuredClone(rawSpec)
- 8592:   if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
- 8593:     const rawFlowsVal = (spec as unknown as { flows?: unknown }).flows
- 8594:     const parsedFlows =
- 8595:       extractBalancedJsonArray(rawFlowsVal) ?? parseLenientJsonArray(rawFlowsVal)
- 8596:     if (Array.isArray(parsedFlows)) {
- 8597:       spec.flows = parsedFlows as HighLevelPresetSpec['flows']
- 8598:     }
- 8599:   }
- 8600:   if (Array.isArray(spec.flows)) {
- 8601:     spec.flows = coalesceParallelSubflows(spec.flows) as HighLevelPresetSpec['flows']
- 8602:     // [hx-48block-pathgrouped-inspan-v4-5]
- 8603:     for (const fl of spec.flows) {
- 8604:       if (!fl || !Array.isArray(fl.blocks) || fl.blocks.length < 3) continue
- 8605:       const isSp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 8606:         Boolean(b && (b.type === 'split' || normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')))
- 8607:       const isJn = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 8608:         Boolean(b && (b.type === 'join' || normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'))
- 8609:       const sIdx = fl.blocks.findIndex(isSp)
- 8610:       const jIdx = sIdx >= 0 ? fl.blocks.findIndex((b, idx) => idx > sIdx && isJn(b)) : -1
- 8611:       if (sIdx >= 0 && jIdx > sIdx) {
- 8612:         const hasP1InSpan = fl.blocks.slice(sIdx + 1, jIdx).some((b) => b && b.path === 1)
- 8613:         const hasLaterSplit = fl.blocks.slice(jIdx + 1).some(isSp)
- 8614:         const trailingP1 = fl.blocks.slice(jIdx + 1).filter((b) => b && b.path === 1)
- 8615:         if (!hasP1InSpan && !hasLaterSplit && trailingP1.length > 0) {
- 8616:           const trailingNonP1 = fl.blocks.slice(jIdx + 1).filter((b) => !b || b.path !== 1)
- 8617:           fl.blocks = [
- 8618:             ...fl.blocks.slice(0, jIdx),
- 8619:             ...trailingP1,
- 8620:             fl.blocks[jIdx],
- 8621:             ...trailingNonP1,
- 8622:           ]
- 8623:         }
- 8624:       }
- 8625:     }
- 8626:   }
- 8627:   if (Array.isArray(spec.flows)) {
- 8628:     for (const fl of spec.flows) {
- 8629:       if (!fl || typeof fl !== 'object') continue
- 8630:       const flRec = fl as unknown as Record<string, unknown>
- 8631:       if (typeof flRec.inputModelId === 'string' && /^(?:C63|P35)_Output/i.test(flRec.inputModelId)) {
- 8632:         if (typeof flRec.outputModelId !== 'string' || !flRec.outputModelId.trim()) {
- 8633:           flRec.outputModelId = flRec.inputModelId
- 8634:         }
- 8635:         flRec.inputModelId = 'C63_InputNone'
- 8636:       }
- 8637:     }
- 8638:   }
- 8639:   const genUserIntentText =
- 8640:     opts.messages && opts.messages.length > 0
- 8641:       ? opts.messages
- 8642:           .filter((m) => m.role === 'user')
- 8643:           .slice(-2)
- 8644:           .map((m) => stripPresetContext(m.content))
+ 8465:       buildLoopJoin(0),
+ 8466:       ...coreShared,
+ 8467:       buildLoopSplit(1),
+ 8468:       ...loop2A,
+ 8469:       ...loop2B,
+ 8470:       buildLoopJoin(1),
+ 8471:     ]
+ 8472:     warnings.push(
+ 8473:       'Compiled deterministic 2-loop sequential Split -> Merge -> Core -> Split -> Merge topology on flows[0].'
+ 8474:     )
+ 8475:   }
+ 8476: 
+ 8477:   return warnings
+ 8478: }
+ 8479: 
+ 8480: export function validateAdvancedSplitSaveInvariants(
+ 8481:   rawSpec: Record<string, unknown>,
+ 8482:   userText: string
+ 8483: ): string | undefined {
+ 8484:   if (!rawSpec || typeof rawSpec !== 'object') return undefined
+ 8485:   const flows = rawSpec.flows
+ 8486:   if (!Array.isArray(flows) || flows.length === 0) return undefined
+ 8487:   const clean = stripPresetContext(userText || '').trim()
+ 8488:   if (!clean) return undefined
+ 8489: 
+ 8490:   const topo = String(rawSpec.topology ?? '').trim().toLowerCase()
+ 8491:   const isWdw =
+ 8492:     topo === 'wdw' ||
+ 8493:     /\b(?:w\/d\/w|wdw|wet\s*\/\s*dry\s*\/\s*wet|3[-\s]*bus\s+(?:kill[-\s]*dry|wet|wdw))\b/i.test(clean)
+ 8494:   if (isWdw) return undefined
+ 8495: 
+ 8496:   const wantsMultiInputs =
+ 8497:     /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
+ 8498:       clean
+ 8499:     )
+ 8500:   if (wantsMultiInputs) return undefined
+ 8501: 
+ 8502:   const wantsSuperSerial =
+ 8503:     /\b(?:24[-\s]*blocks?|48[-\s]*blocks?|super[-\s]*serial)\b/i.test(clean)
+ 8504:   if (wantsSuperSerial) return undefined
+ 8505: 
+ 8506:   const isSplitBlock = (b: Record<string, unknown> | undefined): boolean => {
+ 8507:     if (!b || typeof b !== 'object') return false
+ 8508:     if (String(b.type ?? '').toLowerCase() === 'split') return true
+ 8509:     return normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')
+ 8510:   }
+ 8511:   const isJoinBlock = (b: Record<string, unknown> | undefined): boolean => {
+ 8512:     if (!b || typeof b !== 'object') return false
+ 8513:     if (String(b.type ?? '').toLowerCase() === 'join') return true
+ 8514:     return normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'
+ 8515:   }
+ 8516:   const isAmpBlock = (b: Record<string, unknown> | undefined): boolean => {
+ 8517:     if (!b || typeof b !== 'object') return false
+ 8518:     if (String(b.type ?? '').toLowerCase() === 'amp') return true
+ 8519:     return getModel(String(b.modelId ?? ''))?.category === 'amp'
+ 8520:   }
+ 8521: 
+ 8522:   const wantsMultiLoop =
+ 8523:     /\b(?:(?:multiple|two|2|dual)\s+sequential\s+splits?|(?:multiple|two|2|dual)\s+split\s*(?:\/|and|->|to)\s*(?:merge|join)s?(?:\s+loops?|\s+paths?|\s+stages?)?|create\s+multiple\s+splits|more\s+than\s+one\s+split|additional\s+split(?:\/merge)?|split\s*1\b[\s\S]{0,260}\bsplit\s*2|(?:merge|join)\s*1\b[\s\S]{0,260}(?:merge|join)\s*2|first\s+split\b[\s\S]{0,260}(?:second|another|next)\s+split)\b/i.test(
+ 8524:       clean
+ 8525:     )
+ 8526:   const wantsMultiLoopOnFlow0 =
+ 8527:     wantsMultiLoop &&
+ 8528:     (!/\b(?:path|flow)\s*2[ab]?\b/i.test(clean) ||
+ 8529:       /\b(?:on\s+(?:path\s*1|one\s+path|a\s+single\s+path|the\s+same\s+path)|single[-\s]*path)\b/i.test(
+ 8530:         clean
+ 8531:       ))
+ 8532: 
+ 8533:   const wantsOneIntoTwo =
+ 8534:     /\b(?:1[-\s]*into[-\s]*2|one[-\s]*into[-\s]*two|unmerged\s+(?:parallel\s+)?split|unjoined\s+(?:parallel\s+)?split)\b/i.test(
+ 8535:       clean
+ 8536:     ) ||
+ 8537:     (/\b(?:omit|without|no)\s+(?:a\s+|any\s+|the\s+)?(?:merge|join|mixer|P35_AppDSPJoin)\b/i.test(clean) &&
+ 8538:       /\b(?:split|parallel|path\s*1?b)\b/i.test(clean)) ||
+ 8539:     /\bseparate\s+path\s*(?:1?a)\s+(?:and|&)\s+(?:path\s*)?(?:1?b)\s+(?:host\s+)?outputs?\b/i.test(
+ 8540:       clean
+ 8541:     )
+ 8542: 
+ 8543:   // ── A. 1-into-2 Unmerged Parallel Split Invariants ──
+ 8544:   if (wantsOneIntoTwo && !wantsMultiLoop) {
+ 8545:     const f0 = (flows[0] && typeof flows[0] === 'object' ? flows[0] : {}) as Record<string, unknown>
 ```
 
-`[lib/server/ai-tools.ts lines 9013..9093]`
+`[lib/server/ai-tools.ts lines 8666..8746]`
 ```ts
- 9013:         }
- 9014:       }
- 9015:     }
- 9016:   }
- 9017: 
- 9018:   // Fix 3a: Auto-complete missing Split / Join & consolidate shared post-join Cab on flows[0] (Cases 2 & 4)
- 9019:   const wantsExplicitJoin =
- 9020:     !/\b(?:omit|without|no)\s+(?:merge|join)\b|\b1-into-2\b/i.test(genUserIntentText) &&
- 9021:     (/\b(?:merg(?:e|ed|ing)\b|join(?:ed|ing)?\b|P35_AppDSPJoin)\b/i.test(genUserIntentText) ||
- 9022:       /^(?:parallel_join|parallel_split_join)$/i.test(String(spec.topology ?? '')))
- 9023:   const wantsSharedPostJoinCab =
- 9024:     /\b(?:merg(?:e|ed|ing)|join(?:ed|ing)?|P35_AppDSPJoin)\b[^.\n]{0,90}\b(?:into\s+(?:a\s+|an\s+|the\s+)?(?:shared\s+|stereo\s+|dual\s+)*(?:\d+x\d+\s+)?[\w\s-]{0,25}?cabs?\b)|\bshared\s+(?:post[-\s]*(?:join|merge)\s+)?(?:dual\s+)?cabs?\b/i.test(
- 9025:       genUserIntentText
- 9026:     )
- 9027: 
- 9028:   // Fix 3-canonical: Deterministic Role-Based Single-Instrument Parallel Split -> Branch A/B -> Join -> Shared Cab -> Post-FX Compiler
- 9029:   if (
- 9030:     Array.isArray(spec.flows) &&
- 9031:     spec.flows.length >= 1 &&
- 9032:     !userWantsWdw &&
- 9033:     !userExplicitlyWantsDualInputs &&
- 9034:     (wantsExplicitSplit || /^parallel_split_join$/i.test(String(spec.topology ?? ''))) &&
- 9035:     wantsExplicitJoin
- 9036:   ) {
- 9037:     const cf0 = spec.flows[0]
- 9038:     if (cf0 && Array.isArray(cf0.blocks)) {
- 9039:       const isCSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9040:         Boolean(
- 9041:           b &&
- 9042:             (b.type === 'split' ||
- 9043:               normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
- 9044:         )
- 9045:       const isCJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9046:         Boolean(
- 9047:           b &&
- 9048:             (b.type === 'join' ||
- 9049:               normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
- 9050:         )
- 9051:       const getCCat = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9052:         String(getModel(b?.modelId ?? '')?.category ?? b?.type ?? '').toLowerCase()
- 9053:       const isCAmp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9054:         Boolean(b && (b.type === 'amp' || getCCat(b) === 'amp'))
- 9055:       const isCCab = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9056:         Boolean(b && (b.type === 'cab' || getCCat(b) === 'cab'))
- 9057: 
- 9058:       const splitCount = cf0.blocks.filter(isCSplit).length
- 9059:       const joinCount = cf0.blocks.filter(isCJoin).length
- 9060:       if (splitCount <= 1 && joinCount <= 1) {
- 9061:         let mutatedCanonical = false
- 9062:         if (cf0.path1InputModelId) {
- 9063:           delete cf0.path1InputModelId
- 9064:           delete cf0.path1InputParams
- 9065:           mutatedCanonical = true
- 9066:         }
- 9067:         if (spec.flows.length === 1) {
- 9068:           if (cf0.path1OutputModelId) {
- 9069:             delete cf0.path1OutputModelId
- 9070:             delete cf0.path1OutputParams
- 9071:             mutatedCanonical = true
- 9072:           }
- 9073:           cf0.outputModelId = 'C63_OutputHost'
- 9074:           if (spec.topology !== 'parallel_join') {
- 9075:             spec.topology = 'parallel_join'
- 9076:             mutatedCanonical = true
- 9077:           }
- 9078:         }
- 9079: 
- 9080:         // 1. Guarantee Split block exists before parallel branches (even when path:1 has 0 blocks & only 1 amp was emitted)
- 9081:         let csIdx = cf0.blocks.findIndex(isCSplit)
- 9082:         if (csIdx < 0) {
- 9083:           const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
- 9084:           const splitModelId =
- 9085:             splitPref.flow0SplitModelId ??
- 9086:             (/\b(?:crossover|x-?over)\b/i.test(genUserIntentText)
- 9087:               ? 'P35_AppDSPSplitXOver'
- 9088:               : /\bsplit\s*a\/b\b/i.test(genUserIntentText)
- 9089:                 ? 'P35_AppDSPSplitAB'
- 9090:                 : /\bdynamic\s+split|split\s+dynamic\b/i.test(genUserIntentText)
- 9091:                   ? 'P35_AppDSPSplitDyn'
- 9092:                   : 'P35_AppDSPSplitY')
- 9093:           const firstP1 = cf0.blocks.findIndex((b) => b && b.path === 1)
+ 8666:     }
+ 8667: 
+ 8668:     for (let loopIdx = 0; loopIdx < closedSpans.length; loopIdx++) {
+ 8669:       const [sIdx, jIdx] = closedSpans[loopIdx]
+ 8670:       const span = blocks.slice(sIdx + 1, jIdx)
+ 8671:       const p1InSpan = span.filter((b) => Number(b.path ?? 0) === 1)
+ 8672:       if (span.length === 0 || p1InSpan.length === 0) {
+ 8673:         return `Multi-loop Split/Merge invariant failed on flows[${fi}] Loop ${loopIdx + 1}: no Path B (path: 1) blocks were placed between Split (index ${sIdx}) and P35_AppDSPJoin (index ${jIdx}). Re-call generate_helix_preset placing parallel Branch B blocks (with path: 1) inside every Split -> P35_AppDSPJoin loop.`
+ 8674:       }
+ 8675:     }
+ 8676:   }
+ 8677: 
+ 8678:   return undefined
+ 8679: }
+ 8680: 
+ 8681: export function applyGenerateHelixPreset(
+ 8682:   input: Record<string, unknown>,
+ 8683:   opts: ModifyHelixTemplateOptions,
+ 8684:   onHspGenerated?: (hsp: HspResult) => void
+ 8685: ): Record<string, unknown> {
+ 8686:   const lockedGenBlock = guardLockedGenerateHelixPreset(opts)
+ 8687:   if (lockedGenBlock) {
+ 8688:     return lockedGenBlock
+ 8689:   }
+ 8690:   const isLocal = opts.provider === 'local'
+ 8691:   const targetVersion = opts.targetVersion || getDefaultVersion()
+ 8692:   const rawSpec = input as unknown as HighLevelPresetSpec
+ 8693:   const spec = structuredClone(rawSpec)
+ 8694:   if (typeof (spec as unknown as { flows?: unknown }).flows === 'string') {
+ 8695:     const rawFlowsVal = (spec as unknown as { flows?: unknown }).flows
+ 8696:     const parsedFlows =
+ 8697:       extractBalancedJsonArray(rawFlowsVal) ?? parseLenientJsonArray(rawFlowsVal)
+ 8698:     if (Array.isArray(parsedFlows)) {
+ 8699:       spec.flows = parsedFlows as HighLevelPresetSpec['flows']
+ 8700:     }
+ 8701:   }
+ 8702:   if (Array.isArray(spec.flows)) {
+ 8703:     spec.flows = coalesceParallelSubflows(spec.flows) as HighLevelPresetSpec['flows']
+ 8704:     // [hx-48block-pathgrouped-inspan-v4-5]
+ 8705:     for (const fl of spec.flows) {
+ 8706:       if (!fl || !Array.isArray(fl.blocks) || fl.blocks.length < 3) continue
+ 8707:       const isSp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 8708:         Boolean(b && (b.type === 'split' || normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit')))
+ 8709:       const isJn = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 8710:         Boolean(b && (b.type === 'join' || normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin'))
+ 8711:       const sIdx = fl.blocks.findIndex(isSp)
+ 8712:       const jIdx = sIdx >= 0 ? fl.blocks.findIndex((b, idx) => idx > sIdx && isJn(b)) : -1
+ 8713:       if (sIdx >= 0 && jIdx > sIdx) {
+ 8714:         const hasP1InSpan = fl.blocks.slice(sIdx + 1, jIdx).some((b) => b && b.path === 1)
+ 8715:         const hasLaterSplit = fl.blocks.slice(jIdx + 1).some(isSp)
+ 8716:         const trailingP1 = fl.blocks.slice(jIdx + 1).filter((b) => b && b.path === 1)
+ 8717:         if (!hasP1InSpan && !hasLaterSplit && trailingP1.length > 0) {
+ 8718:           const trailingNonP1 = fl.blocks.slice(jIdx + 1).filter((b) => !b || b.path !== 1)
+ 8719:           fl.blocks = [
+ 8720:             ...fl.blocks.slice(0, jIdx),
+ 8721:             ...trailingP1,
+ 8722:             fl.blocks[jIdx],
+ 8723:             ...trailingNonP1,
+ 8724:           ]
+ 8725:         }
+ 8726:       }
+ 8727:     }
+ 8728:   }
+ 8729:   if (Array.isArray(spec.flows)) {
+ 8730:     for (const fl of spec.flows) {
+ 8731:       if (!fl || typeof fl !== 'object') continue
+ 8732:       const flRec = fl as unknown as Record<string, unknown>
+ 8733:       if (typeof flRec.inputModelId === 'string' && /^(?:C63|P35)_Output/i.test(flRec.inputModelId)) {
+ 8734:         if (typeof flRec.outputModelId !== 'string' || !flRec.outputModelId.trim()) {
+ 8735:           flRec.outputModelId = flRec.inputModelId
+ 8736:         }
+ 8737:         flRec.inputModelId = 'C63_InputNone'
+ 8738:       }
+ 8739:     }
+ 8740:   }
+ 8741:   const genUserIntentText =
+ 8742:     opts.messages && opts.messages.length > 0
+ 8743:       ? opts.messages
+ 8744:           .filter((m) => m.role === 'user')
+ 8745:           .slice(-2)
+ 8746:           .map((m) => stripPresetContext(m.content))
 ```
 
-`[lib/server/ai-tools.ts lines 9748..9828]`
+`[lib/server/ai-tools.ts lines 9115..9195]`
 ```ts
- 9748:           }
- 9749:         }
- 9750: 
- 9751:         if (changedParallelSpan) {
- 9752:           for (const b of f0.blocks) {
- 9753:             if (b) delete b.position
- 9754:           }
- 9755:           whammyPreWarnings.push(
- 9756:             'Normalized parallel Split..Join dual-amp span (moved Path 1A amp inside Split and deduplicated shared post-join Cab/FX).'
- 9757:           )
- 9758:         }
- 9759:       }
- 9760:     }
- 9761:   }
- 9762: 
- 9763:   // Fix 2: Canonical 2-Flow True 3-Bus Kill-Dry W/D/W Compiler (Case 3 live trace)
- 9764:   if (spec.topology === 'wdw' && userWantsWdw && Array.isArray(spec.flows) && spec.flows.length === 2) {
- 9765:     const f0 = spec.flows[0]
- 9766:     const f1 = spec.flows[1]
- 9767:     if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
- 9768:       const isWdwEndpoint = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9769:         Boolean(b && /^(?:P35|C63)_(?:Output|Input)/i.test(normalizeRoutingModelAlias(String(b.modelId ?? ''))))
- 9770:       const isWdwSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9771:         Boolean(
- 9772:           b &&
- 9773:             (b.type === 'split' ||
- 9774:               normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
- 9775:         )
- 9776:       const isWdwJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
- 9777:         Boolean(
- 9778:           b &&
- 9779:             (b.type === 'join' ||
- 9780:               normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
- 9781:         )
- 9782: 
- 9783:       f0.blocks = f0.blocks.filter((b) => Boolean(b) && !isWdwEndpoint(b))
- 9784:       f1.blocks = f1.blocks.filter((b) => Boolean(b) && !isWdwEndpoint(b))
- 9785: 
- 9786:       const rawF0Out = normalizeRoutingModelAlias(String(f0.outputModelId ?? ''))
- 9787:       const rawF0P1Out = normalizeRoutingModelAlias(String(f0.path1OutputModelId ?? ''))
- 9788:       const resolvedWdwBridge = rawF0P1Out.startsWith('P35_OutputPath2')
- 9789:         ? rawF0P1Out
- 9790:         : rawF0Out.startsWith('P35_OutputPath2')
- 9791:           ? rawF0Out
- 9792:           : 'P35_OutputPath2A'
- 9793:       delete f0.path1InputModelId
- 9794:       delete f0.path1InputParams
- 9795:       f0.outputModelId = 'C63_OutputHost'
- 9796:       f0.path1OutputModelId = resolvedWdwBridge
- 9797: 
- 9798:       const f0CabIdx = f0.blocks.findIndex(
- 9799:         (b) => b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
- 9800:       )
- 9801:       const f0AmpIdx = f0.blocks.findIndex(
- 9802:         (b) => b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
- 9803:       )
- 9804:       const f0Pivot = f0CabIdx >= 0 ? f0CabIdx : f0AmpIdx
- 9805:       if (f0Pivot >= 0) {
- 9806:         const hoistedDryWet: HighLevelPresetSpec['flows'][number]['blocks'] = []
- 9807:         f0.blocks = f0.blocks.filter((b, idx) => {
- 9808:           if (idx <= f0Pivot || !b) return true
- 9809:           const cat = String(getModel(b.modelId)?.category ?? '').toLowerCase()
- 9810:           if ((cat === 'delay' || cat === 'reverb') && b.modelId !== 'VIC_DelayPolySustain') {
- 9811:             hoistedDryWet.push({ ...b })
- 9812:             return false
- 9813:           }
- 9814:           return true
- 9815:         })
- 9816:         if (hoistedDryWet.length > 0) {
- 9817:           f1.blocks.push(...hoistedDryWet)
- 9818:         }
- 9819:       }
- 9820: 
- 9821:       let hasUnclosedF0Split = false
- 9822:       for (const b of f0.blocks) {
- 9823:         if (isWdwSplit(b)) hasUnclosedF0Split = true
- 9824:         else if (isWdwJoin(b)) hasUnclosedF0Split = false
- 9825:       }
- 9826:       if (!hasUnclosedF0Split) {
- 9827:         f0.blocks.push({
- 9828:           modelId: spec.flow0SplitModelId ?? 'P35_AppDSPSplitY',
+ 9115:         }
+ 9116:       }
+ 9117:     }
+ 9118:   }
+ 9119: 
+ 9120:   // Fix 3a: Auto-complete missing Split / Join & consolidate shared post-join Cab on flows[0] (Cases 2 & 4)
+ 9121:   const wantsExplicitJoin =
+ 9122:     !/\b(?:omit|without|no)\s+(?:merge|join)\b|\b1-into-2\b/i.test(genUserIntentText) &&
+ 9123:     (/\b(?:merg(?:e|ed|ing)\b|join(?:ed|ing)?\b|P35_AppDSPJoin)\b/i.test(genUserIntentText) ||
+ 9124:       /^(?:parallel_join|parallel_split_join)$/i.test(String(spec.topology ?? '')))
+ 9125:   const wantsSharedPostJoinCab =
+ 9126:     /\b(?:merg(?:e|ed|ing)|join(?:ed|ing)?|P35_AppDSPJoin)\b[^.\n]{0,90}\b(?:into\s+(?:a\s+|an\s+|the\s+)?(?:shared\s+|stereo\s+|dual\s+)*(?:\d+x\d+\s+)?[\w\s-]{0,25}?cabs?\b)|\bshared\s+(?:post[-\s]*(?:join|merge)\s+)?(?:dual\s+)?cabs?\b/i.test(
+ 9127:       genUserIntentText
+ 9128:     )
+ 9129: 
+ 9130:   // Fix 3-canonical: Deterministic Role-Based Single-Instrument Parallel Split -> Branch A/B -> Join -> Shared Cab -> Post-FX Compiler
+ 9131:   if (
+ 9132:     Array.isArray(spec.flows) &&
+ 9133:     spec.flows.length >= 1 &&
+ 9134:     !userWantsWdw &&
+ 9135:     !userExplicitlyWantsDualInputs &&
+ 9136:     (wantsExplicitSplit || /^parallel_split_join$/i.test(String(spec.topology ?? ''))) &&
+ 9137:     wantsExplicitJoin
+ 9138:   ) {
+ 9139:     const cf0 = spec.flows[0]
+ 9140:     if (cf0 && Array.isArray(cf0.blocks)) {
+ 9141:       const isCSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9142:         Boolean(
+ 9143:           b &&
+ 9144:             (b.type === 'split' ||
+ 9145:               normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+ 9146:         )
+ 9147:       const isCJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9148:         Boolean(
+ 9149:           b &&
+ 9150:             (b.type === 'join' ||
+ 9151:               normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+ 9152:         )
+ 9153:       const getCCat = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9154:         String(getModel(b?.modelId ?? '')?.category ?? b?.type ?? '').toLowerCase()
+ 9155:       const isCAmp = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9156:         Boolean(b && (b.type === 'amp' || getCCat(b) === 'amp'))
+ 9157:       const isCCab = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9158:         Boolean(b && (b.type === 'cab' || getCCat(b) === 'cab'))
+ 9159: 
+ 9160:       const splitCount = cf0.blocks.filter(isCSplit).length
+ 9161:       const joinCount = cf0.blocks.filter(isCJoin).length
+ 9162:       if (splitCount <= 1 && joinCount <= 1) {
+ 9163:         let mutatedCanonical = false
+ 9164:         if (cf0.path1InputModelId) {
+ 9165:           delete cf0.path1InputModelId
+ 9166:           delete cf0.path1InputParams
+ 9167:           mutatedCanonical = true
+ 9168:         }
+ 9169:         if (spec.flows.length === 1) {
+ 9170:           if (cf0.path1OutputModelId) {
+ 9171:             delete cf0.path1OutputModelId
+ 9172:             delete cf0.path1OutputParams
+ 9173:             mutatedCanonical = true
+ 9174:           }
+ 9175:           cf0.outputModelId = 'C63_OutputHost'
+ 9176:           if (spec.topology !== 'parallel_join') {
+ 9177:             spec.topology = 'parallel_join'
+ 9178:             mutatedCanonical = true
+ 9179:           }
+ 9180:         }
+ 9181: 
+ 9182:         // 1. Guarantee Split block exists before parallel branches (even when path:1 has 0 blocks & only 1 amp was emitted)
+ 9183:         let csIdx = cf0.blocks.findIndex(isCSplit)
+ 9184:         if (csIdx < 0) {
+ 9185:           const splitPref = parseRequestedWdwSplitPreference(genUserIntentText)
+ 9186:           const splitModelId =
+ 9187:             splitPref.flow0SplitModelId ??
+ 9188:             (/\b(?:crossover|x-?over)\b/i.test(genUserIntentText)
+ 9189:               ? 'P35_AppDSPSplitXOver'
+ 9190:               : /\bsplit\s*a\/b\b/i.test(genUserIntentText)
+ 9191:                 ? 'P35_AppDSPSplitAB'
+ 9192:                 : /\bdynamic\s+split|split\s+dynamic\b/i.test(genUserIntentText)
+ 9193:                   ? 'P35_AppDSPSplitDyn'
+ 9194:                   : 'P35_AppDSPSplitY')
+ 9195:           const firstP1 = cf0.blocks.findIndex((b) => b && b.path === 1)
 ```
 
-`[lib/server/ai-tools.ts lines 10671..10751]`
+`[lib/server/ai-tools.ts lines 9850..9930]`
 ```ts
-10671: 
-10672: export function extractUserToneSubject(userPrompt?: string): string {
-10673:   if (!userPrompt) return ''
-10674:   let s = userPrompt.trim()
-10675:   s = s.replace(/\(\s*\d+:\d+\s*(?:to|-|–)\s*\d+:\d+\s*\)/gi, ' ')
-10676:   const mSim = s.match(/\b(?:similar\s+to|like|based\s+on|inspired\s+by|emulat(?:e|es|ing)|simulat(?:e|es|ing))\s+(?:the\s+)?(.+)/i)
-10677:   if (mSim?.[1]) {
-10678:     s = mSim[1]
-10679:   } else {
-10680:     s = s.replace(/^(?:please\s+)?(?:create|make|build|generate|give\s+me)\s+(?:a\s+|an\s+|the\s+)?(?:guitar\s+)?(?:tone|sound|preset|patch)\s+(?:for|of|in\s+the\s+style\s+of)?\s*/i, '')
-10681:   }
-10682:   s = s.replace(/[.?!]+$/, '').replace(/\s+/g, ' ').trim()
-10683:   return s.slice(0, 120)
-10684: }
-10685: 
-10686: export function anchorRigSearchQueryToUserPrompt(
-10687:   rawQuery: string,
-10688:   userPrompt?: string
-10689: ): { query: string; corrected: boolean; userSubject: string; missingAnchorTokens: string[] } {
-10690:   const cleanedRaw = rawQuery.replace(/\s+/g, ' ').trim()
-10691:   const userSubject = extractUserToneSubject(userPrompt)
-10692:   if (!userSubject) {
-10693:     return { query: cleanedRaw, corrected: false, userSubject: '', missingAnchorTokens: [] }
-10694:   }
-10695: 
-10696:   const byMatch = userSubject.match(/\bby\s+([^,(.\n]{2,60})/i)
-10697:   const artistFragment = byMatch?.[1]?.trim() ?? ''
-10698:   const anchorSource = artistFragment || userSubject
-10699:   const anchorTokens = anchorSource
-10700:     .split(/[^A-Za-z0-9À-ÖØ-öø-ÿ']+/)
-10701:     .map((t) => t.trim())
-10702:     .filter((t) => t.length >= 4 && !RIG_QUERY_STOPWORDS.has(t.toLowerCase()))
-10703: 
-10704:   const normRaw = cleanedRaw.toLowerCase()
-10705:   const missingAnchorTokens = anchorTokens.filter((tok) => !normRaw.includes(tok.toLowerCase()))
-10706: 
-10707:   // Rewrite query if the model dropped the user's explicit artist ("by Malmsteen") or most subject keywords
-10708:   const droppedExplicitArtist = Boolean(artistFragment) && missingAnchorTokens.length > 0
-10709:   const droppedMajoritySubject =
-10710:     anchorTokens.length >= 2 && missingAnchorTokens.length >= Math.ceil(anchorTokens.length * 0.6)
-10711: 
-10712:   if (droppedExplicitArtist || droppedMajoritySubject) {
-10713:     const cleanSubject = userSubject.replace(/\b(?:1st|2nd|3rd)\s+solo\b/gi, 'solo').replace(/\s+/g, ' ').trim()
-10714:     return {
-10715:       query: `${cleanSubject} guitar rig amp pedals tone`,
-10716:       corrected: true,
-10717:       userSubject,
-10718:       missingAnchorTokens,
-10719:     }
-10720:   }
-10721:   return { query: cleanedRaw, corrected: false, userSubject, missingAnchorTokens: [] }
-10722: }
-10723: 
-10724: function stripHtmlTagsBasic(html: string): string {
-10725:   return html
-10726:     .replace(/<[^>]+>/g, ' ')
-10727:     .replace(/&amp;/g, '&')
-10728:     .replace(/&quot;/g, '"')
-10729:     .replace(/&#39;|&apos;/g, "'")
-10730:     .replace(/&lt;/g, '<')
-10731:     .replace(/&gt;/g, '>')
-10732:     .replace(/&nbsp;/g, ' ')
-10733:     .replace(/\s+/g, ' ')
-10734:     .trim()
-10735: }
-10736: 
-10737: async function fetchZeroKeyRigFallback(
-10738:   query: string,
-10739:   userSubject: string
-10740: ): Promise<{ text: string; sources: { title: string; url: string }[] }> {
-10741:   const sources: { title: string; url: string }[] = []
-10742:   const snippets: string[] = []
-10743:   const seenUrls = new Set<string>()
-10744:   const headers = {
-10745:     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-10746:     Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
-10747:   }
-10748: 
-10749:   // Fallback 1: DuckDuckGo Lite endpoint
-10750:   try {
-10751:     const ctrl = new AbortController()
+ 9850:           }
+ 9851:         }
+ 9852: 
+ 9853:         if (changedParallelSpan) {
+ 9854:           for (const b of f0.blocks) {
+ 9855:             if (b) delete b.position
+ 9856:           }
+ 9857:           whammyPreWarnings.push(
+ 9858:             'Normalized parallel Split..Join dual-amp span (moved Path 1A amp inside Split and deduplicated shared post-join Cab/FX).'
+ 9859:           )
+ 9860:         }
+ 9861:       }
+ 9862:     }
+ 9863:   }
+ 9864: 
+ 9865:   // Fix 2: Canonical 2-Flow True 3-Bus Kill-Dry W/D/W Compiler (Case 3 live trace)
+ 9866:   if (spec.topology === 'wdw' && userWantsWdw && Array.isArray(spec.flows) && spec.flows.length === 2) {
+ 9867:     const f0 = spec.flows[0]
+ 9868:     const f1 = spec.flows[1]
+ 9869:     if (f0 && f1 && Array.isArray(f0.blocks) && Array.isArray(f1.blocks)) {
+ 9870:       const isWdwEndpoint = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9871:         Boolean(b && /^(?:P35|C63)_(?:Output|Input)/i.test(normalizeRoutingModelAlias(String(b.modelId ?? ''))))
+ 9872:       const isWdwSplit = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9873:         Boolean(
+ 9874:           b &&
+ 9875:             (b.type === 'split' ||
+ 9876:               normalizeRoutingModelAlias(String(b.modelId ?? '')).startsWith('P35_AppDSPSplit'))
+ 9877:         )
+ 9878:       const isWdwJoin = (b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined) =>
+ 9879:         Boolean(
+ 9880:           b &&
+ 9881:             (b.type === 'join' ||
+ 9882:               normalizeRoutingModelAlias(String(b.modelId ?? '')) === 'P35_AppDSPJoin')
+ 9883:         )
+ 9884: 
+ 9885:       f0.blocks = f0.blocks.filter((b) => Boolean(b) && !isWdwEndpoint(b))
+ 9886:       f1.blocks = f1.blocks.filter((b) => Boolean(b) && !isWdwEndpoint(b))
+ 9887: 
+ 9888:       const rawF0Out = normalizeRoutingModelAlias(String(f0.outputModelId ?? ''))
+ 9889:       const rawF0P1Out = normalizeRoutingModelAlias(String(f0.path1OutputModelId ?? ''))
+ 9890:       const resolvedWdwBridge = rawF0P1Out.startsWith('P35_OutputPath2')
+ 9891:         ? rawF0P1Out
+ 9892:         : rawF0Out.startsWith('P35_OutputPath2')
+ 9893:           ? rawF0Out
+ 9894:           : 'P35_OutputPath2A'
+ 9895:       delete f0.path1InputModelId
+ 9896:       delete f0.path1InputParams
+ 9897:       f0.outputModelId = 'C63_OutputHost'
+ 9898:       f0.path1OutputModelId = resolvedWdwBridge
+ 9899: 
+ 9900:       const f0CabIdx = f0.blocks.findIndex(
+ 9901:         (b) => b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+ 9902:       )
+ 9903:       const f0AmpIdx = f0.blocks.findIndex(
+ 9904:         (b) => b && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+ 9905:       )
+ 9906:       const f0Pivot = f0CabIdx >= 0 ? f0CabIdx : f0AmpIdx
+ 9907:       if (f0Pivot >= 0) {
+ 9908:         const hoistedDryWet: HighLevelPresetSpec['flows'][number]['blocks'] = []
+ 9909:         f0.blocks = f0.blocks.filter((b, idx) => {
+ 9910:           if (idx <= f0Pivot || !b) return true
+ 9911:           const cat = String(getModel(b.modelId)?.category ?? '').toLowerCase()
+ 9912:           if ((cat === 'delay' || cat === 'reverb') && b.modelId !== 'VIC_DelayPolySustain') {
+ 9913:             hoistedDryWet.push({ ...b })
+ 9914:             return false
+ 9915:           }
+ 9916:           return true
+ 9917:         })
+ 9918:         if (hoistedDryWet.length > 0) {
+ 9919:           f1.blocks.push(...hoistedDryWet)
+ 9920:         }
+ 9921:       }
+ 9922: 
+ 9923:       let hasUnclosedF0Split = false
+ 9924:       for (const b of f0.blocks) {
+ 9925:         if (isWdwSplit(b)) hasUnclosedF0Split = true
+ 9926:         else if (isWdwJoin(b)) hasUnclosedF0Split = false
+ 9927:       }
+ 9928:       if (!hasUnclosedF0Split) {
+ 9929:         f0.blocks.push({
+ 9930:           modelId: spec.flow0SplitModelId ?? 'P35_AppDSPSplitY',
 ```
 
-`[lib/server/ai-tools.ts lines 11719..11799]`
+`[lib/server/ai-tools.ts lines 10773..10853]`
 ```ts
-11719:   const latestUserMessageForSetup = getLatestUserMessage(opts.messages)
-11720:   const preSeededPromptModelIds =
-11721:     opts.provider === 'local' && !opts.currentPresetDocument
-11722:       ? extractPromptVerifiedCatalogIds(latestUserMessageForSetup, opts.targetVersion)
-11723:       : []
-11724:   const hasPreSeededFastPath = preSeededPromptModelIds.length >= 8
-11725:   const isDenseLocalGrid =
-11726:     opts.provider === 'local' &&
-11727:     isLocalDenseGridRequest(latestUserMessageForSetup, preSeededPromptModelIds.length)
-11728:   const localPreSeededFastPathNote = hasPreSeededFastPath
-11729:     ? `\n\nFAST-PATH OVERRIDE (${preSeededPromptModelIds.length} VERIFIED CATALOG MODEL IDs ALREADY PROVIDED IN USER PROMPT): Every modelId named in the user prompt is ALREADY catalog-verified for Helix Stadium Native v${opts.targetVersion || getDefaultVersion()}. SKIP \`search_rig_tone\`, \`search_helix_models\`, \`list_helix_models\`, and \`get_helix_model_params\` completely—call \`generate_helix_preset\` IMMEDIATELY on Turn 1 using those exact modelIds and concise non-default \`params\` maps so the full JSON fits cleanly without truncation.`
-11730:     : ''
-11731: 
-11732:   const systemContent =
-11733:     opts.provider === 'local'
-11734:       ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}`
-11735:       : `${opts.systemInstruction}${lockStructureRules}`
-11736: 
-11737:   const conversation: Array<Record<string, unknown>> = [
-11738:     { role: 'system', content: systemContent },
-11739:     ...opts.messages.map((m) => ({ role: m.role, content: m.content })),
-11740:   ]
-11741: 
-11742:   const collectedSources: { title: string; url: string }[] = []
-11743:   let generatedHsp: HspResult | undefined
-11744:   let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
-11745:   const latestUserMessage = getLatestUserMessage(opts.messages)
-11746:   let finalText = ''
-11747: 
-11748:   const endpoint =
-11749:     opts.provider === 'local' && opts.localBaseUrl
-11750:       ? `${opts.localBaseUrl.replace(/\/+$/, '')}/chat/completions`
-11751:       : 'https://api.openai.com/v1/chat/completions'
-11752: 
-11753:   const maxTurns = opts.provider === 'local' ? 16 : 12
-11754:   let localWebSearchCalls = 0
-11755:   let localDiscoveryTurns = 0
-11756:   let localBlockedDiscoveryTurns = 0
-11757:   let localDiscoveryCalls = hasPreSeededFastPath ? 7 : 0
-11758:   const seenLocalDiscoveryKeys = new Set<string>()
-11759:   let localParamTurns = preSeededPromptModelIds.length >= 16 ? 2 : 0
-11760:   const seenLocalParamModelIds = new Set<string>(
-11761:     preSeededPromptModelIds.map((id) => id.toLowerCase())
-11762:   )
-11763:   let localModifySaves = 0
-11764:   let lastLocalSaveSignature = ''
-11765:   let stopLocalToolLoop = false
-11766:   let clarificationRequested = false
-11767:   let pendingClarification: Record<string, unknown> | undefined
-11768:   let endedOnEmptyAssistantTurn = false
-11769:   // [hx-local-toolchoice-rescue]
-11770:   let localTruncationRetried = false
-11771:   let localIncompletePresetRetried = false
-11772:   let localObjectToolChoiceSupported = true
-11773:   const localLoopStartMs = Date.now()
-11774:   const localMaxWallMs = Math.max(60_000, Number(process.env.HX_LOCAL_MAX_WALL_MS || 480_000))
-11775: 
-11776:   for (let turn = 0; turn < maxTurns; turn++) {
-11777:     if (opts.provider === 'local' && turn > 0 && Date.now() - localLoopStartMs > localMaxWallMs) {
-11778:       console.warn(`[chat] local wall-clock budget exceeded (${Math.round((Date.now() - localLoopStartMs) / 1000)}s > ${Math.round(localMaxWallMs / 1000)}s); stopping loop`)
-11779:       break
-11780:     }
-11781:     const wasClarificationTurn = clarificationRequested
-11782:     const targetLocalSaveToolName = activePresetDoc
-11783:       ? 'modify_helix_template'
-11784:       : 'generate_helix_preset'
-11785:     const forceLocalSaveToolChoice =
-11786:       opts.provider === 'local' &&
-11787:       localObjectToolChoiceSupported &&
-11788:       !clarificationRequested &&
-11789:       !generatedHsp &&
-11790:       tools.some((t) => t.function.name === targetLocalSaveToolName) &&
-11791:       ((localDiscoveryCalls >= 7 && (localParamTurns >= 2 || localBlockedDiscoveryTurns >= 1)) ||
-11792:         (hasPreSeededFastPath && turn >= 1) ||
-11793:         turn >= maxTurns - 2)
-11794:     if (forceLocalSaveToolChoice) {
-11795:       console.log(
-11796:         `[local-budget-guard] turn=${turn} forcing tool_choice=${targetLocalSaveToolName} (discoveryCalls=${localDiscoveryCalls}, blockedDiscoveryTurns=${localBlockedDiscoveryTurns}, paramTurns=${localParamTurns}, preSeeded=${preSeededPromptModelIds.length})`
-11797:       )
-11798:     }
-11799:     const localMaxTokens = isDenseLocalGrid
+10773: 
+10774: export function extractUserToneSubject(userPrompt?: string): string {
+10775:   if (!userPrompt) return ''
+10776:   let s = userPrompt.trim()
+10777:   s = s.replace(/\(\s*\d+:\d+\s*(?:to|-|–)\s*\d+:\d+\s*\)/gi, ' ')
+10778:   const mSim = s.match(/\b(?:similar\s+to|like|based\s+on|inspired\s+by|emulat(?:e|es|ing)|simulat(?:e|es|ing))\s+(?:the\s+)?(.+)/i)
+10779:   if (mSim?.[1]) {
+10780:     s = mSim[1]
+10781:   } else {
+10782:     s = s.replace(/^(?:please\s+)?(?:create|make|build|generate|give\s+me)\s+(?:a\s+|an\s+|the\s+)?(?:guitar\s+)?(?:tone|sound|preset|patch)\s+(?:for|of|in\s+the\s+style\s+of)?\s*/i, '')
+10783:   }
+10784:   s = s.replace(/[.?!]+$/, '').replace(/\s+/g, ' ').trim()
+10785:   return s.slice(0, 120)
+10786: }
+10787: 
+10788: export function anchorRigSearchQueryToUserPrompt(
+10789:   rawQuery: string,
+10790:   userPrompt?: string
+10791: ): { query: string; corrected: boolean; userSubject: string; missingAnchorTokens: string[] } {
+10792:   const cleanedRaw = rawQuery.replace(/\s+/g, ' ').trim()
+10793:   const userSubject = extractUserToneSubject(userPrompt)
+10794:   if (!userSubject) {
+10795:     return { query: cleanedRaw, corrected: false, userSubject: '', missingAnchorTokens: [] }
+10796:   }
+10797: 
+10798:   const byMatch = userSubject.match(/\bby\s+([^,(.\n]{2,60})/i)
+10799:   const artistFragment = byMatch?.[1]?.trim() ?? ''
+10800:   const anchorSource = artistFragment || userSubject
+10801:   const anchorTokens = anchorSource
+10802:     .split(/[^A-Za-z0-9À-ÖØ-öø-ÿ']+/)
+10803:     .map((t) => t.trim())
+10804:     .filter((t) => t.length >= 4 && !RIG_QUERY_STOPWORDS.has(t.toLowerCase()))
+10805: 
+10806:   const normRaw = cleanedRaw.toLowerCase()
+10807:   const missingAnchorTokens = anchorTokens.filter((tok) => !normRaw.includes(tok.toLowerCase()))
+10808: 
+10809:   // Rewrite query if the model dropped the user's explicit artist ("by Malmsteen") or most subject keywords
+10810:   const droppedExplicitArtist = Boolean(artistFragment) && missingAnchorTokens.length > 0
+10811:   const droppedMajoritySubject =
+10812:     anchorTokens.length >= 2 && missingAnchorTokens.length >= Math.ceil(anchorTokens.length * 0.6)
+10813: 
+10814:   if (droppedExplicitArtist || droppedMajoritySubject) {
+10815:     const cleanSubject = userSubject.replace(/\b(?:1st|2nd|3rd)\s+solo\b/gi, 'solo').replace(/\s+/g, ' ').trim()
+10816:     return {
+10817:       query: `${cleanSubject} guitar rig amp pedals tone`,
+10818:       corrected: true,
+10819:       userSubject,
+10820:       missingAnchorTokens,
+10821:     }
+10822:   }
+10823:   return { query: cleanedRaw, corrected: false, userSubject, missingAnchorTokens: [] }
+10824: }
+10825: 
+10826: function stripHtmlTagsBasic(html: string): string {
+10827:   return html
+10828:     .replace(/<[^>]+>/g, ' ')
+10829:     .replace(/&amp;/g, '&')
+10830:     .replace(/&quot;/g, '"')
+10831:     .replace(/&#39;|&apos;/g, "'")
+10832:     .replace(/&lt;/g, '<')
+10833:     .replace(/&gt;/g, '>')
+10834:     .replace(/&nbsp;/g, ' ')
+10835:     .replace(/\s+/g, ' ')
+10836:     .trim()
+10837: }
+10838: 
+10839: async function fetchZeroKeyRigFallback(
+10840:   query: string,
+10841:   userSubject: string
+10842: ): Promise<{ text: string; sources: { title: string; url: string }[] }> {
+10843:   const sources: { title: string; url: string }[] = []
+10844:   const snippets: string[] = []
+10845:   const seenUrls = new Set<string>()
+10846:   const headers = {
+10847:     'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+10848:     Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
+10849:   }
+10850: 
+10851:   // Fallback 1: DuckDuckGo Lite endpoint
+10852:   try {
+10853:     const ctrl = new AbortController()
 ```
 
-`[lib/server/ai-tools.ts lines 12479..12779]`
+`[lib/server/ai-tools.ts lines 11846..11926]`
 ```ts
-12479:     } else {
-12480:       finalText =
-12481:         'Unable to complete preset generation within the turn limit. Try a more specific prompt or check the selected model.'
-12482:     }
-12483:   }
-12484: 
-12485:   return {
-12486:     message: sanitizeUnlockedSummaryText(finalText, opts.lockStructure),
-12487:     ...(generatedHsp ? { hsp: generatedHsp } : {}),
-12488:     ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
-12489:   }
-12490: }
-12491: 
-12492: const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05])/i
-12493: 
-12494: export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: string): string {
-12495:   const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '')
-12496:   if (provider === 'gemini') {
-12497:     if (!cleaned || RETIRED_GEMINI_MODEL_RE.test(cleaned)) {
-12498:       return 'gemini-3.5-flash-lite'
-12499:     }
-12500:     return cleaned
-12501:   }
-12502:   if (provider === 'anthropic') {
-12503:     return cleaned || 'claude-sonnet-4-6'
-12504:   }
-12505:   if (provider === 'openai') {
-12506:     return cleaned || 'gpt-5-mini'
-12507:   }
-12508:   return cleaned || 'qwen3.5'
-12509: }
-12510: 
-12511: export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: string): string[] {
-12512:   const normPrimary = normalizeCloudModelForProvider(provider, primaryModel)
-12513:   const defaults: Record<AiProvider, string[]> = {
-12514:     gemini: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'],
-12515:     openai: ['gpt-5-mini', 'gpt-4.1-mini', 'gpt-4.1'],
-12516:     anthropic: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
-12517:     local: [],
-12518:   }
-12519:   const seen = new Set<string>()
-12520:   const out: string[] = []
-12521:   for (const cand of [normPrimary, ...defaults[provider]]) {
-12522:     const m = normalizeCloudModelForProvider(provider, cand)
-12523:     if (m && !seen.has(m)) {
-12524:       seen.add(m)
-12525:       out.push(m)
-12526:     }
-12527:   }
-12528:   return out
-12529: }
-12530: 
-12531: export interface CloudErrorClassification {
-12532:   shouldRetrySameModel: boolean
-12533:   shouldFallbackModel: boolean
-12534:   shouldFallbackProvider: boolean
-12535:   statusCode?: number
-12536:   reason: string
-12537: }
-12538: 
-12539: export function classifyCloudFallbackError(err: unknown): CloudErrorClassification {
-12540:   const errObj = (err && typeof err === 'object' ? err : {}) as Record<string, unknown>
-12541:   const msg = err instanceof Error ? err.message : String(err ?? '')
-12542:   let statusCode: number | undefined =
-12543:     typeof errObj.status === 'number'
-12544:       ? errObj.status
-12545:       : typeof errObj.statusCode === 'number'
-12546:         ? errObj.statusCode
-12547:         : undefined
-12548:   if (statusCode === undefined) {
-12549:     const codeMatch =
-12550:       /"code"\s*:\s*(4\d\d|5\d\d)\b/.exec(msg) ??
-12551:       /\bAPI error \((4\d\d|5\d\d)\)/i.exec(msg) ??
-12552:       /\bstatus(?:Code)?[:=\s]+(4\d\d|5\d\d)\b/i.exec(msg)
-12553:     if (codeMatch) statusCode = Number(codeMatch[1])
-12554:   }
-12555: 
-12556:   const isRateOrQuotaText =
-12557:     /resource_exhausted|rate[\s_-]*limit|too many requests|quota|overloaded|high demand|capacity|busy|temporarily unavailable|overloaded_error/i.test(
-12558:       msg
-12559:     )
-12560:   const isAuthError =
-12561:     statusCode === 401 ||
-12562:     (statusCode === 403 && !isRateOrQuotaText) ||
-12563:     /api_key_invalid|invalid[\s_-]*(?:x-)?api[\s_-]*key|incorrect api key|authentication_error|api key not valid|unauthorized/i.test(
-12564:       msg
-12565:     )
-12566:   if (isAuthError) {
-12567:     return {
-12568:       shouldRetrySameModel: false,
-12569:       shouldFallbackModel: false,
-12570:       shouldFallbackProvider: true,
-12571:       statusCode,
-12572:       reason: 'auth_error',
-12573:     }
-12574:   }
-12575: 
-12576:   const isModelUnavailable =
-12577:     statusCode === 404 ||
-12578:     /not_found|no longer available|model_not_found|does not exist|unsupported model|is not found for api version/i.test(
-12579:       msg
-12580:     )
-12581:   if (isModelUnavailable) {
-12582:     return {
-12583:       shouldRetrySameModel: false,
-12584:       shouldFallbackModel: true,
-12585:       shouldFallbackProvider: true,
-12586:       statusCode: statusCode ?? 404,
-12587:       reason: 'model_unavailable',
-12588:     }
-12589:   }
-12590: 
-12591:   const isHardQuota =
-12592:     /exceeded your current quota|insufficient_quota|billing_hard_limit|generaterequestsperday|perday|daily limit/i.test(
-12593:       msg
-12594:     )
-12595:   if (isHardQuota) {
-12596:     return {
-12597:       shouldRetrySameModel: false,
-12598:       shouldFallbackModel: true,
-12599:       shouldFallbackProvider: true,
-12600:       statusCode: statusCode ?? 429,
-12601:       reason: 'quota_exhausted',
-12602:     }
-12603:   }
-12604: 
-12605:   const isBusyOrTransient =
-12606:     (statusCode !== undefined && [408, 429, 500, 502, 503, 504, 529].includes(statusCode)) ||
-12607:     isRateOrQuotaText ||
-12608:     /unavailable|internal error|bad gateway|gateway timeout|fetch failed|etimedout|econnreset/i.test(
-12609:       msg
-12610:     )
-12611:   if (isBusyOrTransient) {
-12612:     return {
-12613:       shouldRetrySameModel: true,
-12614:       shouldFallbackModel: true,
-12615:       shouldFallbackProvider: true,
-12616:       statusCode,
-12617:       reason: 'provider_busy',
-12618:     }
-12619:   }
-12620: 
-12621:   return {
-12622:     shouldRetrySameModel: false,
-12623:     shouldFallbackModel: false,
-12624:     shouldFallbackProvider: false,
-12625:     statusCode,
-12626:     reason: 'non_retriable',
-12627:   }
-12628: }
-12629: 
-12630: async function dispatchSingleProviderChat(opts: RunChatOptions): Promise<RunChatResult> {
-12631:   if (opts.provider === 'anthropic') return runAnthropicChat(opts)
-12632:   if (opts.provider === 'openai' || opts.provider === 'local') return runOpenAIChat(opts)
-12633:   return runGeminiChat(opts)
-12634: }
-12635: 
-12636: export async function executeCloudChatWithFallback(
-12637:   opts: RunChatOptions,
-12638:   runnerOverride?: (attemptOpts: RunChatOptions) => Promise<RunChatResult>
-12639: ): Promise<RunChatResult> {
-12640:   const runner = runnerOverride ?? dispatchSingleProviderChat
-12641:   const primaryModel = normalizeCloudModelForProvider(opts.provider, opts.model)
-12642:   const normalizedBaseOpts: RunChatOptions = { ...opts, model: primaryModel }
-12643: 
-12644:   if (opts.provider === 'local' || opts.enableCloudFallback === false) {
-12645:     const directRes = await runner(normalizedBaseOpts)
-12646:     return {
-12647:       ...directRes,
-12648:       activeProvider: opts.provider,
-12649:       activeModel: primaryModel,
-12650:       fallbackUsed: false,
-12651:     }
-12652:   }
-12653: 
-12654:   const candidates: CloudFallbackTarget[] = []
-12655:   const seenKey = new Set<string>()
-12656:   const pushCandidate = (t: CloudFallbackTarget) => {
-12657:     if (t.provider !== 'local' && !t.apiKey?.trim()) return
-12658:     const normM =
-12659:       t.provider === 'local'
-12660:         ? t.model.trim() || 'qwen3.5'
-12661:         : normalizeCloudModelForProvider(t.provider, t.model)
-12662:     const key = `${t.provider}::${normM}`
-12663:     if (!seenKey.has(key)) {
-12664:       seenKey.add(key)
-12665:       candidates.push({ ...t, model: normM })
-12666:     }
-12667:   }
-12668: 
-12669:   for (const m of getCloudModelFallbackChain(opts.provider, primaryModel)) {
-12670:     pushCandidate({ provider: opts.provider, model: m, apiKey: opts.apiKey })
-12671:   }
-12672:   for (const sec of opts.secondaryTargets ?? []) {
-12673:     if (sec.provider === 'local') {
-12674:       pushCandidate({
-12675:         provider: 'local',
-12676:         model: sec.model,
-12677:         apiKey: sec.apiKey || 'local-llm',
-12678:         localBaseUrl: sec.localBaseUrl,
-12679:       })
-12680:     } else {
-12681:       for (const m of getCloudModelFallbackChain(sec.provider, sec.model)) {
-12682:         pushCandidate({ provider: sec.provider, model: m, apiKey: sec.apiKey })
-12683:       }
-12684:     }
-12685:   }
-12686: 
-12687:   const fallbackEvents: CloudFallbackEvent[] = []
-12688:   const retryDelay = typeof opts.retryDelayMs === 'number' ? Math.max(0, opts.retryDelayMs) : 1200
-12689:   let idx = 0
-12690:   let lastError: unknown
-12691: 
-12692:   while (idx < candidates.length) {
-12693:     const cand = candidates[idx]
-12694:     const attemptOpts: RunChatOptions = {
-12695:       ...normalizedBaseOpts,
-12696:       provider: cand.provider,
-12697:       model: cand.model,
-12698:       apiKey: cand.apiKey,
-12699:       ...(cand.provider === 'local' && cand.localBaseUrl ? { localBaseUrl: cand.localBaseUrl } : {}),
-12700:     }
-12701: 
-12702:     let retriedSame = false
-12703:     while (true) {
-12704:       try {
-12705:         const res = await runner(attemptOpts)
-12706:         return {
-12707:           ...res,
-12708:           activeProvider: cand.provider,
-12709:           activeModel: cand.model,
-12710:           fallbackUsed: fallbackEvents.length > 0,
-12711:           ...(fallbackEvents.length > 0 ? { fallbackEvents } : {}),
-12712:         }
-12713:       } catch (err) {
-12714:         lastError = err
-12715:         const cls = classifyCloudFallbackError(err)
-12716:         if (cls.shouldRetrySameModel && !retriedSame) {
-12717:           retriedSame = true
-12718:           console.log(
-12719:             `[chat-fallback] ${cand.provider}/${cand.model} busy (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> retrying in ${retryDelay}ms`
-12720:           )
-12721:           if (retryDelay > 0) {
-12722:             await new Promise((r) => setTimeout(r, retryDelay))
-12723:           }
-12724:           opts.onFallbackAttemptReset?.()
-12725:           continue
-12726:         }
-12727: 
-12728:         let nextIdx = -1
-12729:         if (cls.shouldFallbackModel) {
-12730:           if (idx + 1 < candidates.length) nextIdx = idx + 1
-12731:         } else if (cls.shouldFallbackProvider) {
-12732:           for (let j = idx + 1; j < candidates.length; j++) {
-12733:             if (candidates[j].provider !== cand.provider) {
-12734:               nextIdx = j
-12735:               break
-12736:             }
-12737:           }
-12738:         }
-12739: 
-12740:         if (nextIdx < 0) {
-12741:           throw err
-12742:         }
-12743: 
-12744:         const nextCand = candidates[nextIdx]
-12745:         const ev: CloudFallbackEvent = {
-12746:           fromProvider: cand.provider,
-12747:           fromModel: cand.model,
-12748:           toProvider: nextCand.provider,
-12749:           toModel: nextCand.model,
-12750:           reason: cls.reason,
-12751:           ...(cls.statusCode !== undefined ? { statusCode: cls.statusCode } : {}),
-12752:         }
-12753:         fallbackEvents.push(ev)
-12754:         console.log(
-12755:           `[chat-fallback] ${cand.provider}/${cand.model} unavailable (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> switching to ${nextCand.provider}/${nextCand.model}`
-12756:         )
-12757:         opts.onFallbackAttemptReset?.()
-12758:         idx = nextIdx
-12759:         break
-12760:       }
-12761:     }
-12762:   }
-12763: 
-12764:   throw lastError instanceof Error ? lastError : new Error('All configured AI models failed')
-12765: }
-12766: 
-12767: export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
-12768:   const res = await executeCloudChatWithFallback(opts)
-12769: 
-12770:   if (res.hsp?.summary) {
-12771:     const latestUserText = stripPresetContext(
-12772:       [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
-12773:     )
-12774:     res.message = ensureUsageNotesInAssistantMessage(res.message, res.hsp.summary, latestUserText, {
-12775:       isFreshGenerate: !opts.currentPresetDocument,
-12776:     })
+11846:   const latestUserMessageForSetup = getLatestUserMessage(opts.messages)
+11847:   const preSeededPromptModelIds =
+11848:     opts.provider === 'local' && !opts.currentPresetDocument
+11849:       ? extractPromptVerifiedCatalogIds(latestUserMessageForSetup, opts.targetVersion)
+11850:       : []
+11851:   const hasPreSeededFastPath = preSeededPromptModelIds.length >= 8
+11852:   const isDenseLocalGrid =
+11853:     opts.provider === 'local' &&
+11854:     isLocalDenseGridRequest(latestUserMessageForSetup, preSeededPromptModelIds.length)
+11855:   const localPreSeededFastPathNote = hasPreSeededFastPath
+11856:     ? `\n\nFAST-PATH OVERRIDE (${preSeededPromptModelIds.length} VERIFIED CATALOG MODEL IDs ALREADY PROVIDED IN USER PROMPT): Every modelId named in the user prompt is ALREADY catalog-verified for Helix Stadium Native v${opts.targetVersion || getDefaultVersion()}. SKIP \`search_rig_tone\`, \`search_helix_models\`, \`list_helix_models\`, and \`get_helix_model_params\` completely—call \`generate_helix_preset\` IMMEDIATELY on Turn 1 using those exact modelIds and concise non-default \`params\` maps so the full JSON fits cleanly without truncation.`
+11857:     : ''
+11858: 
+11859:   const systemContent =
+11860:     opts.provider === 'local'
+11861:       ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}`
+11862:       : `${opts.systemInstruction}${lockStructureRules}`
+11863: 
+11864:   const conversation: Array<Record<string, unknown>> = [
+11865:     { role: 'system', content: systemContent },
+11866:     ...opts.messages.map((m) => ({ role: m.role, content: m.content })),
+11867:   ]
+11868: 
+11869:   const collectedSources: { title: string; url: string }[] = []
+11870:   let generatedHsp: HspResult | undefined
+11871:   let activePresetDoc: HspDocument | undefined = opts.currentPresetDocument
+11872:   const latestUserMessage = getLatestUserMessage(opts.messages)
+11873:   let finalText = ''
+11874: 
+11875:   const endpoint =
+11876:     opts.provider === 'local' && opts.localBaseUrl
+11877:       ? `${opts.localBaseUrl.replace(/\/+$/, '')}/chat/completions`
+11878:       : 'https://api.openai.com/v1/chat/completions'
+11879: 
+11880:   const maxTurns = opts.provider === 'local' ? 16 : 12
+11881:   let localWebSearchCalls = 0
+11882:   let localDiscoveryTurns = 0
+11883:   let localBlockedDiscoveryTurns = 0
+11884:   let localDiscoveryCalls = hasPreSeededFastPath ? 7 : 0
+11885:   const seenLocalDiscoveryKeys = new Set<string>()
+11886:   let localParamTurns = preSeededPromptModelIds.length >= 16 ? 2 : 0
+11887:   const seenLocalParamModelIds = new Set<string>(
+11888:     preSeededPromptModelIds.map((id) => id.toLowerCase())
+11889:   )
+11890:   let localModifySaves = 0
+11891:   let lastLocalSaveSignature = ''
+11892:   let stopLocalToolLoop = false
+11893:   let clarificationRequested = false
+11894:   let pendingClarification: Record<string, unknown> | undefined
+11895:   let endedOnEmptyAssistantTurn = false
+11896:   // [hx-local-toolchoice-rescue]
+11897:   // [hx-local-save-tool-lock-v5-6d]
+11898:   let localTruncationRetried = false
+11899:   let localIncompletePresetRetried = false
+11900:   let localObjectToolChoiceSupported = true
+11901:   let localPenaltiesSupported = true
+11902:   let localForceSaveAfterLoop = false
+11903:   let lastLocalSentTools = tools
+11904:   const localLoopStartMs = Date.now()
+11905:   const localMaxWallMs = Math.max(60_000, Number(process.env.HX_LOCAL_MAX_WALL_MS || 480_000))
+11906: 
+11907:   for (let turn = 0; turn < maxTurns; turn++) {
+11908:     if (opts.provider === 'local' && turn > 0 && Date.now() - localLoopStartMs > localMaxWallMs) {
+11909:       console.warn(`[chat] local wall-clock budget exceeded (${Math.round((Date.now() - localLoopStartMs) / 1000)}s > ${Math.round(localMaxWallMs / 1000)}s); stopping loop`)
+11910:       break
+11911:     }
+11912:     const wasClarificationTurn = clarificationRequested
+11913:     const targetLocalSaveToolName = activePresetDoc
+11914:       ? 'modify_helix_template'
+11915:       : 'generate_helix_preset'
+11916:     const localSaveBudgetReached =
+11917:       opts.provider === 'local' &&
+11918:       !clarificationRequested &&
+11919:       !generatedHsp &&
+11920:       tools.some((t) => t.function.name === targetLocalSaveToolName) &&
+11921:       ((localDiscoveryCalls >= 7 && (localParamTurns >= 2 || localBlockedDiscoveryTurns >= 1)) ||
+11922:         localParamTurns >= 2 ||
+11923:         localForceSaveAfterLoop ||
+11924:         (hasPreSeededFastPath && turn >= 1) ||
+11925:         turn >= maxTurns - 2)
+11926:     const forceLocalSaveToolChoice = localSaveBudgetReached && localObjectToolChoiceSupported
+```
+
+`[lib/server/ai-tools.ts lines 12682..12982]`
+```ts
+12682:     } else {
+12683:       finalText =
+12684:         'Unable to complete preset generation within the turn limit. Try a more specific prompt or check the selected model.'
+12685:     }
+12686:   }
+12687: 
+12688:   return {
+12689:     message: sanitizeUnlockedSummaryText(finalText, opts.lockStructure),
+12690:     ...(generatedHsp ? { hsp: generatedHsp } : {}),
+12691:     ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
+12692:   }
+12693: }
+12694: 
+12695: const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05])/i
+12696: 
+12697: export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: string): string {
+12698:   const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '')
+12699:   if (provider === 'gemini') {
+12700:     if (!cleaned || RETIRED_GEMINI_MODEL_RE.test(cleaned)) {
+12701:       return 'gemini-3.5-flash-lite'
+12702:     }
+12703:     return cleaned
+12704:   }
+12705:   if (provider === 'anthropic') {
+12706:     return cleaned || 'claude-sonnet-4-6'
+12707:   }
+12708:   if (provider === 'openai') {
+12709:     return cleaned || 'gpt-5-mini'
+12710:   }
+12711:   return cleaned || 'qwen3.5'
+12712: }
+12713: 
+12714: export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: string): string[] {
+12715:   const normPrimary = normalizeCloudModelForProvider(provider, primaryModel)
+12716:   const defaults: Record<AiProvider, string[]> = {
+12717:     gemini: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'],
+12718:     openai: ['gpt-5-mini', 'gpt-4.1-mini', 'gpt-4.1'],
+12719:     anthropic: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
+12720:     local: [],
+12721:   }
+12722:   const seen = new Set<string>()
+12723:   const out: string[] = []
+12724:   for (const cand of [normPrimary, ...defaults[provider]]) {
+12725:     const m = normalizeCloudModelForProvider(provider, cand)
+12726:     if (m && !seen.has(m)) {
+12727:       seen.add(m)
+12728:       out.push(m)
+12729:     }
+12730:   }
+12731:   return out
+12732: }
+12733: 
+12734: export interface CloudErrorClassification {
+12735:   shouldRetrySameModel: boolean
+12736:   shouldFallbackModel: boolean
+12737:   shouldFallbackProvider: boolean
+12738:   statusCode?: number
+12739:   reason: string
+12740: }
+12741: 
+12742: export function classifyCloudFallbackError(err: unknown): CloudErrorClassification {
+12743:   const errObj = (err && typeof err === 'object' ? err : {}) as Record<string, unknown>
+12744:   const msg = err instanceof Error ? err.message : String(err ?? '')
+12745:   let statusCode: number | undefined =
+12746:     typeof errObj.status === 'number'
+12747:       ? errObj.status
+12748:       : typeof errObj.statusCode === 'number'
+12749:         ? errObj.statusCode
+12750:         : undefined
+12751:   if (statusCode === undefined) {
+12752:     const codeMatch =
+12753:       /"code"\s*:\s*(4\d\d|5\d\d)\b/.exec(msg) ??
+12754:       /\bAPI error \((4\d\d|5\d\d)\)/i.exec(msg) ??
+12755:       /\bstatus(?:Code)?[:=\s]+(4\d\d|5\d\d)\b/i.exec(msg)
+12756:     if (codeMatch) statusCode = Number(codeMatch[1])
+12757:   }
+12758: 
+12759:   const isRateOrQuotaText =
+12760:     /resource_exhausted|rate[\s_-]*limit|too many requests|quota|overloaded|high demand|capacity|busy|temporarily unavailable|overloaded_error/i.test(
+12761:       msg
+12762:     )
+12763:   const isAuthError =
+12764:     statusCode === 401 ||
+12765:     (statusCode === 403 && !isRateOrQuotaText) ||
+12766:     /api_key_invalid|invalid[\s_-]*(?:x-)?api[\s_-]*key|incorrect api key|authentication_error|api key not valid|unauthorized/i.test(
+12767:       msg
+12768:     )
+12769:   if (isAuthError) {
+12770:     return {
+12771:       shouldRetrySameModel: false,
+12772:       shouldFallbackModel: false,
+12773:       shouldFallbackProvider: true,
+12774:       statusCode,
+12775:       reason: 'auth_error',
+12776:     }
 12777:   }
-12778:   return res
-12779: }
+12778: 
+12779:   const isModelUnavailable =
+12780:     statusCode === 404 ||
+12781:     /not_found|no longer available|model_not_found|does not exist|unsupported model|is not found for api version/i.test(
+12782:       msg
+12783:     )
+12784:   if (isModelUnavailable) {
+12785:     return {
+12786:       shouldRetrySameModel: false,
+12787:       shouldFallbackModel: true,
+12788:       shouldFallbackProvider: true,
+12789:       statusCode: statusCode ?? 404,
+12790:       reason: 'model_unavailable',
+12791:     }
+12792:   }
+12793: 
+12794:   const isHardQuota =
+12795:     /exceeded your current quota|insufficient_quota|billing_hard_limit|generaterequestsperday|perday|daily limit/i.test(
+12796:       msg
+12797:     )
+12798:   if (isHardQuota) {
+12799:     return {
+12800:       shouldRetrySameModel: false,
+12801:       shouldFallbackModel: true,
+12802:       shouldFallbackProvider: true,
+12803:       statusCode: statusCode ?? 429,
+12804:       reason: 'quota_exhausted',
+12805:     }
+12806:   }
+12807: 
+12808:   const isBusyOrTransient =
+12809:     (statusCode !== undefined && [408, 429, 500, 502, 503, 504, 529].includes(statusCode)) ||
+12810:     isRateOrQuotaText ||
+12811:     /unavailable|internal error|bad gateway|gateway timeout|fetch failed|etimedout|econnreset/i.test(
+12812:       msg
+12813:     )
+12814:   if (isBusyOrTransient) {
+12815:     return {
+12816:       shouldRetrySameModel: true,
+12817:       shouldFallbackModel: true,
+12818:       shouldFallbackProvider: true,
+12819:       statusCode,
+12820:       reason: 'provider_busy',
+12821:     }
+12822:   }
+12823: 
+12824:   return {
+12825:     shouldRetrySameModel: false,
+12826:     shouldFallbackModel: false,
+12827:     shouldFallbackProvider: false,
+12828:     statusCode,
+12829:     reason: 'non_retriable',
+12830:   }
+12831: }
+12832: 
+12833: async function dispatchSingleProviderChat(opts: RunChatOptions): Promise<RunChatResult> {
+12834:   if (opts.provider === 'anthropic') return runAnthropicChat(opts)
+12835:   if (opts.provider === 'openai' || opts.provider === 'local') return runOpenAIChat(opts)
+12836:   return runGeminiChat(opts)
+12837: }
+12838: 
+12839: export async function executeCloudChatWithFallback(
+12840:   opts: RunChatOptions,
+12841:   runnerOverride?: (attemptOpts: RunChatOptions) => Promise<RunChatResult>
+12842: ): Promise<RunChatResult> {
+12843:   const runner = runnerOverride ?? dispatchSingleProviderChat
+12844:   const primaryModel = normalizeCloudModelForProvider(opts.provider, opts.model)
+12845:   const normalizedBaseOpts: RunChatOptions = { ...opts, model: primaryModel }
+12846: 
+12847:   if (opts.provider === 'local' || opts.enableCloudFallback === false) {
+12848:     const directRes = await runner(normalizedBaseOpts)
+12849:     return {
+12850:       ...directRes,
+12851:       activeProvider: opts.provider,
+12852:       activeModel: primaryModel,
+12853:       fallbackUsed: false,
+12854:     }
+12855:   }
+12856: 
+12857:   const candidates: CloudFallbackTarget[] = []
+12858:   const seenKey = new Set<string>()
+12859:   const pushCandidate = (t: CloudFallbackTarget) => {
+12860:     if (t.provider !== 'local' && !t.apiKey?.trim()) return
+12861:     const normM =
+12862:       t.provider === 'local'
+12863:         ? t.model.trim() || 'qwen3.5'
+12864:         : normalizeCloudModelForProvider(t.provider, t.model)
+12865:     const key = `${t.provider}::${normM}`
+12866:     if (!seenKey.has(key)) {
+12867:       seenKey.add(key)
+12868:       candidates.push({ ...t, model: normM })
+12869:     }
+12870:   }
+12871: 
+12872:   for (const m of getCloudModelFallbackChain(opts.provider, primaryModel)) {
+12873:     pushCandidate({ provider: opts.provider, model: m, apiKey: opts.apiKey })
+12874:   }
+12875:   for (const sec of opts.secondaryTargets ?? []) {
+12876:     if (sec.provider === 'local') {
+12877:       pushCandidate({
+12878:         provider: 'local',
+12879:         model: sec.model,
+12880:         apiKey: sec.apiKey || 'local-llm',
+12881:         localBaseUrl: sec.localBaseUrl,
+12882:       })
+12883:     } else {
+12884:       for (const m of getCloudModelFallbackChain(sec.provider, sec.model)) {
+12885:         pushCandidate({ provider: sec.provider, model: m, apiKey: sec.apiKey })
+12886:       }
+12887:     }
+12888:   }
+12889: 
+12890:   const fallbackEvents: CloudFallbackEvent[] = []
+12891:   const retryDelay = typeof opts.retryDelayMs === 'number' ? Math.max(0, opts.retryDelayMs) : 1200
+12892:   let idx = 0
+12893:   let lastError: unknown
+12894: 
+12895:   while (idx < candidates.length) {
+12896:     const cand = candidates[idx]
+12897:     const attemptOpts: RunChatOptions = {
+12898:       ...normalizedBaseOpts,
+12899:       provider: cand.provider,
+12900:       model: cand.model,
+12901:       apiKey: cand.apiKey,
+12902:       ...(cand.provider === 'local' && cand.localBaseUrl ? { localBaseUrl: cand.localBaseUrl } : {}),
+12903:     }
+12904: 
+12905:     let retriedSame = false
+12906:     while (true) {
+12907:       try {
+12908:         const res = await runner(attemptOpts)
+12909:         return {
+12910:           ...res,
+12911:           activeProvider: cand.provider,
+12912:           activeModel: cand.model,
+12913:           fallbackUsed: fallbackEvents.length > 0,
+12914:           ...(fallbackEvents.length > 0 ? { fallbackEvents } : {}),
+12915:         }
+12916:       } catch (err) {
+12917:         lastError = err
+12918:         const cls = classifyCloudFallbackError(err)
+12919:         if (cls.shouldRetrySameModel && !retriedSame) {
+12920:           retriedSame = true
+12921:           console.log(
+12922:             `[chat-fallback] ${cand.provider}/${cand.model} busy (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> retrying in ${retryDelay}ms`
+12923:           )
+12924:           if (retryDelay > 0) {
+12925:             await new Promise((r) => setTimeout(r, retryDelay))
+12926:           }
+12927:           opts.onFallbackAttemptReset?.()
+12928:           continue
+12929:         }
+12930: 
+12931:         let nextIdx = -1
+12932:         if (cls.shouldFallbackModel) {
+12933:           if (idx + 1 < candidates.length) nextIdx = idx + 1
+12934:         } else if (cls.shouldFallbackProvider) {
+12935:           for (let j = idx + 1; j < candidates.length; j++) {
+12936:             if (candidates[j].provider !== cand.provider) {
+12937:               nextIdx = j
+12938:               break
+12939:             }
+12940:           }
+12941:         }
+12942: 
+12943:         if (nextIdx < 0) {
+12944:           throw err
+12945:         }
+12946: 
+12947:         const nextCand = candidates[nextIdx]
+12948:         const ev: CloudFallbackEvent = {
+12949:           fromProvider: cand.provider,
+12950:           fromModel: cand.model,
+12951:           toProvider: nextCand.provider,
+12952:           toModel: nextCand.model,
+12953:           reason: cls.reason,
+12954:           ...(cls.statusCode !== undefined ? { statusCode: cls.statusCode } : {}),
+12955:         }
+12956:         fallbackEvents.push(ev)
+12957:         console.log(
+12958:           `[chat-fallback] ${cand.provider}/${cand.model} unavailable (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> switching to ${nextCand.provider}/${nextCand.model}`
+12959:         )
+12960:         opts.onFallbackAttemptReset?.()
+12961:         idx = nextIdx
+12962:         break
+12963:       }
+12964:     }
+12965:   }
+12966: 
+12967:   throw lastError instanceof Error ? lastError : new Error('All configured AI models failed')
+12968: }
+12969: 
+12970: export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
+12971:   const res = await executeCloudChatWithFallback(opts)
+12972: 
+12973:   if (res.hsp?.summary) {
+12974:     const latestUserText = stripPresetContext(
+12975:       [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
+12976:     )
+12977:     res.message = ensureUsageNotesInAssistantMessage(res.message, res.hsp.summary, latestUserText, {
+12978:       isFreshGenerate: !opts.currentPresetDocument,
+12979:     })
+12980:   }
+12981:   return res
+12982: }
 ```
 
 ### `lib/server/hsp-encoder.ts` Slices (total 2067 lines)
@@ -4304,532 +4309,532 @@ DATABASE_URL=<SET>
  2067: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 7752 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 8138 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
     1: import { execFileSync } from 'child_process'
-    2: // [hx-gp-osc-v5-5]
-    3: import { allocateHspControllers } from '../lib/server/gp-controller-allocator'
-    4: import { buildGigPerformerRackspaceXml, buildZipArchiveBuffer, resolveHelixVst3ParamIndex } from '../lib/server/gp-rackspace-builder'
-    5: 
-    6: import fs from 'fs'
-    7: import os from 'os'
-    8: import path from 'path'
-    9: import dgram from 'dgram'
-   10: import { decodeHspString } from '../lib/server/hsp-decoder'
-   11: // [hx-gp-osc-e2e-v5]
-   12: import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffersUdp } from '../lib/server/gp-osc'
-   13: // [hx-gp-osc-e2e-v5-2]
-   14: import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson } from '../lib/gp-osc-types'
-   15: import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
-   16: // [hx-gp-osc-e2e-v5-1]
-   17: import { encodeHspPreset } from '../lib/server/hsp-encoder'
-   18: import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
-   19: import {
-   20:   areChannelSiblingModels,
-   21:   detectPresetInstrumentRole,
-   22:   isModernHighGainAmpModel,
-   23:   isOverdriveTightenerPedal,
-   24:   isUnsupportedHardwareLoopOrLooperModel,
-   25:   userExplicitlyRequestsDelayOscillation,
-   26:   getCatalogStats,
-   27:   isBassAmpModel,
-   28:   isBassCabModel,
-   29:   isFreeRunningOscillatorModel,
-   30:   isInternalNonSelectableModel,
-   31:   isStrippedAmpPreampModel,
-   32:   resolveFullAmpHeadForPreamp,
-   33:   getCountsByVersion,
-   34:   getModel,
-   35:   resolveCatalogModelId,
-   36:   isModelRestrictedInIntroLicense,
-   37:   resolveMatchingDefaultCabForAmp,
-   38:   userExplicitlyRequestsNoCab,
-   39:   userMentionsIntroLicense,
-   40:   isNormalizedLevelNegativeDbMistake,
+    2: // [hx-acoustic-sim-v5-6a]
+    3: import {
+    4:   detectAcousticGuitarIntent,
+    5:   enforceAcousticSimOnPresetDocument,
+    6:   enforceAcousticSimOnSpec,
+    7: } from '../lib/server/acoustic-sim-guard'
+    8: 
+    9: // [hx-gp-osc-v5-5]
+   10: import { allocateHspControllers } from '../lib/server/gp-controller-allocator'
+   11: import { buildGigPerformerRackspaceXml, buildZipArchiveBuffer, resolveHelixVst3ParamIndex } from '../lib/server/gp-rackspace-builder'
+   12: 
+   13: import fs from 'fs'
+   14: import os from 'os'
+   15: import path from 'path'
+   16: import dgram from 'dgram'
+   17: import { decodeHspString } from '../lib/server/hsp-decoder'
+   18: // [hx-gp-osc-e2e-v5]
+   19: import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffersUdp } from '../lib/server/gp-osc'
+   20: // [hx-gp-osc-e2e-v5-2]
+   21: import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson } from '../lib/gp-osc-types'
+   22: import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
+   23: // [hx-gp-osc-e2e-v5-1]
+   24: import { encodeHspPreset } from '../lib/server/hsp-encoder'
+   25: import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
+   26: import {
+   27:   areChannelSiblingModels,
+   28:   detectPresetInstrumentRole,
+   29:   isModernHighGainAmpModel,
+   30:   isOverdriveTightenerPedal,
+   31:   isUnsupportedHardwareLoopOrLooperModel,
+   32:   userExplicitlyRequestsDelayOscillation,
+   33:   getCatalogStats,
+   34:   isBassAmpModel,
+   35:   isBassCabModel,
+   36:   isFreeRunningOscillatorModel,
+   37:   isInternalNonSelectableModel,
+   38:   isStrippedAmpPreampModel,
+   39:   resolveFullAmpHeadForPreamp,
+   40:   getCountsByVersion,
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5131..5211]`
+`[scripts/verify-helix-e2e.ts lines 5139..5219]`
 ```ts
- 5131:   const qltP1Amp = qltF0.find((b) => b.type === 'amp' && b.path === 1)
- 5132:   const qltCab = qltF0.find((b) => b.type === 'cab')
- 5133:   const qltChorus = qltF0.find((b) => /chorus/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
- 5134:   const qltDelay = qltF0.find((b) => /delay|echo/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
- 5135:   assert(
- 5136:     queenLiveTraceRes.ok === true &&
- 5137:       qltInputs.length === 1 &&
- 5138:       Boolean(qltSplit && qltJoin && qltP0Amp && qltP1Amp && qltCab && qltChorus && qltDelay) &&
- 5139:       qltP0Amp!.slot?.[0]?.model === 'HD2_AmpEssexA30' &&
- 5140:       qltP1Amp!.slot?.[0]?.model === 'HD2_AmpA30FawnBrt' &&
- 5141:       qltCab!.position > qltJoin!.position &&
- 5142:       qltChorus!.position > qltCab!.position &&
- 5143:       qltDelay!.position > qltCab!.position,
- 5144:     `Expected canonical Split..Join compiler to fix all 5 Case 2 live assertions (inputs=${qltInputs.length} p0Amp=${qltP0Amp?.slot?.[0]?.model} p1Amp=${qltP1Amp?.slot?.[0]?.model} joinPos=${qltJoin?.position} cabPos=${qltCab?.position})`
- 5145:   )
- 5146:   console.log('[PASS] Canonical Parallel Split..Join Compiler: single InputHost, recovered inspected 2nd amp (A30 Fawn Brt), & post-join Dual Cab + Stereo Chorus/Delay')
- 5147: 
- 5148:   // ── Verify Pre-Save Retry Invariants for 1-into-2 Unmerged Splits & Multi-Loop Sequential Splits ──
- 5149:   const validOneIntoTwoErr = validateAdvancedSplitSaveInvariants(
- 5150:     {
- 5151:       name: 'Stereo 1-into-2 Dual Rig',
- 5152:       flows: [
- 5153:         {
- 5154:           outputModelId: 'C63_OutputHost',
- 5155:           path1OutputModelId: 'C63_OutputHost',
- 5156:           blocks: [
- 5157:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', path: 0 },
- 5158:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5159:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5160:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
- 5161:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
- 5162:             { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1 },
- 5163:           ],
- 5164:         },
- 5165:       ],
- 5166:     },
- 5167:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
- 5168:   )
- 5169:   const badOneIntoTwoWithJoinErr = validateAdvancedSplitSaveInvariants(
- 5170:     {
- 5171:       name: 'Broken 1-into-2 With Join',
- 5172:       flows: [
- 5173:         {
- 5174:           blocks: [
- 5175:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5176:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5177:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
- 5178:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
- 5179:           ],
- 5180:         },
- 5181:       ],
- 5182:     },
- 5183:     'Create a 1-into-2 split preset with separate amps on Paths A and B without Merge'
- 5184:   )
- 5185:   const badOneIntoTwoEmptyP1Err = validateAdvancedSplitSaveInvariants(
- 5186:     {
- 5187:       name: 'Broken 1-into-2 Empty Path B',
- 5188:       flows: [
- 5189:         {
- 5190:           blocks: [
- 5191:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5192:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5193:           ],
- 5194:         },
- 5195:       ],
- 5196:     },
- 5197:     'Build an unmerged split 1-into-2 rig with separate outputs'
- 5198:   )
- 5199:   const validMultiLoopErr = validateAdvancedSplitSaveInvariants(
- 5200:     {
- 5201:       name: 'Dual Sequential Split Loops',
- 5202:       flows: [
- 5203:         {
- 5204:           blocks: [
- 5205:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5206:             { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
- 5207:             { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
- 5208:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
- 5209:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5210:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
- 5211:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5139:   const qltP1Amp = qltF0.find((b) => b.type === 'amp' && b.path === 1)
+ 5140:   const qltCab = qltF0.find((b) => b.type === 'cab')
+ 5141:   const qltChorus = qltF0.find((b) => /chorus/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
+ 5142:   const qltDelay = qltF0.find((b) => /delay|echo/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
+ 5143:   assert(
+ 5144:     queenLiveTraceRes.ok === true &&
+ 5145:       qltInputs.length === 1 &&
+ 5146:       Boolean(qltSplit && qltJoin && qltP0Amp && qltP1Amp && qltCab && qltChorus && qltDelay) &&
+ 5147:       qltP0Amp!.slot?.[0]?.model === 'HD2_AmpEssexA30' &&
+ 5148:       qltP1Amp!.slot?.[0]?.model === 'HD2_AmpA30FawnBrt' &&
+ 5149:       qltCab!.position > qltJoin!.position &&
+ 5150:       qltChorus!.position > qltCab!.position &&
+ 5151:       qltDelay!.position > qltCab!.position,
+ 5152:     `Expected canonical Split..Join compiler to fix all 5 Case 2 live assertions (inputs=${qltInputs.length} p0Amp=${qltP0Amp?.slot?.[0]?.model} p1Amp=${qltP1Amp?.slot?.[0]?.model} joinPos=${qltJoin?.position} cabPos=${qltCab?.position})`
+ 5153:   )
+ 5154:   console.log('[PASS] Canonical Parallel Split..Join Compiler: single InputHost, recovered inspected 2nd amp (A30 Fawn Brt), & post-join Dual Cab + Stereo Chorus/Delay')
+ 5155: 
+ 5156:   // ── Verify Pre-Save Retry Invariants for 1-into-2 Unmerged Splits & Multi-Loop Sequential Splits ──
+ 5157:   const validOneIntoTwoErr = validateAdvancedSplitSaveInvariants(
+ 5158:     {
+ 5159:       name: 'Stereo 1-into-2 Dual Rig',
+ 5160:       flows: [
+ 5161:         {
+ 5162:           outputModelId: 'C63_OutputHost',
+ 5163:           path1OutputModelId: 'C63_OutputHost',
+ 5164:           blocks: [
+ 5165:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', path: 0 },
+ 5166:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5167:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5168:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
+ 5169:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
+ 5170:             { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1 },
+ 5171:           ],
+ 5172:         },
+ 5173:       ],
+ 5174:     },
+ 5175:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
+ 5176:   )
+ 5177:   const badOneIntoTwoWithJoinErr = validateAdvancedSplitSaveInvariants(
+ 5178:     {
+ 5179:       name: 'Broken 1-into-2 With Join',
+ 5180:       flows: [
+ 5181:         {
+ 5182:           blocks: [
+ 5183:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5184:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5185:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
+ 5186:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+ 5187:           ],
+ 5188:         },
+ 5189:       ],
+ 5190:     },
+ 5191:     'Create a 1-into-2 split preset with separate amps on Paths A and B without Merge'
+ 5192:   )
+ 5193:   const badOneIntoTwoEmptyP1Err = validateAdvancedSplitSaveInvariants(
+ 5194:     {
+ 5195:       name: 'Broken 1-into-2 Empty Path B',
+ 5196:       flows: [
+ 5197:         {
+ 5198:           blocks: [
+ 5199:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5200:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5201:           ],
+ 5202:         },
+ 5203:       ],
+ 5204:     },
+ 5205:     'Build an unmerged split 1-into-2 rig with separate outputs'
+ 5206:   )
+ 5207:   const validMultiLoopErr = validateAdvancedSplitSaveInvariants(
+ 5208:     {
+ 5209:       name: 'Dual Sequential Split Loops',
+ 5210:       flows: [
+ 5211:         {
+ 5212:           blocks: [
+ 5213:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5214:             { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
+ 5215:             { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+ 5216:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+ 5217:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5218:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
+ 5219:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5289..5432]`
+`[scripts/verify-helix-e2e.ts lines 5297..5440]`
 ```ts
- 5289:       ],
- 5290:     },
- 5291:     'Design a Queen Bohemian Rhapsody lead preset using a parallel Split Y on Path 1 merging back via P35_AppDSPJoin into a dual cab'
- 5292:   )
- 5293:   assert(
- 5294:     validOneIntoTwoErr === undefined &&
- 5295:       Boolean(badOneIntoTwoWithJoinErr?.includes('P35_AppDSPJoin')) &&
- 5296:       Boolean(badOneIntoTwoEmptyP1Err?.includes('path:1=0')) &&
- 5297:       validMultiLoopErr === undefined &&
- 5298:       Boolean(badMultiLoopMissingSecondErr?.includes('1 Split(s)')) &&
- 5299:       Boolean(badNestedSplitsErr?.includes('nested Split')) &&
- 5300:       Boolean(badStrandedPath1Err?.includes('outside their Split..P35_AppDSPJoin span')) &&
- 5301:       singleLoopNoFalsePosErr === undefined,
- 5302:     `Expected 1-into-2 & multi-loop pre-save invariants to reject malformed graphs with zero false positives`
- 5303:   )
- 5304:   console.log('[PASS] Pre-save retry invariants: 1-into-2 unmerged splits & multi-loop sequential Split..Join graphs')
- 5305: 
- 5306:   // ── Regression: Exact live Case 3 W/D/W 9B trace (stringified flows w/ trailing tokens + dual P35_OutputPath2A + Path 2 Join/dup-Delay) ──
- 5307:   let case3LiveHsp: HspResult | undefined
- 5308:   const case3LiveRawFlows =
- 5309:     '[{"inputModelId": "C63_InputHost", "inputParams": {"noiseGate": true, "threshold": -48, "decay": 0.1, "Trim": 0}, "blocks": [{"modelId": "HX2_CompressorLAStudioCompMono", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Gain": 0.45, "Mix": 0.6}}, {"modelId": "HD2_DistRamsHeadStereo", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Sustain": 0.75, "Tone": 0.6, "Level": 0.5}}, {"modelId": "Agoura_AmpWhoWatt103", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Channel": 2, "NormDrive": 0.65, "Bass": 0.55, "Mid": 0.45, "Treble": 0.65, "Presence": 0.35}}, {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "dualCabSlot": {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "params": {"Pan": 1, "Delay": 0.015, "Mic": 5, "Distance": 3, "Level": -2}}, "params": {"Pan": 0.5, "Mic": 5, "Distance": 3, "Level": -2}}, {"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 5}], "outputModelId": "P35_OutputPath2A", "path1OutputModelId": "P35_OutputPath2A"}, {"inputModelId": "C63_InputNone", "blocks": [{"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 1, "params": {"BalanceA": 0.5, "BalanceB": 0.5}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 0, "PanB": 1}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 0, "position": 3, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 1, "PanB": 0}}, {"modelId": "P35_AppDSPJoin", "type": "join", "enabled": true, "path": 0, "position": 4, "params": {"A Level": -3, "B Level": -3, "Level": 0, "A Pan": 0.5, "B Pan": 0.5}}, {"modelId": "VIC_ReverbDynAmbienceStereo", "type": "fx", "enabled": true, "path": 0, "position": 5, "params": {"Mix": 0.6, "PreDelay": 0.045, "Decay": 2.8, "RoomSize": 1, "Level": -4}}, {"modelId": "P35_OutputHost", "type": "amp", "enabled": true, "path": 0, "position": 6}], "inputModelId": "C63_InputNone", "outputModelId": "P35_OutputHost"}], "path1OutputModelId": "P35_OutputPath2A", "outputModelId": "P35_OutputHost"}]'
- 5310:   const case3LiveRes = applyGenerateHelixPreset(
- 5311:     {
- 5312:       name: 'Comfortably Numb — W/D/W Solo',
- 5313:       tempo: 63,
- 5314:       topology: 'wdw',
- 5315:       flows: case3LiveRawFlows as unknown as HighLevelPresetSpec['flows'],
- 5316:     },
- 5317:     {
- 5318:       lockStructure: false,
- 5319:       targetVersion: '1.3.3.1',
- 5320:       provider: 'local',
- 5321:       inspectedModelIds: [
- 5322:         'Agoura_AmpWhoWatt103',
- 5323:         'HD2_CabMicIr_4x12WhoWatt100WithPan',
- 5324:         'HX2_CompressorLAStudioCompMono',
- 5325:         'HD2_DistRamsHeadStereo',
- 5326:         'HD2_DelayCrissCrossStereo',
- 5327:         'VIC_ReverbDynAmbienceStereo',
- 5328:       ],
- 5329:       latestUserMessage:
- 5330:         'Create a Pink Floyd "Comfortably Numb" solo preset at 63 BPM using a true 3-bus Kill-Dry Wet/Dry/Wet (W/D/W) architecture: Path 1A dry core with a compressor, Big Muff style fuzz, Hiwatt DR-103 amp, and 4x12 Hiwatt Fane cab feeding Host Output, while Path 1B bridges via P35_OutputPath2A into Path 2 with a Split Y feeding two 100% wet (Mix 1.0) stereo ambient buses (quad-tap/modulated stereo delay on Path 2A and lush hall reverb on Path 2B).',
- 5331:     },
- 5332:     (hsp) => {
- 5333:       case3LiveHsp = hsp
- 5334:     }
- 5335:   )
- 5336:   const c3Flows = case3LiveHsp?.document?.preset.flow ?? []
- 5337:   const c3AllBlocks = c3Flows.flatMap((fl, fi) =>
- 5338:     Object.values(fl ?? {}).map((b) => ({ fi, ...b }))
- 5339:   )
- 5340:   const c3HostOuts = c3AllBlocks.filter((b) => b.slot?.some((s) => s.model === 'C63_OutputHost'))
- 5341:   const c3HasBridge = c3AllBlocks.some(
- 5342:     (b) => b.fi === 0 && b.slot?.some((s) => /^P35_OutputPath2A/.test(s.model ?? ''))
+ 5297:       ],
+ 5298:     },
+ 5299:     'Design a Queen Bohemian Rhapsody lead preset using a parallel Split Y on Path 1 merging back via P35_AppDSPJoin into a dual cab'
+ 5300:   )
+ 5301:   assert(
+ 5302:     validOneIntoTwoErr === undefined &&
+ 5303:       Boolean(badOneIntoTwoWithJoinErr?.includes('P35_AppDSPJoin')) &&
+ 5304:       Boolean(badOneIntoTwoEmptyP1Err?.includes('path:1=0')) &&
+ 5305:       validMultiLoopErr === undefined &&
+ 5306:       Boolean(badMultiLoopMissingSecondErr?.includes('1 Split(s)')) &&
+ 5307:       Boolean(badNestedSplitsErr?.includes('nested Split')) &&
+ 5308:       Boolean(badStrandedPath1Err?.includes('outside their Split..P35_AppDSPJoin span')) &&
+ 5309:       singleLoopNoFalsePosErr === undefined,
+ 5310:     `Expected 1-into-2 & multi-loop pre-save invariants to reject malformed graphs with zero false positives`
+ 5311:   )
+ 5312:   console.log('[PASS] Pre-save retry invariants: 1-into-2 unmerged splits & multi-loop sequential Split..Join graphs')
+ 5313: 
+ 5314:   // ── Regression: Exact live Case 3 W/D/W 9B trace (stringified flows w/ trailing tokens + dual P35_OutputPath2A + Path 2 Join/dup-Delay) ──
+ 5315:   let case3LiveHsp: HspResult | undefined
+ 5316:   const case3LiveRawFlows =
+ 5317:     '[{"inputModelId": "C63_InputHost", "inputParams": {"noiseGate": true, "threshold": -48, "decay": 0.1, "Trim": 0}, "blocks": [{"modelId": "HX2_CompressorLAStudioCompMono", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Gain": 0.45, "Mix": 0.6}}, {"modelId": "HD2_DistRamsHeadStereo", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Sustain": 0.75, "Tone": 0.6, "Level": 0.5}}, {"modelId": "Agoura_AmpWhoWatt103", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Channel": 2, "NormDrive": 0.65, "Bass": 0.55, "Mid": 0.45, "Treble": 0.65, "Presence": 0.35}}, {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "dualCabSlot": {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "params": {"Pan": 1, "Delay": 0.015, "Mic": 5, "Distance": 3, "Level": -2}}, "params": {"Pan": 0.5, "Mic": 5, "Distance": 3, "Level": -2}}, {"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 5}], "outputModelId": "P35_OutputPath2A", "path1OutputModelId": "P35_OutputPath2A"}, {"inputModelId": "C63_InputNone", "blocks": [{"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 1, "params": {"BalanceA": 0.5, "BalanceB": 0.5}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 0, "PanB": 1}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 0, "position": 3, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 1, "PanB": 0}}, {"modelId": "P35_AppDSPJoin", "type": "join", "enabled": true, "path": 0, "position": 4, "params": {"A Level": -3, "B Level": -3, "Level": 0, "A Pan": 0.5, "B Pan": 0.5}}, {"modelId": "VIC_ReverbDynAmbienceStereo", "type": "fx", "enabled": true, "path": 0, "position": 5, "params": {"Mix": 0.6, "PreDelay": 0.045, "Decay": 2.8, "RoomSize": 1, "Level": -4}}, {"modelId": "P35_OutputHost", "type": "amp", "enabled": true, "path": 0, "position": 6}], "inputModelId": "C63_InputNone", "outputModelId": "P35_OutputHost"}], "path1OutputModelId": "P35_OutputPath2A", "outputModelId": "P35_OutputHost"}]'
+ 5318:   const case3LiveRes = applyGenerateHelixPreset(
+ 5319:     {
+ 5320:       name: 'Comfortably Numb — W/D/W Solo',
+ 5321:       tempo: 63,
+ 5322:       topology: 'wdw',
+ 5323:       flows: case3LiveRawFlows as unknown as HighLevelPresetSpec['flows'],
+ 5324:     },
+ 5325:     {
+ 5326:       lockStructure: false,
+ 5327:       targetVersion: '1.3.3.1',
+ 5328:       provider: 'local',
+ 5329:       inspectedModelIds: [
+ 5330:         'Agoura_AmpWhoWatt103',
+ 5331:         'HD2_CabMicIr_4x12WhoWatt100WithPan',
+ 5332:         'HX2_CompressorLAStudioCompMono',
+ 5333:         'HD2_DistRamsHeadStereo',
+ 5334:         'HD2_DelayCrissCrossStereo',
+ 5335:         'VIC_ReverbDynAmbienceStereo',
+ 5336:       ],
+ 5337:       latestUserMessage:
+ 5338:         'Create a Pink Floyd "Comfortably Numb" solo preset at 63 BPM using a true 3-bus Kill-Dry Wet/Dry/Wet (W/D/W) architecture: Path 1A dry core with a compressor, Big Muff style fuzz, Hiwatt DR-103 amp, and 4x12 Hiwatt Fane cab feeding Host Output, while Path 1B bridges via P35_OutputPath2A into Path 2 with a Split Y feeding two 100% wet (Mix 1.0) stereo ambient buses (quad-tap/modulated stereo delay on Path 2A and lush hall reverb on Path 2B).',
+ 5339:     },
+ 5340:     (hsp) => {
+ 5341:       case3LiveHsp = hsp
+ 5342:     }
  5343:   )
- 5344:   const c3F1Blocks = c3AllBlocks.filter((b) => b.fi === 1)
- 5345:   const c3F1HasJoin = c3F1Blocks.some((b) => b.slot?.some((s) => s.model === 'P35_AppDSPJoin'))
- 5346:   const c3F1Wet = c3F1Blocks.filter(
- 5347:     (b) => b.type === 'fx' && b.slot?.some((s) => /Delay|Reverb/i.test(s.model ?? ''))
- 5348:   )
- 5349:   const c3AllMix1 =
- 5350:     c3F1Wet.length === 2 &&
- 5351:     c3F1Wet.every((b) =>
- 5352:       (b.slot ?? []).every((s) => {
- 5353:         const mv = s.params?.Mix
- 5354:         const num = mv && typeof mv === 'object' && 'value' in mv ? mv.value : mv
- 5355:         return num === 1
- 5356:       })
- 5357:     )
- 5358:   assert(
- 5359:     case3LiveRes.ok === true &&
- 5360:       c3Flows.length === 2 &&
- 5361:       c3HostOuts.length === 3 &&
- 5362:       c3HasBridge &&
- 5363:       !c3F1HasJoin &&
- 5364:       c3AllMix1,
- 5365:     `Expected Case 3 live W/D/W trace to compile 3 C63_OutputHost buses + Mix=1.0 dual wet buses (flows=${c3Flows.length} outs=${c3HostOuts.length} bridge=${c3HasBridge} join=${c3F1HasJoin} mix1=${c3AllMix1})`
- 5366:   )
- 5367:   console.log('[PASS] Canonical 2-Flow 3-Bus Kill-Dry W/D/W Compiler: balanced stringified-flows recovery, 3 Host buses, & Mix=1.0 dual wet buses (Case 3)')
- 5368: 
- 5369:   // ── Verify Deterministic Compilation for 1-into-2 Unmerged Splits & 2-Loop Sequential Splits ──
- 5370:   let detOneIntoTwoHsp: HspResult | undefined
- 5371:   const detOneIntoTwoPrompt =
- 5372:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
- 5373:   const detOneIntoTwoRes = applyGenerateHelixPreset(
- 5374:     {
- 5375:       name: 'Deterministic 1-into-2 Rig',
- 5376:       tempo: 110,
- 5377:       flows: [
- 5378:         {
- 5379:           path1InputModelId: 'C63_InputHost',
- 5380:           outputModelId: 'P35_OutputNone',
- 5381:           blocks: [
- 5382:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0 },
- 5383:             { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 0 },
- 5384:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0 },
- 5385:             { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
- 5386:           ],
- 5387:         },
- 5388:       ],
- 5389:     },
- 5390:     {
- 5391:       lockStructure: false,
- 5392:       targetVersion: '1.3.3.1',
- 5393:       provider: 'local',
- 5394:       inspectedModelIds: [
- 5395:         'HX2_CompressorDeluxeCompMono',
- 5396:         'HD2_AmpEssexA30',
- 5397:         'HD2_CabMicIr_2x12BlueBellWithPan',
- 5398:         'HD2_AmpUSDoubleNrm',
- 5399:         'HD2_CabMicIr_2x12DoubleC12NWithPan',
- 5400:       ],
- 5401:       latestUserMessage: detOneIntoTwoPrompt,
- 5402:     },
- 5403:     (hsp) => {
- 5404:       detOneIntoTwoHsp = hsp
- 5405:     }
- 5406:   )
- 5407:   const d12Blocks = Object.values(detOneIntoTwoHsp?.document?.preset.flow[0] ?? {})
- 5408:   const d12Outs = d12Blocks.filter((b) => b.slot?.[0]?.model === 'C63_OutputHost')
- 5409:   const d12Joins = d12Blocks.filter((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
- 5410:   const d12Splits = d12Blocks.filter((b) => (b.slot?.[0]?.model ?? '').startsWith('P35_AppDSPSplit'))
- 5411:   const d12P0Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 0)
- 5412:   const d12P1Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 1)
- 5413:   assert(
- 5414:     detOneIntoTwoRes.ok === true &&
- 5415:       d12Outs.length === 2 &&
- 5416:       d12Joins.length === 0 &&
- 5417:       d12Splits.length === 1 &&
- 5418:       Boolean(d12P0Amp && d12P1Amp),
- 5419:     `Expected deterministic 1-into-2 compiler to produce 1 Split, 0 Joins, 2 Host outputs, and both branch amps (outs=${d12Outs.length} joins=${d12Joins.length} splits=${d12Splits.length})`
- 5420:   )
- 5421: 
- 5422:   let detTwoLoopHsp: HspResult | undefined
- 5423:   const detTwoLoopPrompt =
- 5424:     'Build a preset with two sequential Split/Merge loops on Path 1: Split 1 parallel drives into Amp+Cab, then Split 2 parallel Delay and Reverb'
- 5425:   const detTwoLoopSpec: Record<string, unknown> = {
- 5426:     name: 'Deterministic Dual-Loop Rig',
- 5427:     tempo: 120,
- 5428:     flows: [
- 5429:       {
- 5430:         blocks: [
- 5431:           { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
- 5432:           { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, path: 0 },
+ 5344:   const c3Flows = case3LiveHsp?.document?.preset.flow ?? []
+ 5345:   const c3AllBlocks = c3Flows.flatMap((fl, fi) =>
+ 5346:     Object.values(fl ?? {}).map((b) => ({ fi, ...b }))
+ 5347:   )
+ 5348:   const c3HostOuts = c3AllBlocks.filter((b) => b.slot?.some((s) => s.model === 'C63_OutputHost'))
+ 5349:   const c3HasBridge = c3AllBlocks.some(
+ 5350:     (b) => b.fi === 0 && b.slot?.some((s) => /^P35_OutputPath2A/.test(s.model ?? ''))
+ 5351:   )
+ 5352:   const c3F1Blocks = c3AllBlocks.filter((b) => b.fi === 1)
+ 5353:   const c3F1HasJoin = c3F1Blocks.some((b) => b.slot?.some((s) => s.model === 'P35_AppDSPJoin'))
+ 5354:   const c3F1Wet = c3F1Blocks.filter(
+ 5355:     (b) => b.type === 'fx' && b.slot?.some((s) => /Delay|Reverb/i.test(s.model ?? ''))
+ 5356:   )
+ 5357:   const c3AllMix1 =
+ 5358:     c3F1Wet.length === 2 &&
+ 5359:     c3F1Wet.every((b) =>
+ 5360:       (b.slot ?? []).every((s) => {
+ 5361:         const mv = s.params?.Mix
+ 5362:         const num = mv && typeof mv === 'object' && 'value' in mv ? mv.value : mv
+ 5363:         return num === 1
+ 5364:       })
+ 5365:     )
+ 5366:   assert(
+ 5367:     case3LiveRes.ok === true &&
+ 5368:       c3Flows.length === 2 &&
+ 5369:       c3HostOuts.length === 3 &&
+ 5370:       c3HasBridge &&
+ 5371:       !c3F1HasJoin &&
+ 5372:       c3AllMix1,
+ 5373:     `Expected Case 3 live W/D/W trace to compile 3 C63_OutputHost buses + Mix=1.0 dual wet buses (flows=${c3Flows.length} outs=${c3HostOuts.length} bridge=${c3HasBridge} join=${c3F1HasJoin} mix1=${c3AllMix1})`
+ 5374:   )
+ 5375:   console.log('[PASS] Canonical 2-Flow 3-Bus Kill-Dry W/D/W Compiler: balanced stringified-flows recovery, 3 Host buses, & Mix=1.0 dual wet buses (Case 3)')
+ 5376: 
+ 5377:   // ── Verify Deterministic Compilation for 1-into-2 Unmerged Splits & 2-Loop Sequential Splits ──
+ 5378:   let detOneIntoTwoHsp: HspResult | undefined
+ 5379:   const detOneIntoTwoPrompt =
+ 5380:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
+ 5381:   const detOneIntoTwoRes = applyGenerateHelixPreset(
+ 5382:     {
+ 5383:       name: 'Deterministic 1-into-2 Rig',
+ 5384:       tempo: 110,
+ 5385:       flows: [
+ 5386:         {
+ 5387:           path1InputModelId: 'C63_InputHost',
+ 5388:           outputModelId: 'P35_OutputNone',
+ 5389:           blocks: [
+ 5390:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0 },
+ 5391:             { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 0 },
+ 5392:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0 },
+ 5393:             { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
+ 5394:           ],
+ 5395:         },
+ 5396:       ],
+ 5397:     },
+ 5398:     {
+ 5399:       lockStructure: false,
+ 5400:       targetVersion: '1.3.3.1',
+ 5401:       provider: 'local',
+ 5402:       inspectedModelIds: [
+ 5403:         'HX2_CompressorDeluxeCompMono',
+ 5404:         'HD2_AmpEssexA30',
+ 5405:         'HD2_CabMicIr_2x12BlueBellWithPan',
+ 5406:         'HD2_AmpUSDoubleNrm',
+ 5407:         'HD2_CabMicIr_2x12DoubleC12NWithPan',
+ 5408:       ],
+ 5409:       latestUserMessage: detOneIntoTwoPrompt,
+ 5410:     },
+ 5411:     (hsp) => {
+ 5412:       detOneIntoTwoHsp = hsp
+ 5413:     }
+ 5414:   )
+ 5415:   const d12Blocks = Object.values(detOneIntoTwoHsp?.document?.preset.flow[0] ?? {})
+ 5416:   const d12Outs = d12Blocks.filter((b) => b.slot?.[0]?.model === 'C63_OutputHost')
+ 5417:   const d12Joins = d12Blocks.filter((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+ 5418:   const d12Splits = d12Blocks.filter((b) => (b.slot?.[0]?.model ?? '').startsWith('P35_AppDSPSplit'))
+ 5419:   const d12P0Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 0)
+ 5420:   const d12P1Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 1)
+ 5421:   assert(
+ 5422:     detOneIntoTwoRes.ok === true &&
+ 5423:       d12Outs.length === 2 &&
+ 5424:       d12Joins.length === 0 &&
+ 5425:       d12Splits.length === 1 &&
+ 5426:       Boolean(d12P0Amp && d12P1Amp),
+ 5427:     `Expected deterministic 1-into-2 compiler to produce 1 Split, 0 Joins, 2 Host outputs, and both branch amps (outs=${d12Outs.length} joins=${d12Joins.length} splits=${d12Splits.length})`
+ 5428:   )
+ 5429: 
+ 5430:   let detTwoLoopHsp: HspResult | undefined
+ 5431:   const detTwoLoopPrompt =
+ 5432:     'Build a preset with two sequential Split/Merge loops on Path 1: Split 1 parallel drives into Amp+Cab, then Split 2 parallel Delay and Reverb'
+ 5433:   const detTwoLoopSpec: Record<string, unknown> = {
+ 5434:     name: 'Deterministic Dual-Loop Rig',
+ 5435:     tempo: 120,
+ 5436:     flows: [
+ 5437:       {
+ 5438:         blocks: [
+ 5439:           { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
+ 5440:           { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, path: 0 },
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5541..5621]`
+`[scripts/verify-helix-e2e.ts lines 5549..5629]`
 ```ts
- 5541:     async (attempt) => {
- 5542:       authAttempts.push(`${attempt.provider}:${attempt.model}`)
- 5543:       if (attempt.provider === 'gemini') {
- 5544:         throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
- 5545:       }
- 5546:       return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
- 5547:     }
- 5548:   )
- 5549:   assert(
- 5550:     crossProvRes.activeProvider === 'openai' &&
- 5551:       crossProvRes.activeModel === 'gpt-5-mini' &&
- 5552:       authAttempts.length === 2 &&
- 5553:       classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
- 5554:     `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
- 5555:   )
- 5556:   console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
- 5557: 
- 5558:   // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
- 5559:   let case5BraceHsp: HspResult | undefined
- 5560:   const case5CorruptFlows =
- 5561:     '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
- 5562:   const case5BraceRes = applyGenerateHelixPreset(
- 5563:     {
- 5564:       name: 'Like a Stone — Ambient Lead',
- 5565:       tempo: 108,
- 5566:       topology: 'wdw',
- 5567:       flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
- 5568:     },
- 5569:     {
- 5570:       lockStructure: false,
- 5571:       targetVersion: '1.3.3.1',
- 5572:       provider: 'local',
- 5573:       latestUserMessage:
- 5574:         'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
- 5575:     },
- 5576:     (hsp) => {
- 5577:       case5BraceHsp = hsp
- 5578:     }
- 5579:   )
- 5580:   const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
- 5581:   const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
- 5582:   const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
- 5583:   const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
- 5584:   const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
- 5585:   assert(
- 5586:     case5BraceRes.ok === true &&
- 5587:       c5Flows.length === 2 &&
- 5588:       Boolean(c5DualCab) &&
- 5589:       c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
- 5590:       Math.abs(c5DelayNum - 0.018) < 0.002,
- 5591:     `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
- 5592:   )
- 5593:   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
- 5594: 
- 5595:   // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
- 5596:   const {
- 5597:     CAB_AUTO_DELAY_SENTINEL,
- 5598:     isLegacyPre350CabModelId,
- 5599:     resolveLegacyPre350CabModel,
- 5600:   } = await import('../lib/server/helix-catalog')
- 5601: 
- 5602:   // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
- 5603:   //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
- 5604:   const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
- 5605:   const expectedBritAutoDelay =
- 5606:     typeof britV30DelayMin === 'number' && britV30DelayMin < 0
- 5607:       ? britV30DelayMin
- 5608:       : CAB_AUTO_DELAY_SENTINEL
+ 5549:     async (attempt) => {
+ 5550:       authAttempts.push(`${attempt.provider}:${attempt.model}`)
+ 5551:       if (attempt.provider === 'gemini') {
+ 5552:         throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
+ 5553:       }
+ 5554:       return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
+ 5555:     }
+ 5556:   )
+ 5557:   assert(
+ 5558:     crossProvRes.activeProvider === 'openai' &&
+ 5559:       crossProvRes.activeModel === 'gpt-5-mini' &&
+ 5560:       authAttempts.length === 2 &&
+ 5561:       classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
+ 5562:     `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
+ 5563:   )
+ 5564:   console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
+ 5565: 
+ 5566:   // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
+ 5567:   let case5BraceHsp: HspResult | undefined
+ 5568:   const case5CorruptFlows =
+ 5569:     '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
+ 5570:   const case5BraceRes = applyGenerateHelixPreset(
+ 5571:     {
+ 5572:       name: 'Like a Stone — Ambient Lead',
+ 5573:       tempo: 108,
+ 5574:       topology: 'wdw',
+ 5575:       flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
+ 5576:     },
+ 5577:     {
+ 5578:       lockStructure: false,
+ 5579:       targetVersion: '1.3.3.1',
+ 5580:       provider: 'local',
+ 5581:       latestUserMessage:
+ 5582:         'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
+ 5583:     },
+ 5584:     (hsp) => {
+ 5585:       case5BraceHsp = hsp
+ 5586:     }
+ 5587:   )
+ 5588:   const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
+ 5589:   const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
+ 5590:   const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
+ 5591:   const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
+ 5592:   const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
+ 5593:   assert(
+ 5594:     case5BraceRes.ok === true &&
+ 5595:       c5Flows.length === 2 &&
+ 5596:       Boolean(c5DualCab) &&
+ 5597:       c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+ 5598:       Math.abs(c5DelayNum - 0.018) < 0.002,
+ 5599:     `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
+ 5600:   )
+ 5601:   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
+ 5602: 
+ 5603:   // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
+ 5604:   const {
+ 5605:     CAB_AUTO_DELAY_SENTINEL,
+ 5606:     isLegacyPre350CabModelId,
+ 5607:     resolveLegacyPre350CabModel,
+ 5608:   } = await import('../lib/server/helix-catalog')
  5609: 
- 5610:   const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
- 5611:     Delay: 'Auto',
- 5612:     Distance: '2.38"',
- 5613:     MicAngle: '45 deg',
- 5614:     Level: -2.5,
- 5615:   })
- 5616:   const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
- 5617:     Phase: 'Inverted',
- 5618:     Delay: 'Auto',
- 5619:   })
- 5620:   assert(
- 5621:     cabArchParams.Delay === expectedBritAutoDelay &&
+ 5610:   // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
+ 5611:   //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
+ 5612:   const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
+ 5613:   const expectedBritAutoDelay =
+ 5614:     typeof britV30DelayMin === 'number' && britV30DelayMin < 0
+ 5615:       ? britV30DelayMin
+ 5616:       : CAB_AUTO_DELAY_SENTINEL
+ 5617: 
+ 5618:   const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
+ 5619:     Delay: 'Auto',
+ 5620:     Distance: '2.38"',
+ 5621:     MicAngle: '45 deg',
+ 5622:     Level: -2.5,
+ 5623:   })
+ 5624:   const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
+ 5625:     Phase: 'Inverted',
+ 5626:     Delay: 'Auto',
+ 5627:   })
+ 5628:   assert(
+ 5629:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 7592..7752]`
+`[scripts/verify-helix-e2e.ts lines 7978..8138]`
 ```ts
- 7592:   console.log('[PASS] Gig Performer OSC UDP Bridge V5.0: OSC 1.0 encoder, RFC1918 host guard, Auto-Map, Variation/BPM & loopback UDP verified')
- 7593: 
- 7594: 
- 7595:   // [hx-gp-osc-e2e-v5-1]
- 7596:   assert(GP_OSC_MAX_BINDINGS === 512, `Expected GP_OSC_MAX_BINDINGS=512, got ${GP_OSC_MAX_BINDINGS}`)
- 7597:   const dualCabSample = decodeHspString(fs.readFileSync(path.join(process.cwd(), 'docs', 'test-presets', '02_DualCab_Ambient_Stereo.hsp'), 'utf8'))
- 7598:   assert(Boolean(dualCabSample.ok && dualCabSample.document), 'Expected 02_DualCab_Ambient_Stereo.hsp to decode for V5.1 test')
- 7599:   const baseDualDoc = dualCabSample.document!
- 7600:   const dualCabEntry = Object.entries(baseDualDoc.preset.flow[0]).find(([, b]) => b.type === 'cab' && b.slot.length >= 2)
- 7601:   assert(Boolean(dualCabEntry), 'Expected a Dual Cab block in 02_DualCab_Ambient_Stereo.hsp')
- 7602:   const [dualCabKey] = dualCabEntry!
- 7603:   const v51Bindings = [
- 7604:     { id: 'slot0_pan', oscHandle: 'HX_CAB_L', flowIndex: 0, blockKey: dualCabKey, slotIndex: 0, kind: 'param' as const, paramName: 'Pan', curve: 'linear' as const },
- 7605:     { id: 'slot1_pan', oscHandle: 'HX_CAB_R', flowIndex: 0, blockKey: dualCabKey, slotIndex: 1, kind: 'param' as const, paramName: 'Pan', curve: 'linear' as const },
- 7606:   ]
- 7607:   const impProf = parseGpOscBindingProfileJson(buildGpOscBindingProfileJson({ host: '127.0.0.1', port: 8000, sendTempo: false, variationIndex: null, pushMode: 'diff', batchSize: 24, batchDelayMs: 4, bindings: v51Bindings }, 'DualCab Test'))
- 7608:   assert(Boolean(impProf.ok && impProf.profile?.bindings.length === 2 && impProf.profile.bindings[1].slotIndex === 1 && impProf.profile.pushMode === 'diff'), 'Expected JSON import/export to preserve slotIndex=1 and pushMode=diff')
- 7609: 
- 7610:   const mutatedDualDoc = structuredClone(baseDualDoc)
- 7611:   const origSlot1Pan = Number(mutatedDualDoc.preset.flow[0][dualCabKey].slot[1].params.Pan?.value ?? 1)
- 7612:   const nextSlot1Pan = origSlot1Pan > 0.5 ? 0.25 : 0.85
- 7613:   mutatedDualDoc.preset.flow[0][dualCabKey].slot[1].params.Pan = { value: nextSlot1Pan }
- 7614:   const diffBatch = compileGpOscPackets(mutatedDualDoc, { bindings: v51Bindings, mode: 'diff', previousDoc: baseDualDoc })
- 7615:   assert(diffBatch.packets.length === 1 && diffBatch.unchangedCount === 1 && diffBatch.packets[0].address === '/HX_CAB_R/SetValue' && Math.abs(diffBatch.packets[0].value - nextSlot1Pan) < 1e-5, `Expected diff-only push to emit only slot1 Pan, got ${JSON.stringify(diffBatch.packets)}`)
- 7616: 
- 7617:   const burstBufs = Array.from({ length: 150 }, (_, i) => encodeOscMessage(`/HX_M${String(i + 1).padStart(3, '0')}/SetValue`, [{ type: 'f', value: Number((i / 150).toFixed(4)) }]))
- 7618:   const rxBurst: Buffer[] = []
- 7619:   const burstSock = dgram.createSocket('udp4')
- 7620:   await new Promise<void>((resolve, reject) => {
- 7621:     burstSock.once('error', reject)
- 7622:     burstSock.on('message', (msg) => rxBurst.push(Buffer.from(msg)))
- 7623:     burstSock.bind(0, '127.0.0.1', () => resolve())
- 7624:   })
- 7625:   try {
- 7626:     await sendOscBuffersUdp('127.0.0.1', (burstSock.address() as { port: number }).port, burstBufs, { batchSize: 30, batchDelayMs: 2 })
- 7627:     await new Promise((r) => setTimeout(r, 60))
- 7628:     assert(rxBurst.length === 150, `Expected paced UDP burst to deliver all 150 packets, got ${rxBurst.length}`)
- 7629:   } finally {
- 7630:     burstSock.close()
- 7631:   }
- 7632: 
- 7633:   const tmpGpLogDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hx-gp-sync-log-'))
- 7634:   try {
- 7635:     const logged = writeGpSyncDebugLog({ host: '127.0.0.1', port: 8000, dryRun: true, mode: 'diff', presetName: 'DualCab Test', batchSize: 24, batchDelayMs: 4, totalBindings: 2, sentCount: 1, unchangedCount: 1, skippedCount: 0, durationMs: 3, ok: true, packets: diffBatch.packets }, { gpSyncDir: tmpGpLogDir })
- 7636:     assert(Boolean(logged && fs.existsSync(logged.runFile) && fs.existsSync(logged.latestFile)), 'Expected writeGpSyncDebugLog to write runFile & gp_sync_latest.json')
- 7637:   } finally {
- 7638:     fs.rmSync(tmpGpLogDir, { recursive: true, force: true })
- 7639:   }
- 7640:   console.log('[PASS] Gig Performer OSC Bridge V5.1: 512 cap, diff-only push, Dual-Cab slotIndex, JSON import/export, 150-pkt paced UDP, & logs/gp-sync/ verified')
- 7641: 
- 7642: 
- 7643:   // [hx-gp-osc-e2e-v5-2]
- 7644:   // Verify exact .hsp controller extraction on docs/000_Like a Stone.hsp (16 Knobs, 16 Switches, 127 unique MIDI CCs, linear Hz scaling, & shared-CC enabled-block precedence)
- 7645:   const likeStoneHspText = fs.readFileSync(path.join(process.cwd(), 'docs', '000_Like a Stone.hsp'), 'utf8')
- 7646:   const likeStoneExt = extractGpBindingsFromHspString(likeStoneHspText)
- 7647:   // [hx-v5-2-dynamic-count-fix] Count-agnostic check so editing 000_Like a Stone.hsp assignments stays green
- 7648:   assert(
- 7649:     likeStoneExt.ok &&
- 7650:       likeStoneExt.stats.knobs >= 1 &&
- 7651:       likeStoneExt.stats.switches >= 1 &&
- 7652:       likeStoneExt.stats.uniqueMidiCcs >= 1 &&
- 7653:       likeStoneExt.bindings.length >= 1,
- 7654:     `Expected 000_Like a Stone.hsp extractor to find knobs, switches, and MIDI CCs (>=1 each), got ${JSON.stringify(likeStoneExt.stats)} total=${likeStoneExt.bindings.length}`
- 7655:   )
- 7656:   const polyHeelBind = likeStoneExt.bindings.find((b) => b.flowIndex === 0 && b.blockKey === 'b04' && b.paramName === 'HeelShift')
- 7657:   const eqHiCutBind = likeStoneExt.bindings.find((b) => b.flowIndex === 0 && b.blockKey === 'b13' && b.paramName === 'HighCut')
- 7658:   const revTrailsBind = likeStoneExt.bindings.find((b) => b.flowIndex === 1 && b.blockKey === 'b07' && b.paramName === 'Trails')
- 7659:   const inTrimBind = likeStoneExt.bindings.find((b) => b.flowIndex === 0 && b.blockKey === 'b00' && b.paramName === 'Trim')
- 7660:   assert(
- 7661:     polyHeelBind?.oscHandle === 'HX_CC010' &&
- 7662:       polyHeelBind.min === -24 &&
- 7663:       polyHeelBind.max === 24 &&
- 7664:       eqHiCutBind?.curve === 'linear' &&
- 7665:       revTrailsBind?.oscHandle === 'HX_CC072' &&
- 7666:       inTrimBind?.oscHandle === 'HX_K01',
- 7667:     `Expected exact extracted bounds/handles on HeelShift/HighCut/Trails/Trim, got heel=${JSON.stringify(polyHeelBind)} hiCut=${JSON.stringify(eqHiCutBind)}`
- 7668:   )
- 7669: 
- 7670:   // Verify linear Hz normalization (8515.4336 Hz in [20..20000] = 54/127) and shared CC 11 enabled-block precedence (0:b04 vs 0:b14)
- 7671:   const likeStoneDoc = decodeHspString(likeStoneHspText).document!
- 7672:   const testDocWhamMonoActive = structuredClone(likeStoneDoc)
- 7673:   testDocWhamMonoActive.preset.flow[0].b04['@enabled'].value = false
- 7674:   testDocWhamMonoActive.preset.flow[0].b04.slot[0].params.Position.value = 0.0
- 7675:   testDocWhamMonoActive.preset.flow[0].b14['@enabled'].value = true
- 7676:   testDocWhamMonoActive.preset.flow[0].b14.slot[0].params.Pedal.value = 1.0
- 7677:   const compiledFullLikeStone = compileGpOscPackets(testDocWhamMonoActive, {
- 7678:     bindings: likeStoneExt.bindings,
- 7679:     mode: 'full',
- 7680:   })
- 7681:   const cc011Pkts = compiledFullLikeStone.packets.filter((p) => p.address === '/HX_CC011/SetValue')
- 7682:   const hiCutPkt = compiledFullLikeStone.packets.find((p) => p.address === `/${eqHiCutBind!.oscHandle}/SetValue`)
- 7683:   // [hx-v5-2-dynamic-dedup-fix] Count-agnostic dedup packet check
- 7684:   assert(
- 7685:     cc011Pkts.length === 1 &&
- 7686:       Math.abs(cc011Pkts[0].value - 1.0) < 1e-5 &&
- 7687:       Boolean(hiCutPkt && Math.abs(hiCutPkt.value - 54 / 127) < 1e-4) &&
- 7688:       compiledFullLikeStone.packets.length >= 1,
- 7689:     `Expected >=1 deduplicated packets, CC011=1.0 from active b14 (got ${JSON.stringify(cc011Pkts)}), and linear HighCut=54/127 (got ${hiCutPkt?.value})`
- 7690:   )
- 7691:   console.log('[PASS] Gig Performer OSC Bridge V5.2: .hsp controller extractor (16K/16S/127CC), linear Hz scaling, & shared-CC active-block precedence verified')
- 7692: 
- 7693:   console.log('\nAll Stage 6 E2E checks passed!')
- 7694: 
- 7695:   // [hx-gp-osc-v5-5]
- 7696:   {
- 7697:     const rawSample = fs.readFileSync(path.join(process.cwd(), 'docs', '000_Like a Stone.hsp'), 'utf8')
- 7698:     // Mode A: autofill=false, overrideExisting=false -> preserves existing map untouched
- 7699:     const keepOnly = allocateHspControllers(rawSample, { autofill: false, overrideExisting: false })
- 7700:     assert(
- 7701:       keepOnly.stats.autofilledCount === 0 &&
- 7702:         keepOnly.stats.clearedCount === 0 &&
- 7703:         keepOnly.stats.totalAllocatedSlots <= 160 &&
- 7704:         keepOnly.stats.totalAllocatedSlots >= 1,
- 7705:       `V5.5 keepOnly failed: ${JSON.stringify(keepOnly.stats)}`
- 7706:     )
- 7707: 
- 7708:     // Mode B: autofill=false, overrideExisting=true -> clears all controllers cleanly (0 widgets)
- 7709:     const wiped = allocateHspControllers(rawSample, { autofill: false, overrideExisting: true })
- 7710:     assert(
- 7711:       wiped.stats.totalAllocatedSlots === 0 && wiped.bindings.length === 0 && wiped.stats.clearedCount >= 1,
- 7712:       `V5.5 wipe-only failed: ${JSON.stringify(wiped.stats)}`
- 7713:     )
- 7714: 
- 7715:     // Mode C: autofill=true on wiped preset -> assigns <= 160 slots (<=16K, <=16S, <=128CC)
- 7716:     const refilled = allocateHspControllers(wiped.updatedHspString, { autofill: true, overrideExisting: false })
- 7717:     assert(
- 7718:       refilled.stats.totalAllocatedSlots > 0 &&
- 7719:         refilled.stats.totalAllocatedSlots <= 160 &&
- 7720:         refilled.stats.knobsUsed <= 16 &&
- 7721:         refilled.stats.switchesUsed <= 16 &&
- 7722:         refilled.stats.midiCcsUsed <= 128,
- 7723:       `V5.5 autofill cap failed: ${JSON.stringify(refilled.stats)}`
- 7724:     )
- 7725: 
- 7726:     // Mode D: overrideExisting=true + autofill=true -> rebuilds <=160 map & valid VST3 Rackspace XML + PKZIP
- 7727:     const rebuilt = allocateHspControllers(rawSample, { autofill: true, overrideExisting: true })
- 7728:     const rebuiltDoc = JSON.parse(rebuilt.updatedHspString.slice(8))
- 7729:     const builtXml = buildGigPerformerRackspaceXml(rebuiltDoc, rebuilt.bindings, '000_Slash_Jungle_Test')
- 7730:     assert(
- 7731:       builtXml.widgetCount === rebuilt.stats.totalAllocatedSlots &&
- 7732:         builtXml.widgetCount <= 160 &&
- 7733:         builtXml.rackspaceXml.includes('<RACKSPACE name="000_Slash_Jungle_Test"') &&
- 7734:         builtXml.rackspaceXml.includes('uid="944b106e"') &&
- 7735:         resolveHelixVst3ParamIndex('HX_K01') === 4 &&
- 7736:         resolveHelixVst3ParamIndex('HX_S01') === 20 &&
- 7737:         resolveHelixVst3ParamIndex('HX_CC024') === 92,
- 7738:       `V5.5 XML builder failed: widgets=${builtXml.widgetCount} stats=${JSON.stringify(rebuilt.stats)}`
- 7739:     )
- 7740:     const zipBuf = buildZipArchiveBuffer([
- 7741:       { filename: '000_Slash_Jungle_Test.rackspace', data: Buffer.from(builtXml.rackspaceXml, 'utf8') },
- 7742:       { filename: '000_Slash_Jungle_Test.hsp', data: Buffer.from(rebuilt.updatedHspString, 'utf8') },
- 7743:     ])
- 7744:     assert(zipBuf.readUInt32LE(0) === 0x04034b50 && zipBuf.length > 2048, 'V5.5 PKZIP header invalid')
- 7745:     console.log('[PASS] Gig Performer Rackspace Exporter V5.5a: <=160 cap, optional autofill, override re-index, VST3 XML & PKZIP verified')
- 7746:   }
- 7747: }
- 7748: 
- 7749: main().catch((err) => {
- 7750:   console.error(err)
- 7751:   process.exit(1)
- 7752: })
+ 7978:                   role: 'assistant',
+ 7979:                   content: null,
+ 7980:                   tool_calls: [{
+ 7981:                     id: 'm3',
+ 7982:                     type: 'function',
+ 7983:                     function: {
+ 7984:                       name: 'modify_helix_template',
+ 7985:                       arguments: JSON.stringify({
+ 7986:                         name: 'Template Lock Test',
+ 7987:                         tempo: 120,
+ 7988:                         updates: [{ flowIndex: 0, blockKey: 'b08', params: { Drive: 0.6 } }],
+ 7989:                       }),
+ 7990:                     },
+ 7991:                   }],
+ 7992:                 },
+ 7993:               }],
+ 7994:             }),
+ 7995:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 7996:           )
+ 7997:         }
+ 7998:         return new Response(
+ 7999:           JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Updated Template Lock Test.' } }] }),
+ 8000:           { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8001:         )
+ 8002:       }) as typeof fetch
+ 8003: 
+ 8004:       const modRes = await runChat({
+ 8005:         provider: 'local',
+ 8006:         model: 'qwen3.5-9b-mlx',
+ 8007:         apiKey: 'local-llm',
+ 8008:         localBaseUrl: 'http://127.0.0.1:1234/v1',
+ 8009:         targetVersion: '1.3.3.1',
+ 8010:         lockStructure: true,
+ 8011:         currentPresetDocument: tplDec.document,
+ 8012:         webSearchMode: 'off',
+ 8013:         systemInstruction: 'Test system prompt',
+ 8014:         messages: [{ role: 'user', content: 'Give this preset slightly more amp drive' }],
+ 8015:       })
+ 8016:       const modRetryTools = ((modBodies[3]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+ 8017:       assert(
+ 8018:         Boolean(modRes.hsp) &&
+ 8019:           modRetryTools.length === 1 &&
+ 8020:           modRetryTools[0] === 'modify_helix_template',
+ 8021:         `V5.6d modify save-tool lock failed: modRetryTools=${JSON.stringify(modRetryTools)}`
+ 8022:       )
+ 8023:       console.log('[PASS] Local Save-Tool Physical Lock V5.6d: LM Studio 400 fallback restricts tools[] to generate_helix_preset / modify_helix_template')
+ 8024:     } finally {
+ 8025:       globalThis.fetch = origFetchV56d
+ 8026:     }
+ 8027:   }
+ 8028: 
+ 8029:   // [hx-local-anti-loop-v5-6e]
+ 8030:   {
+ 8031:     // 1. Unit check repetition detector (catches Run-2 verbatim loop; ignores normal summary)
+ 8032:     const repeatedLoopSample = Array.from(
+ 8033:       { length: 6 },
+ 8034:       () => "*   Let's try: Path 1A = HD2_DistScream808Mono -> Agoura_AmpBrit2203MV.\n*   Wait, this is not right. The cab should be after the amp on the same path or in parallel."
+ 8035:     ).join('\n')
+ 8036:     assert(hasLocalRepetitionLoop(repeatedLoopSample) === true, 'V5.6e failed to detect repeated routing loop')
+ 8037:     assert(
+ 8038:       hasLocalRepetitionLoop('### Slash Intro Tone\n1. Amp: Agoura_AmpBrit2203MV\n2. Cab: 4x12BritV30\n3. Delay: VintageDigitalStereoV2 (318 ms, Feedback 0.30)') === false,
+ 8039:       'V5.6e falsely flagged clean summary as repetition loop'
+ 8040:     )
+ 8041: 
+ 8042:     // 2. End-to-end loop rescue: local payload sends presence/frequency penalty, catches looped prose,
+ 8043:     // locks save tool after 400 named tool_choice rejection, and saves preset cleanly
+ 8044:     const origFetchV56e = globalThis.fetch
+ 8045:     try {
+ 8046:       const loopBodies: Array<Record<string, unknown>> = []
+ 8047:       let loopCall = 0
+ 8048:       globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+ 8049:         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+ 8050:         loopBodies.push(body)
+ 8051:         loopCall++
+ 8052:         if (loopCall === 1) {
+ 8053:           return new Response(
+ 8054:             JSON.stringify({
+ 8055:               choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: repeatedLoopSample, tool_calls: [] } }],
+ 8056:             }),
+ 8057:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8058:           )
+ 8059:         }
+ 8060:         if (loopCall === 2 && body.tool_choice) {
+ 8061:           return new Response(
+ 8062:             JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
+ 8063:             { status: 400, headers: { 'Content-Type': 'application/json' } }
+ 8064:           )
+ 8065:         }
+ 8066:         if (loopCall === 3) {
+ 8067:           return new Response(
+ 8068:             JSON.stringify({
+ 8069:               choices: [{
+ 8070:                 finish_reason: 'tool_calls',
+ 8071:                 message: {
+ 8072:                   role: 'assistant',
+ 8073:                   content: null,
+ 8074:                   tool_calls: [{
+ 8075:                     id: 'c_loop_save',
+ 8076:                     type: 'function',
+ 8077:                     function: {
+ 8078:                       name: 'generate_helix_preset',
+ 8079:                       arguments: JSON.stringify({
+ 8080:                         name: 'Welcome to the Jungle Intro Delay',
+ 8081:                         tempo: 123,
+ 8082:                         flows: [{
+ 8083:                           blocks: [
+ 8084:                             { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true },
+ 8085:                             { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+ 8086:                             { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+ 8087:                             { modelId: 'HD2_DelayVintageDigitalStereoV2', type: 'fx', enabled: true, params: { Time: 0.318, Feedback: 0.3, Mix: 0.35 } },
+ 8088:                           ],
+ 8089:                         }],
+ 8090:                       }),
+ 8091:                     },
+ 8092:                   }],
+ 8093:                 },
+ 8094:               }],
+ 8095:             }),
+ 8096:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8097:           )
+ 8098:         }
+ 8099:         return new Response(
+ 8100:           JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved Welcome to the Jungle Intro Delay.' } }] }),
+ 8101:           { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8102:         )
+ 8103:       }) as typeof fetch
+ 8104: 
+ 8105:       const rescued = await runChat({
+ 8106:         provider: 'local',
+ 8107:         model: 'qwen3.5-9b-mlx',
+ 8108:         apiKey: 'local-llm',
+ 8109:         localBaseUrl: 'http://127.0.0.1:1234/v1',
+ 8110:         targetVersion: '1.3.3.1',
+ 8111:         lockStructure: false,
+ 8112:         webSearchMode: 'off',
+ 8113:         systemInstruction: 'Test system prompt',
+ 8114:         messages: [{ role: 'user', content: 'i need the intro tone in welcome to the jungle with delay repetitions' }],
+ 8115:       })
+ 8116:       const lockedRetryTools = ((loopBodies[2]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+ 8117:       assert(
+ 8118:         Boolean(rescued.hsp) &&
+ 8119:           loopBodies[0]?.presence_penalty === 0.4 &&
+ 8120:           loopBodies[0]?.frequency_penalty === 0.15 &&
+ 8121:           loopBodies[0]?.max_tokens === 2560 &&
+ 8122:           lockedRetryTools.length === 1 &&
+ 8123:           lockedRetryTools[0] === 'generate_helix_preset' &&
+ 8124:           loopBodies[3]?.presence_penalty === 0.35 &&
+ 8125:           !rescued.message.includes('Wait, this is not right'),
+ 8126:         `V5.6e anti-loop rescue failed: b0=${JSON.stringify({ pp: loopBodies[0]?.presence_penalty, fp: loopBodies[0]?.frequency_penalty, mt: loopBodies[0]?.max_tokens })} lockedTools=${JSON.stringify(lockedRetryTools)}`
+ 8127:       )
+ 8128:       console.log('[PASS] Local Anti-Repetition & Loop Rescue V5.6e: presence/frequency penalties, 2560 non-dense cap, & loop-to-save rescue verified')
+ 8129:     } finally {
+ 8130:       globalThis.fetch = origFetchV56e
+ 8131:     }
+ 8132:   }
+ 8133: }
+ 8134: 
+ 8135: main().catch((err) => {
+ 8136:   console.error(err)
+ 8137:   process.exit(1)
+ 8138: })
 ```
 

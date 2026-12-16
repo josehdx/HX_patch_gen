@@ -1,3 +1,4 @@
+// [hx-responsive-ui-v5-6b]
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
@@ -195,6 +196,8 @@ export default function Home() {
   const [inFlightIds, setInFlightIds] = useState<Set<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false)
+  const [viewportTick, setViewportTick] = useState(0)
   const [theme, setThemeState] = useState<AppTheme>('dark')
   const [aiSettings, setAiSettings] = useState<AiSettings>(DEFAULT_AI_SETTINGS)
   const [showSettings, setShowSettings] = useState(false)
@@ -251,6 +254,13 @@ export default function Home() {
     const lib = loadLibrary()
     setLibrary(lib)
     setSavedFilenames(new Set(lib.map((i) => i.filename)))
+    try {
+      if (window.localStorage.getItem('hx_stadium_sidebar_collapsed') === '1') {
+        setDesktopSidebarCollapsed(true)
+      }
+    } catch {
+      /* ignore storage errors */
+    }
     const t = getTheme()
     setThemeState(t)
     document.documentElement.setAttribute('data-theme', t)
@@ -287,7 +297,7 @@ export default function Home() {
     const nextH = Math.min(autoMaxH, Math.max(minH, el.scrollHeight))
     el.style.height = `${nextH}px`
     lastAutoHeightRef.current = nextH
-  }, [input, manualInputHeight])
+  }, [input, manualInputHeight, viewportTick])
 
   const handlePromptTopResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -323,7 +333,19 @@ export default function Home() {
   }
 
   useEffect(() => {
+    let rafId = 0
+    const onViewportResize = () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(() => {
+        setViewportTick((t) => (t + 1) & 0xffff)
+      })
+    }
+    window.addEventListener('resize', onViewportResize)
+    window.visualViewport?.addEventListener('resize', onViewportResize)
     return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', onViewportResize)
+      window.visualViewport?.removeEventListener('resize', onViewportResize)
       resizeCleanupRef.current?.()
     }
   }, [])
@@ -527,8 +549,13 @@ export default function Home() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-72 border-r border-white/10 bg-surface-1 flex flex-col transition-transform md:static md:translate-x-0 ${
+        aria-hidden={desktopSidebarCollapsed ? undefined : false}
+        className={`fixed inset-y-0 left-0 z-40 w-72 border-r border-white/10 bg-surface-1 flex flex-col shrink-0 transition-all duration-200 md:static md:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        } ${
+          desktopSidebarCollapsed
+            ? 'md:w-0 md:overflow-hidden md:border-r-0 md:opacity-0 md:pointer-events-none'
+            : 'md:w-64 lg:w-72 2xl:w-80'
         }`}
       >
         <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/10">
@@ -717,8 +744,8 @@ export default function Home() {
       {/* Main Chat Area */}
       <main className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="flex items-center justify-between border-b border-white/10 px-4 py-3 bg-surface-1/60 backdrop-blur">
-          <div className="flex items-center gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/10 px-3 sm:px-4 py-2.5 bg-surface-1/60 backdrop-blur shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 shrink-0">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
@@ -726,29 +753,59 @@ export default function Home() {
             >
               Menu
             </button>
-            <div className="flex items-center gap-2.5"><h1 className="text-sm font-semibold text-fg">
-              Helix Stadium Native Patch AI
-            </h1><GpConnectionLed compact /></div>
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopSidebarCollapsed((prev) => {
+                  const next = !prev
+                  try {
+                    window.localStorage.setItem('hx_stadium_sidebar_collapsed', next ? '1' : '0')
+                  } catch {
+                    /* ignore storage errors */
+                  }
+                  return next
+                })
+              }}
+              title={desktopSidebarCollapsed ? 'Show sidebar' : 'Collapse sidebar for wider workspace'}
+              aria-label={desktopSidebarCollapsed ? 'Show sidebar' : 'Collapse sidebar'}
+              className="hidden md:inline-flex items-center justify-center h-7 w-7 rounded-lg border border-white/10 bg-surface-2 text-fg-3 hover:text-fg hover:border-white/20 transition-colors shrink-0"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M9 3v18" />
+              </svg>
+            </button>
+            <div className="flex items-center gap-2 min-w-0">
+              <h1 className="text-xs sm:text-sm font-semibold text-fg truncate">
+                Helix Stadium Native Patch AI
+              </h1>
+              <GpConnectionLed compact />
+            </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 justify-end">
             {activePreset && (
-              <span className="hidden lg:inline-block rounded-lg border border-white/10 bg-surface-2 px-2.5 py-1 text-[11px] text-fg-2">
+              <span
+                title={`Active: ${activePreset.summary.name}`}
+                className="hidden lg:inline-block rounded-lg border border-white/10 bg-surface-2 px-2.5 py-1 text-[11px] text-fg-2 min-w-0 max-w-[190px] xl:max-w-[300px] 2xl:max-w-[440px] truncate"
+              >
                 Active: {activePreset.summary.name}
               </span>
             )}
-            <HspImportControl onImported={handleImportedPreset} compact />
+            <div className="shrink-0">
+              <HspImportControl onImported={handleImportedPreset} compact />
+            </div>
             <button
               type="button"
               onClick={() => setShowSettings(true)}
               title="AI Provider & API Key Settings"
-              className="hidden sm:flex items-center gap-1.5 rounded-xl border border-white/10 bg-surface-2 px-2.5 py-1.5 text-[11px] text-fg-2 hover:text-fg hover:border-white/20 transition-colors"
+              className="hidden sm:flex items-center gap-1.5 shrink-0 rounded-xl border border-white/10 bg-surface-2 px-2.5 py-1.5 text-[11px] text-fg-2 hover:text-fg hover:border-white/20 transition-colors"
             >
               <span className="capitalize font-medium">
                 {aiSettings.provider === 'local' ? 'Local' : aiSettings.provider}
               </span>
               <span className="text-fg-4">•</span>
-              <span className="font-mono text-fg-3 max-w-[140px] truncate">{aiSettings.model}</span>
+              <span className="font-mono text-fg-3 max-w-[115px] xl:max-w-[170px] truncate">{aiSettings.model}</span>
               <span className="text-fg-4">•</span>
               <span className="font-mono text-fg-3" title="Target Helix Stadium Native plugin catalog version">
                 Native v{aiSettings.targetVersion ?? '1.3.3.1'}
@@ -758,7 +815,7 @@ export default function Home() {
               type="button"
               onClick={() => setShowSettings(true)}
               title="Settings"
-              className="flex items-center justify-center h-8 w-8 rounded-xl border border-white/10 bg-surface-2 text-fg-3 hover:text-fg hover:border-white/20 transition-colors"
+              className="flex items-center justify-center h-8 w-8 shrink-0 rounded-xl border border-white/10 bg-surface-2 text-fg-3 hover:text-fg hover:border-white/20 transition-colors"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <circle cx="12" cy="12" r="3" />
@@ -769,8 +826,8 @@ export default function Home() {
         </header>
 
         {/* Messages */}
-        <div className="flex-1 overflow-y-auto px-4 py-6">
-          <div className="mx-auto max-w-7xl space-y-6">
+        <div className="flex-1 overflow-y-auto px-3 sm:px-5 py-4 sm:py-6">
+          <div className="mx-auto w-full max-w-[1680px] 2xl:max-w-[2048px] space-y-5 sm:space-y-6">
             {messages.length === 0 ? (
               <div className="space-y-6 pt-6">
                 <div className="text-center space-y-2">
@@ -888,9 +945,9 @@ export default function Home() {
         </div>
 
         {/* Input Bar */}
-        <div className="border-t border-white/10 bg-surface-1/80 px-4 pt-2.5 pb-2 space-y-2">
+        <div className="border-t border-white/10 bg-surface-1/80 px-3 sm:px-5 pt-2.5 pb-2 space-y-2 shrink-0">
           {activePreset && (
-            <div className="mx-auto max-w-7xl flex items-center justify-between text-[11px] text-fg-3">
+            <div className="mx-auto w-full max-w-[1680px] 2xl:max-w-[2048px] flex flex-wrap items-center justify-between gap-2 text-[11px] text-fg-3">
               <label className="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -912,7 +969,7 @@ export default function Home() {
               e.preventDefault()
               handleSend()
             }}
-            className="mx-auto max-w-7xl flex items-end gap-2"
+            className="mx-auto w-full max-w-[1680px] 2xl:max-w-[2048px] flex items-end gap-2"
           >
             <div className="flex-1 min-w-0 flex flex-col">
               {/* Top drag-resize handle (drag upward/downward to resize; double-click to auto-fit) */}
@@ -971,7 +1028,7 @@ export default function Home() {
           </form>
 
           {/* Non-invasive bottom footer strip with optional resize reset & corner release badge */}
-          <div className="flex items-center justify-between text-[10px] text-fg-4 px-1 pt-0.5">
+          <div className="mx-auto w-full max-w-[1680px] 2xl:max-w-[2048px] flex items-center justify-between text-[10px] text-fg-4 px-1 pt-0.5">
             <div className="flex items-center gap-2 truncate">
               <span className="hidden sm:inline select-none">
                 Enter to send · Shift+Enter for newline · Drag top bar or corner to resize

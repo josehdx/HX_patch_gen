@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.52] — 2026-12-16
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/components/SignalChainCard.tsx`, `app/globals.css`, `app/page.tsx`, `docs/preset_effect_couplings_and_recipes.md`, `lib/server/acoustic-sim-guard.ts` (+2 more).
+
 ## [1.9.51] — 2026-12-15
 ### Changed
 - Automated pre-commit version bump covering `app/api/gp-export-rackspace/route.ts`, `app/components/GpOscDrawer.tsx`, `app/components/SignalChainCard.tsx`, `lib/api.ts`, `lib/gp-osc-types.ts`, `lib/server/gp-controller-allocator.ts` (+2 more).

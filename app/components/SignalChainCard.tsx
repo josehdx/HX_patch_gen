@@ -1,3 +1,4 @@
+// [hx-responsive-grid-v5-6c]
 // [hx-gp-osc-v5-5c]
 'use client'
 
@@ -261,7 +262,7 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
           ? col < 13
           : (bActive && col < 13 && !isJoinBelow) || isSplitBelow
       return (
-        <div key={col} className="relative flex items-center justify-center h-16 px-1">
+        <div key={col} className="relative flex items-center justify-center h-14 xl:h-16 px-0.5 xl:px-1">
           {wireLeft && (
             <div className="absolute left-0 right-1/2 top-1/2 h-[2px] -translate-y-1/2 bg-white/25 pointer-events-none" />
           )}
@@ -289,7 +290,7 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
     const wireRight = col < 13 && !(pathIdx === 1 && isJoinBelow)
 
     return (
-      <div key={col} className="relative flex items-center justify-center h-16 px-1">
+      <div key={col} className="relative flex items-center justify-center h-14 xl:h-16 px-0.5 xl:px-1">
         {wireLeft && (
           <div className="absolute left-0 right-1/2 top-1/2 h-[2px] -translate-y-1/2 bg-white/25 pointer-events-none" />
         )}
@@ -310,8 +311,8 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
           title={`${uid} · ${modelId}${isDualCab ? ` + ${block.slots[1]?.modelId}` : ''}`}
           className={`relative z-10 flex flex-col items-center justify-center transition-all cursor-pointer ${
             isIO || isRouting
-              ? 'w-12 h-12 rounded-full border-2'
-              : 'w-full h-[52px] rounded-xl border px-1.5'
+              ? 'w-10 h-10 xl:w-11 xl:h-11 2xl:w-12 2xl:h-12 rounded-full border-2'
+              : 'w-full h-[48px] xl:h-[52px] rounded-xl border px-1 xl:px-1.5'
           } ${style} ${block.enabled ? 'shadow-md' : 'opacity-45 grayscale-[30%]'} ${
             isSelected ? 'ring-2 ring-white ring-offset-1 ring-offset-[#0d0f14] scale-[1.03]' : 'hover:brightness-125'
           }`}
@@ -350,9 +351,12 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
     )
   }
 
+  const laneGridColsClass =
+    'flex-1 grid grid-cols-[46px_repeat(12,minmax(58px,1fr))_48px] xl:grid-cols-[52px_repeat(12,minmax(68px,1fr))_54px] 2xl:grid-cols-[56px_repeat(12,minmax(76px,1fr))_58px] items-center'
+
   return (
-    <div className="rounded-xl border border-white/10 bg-[#0d0f14] p-3.5 space-y-2">
-      <div className="flex items-center justify-between text-[11px]">
+    <div className="rounded-xl border border-white/10 bg-[#0d0f14] p-3 xl:p-3.5 space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-2">
           <span className="font-semibold uppercase tracking-wider text-fg-2">
             Path {flow.flowIndex + 1} (flow[{flow.flowIndex}])
@@ -361,15 +365,15 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
             {hasPathB ? `Path ${flow.flowIndex + 1}A + ${flow.flowIndex + 1}B` : `Path ${flow.flowIndex + 1}A`}
           </span>
         </div>
-        <span className="text-[10px] text-fg-4">Click any node to inspect parameters · Scroll horizontally if needed</span>
+        <span className="text-[10px] text-fg-4">Click any node to inspect parameters · Scroll horizontally on narrow screens</span>
       </div>
 
       <div className="overflow-x-auto pb-1.5">
-        <div className="min-w-[1200px] space-y-1">
+        <div className="min-w-[880px] xl:min-w-[1020px] 2xl:min-w-0 w-full space-y-1">
           {/* Slot Position Ruler (IN, 1..12, OUT) */}
-          <div className="flex items-center gap-2">
-            <div className="w-14 shrink-0" />
-            <div className="flex-1 grid grid-cols-[56px_repeat(12,minmax(84px,1fr))_58px] items-center text-[9px] font-mono text-fg-4/70">
+          <div className="flex items-center gap-1.5 xl:gap-2">
+            <div className="w-12 xl:w-14 shrink-0" />
+            <div className={`${laneGridColsClass} text-[9px] font-mono text-fg-4/70`}>
               {cols.map((col) => (
                 <div key={col} className="text-center">
                   {col === 0 ? 'IN' : col === 13 ? 'OUT' : col}
@@ -379,22 +383,22 @@ function PluginPathLane({ flow, selectedUid, onSelectBlock }: PluginPathLaneProp
           </div>
 
           {/* Upper Lane: Path A (path: 0) */}
-          <div className="flex items-center gap-2">
-            <div className="w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-3">
+          <div className="flex items-center gap-1.5 xl:gap-2">
+            <div className="w-12 xl:w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-3">
               Path {flow.flowIndex + 1}A
             </div>
-            <div className="flex-1 grid grid-cols-[56px_repeat(12,minmax(84px,1fr))_58px] items-center">
+            <div className={laneGridColsClass}>
               {cols.map((col) => renderTile(pathAByPos.get(col), col, 0))}
             </div>
           </div>
 
           {/* Lower Parallel Lane: Path B (path: 1) */}
           {hasPathB && (
-            <div className="flex items-center gap-2 pt-1">
-              <div className="w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-4">
+            <div className="flex items-center gap-1.5 xl:gap-2 pt-1">
+              <div className="w-12 xl:w-14 shrink-0 text-[10px] font-mono font-semibold text-fg-4">
                 Path {flow.flowIndex + 1}B
               </div>
-              <div className="flex-1 grid grid-cols-[56px_repeat(12,minmax(84px,1fr))_58px] items-center">
+              <div className={laneGridColsClass}>
                 {cols.map((col) => renderTile(pathBByPos.get(col), col, 1))}
               </div>
             </div>
@@ -620,8 +624,8 @@ export default function SignalChainCard({
     <div className="rounded-2xl border border-white/10 bg-surface-2 p-4 space-y-4">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-sm font-semibold text-fg">{summary.name}</h3>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold text-fg truncate" title={summary.name}>{summary.name}</h3>
           <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-fg-3">
             <span>{summary.tempo} BPM</span>
             <span>•</span>
@@ -918,7 +922,7 @@ export default function SignalChainCard({
                   {Object.keys(slot.params).length === 0 ? (
                     <div className="text-[11px] text-fg-4">No editable parameters on this node.</div>
                   ) : (
-                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 pt-1">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 2xl:grid-cols-8 gap-2 pt-1">
                       {Object.entries(slot.params).map(([k, v]) => (
                         <div
                           key={k}

@@ -458,3 +458,14 @@ Metadata comments per `##` section:
 - **Santana Singing Midrange Lead (*Black Magic Woman*)**: Prefer singing boutique/British midrange saturation (`HD2_AmpGSG100` with `ODSwitch: true`, `ODDrive: 0.58`, `Mid: 0.68`, or `HD2_AmpA30FawnBrt` — avoid scooped modern metal `HD2_AmpCaliRectifire`) pushed by `HD2_DistDhyanaDriveMono` or `HD2_DistStuporODMono` (`Drive: 0.35`, `Tone: 0.48`, `Level: 0.72`) into `HD2_CabMicIr_2x12BlueBellWithPan` or `HD2_CabMicIr_1x12OpenCastWithPan` (`LowCut: 85` Hz, `HighCut: 7000` Hz, `Level: 0`, `Delay: 0`). Keep any Wah block bypassed (`enabled: false`) unless manual/cocked wah is explicitly requested.
 - **Steve Vai / Yngwie Malmsteen / Slash Boosted British Leads**: Stage pre-amp boosts cleanly (`HD2_DistMinotaurMono`, `HD2_DistDerangedMasterMono`, or `HD2_DistScream808Mono` at `Gain`/`Drive: 0.15–0.28`, `Level: 0.75–0.85`) into `Agoura_AmpBrit2203MV`, `Agoura_AmpBritPlexi`, or `HD2_AmpBritPlexiJump` (`Drive: 0.65–0.75`, `Mid: 0.65–0.72`, keeping `Treble <= 0.72` and `Presence <= 0.70` to avoid harsh upper-mid fizz), paired with `HD2_CabMicIr_4x12Greenback25WithPan` or `HD2_CabMicIr_4x121960AT75WithPan` (`LowCut: 85–100` Hz, `HighCut: 8200–9000` Hz, `Level: 0`). Keep Wah bypassed (`enabled: false`) by default, preserve midrange body on post-cab EQs (never scoop 700 Hz on vocal leads), and lock stereo delays (`HD2_DelayPingPongStereo` / `HD2_DelayTransistorTapeStereo`) to song BPM (`TempoSync1: true`).
 
+## Acoustic Guitar Simulator (Nylon & Steel-String Enforcement)
+<!-- triggers: acoustic guitar, nylon, classical, flamenco, steel string, steel-string, dreadnought, jumbo, piezo, unplugged, requinto, cancion del mariachi -->
+<!-- kind: recipe -->
+<!-- priority: 25 -->
+- **Mandatory Acoustic Simulator Rule**: Whenever the main guitar is an acoustic instrument (nylon-string, classical, flamenco, mariachi/requinto, or steel-string dreadnought/jumbo), ALWAYS use `L6SPB_AcousGtrSimStereo` (or `L6SPB_AcousGtrSimMono`) with `Mix: 1.0`.
+- **String Voicing Modes**:
+  - **Nylon / Classical / Flamenco**: `Mode: 0` (Standard warm body), `Body: 0.66`, `Top: 0.42`, `Shimmer: 0.0`.
+  - **Steel-String Acoustic**: `Mode: 2` (Enhanced crisp top), `Body: 0.56`, `Top: 0.62`, `Shimmer: 0.10`.
+  - **Jumbo Strumming**: `Mode: 1` (Jumbo), `Body: 0.68`, `Top: 0.56`.
+  - **Piezo Pickup**: `Mode: 3` (Piezo), `Body: 0.62`, `Top: 0.48`.
+- **No Electric Amp/Cab/Overdrive**: On unlocked or new presets, omit electric guitar amps, cabs, overdrive pedals, and unrequested wahs—pair `L6SPB_AcousGtrSimStereo` with `HX2_CompressorLAStudioCompMono`, `HX2_EQParametricStereo`, and `VIC_DynPlateStereo`. On locked templates containing `L6SPB_AcousGtrSim*` (e.g. `0:b01`), enable it, disable input noise gate, and bypass electric distortion, unrequested wah, amp, and cab blocks on the same path (unless blending electric + acoustic).

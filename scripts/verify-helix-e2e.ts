@@ -1,4 +1,11 @@
 import { execFileSync } from 'child_process'
+// [hx-acoustic-sim-v5-6a]
+import {
+  detectAcousticGuitarIntent,
+  enforceAcousticSimOnPresetDocument,
+  enforceAcousticSimOnSpec,
+} from '../lib/server/acoustic-sim-guard'
+
 // [hx-gp-osc-v5-5]
 import { allocateHspControllers } from '../lib/server/gp-controller-allocator'
 import { buildGigPerformerRackspaceXml, buildZipArchiveBuffer, resolveHelixVst3ParamIndex } from '../lib/server/gp-rackspace-builder'
@@ -61,6 +68,7 @@ import {
   selectRelevantPlaybookGuidance,
   ensureMatchingCabForGeneratedFlows,
   extractFallbackLocalToolCalls,
+  hasLocalRepetitionLoop,
   stripLocalReasoningTags,
   filterLocalStageToolCalls,
   findDuplicateCategoryGroups,
@@ -7743,6 +7751,384 @@ async function main() {
     ])
     assert(zipBuf.readUInt32LE(0) === 0x04034b50 && zipBuf.length > 2048, 'V5.5 PKZIP header invalid')
     console.log('[PASS] Gig Performer Rackspace Exporter V5.5a: <=160 cap, optional autofill, override re-index, VST3 XML & PKZIP verified')
+  }
+
+  // [hx-acoustic-sim-v5-6a]
+  {
+    // 1. Intent detection (nylon, steel-string, research-triggered, and negative/bass guards)
+    const nylonIntent = detectAcousticGuitarIntent('I need the guitar sound in la cancion del mariachi by los lobos')
+    assert(
+      nylonIntent.isAcousticMainGuitar && nylonIntent.stringStyle === 'nylon' && nylonIntent.modeIndex === 0,
+      `V5.6a nylon intent failed: ${JSON.stringify(nylonIntent)}`
+    )
+    const steelIntent = detectAcousticGuitarIntent('Build a bright steel-string acoustic guitar preset for strumming')
+    assert(
+      steelIntent.isAcousticMainGuitar && steelIntent.stringStyle === 'steel' && steelIntent.modeIndex === 2,
+      `V5.6a steel intent failed: ${JSON.stringify(steelIntent)}`
+    )
+    const bassFalsePos = detectAcousticGuitarIntent('Dial in an Acoustic 360 WoodyBlue bass rig')
+    assert(!bassFalsePos.isAcousticMainGuitar, 'V5.6a falsely flagged Acoustic 360 bass as acoustic guitar')
+
+    // 2. From-scratch spec enforcement (strips electric amp/cab/drive, enforces L6SPB_AcousGtrSimStereo)
+    const guardedSpec = enforceAcousticSimOnSpec(
+      {
+        name: 'Nylon Mariachi Acoustic',
+        tempo: 112,
+        flows: [
+          {
+            blocks: [
+              { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true },
+              { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+              { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+              { modelId: 'VIC_DynPlateStereo', type: 'fx', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        targetVersion: '1.3.3.1',
+        userText: 'Nylon string classical flamenco acoustic guitar tone',
+      }
+    )
+    const encodedAcoustic = encodeHspPreset(guardedSpec, '1.3.3.1')
+    assert(encodedAcoustic.ok, `V5.6a guarded acoustic spec encode failed: ${encodedAcoustic.errors?.join('; ')}`)
+    const decFresh = decodeHspString(encodedAcoustic.hspString)
+    const f0FreshModels = decFresh.summary?.flows[0]?.blocks.flatMap((b) => b.slots.map((s) => s.modelId)) ?? []
+    assert(
+      f0FreshModels.includes('L6SPB_AcousGtrSimStereo') &&
+        !f0FreshModels.some((m) => m.startsWith('Agoura_Amp') || m.startsWith('HD2_CabMicIr_') || m.startsWith('HD2_Dist')),
+      `V5.6a fresh acoustic chain retained electric blocks: ${f0FreshModels.join(', ')}`
+    )
+
+    // [hx-acoustic-sim-v5-6a-1]
+    // 3. Locked template enforcement on 000_Like a Stone.hsp (enables 0:b01 Mode=0, bypasses Wah/808/Amp/DualCab)
+    const rawSample = fs.readFileSync(path.join(process.cwd(), 'docs', '000_Like a Stone.hsp'), 'utf8')
+    const lockedDoc = JSON.parse(rawSample.slice(8))
+    const lockedRes = enforceAcousticSimOnPresetDocument(lockedDoc, {
+      lockStructure: true,
+      targetVersion: '1.3.3.1',
+      userText: 'I need the nylon acoustic guitar sound in la cancion del mariachi',
+    })
+    assert(
+      lockedRes.applied &&
+        lockedDoc.preset.flow[0].b01['@enabled'].value === true &&
+        lockedDoc.preset.flow[0].b01.slot[0].params.Mode.value === 0 &&
+        lockedDoc.preset.flow[0].b05['@enabled'].value === false &&
+        lockedDoc.preset.flow[0].b06['@enabled'].value === false &&
+        lockedDoc.preset.flow[0].b08['@enabled'].value === false &&
+        lockedDoc.preset.flow[0].b09['@enabled'].value === false,
+      'V5.6a.1 locked template acoustic enforcement failed to bypass electric Wah/808/Amp/Cab on 000_Like a Stone.hsp'
+    )
+
+    // 4. Unlocked template enforcement on 000_Like a Stone.hsp (enables Acoustic Sim Mode=2, strips electric amp/cab)
+    const unlockedDoc = JSON.parse(rawSample.slice(8))
+    const unlockedRes = enforceAcousticSimOnPresetDocument(unlockedDoc, {
+      lockStructure: false,
+      targetVersion: '1.3.3.1',
+      userText: 'Convert this preset to a steel-string acoustic guitar tone',
+    })
+    const unlockedValid = validateHspDocument(unlockedDoc)
+    const unlockedModels = Object.values(unlockedDoc.preset.flow[0] as Record<string, any>).flatMap(
+      (b: any) => (b.slot ?? []).map((s: any) => s.model)
+    )
+    assert(
+      unlockedRes.applied &&
+        unlockedValid.valid &&
+        unlockedModels.includes('L6SPB_AcousGtrSimStereo') &&
+        !unlockedModels.includes('HD2_AmpGSG100') &&
+        !unlockedModels.includes('HD2_CabMicIr_1x12OpenCastWithPan'),
+      `V5.6a unlocked template acoustic enforcement failed: valid=${unlockedValid.valid} models=${unlockedModels.join(', ')}`
+    )
+
+    console.log('[PASS] Acoustic Simulator Enforcement V5.6a: nylon/steel intent, fresh spec, locked & unlocked template guards verified')
+  }
+
+  // [hx-local-save-tool-lock-v5-6d]
+  {
+    const origFetchV56d = globalThis.fetch
+    try {
+      // Test A: From-scratch preset hits 2 param turns -> LM Studio rejects named tool_choice (400)
+      // -> retry & summary MUST physically restrict tools[] to ['generate_helix_preset'] only
+      const genBodies: Array<Record<string, unknown>> = []
+      let genCall = 0
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        genBodies.push(body)
+        genCall++
+        if (genCall === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_helix_model_params', arguments: JSON.stringify({ modelIds: ['Agoura_AmpBrit2203MV'] }) } }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (genCall === 2) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c2', type: 'function', function: { name: 'get_helix_model_params', arguments: JSON.stringify({ modelIds: ['HD2_CabMicIr_4x12Greenback25WithPan'] }) } }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (genCall === 3 && body.tool_choice) {
+          return new Response(
+            JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (genCall === 4) {
+          return new Response(
+            JSON.stringify({
+              choices: [{
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'c3',
+                    type: 'function',
+                    function: {
+                      name: 'generate_helix_preset',
+                      arguments: JSON.stringify({
+                        name: 'Slash Save Lock Test',
+                        tempo: 123,
+                        flows: [{
+                          blocks: [
+                            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+                            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true },
+                          ],
+                        }],
+                      }),
+                    },
+                  }],
+                },
+              }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved Slash Save Lock Test.' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const genRes = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: false,
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: 'Build a Slash Welcome to the Jungle tone' }],
+      })
+      const retryTools = ((genBodies[3]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+      const summaryTools = ((genBodies[4]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+      assert(
+        Boolean(genRes.hsp) &&
+          Boolean(genBodies[2]?.tool_choice) &&
+          genBodies[3]?.tool_choice === undefined &&
+          retryTools.length === 1 &&
+          retryTools[0] === 'generate_helix_preset' &&
+          summaryTools.length === 1 &&
+          summaryTools[0] === 'generate_helix_preset',
+        `V5.6d generate save-tool lock failed: retryTools=${JSON.stringify(retryTools)} summaryTools=${JSON.stringify(summaryTools)}`
+      )
+
+      // Test B: Active template hits 2 param turns -> LM Studio 400 -> physically restricts tools[] to ['modify_helix_template']
+      const rawTpl = fs.readFileSync(path.join(process.cwd(), 'docs', '000_Like a Stone.hsp'), 'utf8')
+      const tplDec = decodeHspString(rawTpl)
+      const modBodies: Array<Record<string, unknown>> = []
+      let modCall = 0
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        modBodies.push(body)
+        modCall++
+        if (modCall === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'm1', type: 'function', function: { name: 'get_helix_model_params', arguments: JSON.stringify({ modelIds: ['HD2_AmpGSG100'] }) } }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (modCall === 2) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'm2', type: 'function', function: { name: 'get_helix_model_params', arguments: JSON.stringify({ modelIds: ['HD2_DistScream808Mono'] }) } }] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (modCall === 3 && body.tool_choice) {
+          return new Response(
+            JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (modCall === 4) {
+          return new Response(
+            JSON.stringify({
+              choices: [{
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'm3',
+                    type: 'function',
+                    function: {
+                      name: 'modify_helix_template',
+                      arguments: JSON.stringify({
+                        name: 'Template Lock Test',
+                        tempo: 120,
+                        updates: [{ flowIndex: 0, blockKey: 'b08', params: { Drive: 0.6 } }],
+                      }),
+                    },
+                  }],
+                },
+              }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Updated Template Lock Test.' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const modRes = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: tplDec.document,
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: 'Give this preset slightly more amp drive' }],
+      })
+      const modRetryTools = ((modBodies[3]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+      assert(
+        Boolean(modRes.hsp) &&
+          modRetryTools.length === 1 &&
+          modRetryTools[0] === 'modify_helix_template',
+        `V5.6d modify save-tool lock failed: modRetryTools=${JSON.stringify(modRetryTools)}`
+      )
+      console.log('[PASS] Local Save-Tool Physical Lock V5.6d: LM Studio 400 fallback restricts tools[] to generate_helix_preset / modify_helix_template')
+    } finally {
+      globalThis.fetch = origFetchV56d
+    }
+  }
+
+  // [hx-local-anti-loop-v5-6e]
+  {
+    // 1. Unit check repetition detector (catches Run-2 verbatim loop; ignores normal summary)
+    const repeatedLoopSample = Array.from(
+      { length: 6 },
+      () => "*   Let's try: Path 1A = HD2_DistScream808Mono -> Agoura_AmpBrit2203MV.\n*   Wait, this is not right. The cab should be after the amp on the same path or in parallel."
+    ).join('\n')
+    assert(hasLocalRepetitionLoop(repeatedLoopSample) === true, 'V5.6e failed to detect repeated routing loop')
+    assert(
+      hasLocalRepetitionLoop('### Slash Intro Tone\n1. Amp: Agoura_AmpBrit2203MV\n2. Cab: 4x12BritV30\n3. Delay: VintageDigitalStereoV2 (318 ms, Feedback 0.30)') === false,
+      'V5.6e falsely flagged clean summary as repetition loop'
+    )
+
+    // 2. End-to-end loop rescue: local payload sends presence/frequency penalty, catches looped prose,
+    // locks save tool after 400 named tool_choice rejection, and saves preset cleanly
+    const origFetchV56e = globalThis.fetch
+    try {
+      const loopBodies: Array<Record<string, unknown>> = []
+      let loopCall = 0
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        loopBodies.push(body)
+        loopCall++
+        if (loopCall === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: repeatedLoopSample, tool_calls: [] } }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (loopCall === 2 && body.tool_choice) {
+          return new Response(
+            JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (loopCall === 3) {
+          return new Response(
+            JSON.stringify({
+              choices: [{
+                finish_reason: 'tool_calls',
+                message: {
+                  role: 'assistant',
+                  content: null,
+                  tool_calls: [{
+                    id: 'c_loop_save',
+                    type: 'function',
+                    function: {
+                      name: 'generate_helix_preset',
+                      arguments: JSON.stringify({
+                        name: 'Welcome to the Jungle Intro Delay',
+                        tempo: 123,
+                        flows: [{
+                          blocks: [
+                            { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true },
+                            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+                            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+                            { modelId: 'HD2_DelayVintageDigitalStereoV2', type: 'fx', enabled: true, params: { Time: 0.318, Feedback: 0.3, Mix: 0.35 } },
+                          ],
+                        }],
+                      }),
+                    },
+                  }],
+                },
+              }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved Welcome to the Jungle Intro Delay.' } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const rescued = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: false,
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: 'i need the intro tone in welcome to the jungle with delay repetitions' }],
+      })
+      const lockedRetryTools = ((loopBodies[2]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+      assert(
+        Boolean(rescued.hsp) &&
+          loopBodies[0]?.presence_penalty === 0.4 &&
+          loopBodies[0]?.frequency_penalty === 0.15 &&
+          loopBodies[0]?.max_tokens === 2560 &&
+          lockedRetryTools.length === 1 &&
+          lockedRetryTools[0] === 'generate_helix_preset' &&
+          loopBodies[3]?.presence_penalty === 0.35 &&
+          !rescued.message.includes('Wait, this is not right'),
+        `V5.6e anti-loop rescue failed: b0=${JSON.stringify({ pp: loopBodies[0]?.presence_penalty, fp: loopBodies[0]?.frequency_penalty, mt: loopBodies[0]?.max_tokens })} lockedTools=${JSON.stringify(lockedRetryTools)}`
+      )
+      console.log('[PASS] Local Anti-Repetition & Loop Rescue V5.6e: presence/frequency penalties, 2560 non-dense cap, & loop-to-save rescue verified')
+    } finally {
+      globalThis.fetch = origFetchV56e
+    }
   }
 }
 

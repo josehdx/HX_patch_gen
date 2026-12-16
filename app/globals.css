@@ -311,8 +311,10 @@
 
 /* ─── Base ───────────────────────────────────────────────────────────────────*/
 
+/* [hx-responsive-ui-v5-6b] */
 html, body {
   height: 100%;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   background: var(--bg);
