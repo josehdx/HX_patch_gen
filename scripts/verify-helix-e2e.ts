@@ -101,6 +101,8 @@ import {
   isLocalDenseGridRequest,
   runChat,
 } from '../lib/server/ai-tools'
+import { extractRigEraSongFocus, refineRigSearchQueryForEraAndSong } from '../lib/server/ai-tools'
+import { buildArtistRigSeedPromptDirective, loadArtistRigSeeds, matchArtistRigSeed } from '../lib/server/ai-tools'
 import { compressRigSearchForLocalModel } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
@@ -9969,6 +9971,121 @@ async function main() {
 
     console.log(
       `[PASS] Local 9B Rig-Search Snippet Compressor (V5.7k): ${noisyRaw.length * 3} -> ${compressed.text.length} chars, boilerplate stripped, top-${compressed.sources.length} trusted rig domains ranked`
+    )
+  }
+
+  // [hx-artist-rig-seeds-v5-7l-s1]
+  // Verify offline iconic-rig seed table (lib/data/hx-artist-rigs.json): catalog validation for all 7 artists, version-gated fallback, & prompt directive
+  {
+    const seeds = loadArtistRigSeeds()
+    const expectedIds = [
+      'david_gilmour',
+      'john_petrucci',
+      'evh',
+      'slash',
+      'tom_morello',
+      'srv',
+      'james_hetfield',
+    ]
+    const loadedIds = new Set(seeds.map((s) => s.id))
+    assert(
+      seeds.length >= 7 && expectedIds.every((id) => loadedIds.has(id)),
+      `Expected all 7 iconic artist seeds in hx-artist-rigs.json, got ${JSON.stringify([...loadedIds])}`
+    )
+
+    for (const s of seeds) {
+      assert(Boolean(getModel(s.amp)), `Seed ${s.id} primary amp not in verified catalog: ${s.amp}`)
+      assert(Boolean(getModel(s.ampFallback)), `Seed ${s.id} fallback amp not in verified catalog: ${s.ampFallback}`)
+      assert(Boolean(getModel(s.cab)), `Seed ${s.id} cab not in verified catalog: ${s.cab}`)
+      for (const fx of [...s.preFx, ...s.postFx]) {
+        assert(Boolean(getModel(fx.model)), `Seed ${s.id} FX not in verified catalog: ${fx.model}`)
+      }
+    }
+
+    const gilmourGeneric = matchArtistRigSeed('Build a David Gilmour Comfortably Numb solo lead preset', '1.4.0')
+    const gilmourTour = matchArtistRigSeed('Build a David Gilmour 1994 Pulse tour Division Bell lead tone', '1.4.0')
+    const morelloMatch = matchArtistRigSeed('Give me a Tom Morello Like a Stone solo preset', '1.4.0')
+    const hetfieldMatch = matchArtistRigSeed('Build a James Hetfield Master of Puppets rhythm tone', '1.4.0')
+
+    assert(
+      gilmourGeneric?.artist.id === 'david_gilmour' &&
+        gilmourGeneric.resolvedAmp === 'Agoura_AmpWhoWatt103' &&
+        gilmourGeneric.hasExtraSongOrEraDetail === false &&
+        gilmourTour?.artist.id === 'david_gilmour' &&
+        gilmourTour.hasExtraSongOrEraDetail === true &&
+        morelloMatch?.artist.id === 'tom_morello' &&
+        morelloMatch.resolvedAmp === 'HD2_AmpBrit2203' &&
+        hetfieldMatch?.artist.id === 'james_hetfield' &&
+        hetfieldMatch.resolvedAmp === 'Agoura_AmpCali2CPlus',
+      `Unexpected artist seed matching results: gilmour=${JSON.stringify(gilmourGeneric)} tour=${JSON.stringify(gilmourTour)}`
+    )
+
+    const directive = buildArtistRigSeedPromptDirective(gilmourGeneric!, { isLocal: true })
+    assert(
+      directive.includes('Agoura_AmpWhoWatt103') &&
+        directive.includes('HD2_DistRamsHeadMono') &&
+        directive.includes('LOCAL FAST-SEED RULE'),
+      `Expected local fast-seed directive with verified model IDs, got: ${directive}`
+    )
+
+    console.log(
+      `[PASS] Offline Iconic-Rig Seed Table (V5.7l Stage 1): ${seeds.length} iconic artists (Gilmour, Petrucci, EVH, Slash, Morello, SRV, Hetfield) catalog-verified & wired`
+    )
+  }
+
+  // [hx-era-song-disambig-v5-7l-s2]
+  // Verify Multi-Era & Mixed-Song Web Results Disambiguator: studio vs. live/tour locking, anachronistic tour demotion, & sibling-song filtering
+  {
+    const mixedEraText = [
+      'For the 1979 studio recording of "Comfortably Numb", David Gilmour ran a Black Strat into an MXR Dyna Comp, Ram\'s Head Big Muff, and Hiwatt DR103 4x12 stack with ~370 ms delay.',
+      'On his 2016 live tour pedalboard for "Run Like Hell", Gilmour used a Kemper backup fly rig and a Boss DD-200 digital delay on the road.',
+      'For "Another Brick in the Wall", he plugged straight into the console desk with no amp or fuzz pedal.',
+      'During the 2024 tour rig rundown, his tech showed a modern wireless rack switcher for live shows.',
+    ].join('\n')
+
+    const studioFocus = extractRigEraSongFocus('Build David Gilmour "Comfortably Numb" solo guitar tone')
+    assert(
+      studioFocus.mode === 'studio_default' &&
+        studioFocus.songFocus === 'comfortably numb' &&
+        studioFocus.targetDecades.includes(1970),
+      `Expected studio_default + 1970s decade inference for Comfortably Numb, got ${JSON.stringify(studioFocus)}`
+    )
+
+    const refinedQ = refineRigSearchQueryForEraAndSong('David Gilmour Comfortably Numb solo rig', studioFocus)
+    assert(
+      refinedQ.includes('original studio recording rig'),
+      `Expected studio query refinement, got: ${refinedQ}`
+    )
+
+    const studioCompressed = compressRigSearchForLocalModel(
+      {
+        text: mixedEraText,
+        sources: [{ title: 'Gilmourish Comfortably Numb', url: 'https://www.gilmourish.com/?page_id=50' }],
+      },
+      {
+        query: refinedQ,
+        userSubject: 'David Gilmour Comfortably Numb',
+        rawUserPrompt: 'Build David Gilmour "Comfortably Numb" solo guitar tone',
+        maxChars: 520,
+      }
+    )
+
+    assert(
+      studioCompressed.text.includes('ERA/SONG LOCK:') &&
+        /Hiwatt DR103/i.test(studioCompressed.text) &&
+        /Ram's Head Big Muff/i.test(studioCompressed.text) &&
+        !/2016 live tour|Run Like Hell|Another Brick in the Wall|2024 tour/i.test(studioCompressed.text),
+      `Expected 1979 Comfortably Numb studio sentence kept and 2016/2024 tour + sibling songs filtered out under tight budget; got:\n${studioCompressed.text}`
+    )
+
+    const liveFocus = extractRigEraSongFocus('Build David Gilmour 2016 live tour rig for Run Like Hell')
+    assert(
+      liveFocus.mode === 'live_tour' && liveFocus.targetYears.includes(2016),
+      `Expected live_tour + 2016 focus, got ${JSON.stringify(liveFocus)}`
+    )
+
+    console.log(
+      '[PASS] Multi-Era & Mixed-Song Web Results Disambiguator (V5.7l Stage 2): studio vs. live/tour locking, decade anachronism demotion, & sibling-song filtering verified'
     )
   }
 }

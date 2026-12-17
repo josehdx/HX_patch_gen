@@ -1,0 +1,366 @@
+{
+  "version": "5.7l-stage1",
+  "description": "Offline iconic-rig seed table for deterministic Local 9B & Cloud artist-to-Helix model mapping. All model IDs are verified against helix-catalog.ts.",
+  "artists": [
+    {
+      "id": "david_gilmour",
+      "name": "David Gilmour",
+      "aliases": [
+        "david gilmour",
+        "gilmour",
+        "pink floyd"
+      ],
+      "signatureSongs": [
+        "comfortably numb",
+        "shine on you crazy diamond",
+        "shine on",
+        "time solo",
+        "another brick in the wall"
+      ],
+      "defaultEra": "1973\u20131979 Classic Studio (Dark Side / Wish You Were Here / The Wall)",
+      "amp": "Agoura_AmpWhoWatt103",
+      "ampFallback": "HD2_AmpWhoWatt100",
+      "cab": "HD2_CabMicIr_4x12Greenback25WithPan",
+      "preFx": [
+        {
+          "role": "compressor",
+          "model": "HX2_CompressorRedSqueezeMono",
+          "note": "Dyna Comp smoothing into fuzz/clean Hiwatt"
+        },
+        {
+          "role": "fuzz",
+          "model": "HD2_DistRamsHeadMono",
+          "note": "Ram's Head Big Muff for singing Comfortably Numb / Time lead sustain"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "modulation",
+          "model": "HD2_FlangerCourtesanFlangeStereo",
+          "note": "Electric Mistress sweep (or HD2_Rotary3RotorStereo Yamaha RA-200)"
+        },
+        {
+          "role": "delay",
+          "model": "HD2_DelayAdriaticDelayStereo",
+          "note": "Warm ~370-380 ms delay (3-4 repeats, low-medium mix)"
+        },
+        {
+          "role": "reverb",
+          "model": "HD2_ReverbPlateStereo",
+          "note": "Smooth studio plate ambience"
+        }
+      ],
+      "routing": "standard",
+      "gate": false,
+      "notes": "Keep Hiwatt clean and high-headroom so Ram's Head Big Muff supplies lead saturation; keep noiseGate false to preserve long bends."
+    },
+    {
+      "id": "john_petrucci",
+      "name": "John Petrucci",
+      "aliases": [
+        "john petrucci",
+        "petrucci",
+        "dream theater"
+      ],
+      "signatureSongs": [
+        "pull me under",
+        "metropolis",
+        "under a glass moon",
+        "glasgow kiss"
+      ],
+      "defaultEra": "Mesa/Boogie Mark IIC+ / Mark IV Studio Lead & Tight Prog Rhythm",
+      "amp": "Agoura_AmpCali2CPlus",
+      "ampFallback": "HD2_AmpCaliIVLead",
+      "cab": "HD2_CabMicIr_4x12CaliV30WithPan",
+      "preFx": [
+        {
+          "role": "boost",
+          "model": "HD2_DistScream808Mono",
+          "params": {
+            "Gain": 0.15,
+            "Level": 0.78,
+            "Tone": 0.58
+          },
+          "note": "Tight mid-focus front-end boost"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "modulation",
+          "model": "HD2_ChorusTrinityChorusStereo",
+          "note": "Wide studio stereo chorus (bypass on tight rhythm unless cleans/widening requested)"
+        },
+        {
+          "role": "delay",
+          "model": "HD2_DelayDualDelayStereo",
+          "note": "Stereo 2290-style lead delay"
+        },
+        {
+          "role": "reverb",
+          "model": "HD2_ReverbHallStereo",
+          "note": "Polished stereo hall ambience"
+        }
+      ],
+      "routing": "standard",
+      "gate": true,
+      "ampHints": {
+        "Bass": 0.22,
+        "Master": 0.45,
+        "note": "Keep pre-distortion Bass <= 0.25 on Mark IIC+/IV Lead to prevent flub; sculpt low punch (80 Hz) and V-scoop (750 Hz) on the 5-band Graphic EQ."
+      },
+      "notes": "Enable input noiseGate (-48 dB, decay 0.1) for tight progressive metal articulation."
+    },
+    {
+      "id": "evh",
+      "name": "Eddie Van Halen",
+      "aliases": [
+        "eddie van halen",
+        "van halen",
+        "evh",
+        "brown sound"
+      ],
+      "signatureSongs": [
+        "eruption",
+        "ain't talkin' 'bout love",
+        "aint talkin",
+        "unchained",
+        "panama",
+        "running with the devil"
+      ],
+      "defaultEra": "1978\u20131981 Sunset Sound Variac Plexi Brown Sound (VH I \u2013 Fair Warning)",
+      "amp": "Agoura_AmpBritPlexi",
+      "ampFallback": "HD2_AmpBritPlexiBrt",
+      "cab": "HD2_CabMicIr_4x12Greenback25WithPan",
+      "preFx": [
+        {
+          "role": "phaser",
+          "model": "HD2_PhaserScriptModPhaseMono",
+          "note": "Pre-amp Script Phase 90 (slow Speed ~0.15-0.25) for classic Brown Sound movement"
+        },
+        {
+          "role": "flanger",
+          "model": "HD2_FlangerGrayFlangerMono",
+          "enabled": false,
+          "note": "Pre-amp MXR Flanger for Unchained / Ain't Talkin' chugs (enable when song requests flanger)"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "delay",
+          "model": "HD2_DelayTransistorTapeStereo",
+          "note": "Subtle Echoplex EP-3 single slap/repeat"
+        },
+        {
+          "role": "reverb",
+          "model": "HD2_ReverbPlateStereo",
+          "note": "Sunset Sound studio chamber/plate ambience"
+        }
+      ],
+      "routing": "standard",
+      "gate": false,
+      "ampHints": {
+        "Master": 0.8,
+        "note": "Run Plexi Master high (0.75-0.85) for power-tube sag; for 1991+ 5150/F.U.C.K./Balance era use HD2_AmpPVPanama or Agoura_AmpEVPanamaRed."
+      },
+      "notes": "Place ScriptModPhaseMono and GrayFlangerMono strictly *before* the Plexi amp block in *Mono."
+    },
+    {
+      "id": "slash",
+      "name": "Slash",
+      "aliases": [
+        "slash",
+        "guns n' roses",
+        "guns n roses",
+        "gnr"
+      ],
+      "signatureSongs": [
+        "sweet child o' mine",
+        "sweet child",
+        "november rain",
+        "welcome to the jungle",
+        "paradise city",
+        "nightrain"
+      ],
+      "defaultEra": "Appetite for Destruction / Use Your Illusion Hot-Rodded Marshall & Silver Jubilee",
+      "amp": "Agoura_AmpBritJujube",
+      "ampFallback": "HD2_AmpBrit2203",
+      "cab": "HD2_CabMicIr_4x12Greenback25WithPan",
+      "preFx": [
+        {
+          "role": "wah",
+          "model": "HD2_WahFasselMono",
+          "enabled": false,
+          "note": "Bypassed by default unless Sweet Child solo / active Cry Baby wah is requested"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "delay",
+          "model": "HD2_DelaySimpleDelayStereo",
+          "note": "Boss DD-3 style solo delay"
+        },
+        {
+          "role": "reverb",
+          "model": "HD2_ReverbRoomStereo",
+          "note": "Tight studio room ambience"
+        }
+      ],
+      "routing": "standard",
+      "gate": false,
+      "notes": "Classic British hot-rodded crunch/lead (Eb standard -1 semitone on GNR catalog). Use InputType=High on JCM800 2203 fallback."
+    },
+    {
+      "id": "tom_morello",
+      "name": "Tom Morello",
+      "aliases": [
+        "tom morello",
+        "morello",
+        "rage against the machine",
+        "ratm",
+        "audioslave"
+      ],
+      "signatureSongs": [
+        "like a stone",
+        "killing in the name",
+        "bulls on parade",
+        "know your enemy",
+        "cochise",
+        "guerrilla radio"
+      ],
+      "defaultEra": "JCM800 + Peavey/4x12 Cab + Whammy WH-1 / Cry Baby / Phase 90 / DD-2 Pedalboard",
+      "amp": "HD2_AmpBrit2203",
+      "ampFallback": "Agoura_AmpBrit2203MV",
+      "cab": "HD2_CabMicIr_4x12Greenback25WithPan",
+      "preFx": [
+        {
+          "role": "pitch",
+          "model": "HD2_PitchPitchWhamMono",
+          "params": {
+            "Heel": 0,
+            "Toe": 24,
+            "Mix": 1.0,
+            "Pedal": 1.0
+          },
+          "note": "Zero-anchored +2 octave UP Whammy sweep placed *before* delay (bypass on non-Whammy rhythm songs)"
+        },
+        {
+          "role": "wah",
+          "model": "HD2_WahFasselMono",
+          "enabled": false,
+          "note": "Bypassed by default unless Bulls on Parade / active wah requested"
+        },
+        {
+          "role": "phaser",
+          "model": "HD2_PhaserScriptModPhaseMono",
+          "enabled": false,
+          "note": "Phase 90 sweep (enable when solo/modulation requested)"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "delay",
+          "model": "HD2_DelaySimpleDelayStereo",
+          "note": "Boss DD-2 digital delay placed *after* Whammy/Pitch"
+        }
+      ],
+      "routing": "standard",
+      "gate": true,
+      "notes": "Keep PitchWhamMono before Delay so repeats echo the shifted pitch. For 'Like a Stone' clean verse vs. Whammy solo, keep moderate JCM800 gain or add optical tremolo/ambient reverb if requested."
+    },
+    {
+      "id": "srv",
+      "name": "Stevie Ray Vaughan",
+      "aliases": [
+        "stevie ray vaughan",
+        "srv"
+      ],
+      "signatureSongs": [
+        "pride and joy",
+        "texas flood",
+        "scuttle buttin",
+        "lenny",
+        "riviera paradise",
+        "voodoo child srv"
+      ],
+      "defaultEra": "1983\u20131989 Blackface Fender Vibroverb/Super/Twin + TS808/TS9 Clean Mid-Push",
+      "amp": "Agoura_AmpUSDoubleBlack",
+      "ampFallback": "HD2_AmpUSSuperVib",
+      "cab": "HD2_CabMicIr_2x12JazzRivetWithPan",
+      "preFx": [
+        {
+          "role": "overdrive",
+          "model": "HD2_DistScream808Mono",
+          "params": {
+            "Gain": 0.25,
+            "Level": 0.85,
+            "Tone": 0.55
+          },
+          "note": "Tube Screamer as low-gain, high-level mid push into edge-of-breakup Fender"
+        },
+        {
+          "role": "wah",
+          "model": "HD2_WahFasselMono",
+          "enabled": false,
+          "note": "Bypassed by default unless Voodoo Child / active wah requested"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "reverb",
+          "model": "HD2_Reverb63SpringStereo",
+          "note": "Authentic '63 Fender outboard spring reverb"
+        }
+      ],
+      "routing": "standard",
+      "gate": false,
+      "notes": "Keep noiseGate false to preserve single-coil touch dynamics; Eb standard (-1 semitone) is signature SRV tuning."
+    },
+    {
+      "id": "james_hetfield",
+      "name": "James Hetfield",
+      "aliases": [
+        "james hetfield",
+        "hetfield",
+        "metallica"
+      ],
+      "signatureSongs": [
+        "master of puppets",
+        "battery",
+        "enter sandman",
+        "sad but true",
+        "creeping death",
+        "one"
+      ],
+      "defaultEra": "1986\u20131991 Mesa/Boogie Mark IIC+ ('Crunch Berries') Scooped Thrash/Heavy Rhythm",
+      "amp": "Agoura_AmpCali2CPlus",
+      "ampFallback": "HD2_AmpCaliIVLead",
+      "cab": "HD2_CabMicIr_4x12CaliV30WithPan",
+      "preFx": [
+        {
+          "role": "boost",
+          "model": "HD2_DistHorizonDriveMono",
+          "params": {
+            "Drive": 0.15,
+            "Level": 0.78
+          },
+          "note": "Optional tight front-end transient shaper"
+        }
+      ],
+      "postFx": [
+        {
+          "role": "eq",
+          "model": "HD2_CaliQStereo",
+          "note": "Optional post-cab 5-band V-scoop reinforcement (boost 80 Hz & 6.6 kHz, cut 750 Hz)"
+        }
+      ],
+      "routing": "standard",
+      "gate": true,
+      "ampHints": {
+        "Bass": 0.2,
+        "Master": 0.42,
+        "note": "Keep pre-distortion Bass <= 0.25 on Mark IIC+ Lead for tight downpicked palm mutes; sculpt V-scoop on the 5-band GEQ."
+      },
+      "notes": "Enable input noiseGate (-48 dB, decay 0.1) for tight percussive rhythm stops."
+    }
+  ]
+}

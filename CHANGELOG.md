@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.60] — 2026-12-17
+### Changed
+- Automated pre-commit version bump covering `lib/data/hx-artist-rigs.json`, `lib/server/ai-tools.ts`, `lib/server/artist-rig-seeds.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.59] — 2026-12-17
 ### Changed
 - Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `scripts/verify-helix-e2e.ts`.

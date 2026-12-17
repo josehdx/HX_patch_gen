@@ -69,6 +69,7 @@ import {
   userRequestsWhammyDryStart,
   validateAndClampParams,
 } from './helix-catalog'
+import { buildArtistRigSeedPromptDirective, loadArtistRigSeeds, matchArtistRigSeed } from './artist-rig-seeds'
 import { applyOemAmpSwitchGuards } from './oem-amp-guards'
 import {
   type HspBlock,
@@ -96,6 +97,9 @@ import {
 } from './acoustic-sim-guard'
 
 export {
+  buildArtistRigSeedPromptDirective,
+  loadArtistRigSeeds,
+  matchArtistRigSeed,
   buildAcousticSimSystemPromptDirective,
   detectAcousticGuitarIntent,
   enforceAcousticSimOnPresetDocument,
@@ -12076,9 +12080,163 @@ function scoreRigGearSentence(sentence: string, subjectTokens: string[]): number
   return score
 }
 
+
+// [hx-era-song-disambig-v5-7l-s2]
+export interface RigEraSongFocus {
+  mode: 'studio_default' | 'live_tour'
+  targetYears: number[]
+  targetDecades: number[]
+  songFocus?: string
+  artistSeedId?: string
+  knownCatalogSongs: string[]
+}
+
+const LIVE_TOUR_INTENT_RE =
+  /\b(?:live\s+(?:tone|rig|version|at|in|from|\d{4})|tour(?:ing)?\s+(?:rig|pedalboard|board|tone|setup)|\d{4}\s+tour|rig\s+rundown\s+live|on\s+stage|pulse\s+tour|pompeii|live\s+aid|woodstock|wembley)\b/i
+
+const LIVE_TOUR_SNIPPET_CUE_RE =
+  /\b(?:20\d{2}\s+(?:tour|live|rig\s+rundown)|current\s+tour(?:ing)?\s+(?:rig|board|pedalboard)|for\s+(?:the\s+)?live\s+shows|on\s+the\s+road|recent\s+tour|fly\s+rig|backup\s+tour\s+rig|live\s+pedalboard)\b/i
+
+const STUDIO_RECORDING_SNIPPET_CUE_RE =
+  /\b(?:studio\s+(?:recording|album|track|session|rig|tone|solo)|recorded\s+(?:with|using|on|through)|on\s+the\s+(?:record|album|original\s+recording|track)|in\s+the\s+studio|tracking\s+the\s+album)\b/i
+
+export function extractRigEraSongFocus(rawUserPrompt?: string, fallbackQuery?: string): RigEraSongFocus {
+  const prompt = String(rawUserPrompt || fallbackQuery || '').trim()
+  const lower = prompt.toLowerCase()
+  const mode: 'studio_default' | 'live_tour' = LIVE_TOUR_INTENT_RE.test(prompt) ? 'live_tour' : 'studio_default'
+
+  const targetYears = [...prompt.matchAll(/\b(19[6-9]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]))
+  const targetDecades = [...prompt.matchAll(/\b(?:19)?([6-9]0)s\b|\b(20[0-2]0)s\b/gi)].map((m) => {
+    const raw = m[1] || m[2]
+    const n = Number(raw)
+    return n < 100 ? 1900 + n : n
+  })
+  for (const yr of targetYears) {
+    const dec = Math.floor(yr / 10) * 10
+    if (!targetDecades.includes(dec)) targetDecades.push(dec)
+  }
+
+  let songFocus: string | undefined
+  const quotedM = /["“'‘]([^"”'’]{3,52})["”'’]/.exec(prompt)
+  if (quotedM) {
+    songFocus = quotedM[1].trim().toLowerCase()
+  }
+
+  const matchedSeed = matchArtistRigSeed(prompt)
+  const knownCatalogSongs = (matchedSeed?.artist.signatureSongs ?? []).map((s) => s.toLowerCase())
+  if (!songFocus && matchedSeed?.matchedSignatureSong) {
+    songFocus = matchedSeed.matchedSignatureSong.toLowerCase()
+  }
+
+  if (targetDecades.length === 0 && songFocus) {
+    if (/(?:comfortably numb|shine on|time solo|eruption|ain't talkin|running with the devil)/.test(songFocus)) {
+      targetDecades.push(1970)
+    } else if (/(?:master of puppets|battery|sweet child|welcome to the jungle|pride and joy|texas flood|unchained|panama)/.test(songFocus)) {
+      targetDecades.push(1980)
+    } else if (/(?:enter sandman|pull me under|metropolis|november rain|killing in the name|bulls on parade)/.test(songFocus)) {
+      targetDecades.push(1990)
+    } else if (/(?:like a stone|cochise)/.test(songFocus)) {
+      targetDecades.push(2000)
+    }
+  }
+  if (lower && !songFocus) {
+    const songPrep = /\b(?:for|on|from|song|track)\s+([A-Z][A-Za-z0-9'’]+(?:\s+[A-Z0-9a-z][A-Za-z0-9'’]+){1,4})\b/.exec(prompt)
+    if (songPrep) {
+      const cand = songPrep[1].trim()
+      if (!/\b(?:Helix|Stadium|Native|Preset|Guitar|Amp|Pedal|Tone|Rig|Solo|Rhythm|Clean|Lead)\b/i.test(cand)) {
+        songFocus = cand.toLowerCase()
+      }
+    }
+  }
+
+  return {
+    mode,
+    targetYears,
+    targetDecades,
+    songFocus,
+    artistSeedId: matchedSeed?.artist.id,
+    knownCatalogSongs,
+  }
+}
+
+export function refineRigSearchQueryForEraAndSong(effectiveQuery: string, focus: RigEraSongFocus): string {
+  const q = String(effectiveQuery || '').trim()
+  if (!q) return q
+  if (focus.mode === 'studio_default' && focus.songFocus && !/\b(?:studio|live|tour|recording)\b/i.test(q)) {
+    return `${q} original studio recording rig`
+  }
+  return q
+}
+
+export function scoreSentenceEraAndSongAlignment(sentence: string, focus: RigEraSongFocus): number {
+  const s = sentence.trim()
+  const lower = s.toLowerCase()
+  let delta = 0
+
+  if (focus.songFocus && focus.songFocus.length >= 3) {
+    if (lower.includes(focus.songFocus)) {
+      delta += 8
+    } else {
+      const mentionsOtherKnown = focus.knownCatalogSongs.some(
+        (other) => other !== focus.songFocus && other.length >= 4 && lower.includes(other)
+      )
+      const otherQuoted = [...s.matchAll(/["“]([^"”]{3,44})["”]/g)]
+        .map((m) => m[1].trim().toLowerCase())
+        .some((qTitle) => qTitle !== focus.songFocus && !focus.songFocus!.includes(qTitle))
+      if (mentionsOtherKnown || otherQuoted) {
+        delta -= 12
+      }
+    }
+  }
+
+  if (focus.mode === 'studio_default') {
+    if (STUDIO_RECORDING_SNIPPET_CUE_RE.test(s)) delta += 5
+    if (LIVE_TOUR_SNIPPET_CUE_RE.test(s) && (!focus.songFocus || !lower.includes(focus.songFocus))) {
+      delta -= 7
+    }
+  } else {
+    if (LIVE_TOUR_SNIPPET_CUE_RE.test(s) || /\b(?:live|tour|stage|pedalboard)\b/i.test(s)) delta += 6
+  }
+
+  if (focus.targetDecades.length > 0) {
+    const mentionedYears = [...s.matchAll(/\b(19[6-9]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]))
+    if (mentionedYears.length > 0) {
+      const matchesTargetEra = mentionedYears.some((yr) =>
+        focus.targetDecades.some((dec) => Math.abs(yr - (dec + 5)) <= 10)
+      )
+      const farAnachronism = mentionedYears.every((yr) =>
+        focus.targetDecades.every((dec) => Math.abs(yr - (dec + 5)) >= 18)
+      )
+      if (matchesTargetEra) delta += 5
+      else if (farAnachronism) delta -= 8
+    }
+  }
+
+  return delta
+}
+
+export function buildEraSongDisambiguationHeader(focus: RigEraSongFocus): string {
+  const parts: string[] = []
+  if (focus.songFocus) {
+    parts.push(`Target song="${focus.songFocus}"`)
+  }
+  if (focus.targetYears.length > 0) {
+    parts.push(`Era=${focus.targetYears.join('/')}`)
+  } else if (focus.targetDecades.length > 0) {
+    parts.push(`Era=${focus.targetDecades.map((d) => `${d}s`).join('/')}`)
+  }
+  parts.push(
+    focus.mode === 'live_tour'
+      ? 'Mode=LIVE/TOUR rig requested (prefer stage/touring signal chain over studio-only overdubs).'
+      : 'Mode=STUDIO/ERA-AUTHENTIC rig (prefer original recording era amp/cab/pedals; ignore later-decade touring substitutes or unrelated songs).'
+  )
+  return `ERA/SONG LOCK: ${parts.join(' | ')}`
+}
+
 export interface CompressLocalRigSearchOptions {
   query?: string
   userSubject?: string
+  rawUserPrompt?: string
   maxSnippets?: number
   maxChars?: number
 }
@@ -12117,6 +12275,11 @@ export function compressRigSearchForLocalModel(
     return { text: '', sources: rankedSources }
   }
 
+  const eraFocus = extractRigEraSongFocus(options.rawUserPrompt || options.userSubject, options.query)
+  const eraHeader =
+    eraFocus.songFocus || eraFocus.targetDecades.length > 0 || eraFocus.mode === 'live_tour'
+      ? buildEraSongDisambiguationHeader(eraFocus)
+      : ''
   const subjectTokens = `${options.userSubject ?? ''} ${options.query ?? ''}`
     .toLowerCase()
     .split(/[^a-z0-9+]+/)
@@ -12153,7 +12316,10 @@ export function compressRigSearchForLocalModel(
     for (const part of parts) {
       const norm = part.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
       if (norm.length < 15 || seenSent.has(norm)) continue
-      const sc = scoreRigGearSentence(part, subjectTokens)
+      const baseSc = scoreRigGearSentence(part, subjectTokens)
+      if (baseSc < 0) continue
+      const eraDelta = scoreSentenceEraAndSongAlignment(part, eraFocus)
+      const sc = baseSc + eraDelta
       if (sc < 0) continue
       seenSent.add(norm)
       const clipped = part.length > 260 ? `${part.slice(0, 257).trimEnd()}...` : part
@@ -12166,7 +12332,7 @@ export function compressRigSearchForLocalModel(
     (a, b) => b.score - a.score || a.order - b.order
   )
 
-  const prefix = preservedNotes.join('\n')
+  const prefix = [...preservedNotes, eraHeader].filter(Boolean).join('\n')
   const budgetForBody = Math.max(220, maxChars - (prefix ? prefix.length + 1 : 0))
 
   const picked: { text: string; order: number }[] = []
@@ -12209,7 +12375,9 @@ async function executeHelixToolCore(
   if (name === 'search_rig_tone') {
     const rawQuery = String(input.query ?? '')
     const anchored = anchorRigSearchQueryToUserPrompt(rawQuery, opts.latestUserMessage)
-    const effectiveQuery = anchored.query
+    // [hx-era-song-disambig-v5-7l-s2]
+    const eraSongFocus = extractRigEraSongFocus(opts.latestUserMessage, anchored.query)
+    const effectiveQuery = refineRigSearchQueryForEraAndSong(anchored.query, eraSongFocus)
     if (anchored.corrected) {
       console.log(
         `[search_rig_tone] anchored query from ${JSON.stringify(rawQuery)} -> ${JSON.stringify(effectiveQuery)}`
@@ -12251,6 +12419,7 @@ async function executeHelixToolCore(
       const compressed = compressRigSearchForLocalModel(res, {
         query: effectiveQuery,
         userSubject: anchored.userSubject,
+        rawUserPrompt: opts.latestUserMessage,
       })
       if (compressed.sources.length > 0) {
         collectedSources.push(...compressed.sources)
@@ -12259,6 +12428,10 @@ async function executeHelixToolCore(
     }
     if (res.sources.length > 0) {
       collectedSources.push(...res.sources)
+    }
+    if (res.text && (eraSongFocus.songFocus || eraSongFocus.targetDecades.length > 0 || eraSongFocus.mode === 'live_tour')) {
+      const cloudEraNote = buildEraSongDisambiguationHeader(eraSongFocus)
+      res = { ...res, text: `${cloudEraNote}\n${res.text}` }
     }
     return res as unknown as Record<string, unknown>
   }
@@ -13117,11 +13290,21 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const localPreSeededFastPathNote = hasPreSeededFastPath
     ? `\n\nFAST-PATH OVERRIDE (${preSeededPromptModelIds.length} VERIFIED CATALOG MODEL IDs ALREADY PROVIDED IN USER PROMPT): Every modelId named in the user prompt is ALREADY catalog-verified for Helix Stadium Native v${opts.targetVersion || getDefaultVersion()}. SKIP \`search_rig_tone\`, \`search_helix_models\`, \`list_helix_models\`, and \`get_helix_model_params\` completely—call \`generate_helix_preset\` IMMEDIATELY on Turn 1 using those exact modelIds and concise non-default \`params\` maps so the full JSON fits cleanly without truncation.`
     : ''
+  // [hx-artist-rig-seeds-v5-7l-s1]
+  const matchedArtistSeed = !hasPreSeededFastPath
+    ? matchArtistRigSeed(latestUserMessageForSetup, opts.targetVersion)
+    : null
+  const artistRigSeedNote = matchedArtistSeed
+    ? buildArtistRigSeedPromptDirective(matchedArtistSeed, {
+        isLocal: opts.provider === 'local',
+        lockStructure: Boolean(opts.lockStructure && opts.currentPresetDocument),
+      })
+    : ''
 
   const systemContent =
     opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}`
-      : `${opts.systemInstruction}${lockStructureRules}`
+      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}${artistRigSeedNote}`
+      : `${opts.systemInstruction}${lockStructureRules}${artistRigSeedNote}`
 
   const conversation: Array<Record<string, unknown>> = [
     { role: 'system', content: systemContent },
@@ -13497,7 +13680,17 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
       if (opts.provider === 'local' && tc.function.name === 'search_rig_tone') {
         const maxLocalWebSearches = opts.lockStructure && opts.currentPresetDocument ? 1 : 2
-        if (!opts.currentPresetDocument && shouldSkipLocalRigWebSearch(latestUserMessage)) {
+        // [hx-artist-rig-seeds-v5-7l-s1]
+        if (
+          matchedArtistSeed &&
+          !matchedArtistSeed.hasExtraSongOrEraDetail &&
+          String(opts.webSearchMode ?? 'auto') === 'auto'
+        ) {
+          output = {
+            text: `Verified offline rig seed already loaded for ${matchedArtistSeed.artist.name}: Amp=${matchedArtistSeed.resolvedAmp}, Cab=${matchedArtistSeed.resolvedCab}, PreFX=[${matchedArtistSeed.resolvedPreFx.map((f) => f.model).join(', ')}], PostFX=[${matchedArtistSeed.resolvedPostFx.map((f) => f.model).join(', ')}]. Proceed immediately to get_helix_model_params and preset generation.`,
+            sources: [],
+          }
+        } else if (!opts.currentPresetDocument && shouldSkipLocalRigWebSearch(latestUserMessage)) {
           output = {
             text: 'Explicit gear models and multi-path Split/Merge routing are already specified in the user prompt—skip web search and call search_helix_models directly with short 1-2 word gear keywords + category.',
             sources: [],
