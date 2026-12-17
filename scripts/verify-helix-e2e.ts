@@ -9290,6 +9290,291 @@ async function main() {
 
     console.log('[PASS] Golden Tone Audit Fixes (V5.7f): Case 12 plate reverb, Case 14 GSG100 ODSwitch/Dynamic Hall/Hum, & Case 16 XOver auto-merge + linter verified')
   }
+
+  // [hx-gsg100-complete-v5-7g]
+  // Verify complete HD2_AmpGSG100 switch parity (JazzRock, MidSwitch, FETBoost, Bright int 0..2, PAB+Treble, & Drive+ODDrive stack)
+  {
+    let gsgFullHsp: HspResult | undefined
+    const gsgPrompt =
+      'Build a Grammatico GSG100 lead (Rock voicing, Mid Switch on, FET Boost on, ODSwitch enabled, Bright 2, PAB off) with 1x12 Grammatico cab.'
+    const gsgFullRes = applyGenerateHelixPreset(
+      {
+        name: 'GSG100 Full Switch Parity',
+        tempo: 108,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'HD2_AmpGSG100',
+                type: 'amp',
+                enabled: true,
+                params: {
+                  Drive: 0.85,
+                  ODDrive: 0.82,
+                  ODSwitch: false,
+                  JazzRock: false,
+                  MidSwitch: false,
+                  FETBoost: false,
+                  Bright: true,
+                  PAB: true,
+                  Master: 0.8,
+                  Treble: 0.6,
+                },
+              },
+              { modelId: 'HD2_CabMicIr_1x12GrammaticoWithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: gsgPrompt,
+      },
+      (hsp) => {
+        gsgFullHsp = hsp
+      }
+    )
+    const gp = gsgFullHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    const gsgLint = gsgFullHsp?.hspString ? lintHspString(gsgFullHsp.hspString, { userPrompt: gsgPrompt }) : null
+    assert(
+      gsgFullRes.ok &&
+        gp?.JazzRock === true &&
+        gp?.MidSwitch === true &&
+        gp?.FETBoost === true &&
+        gp?.ODSwitch === true &&
+        gp?.Bright === 2 &&
+        gp?.PAB === false &&
+        Number(gp?.Master ?? 1) <= 0.5 &&
+        Number(gp?.ODDrive ?? 1) <= 0.6 &&
+        gsgLint?.score === 100,
+      `Expected GSG100 full switch parity (Rock/Mid/FET/OD=true, Bright=2, PAB=false, Master<=0.5, ODDrive<=0.6, score=100); got params=${JSON.stringify(gp)} lint=${JSON.stringify(gsgLint)}`
+    )
+
+    let gsgJazzHsp: HspResult | undefined
+    const gsgJazzRes = applyGenerateHelixPreset(
+      {
+        name: 'GSG100 Jazz PAB',
+        tempo: 96,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'HD2_AmpGSG100',
+                type: 'amp',
+                enabled: true,
+                params: { JazzRock: true, MidSwitch: true, FETBoost: true, ODSwitch: true, PAB: false, Bright: 1, Master: 0.45 },
+              },
+              { modelId: 'HD2_CabMicIr_1x12GrammaticoWithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage:
+          'Build a GSG100 Jazz voicing clean tone (Mid Switch off, no FET Boost, ODSwitch off, Bright off, PAB on) with 1x12 Grammatico cab.',
+      },
+      (hsp) => {
+        gsgJazzHsp = hsp
+      }
+    )
+    const jp = gsgJazzHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    assert(
+      gsgJazzRes.ok &&
+        jp?.JazzRock === false &&
+        jp?.MidSwitch === false &&
+        jp?.FETBoost === false &&
+        jp?.ODSwitch === false &&
+        jp?.Bright === 0 &&
+        jp?.PAB === true,
+      `Expected GSG100 Jazz/off switches + PAB=true to apply cleanly, got ${JSON.stringify(jp)}`
+    )
+
+    console.log('[PASS] Complete Grammatico GSG100 Switch Couplings & Linter Guards (V5.7g) verified')
+  }
+
+  // [hx-gsg100-parity-polish-v5-7h]
+  // Verify GSG100 single-scene parity: PAB Treble/MidSwitch exception, JazzRock edit warning, Bright linter checks, & catalog notes
+  {
+    let pabKeepHsp: HspResult | undefined
+    const pabKeepRes = applyGenerateHelixPreset(
+      {
+        name: 'GSG100 PAB Treble MidSwitch Keep',
+        tempo: 105,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'HD2_AmpGSG100',
+                type: 'amp',
+                enabled: true,
+                params: { PAB: true, Treble: 0.62, MidSwitch: true, Master: 0.45 },
+              },
+              { modelId: 'HD2_CabMicIr_1x12GrammaticoWithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Dial in a punchy GSG100 tone with Treble at 6.2 and Mid Switch on.',
+      },
+      (hsp) => {
+        pabKeepHsp = hsp
+      }
+    )
+    const pabKeepParams = pabKeepHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    assert(
+      pabKeepRes.ok && pabKeepParams?.PAB === true && pabKeepParams?.MidSwitch === true,
+      `Expected PAB=true to remain intact when only Treble/MidSwitch are set (no Bass/Mid), got ${JSON.stringify(pabKeepParams)}`
+    )
+
+    let pabEditHsp: HspResult | undefined
+    const pabEditRes = applyModifyHelixTemplate(
+      {
+        presetName: 'GSG100 PAB Edit Test',
+        updates: [
+          {
+            flowIndex: 0,
+            blockKey: pabKeepHsp!.summary.flows[0].blocks.find((b) => b.type === 'amp')!.blockKey,
+            params: { Treble: 0.7, MidSwitch: false, JazzRock: true },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: pabKeepHsp!.document!,
+        lockStructure: true,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Switch to Rock voicing, brighten Treble slightly, and turn Mid Switch off.',
+      },
+      (hsp) => {
+        pabEditHsp = hsp
+      }
+    )
+    const pabEditParams = pabEditHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    const pabEditWarnings = Array.isArray(pabEditRes.warnings) ? (pabEditRes.warnings as string[]) : []
+    assert(
+      pabEditRes.ok === true &&
+        pabEditParams?.PAB === true &&
+        pabEditParams?.JazzRock === true &&
+        pabEditWarnings.some((w) => /JazzRock -> Rock/i.test(w) && /rarely translate/i.test(w)),
+      `Expected in-place edit to keep PAB=true on Treble/MidSwitch tweak and emit JazzRock re-voicing warning; got params=${JSON.stringify(pabEditParams)} warnings=${JSON.stringify(pabEditWarnings)}`
+    )
+
+    const brightLint = lintDecodedPresetSummary(
+      {
+        name: 'GSG100 Bright Linter Check',
+        deviceId: 2162697,
+        tempo: 110,
+        activeSnapshot: 0,
+        snapshots: Array.from({ length: 8 }, (_, index) => ({ index, name: `Snap ${index + 1}`, valid: true })),
+        flows: [
+          {
+            flowIndex: 0,
+            blocks: [
+              { blockKey: 'b00', type: 'input', path: 0, position: 0, enabled: true, slots: [{ modelId: 'C63_InputHost', category: 'routing', params: { Trim: 0, noiseGate: false } }] },
+              { blockKey: 'b02', type: 'amp', path: 0, position: 1, enabled: true, slots: [{ modelId: 'HD2_AmpGSG100', category: 'amp', params: { Drive: 0.98, Master: 0.45, Bright: 1 } }] },
+              { blockKey: 'b03', type: 'cab', path: 0, position: 2, enabled: true, slots: [{ modelId: 'HD2_CabMicIr_1x12GrammaticoWithPan', category: 'cab', params: { LowCut: 80, HighCut: 9000, Pan: 0.5, Delay: 0 } }] },
+              { blockKey: 'b01', type: 'output', path: 0, position: 13, enabled: true, slots: [{ modelId: 'C63_OutputHost', category: 'routing', params: { gain: 0, pan: 0.5 } }] },
+            ],
+          },
+        ],
+      },
+      { userPrompt: 'Build a GSG100 preset with Bright 2 and 1x12 Grammatico cab.' }
+    )
+    const brightIds = new Set(brightLint.findings.map((f) => f.id))
+    assert(
+      brightIds.has('prompt-gsg-bright-mismatch') && brightIds.has('amp-gsg-bright-at-max-drive'),
+      `Expected prompt-gsg-bright-mismatch & amp-gsg-bright-at-max-drive linter findings, got ${JSON.stringify(brightLint)}`
+    )
+
+    const gsgModel = getModel('HD2_AmpGSG100')!
+    const gsgCompact = buildCompactLocalParams(gsgModel)
+    assert(
+      Boolean(gsgModel.params.MidSwitch?.note?.includes('upper-mid boost')) &&
+        Boolean(gsgModel.params.Bright?.note?.includes('Drive=10')) &&
+        Boolean(gsgModel.params.FETBoost?.note?.includes('+7 to +9 dB')) &&
+        Boolean(gsgModel.params.PAB?.note?.includes('Treble still works slightly')) &&
+        Boolean(gsgModel.params.JazzRock?.note?.includes('rarely translates')) &&
+        Boolean(gsgCompact.MidSwitch?.hint?.includes('upper-mid boost')) &&
+        Boolean(gsgCompact.ODSwitch?.hint?.includes('AFTER Drive')) &&
+        Boolean(gsgCompact.ODDrive?.hint?.includes('upstream Drive')) &&
+        Boolean(gsgCompact.Bright?.hint) &&
+        Boolean(gsgCompact.FETBoost?.hint) &&
+        Boolean(gsgCompact.PAB?.hint) &&
+        Boolean(gsgCompact.JazzRock?.hint),
+      `Expected GSG100 catalog notes & compact hints on MidSwitch/ODSwitch/ODDrive/Bright/FETBoost/PAB/JazzRock, got notes=${JSON.stringify({ MidSwitch: gsgModel.params.MidSwitch?.note, PAB: gsgModel.params.PAB?.note })} compact=${JSON.stringify({ MidSwitch: gsgCompact.MidSwitch, ODSwitch: gsgCompact.ODSwitch, Bright: gsgCompact.Bright, FETBoost: gsgCompact.FETBoost, PAB: gsgCompact.PAB })}`
+    )
+
+    console.log('[PASS] Grammatico GSG100 Parity Polish (V5.7h): PAB Treble/MidSwitch, JazzRock warning, Bright linter, & catalog notes verified')
+  }
+
+  // [hx-amp-coverage-audit-v5-7i-s1]
+  // Verify Amp Coverage Audit (.sh + .ts): bash syntax, 0 schema errors across all verified amps, & no pedal stub pollution
+  {
+    const ampAuditSh = path.join(process.cwd(), 'scripts', 'audit-amp-coverage.sh')
+    const ampAuditJsonTmp = path.join(os.tmpdir(), `hx_e2e_amp_audit_${process.pid}.json`)
+    execFileSync('bash', ['-n', ampAuditSh])
+    execFileSync(
+      'bash',
+      [ampAuditSh, '--no-desktop', '--quiet', '--fail-on-schema-errors', '--json-out', ampAuditJsonTmp],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const ampAuditReport = JSON.parse(fs.readFileSync(ampAuditJsonTmp, 'utf8'))
+    try { fs.unlinkSync(ampAuditJsonTmp) } catch {}
+    const auditedIds = new Set((ampAuditReport.amps ?? []).map((a: { model: string }) => a.model))
+    const gsgRow = (ampAuditReport.amps ?? []).find((a: { model: string }) => a.model === 'HD2_AmpGSG100')
+    assert(
+      ampAuditReport.totalVerifiedAmps >= 140 &&
+        ampAuditReport.schemaErrors === 0 &&
+        ampAuditReport.totalParamsAudited >= 1500 &&
+        Boolean(gsgRow && gsgRow.scores?.total >= 85) &&
+        !auditedIds.has('DistZeroAmpBassDIMono') &&
+        !auditedIds.has('ChorusAmpegLiquifierMono') &&
+        !auditedIds.has('Agoura_Amp'),
+      `Expected >=140 verified amps with 0 schema errors, GSG100 >=85%, & zero pedal/prefix stubs; got amps=${ampAuditReport.totalVerifiedAmps} errs=${ampAuditReport.schemaErrors} gsg=${gsgRow?.scores?.total}`
+    )
+    console.log(
+      `[PASS] Amp Coverage Audit (V5.7i Stage 1): ${ampAuditReport.totalVerifiedAmps} verified amps (${ampAuditReport.totalParamsAudited} params, 0 schema errors, avg ${ampAuditReport.avgCoveragePct}%) verified`
+    )
+  }
+
+  // [hx-fx-coverage-audit-v5-7i-s2]
+  // Verify HD2_ReverbHxSpringMono Mix bounds repair (0..1) & FX Parameter Coverage Audit (.sh + .ts)
+  {
+    const hxSpringMix = getModel('HD2_ReverbHxSpringMono')?.params?.Mix
+    assert(
+      hxSpringMix && hxSpringMix.min === 0 && hxSpringMix.max === 1,
+      `Expected HD2_ReverbHxSpringMono Mix bounds repaired to 0..1, got ${JSON.stringify(hxSpringMix)}`
+    )
+    const fxAuditSh = path.join(process.cwd(), 'scripts', 'audit-fx-coverage.sh')
+    const fxAuditJsonTmp = path.join(os.tmpdir(), `hx_e2e_fx_audit_${process.pid}.json`)
+    execFileSync('bash', ['-n', fxAuditSh])
+    execFileSync(
+      'bash',
+      [fxAuditSh, '--no-desktop', '--quiet', '--fail-on-schema-errors', '--json-out', fxAuditJsonTmp],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const fxAuditReport = JSON.parse(fs.readFileSync(fxAuditJsonTmp, 'utf8'))
+    try { fs.unlinkSync(fxAuditJsonTmp) } catch {}
+    const fxCats = Object.keys(fxAuditReport.categoryBreakdown ?? {})
+    assert(
+      fxAuditReport.totalVerifiedFx >= 400 &&
+        fxAuditReport.totalParamsAudited >= 2000 &&
+        fxAuditReport.schemaErrors === 0 &&
+        ['distortion', 'dynamics', 'eq', 'modulation', 'delay', 'reverb'].every((c) => fxCats.includes(c)),
+      `Expected >=400 verified FX blocks, >=2000 params, 0 schema errors, & core FX categories; got fx=${fxAuditReport.totalVerifiedFx} params=${fxAuditReport.totalParamsAudited} errs=${fxAuditReport.schemaErrors} cats=${JSON.stringify(fxCats)}`
+    )
+    console.log(
+      `[PASS] FX & Parameter Coverage Audit (V5.7i Stage 2): ${fxAuditReport.totalVerifiedFx} verified FX blocks (${fxAuditReport.totalParamsAudited} params, ${fxCats.length} categories, 0 schema errors, avg ${fxAuditReport.avgCoveragePct}%) + HD2_ReverbHxSpringMono Mix bounds fix verified`
+    )
+  }
 }
 
 main().catch((err) => {

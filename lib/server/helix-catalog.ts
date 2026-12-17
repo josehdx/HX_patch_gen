@@ -468,6 +468,50 @@ function loadCatalog(): {
     ? fs.readFileSync(registryPath, 'utf8').split(/\r?\n/).map(s => s.trim()).filter(Boolean)
     : []
 
+
+  // [hx-gsg100-parity-polish-v5-7h]
+  const gsg100Entry = models.get('HD2_AmpGSG100')
+  if (gsg100Entry?.params) {
+    const gsgNotes: Record<string, string> = {
+      Drive: 'First preamp volume control ("Volume" on the real GSG100); dial base clean tone before engaging OD Switch.',
+      Master: '100W power-amp master; keep low/moderate (0.35-0.55) to avoid harsh power-amp clipping.',
+      ChVol: 'Clean amp output level; has no effect on tone or distortion.',
+      MidSwitch: 'Changes tone-stack treble cap: Off=scooped, On=upper-mid boost (still shapes lows/mids when PAB is On).',
+      JazzRock: 'Rewires tone stack: Jazz (false)=quieter/lower mids, Rock (true)=louder/traditional mids; EQ rarely translates across modes.',
+      ODSwitch: 'Engages 2-stage tube overdrive AFTER Drive and tone stack (stages 3 & 4); dial clean base tone first.',
+      ODDrive: 'Overdrive circuit saturation; response depends on upstream Drive and tone-stack settings.',
+      ODLevel: 'Output level of the tube overdrive circuit when ODSwitch is On.',
+      Bright: '3-pos bright cap (0=Off, 1, 2) coupled to Drive; strongest at low Drive, removed from circuit at Drive=10.',
+      FETBoost: 'Solid-state front-end input boost (+7 to +9 dB with slight EQ shift) at the very start of the amp.',
+      PAB: 'Preamp Boost: bypasses Bass/Mid tone stack for boost between stages 1-2 (Treble still works slightly; MidSwitch still shapes lows/mids).',
+    }
+    for (const [k, note] of Object.entries(gsgNotes)) {
+      if (gsg100Entry.params[k]) gsg100Entry.params[k].note = note
+    }
+  }
+
+  // [hx-fx-coverage-audit-v5-7i-s2]
+  // Repair inverted numeric bounds in catalog (e.g. HD2_ReverbHxSpringMono Mix min=0.33 > max=0.28)
+  const hxSpringMono = models.get('HD2_ReverbHxSpringMono')
+  if (hxSpringMono?.params?.Mix) {
+    hxSpringMono.params.Mix.min = 0
+    hxSpringMono.params.Mix.max = 1
+  }
+  for (const mEntry of models.values()) {
+    if (!mEntry?.params) continue
+    for (const pDef of Object.values(mEntry.params)) {
+      if (typeof pDef.min === 'number' && typeof pDef.max === 'number' && pDef.min > pDef.max) {
+        if (pDef.displayMin === 0 && pDef.displayMax === 100) {
+          pDef.min = 0
+          pDef.max = 1
+        } else {
+          const tmp = pDef.min
+          pDef.min = pDef.max
+          pDef.max = tmp
+        }
+      }
+    }
+  }
   return {
     models,
     verifiedCount,

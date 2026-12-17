@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.56] — 2026-12-17
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts`, `lib/server/sonic-linter.ts`, `scripts/audit-amp-coverage.sh`, `scripts/audit-amp-coverage.ts`, `scripts/audit-fx-coverage.sh` (+2 more).
+
 ## [1.9.55] — 2026-12-17
 ### Changed
 - Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/sonic-linter.ts`, `scripts/verify-helix-e2e.ts`.

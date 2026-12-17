@@ -469,15 +469,139 @@ export function lintDecodedPresetSummary(
         /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:enabled|on|active|true|engaged)\b|\b(?:enable|turn\s+on|engage)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
           userText
         )
-      if (ampClass === 'cascaded_boutique' && userWantsOdSwitchOn && !(p.ODSwitch === true || p.ODSwitch === 1)) {
-        addFinding(
-          'prompt-gsg-odswitch-off',
-          'warn',
-          'amp_feel',
-          6,
-          `Prompt requested ODSwitch enabled on "${s0.modelId}", but ODSwitch is OFF.`,
-          ref
-        )
+// [hx-gsg100-complete-v5-7g]
+      if (ampClass === 'cascaded_boutique') {
+        if (userWantsOdSwitchOn && !(p.ODSwitch === true || p.ODSwitch === 1)) {
+          addFinding(
+            'prompt-gsg-odswitch-off',
+            'warn',
+            'amp_feel',
+            6,
+            `Prompt requested ODSwitch enabled on "${s0.modelId}", but ODSwitch is OFF.`,
+            ref
+          )
+        }
+        const wantsRock =
+          /\brock\s+(?:voicing|mode|switch|channel|tonestack|tone\s*stack)\b|\bjazz\s*\/?\s*rock\s*(?:switch\s*)?(?:to|on|set\s+to|=|:)?\s*(?:rock|true)\b/i.test(
+            userText
+          )
+        const wantsJazz =
+          /\bjazz\s+(?:voicing|mode|switch|channel|tonestack|tone\s*stack)\b|\bjazz\s*\/?\s*rock\s*(?:switch\s*)?(?:to|on|set\s+to|=|:)?\s*(?:jazz|false)\b/i.test(
+            userText
+          )
+        if (wantsRock && !wantsJazz && p.JazzRock !== true) {
+          addFinding(
+            'prompt-gsg-jazzrock-mismatch',
+            'warn',
+            'amp_feel',
+            5,
+            `Prompt requested Rock voicing on "${s0.modelId}", but JazzRock is set to Jazz (false).`,
+            ref
+          )
+        } else if (wantsJazz && !wantsRock && p.JazzRock === true) {
+          addFinding(
+            'prompt-gsg-jazzrock-mismatch',
+            'warn',
+            'amp_feel',
+            5,
+            `Prompt requested Jazz voicing on "${s0.modelId}", but JazzRock is set to Rock (true).`,
+            ref
+          )
+        }
+        const wantsMidOff =
+          /\b(?:keep\s+)?(?:the\s+)?mid\s*(?:switch|boost)\s*(?:off|disabled|bypassed|false)\b|\b(?:disable|turn\s+off|bypass|no|without|avoid|don'?t\s+use)\s+(?:the\s+)?mid\s*(?:switch|boost)\b/i.test(
+            userText
+          )
+        const wantsMidOn =
+          !wantsMidOff &&
+          /\bmid\s*(?:switch|boost)\s*(?:on|enabled|active|true|engaged)\b|\b(?:enable|turn\s+on|engage|with)\s+(?:the\s+)?mid\s*(?:switch|boost)\b/i.test(
+            userText
+          )
+        if (wantsMidOn && p.MidSwitch !== true) {
+          addFinding(
+            'prompt-gsg-midswitch-mismatch',
+            'warn',
+            'amp_feel',
+            4,
+            `Prompt requested MidSwitch ON on "${s0.modelId}", but MidSwitch is OFF.`,
+            ref
+          )
+        } else if (wantsMidOff && p.MidSwitch === true) {
+          addFinding(
+            'prompt-gsg-midswitch-mismatch',
+            'warn',
+            'amp_feel',
+            4,
+            `Prompt requested MidSwitch OFF on "${s0.modelId}", but MidSwitch is ON.`,
+            ref
+          )
+        }
+        const wantsFetOff =
+          /\b(?:no|without|disable|turn\s+off|bypass|avoid|don'?t\s+(?:use|enable|turn\s+on))\s+(?:the\s+)?fet\s*boost\b|\b(?:keep\s+)?(?:the\s+)?fet\s*boost\s*(?:off|disabled|false)\b/i.test(
+            userText
+          )
+        const wantsFetOn = !wantsFetOff && /\bfet\s*boost\b/i.test(userText)
+        if (wantsFetOn && p.FETBoost !== true) {
+          addFinding(
+            'prompt-gsg-fetboost-mismatch',
+            'warn',
+            'amp_feel',
+            4,
+            `Prompt requested FETBoost ON on "${s0.modelId}", but FETBoost is OFF.`,
+            ref
+          )
+        } else if (wantsFetOff && p.FETBoost === true) {
+          addFinding(
+            'prompt-gsg-fetboost-mismatch',
+            'warn',
+            'amp_feel',
+            4,
+            `Prompt requested FETBoost OFF on "${s0.modelId}", but FETBoost is ON.`,
+            ref
+          )
+        }
+        const gDrive = toNormKnob(p.Drive)
+        const gOdDrive = toNormKnob(p.ODDrive)
+        const gOdOn = p.ODSwitch === true || p.ODSwitch === 1
+        if (gOdOn && gDrive !== undefined && gDrive >= 0.78 && gOdDrive !== undefined && gOdDrive >= 0.72) {
+          addFinding(
+            'amp-gsg-stacked-od-mud',
+            'warn',
+            'amp_feel',
+            4,
+            `"${s0.modelId}" stacks high Drive (${Number(gDrive.toFixed(2))}) into high ODDrive (${Number(gOdDrive.toFixed(2))}), risking woolly compression.`,
+            ref
+          )
+        }
+        // [hx-gsg100-parity-polish-v5-7h]
+        const brightMatch =
+          /\bbright\s+(?:switch\s+)?(?:(?:at|to|set\s+to|=|:|position|pos)\s*)?(off|0|1|2)(?!\s*(?:x\d|-?(?:ch|amp|cab|mic|band|watt|ohm|string)|%|\.\d|k\b|khz|hz|db|ms))\b/i.exec(
+            userText
+          )
+        const actualBright = typeof p.Bright === 'boolean' ? (p.Bright ? 1 : 0) : toNum(p.Bright)
+        if (brightMatch) {
+          const wantBright = brightMatch[1].toLowerCase() === 'off' ? 0 : Number(brightMatch[1])
+          if (Number.isInteger(wantBright) && actualBright !== wantBright) {
+            addFinding(
+              'prompt-gsg-bright-mismatch',
+              'warn',
+              'amp_feel',
+              4,
+              `Prompt requested Bright=${wantBright === 0 ? 'Off (0)' : wantBright} on "${s0.modelId}", but Bright is ${actualBright ?? 'unset'}.`,
+              ref
+            )
+          }
+        }
+        if ((actualBright ?? 0) > 0 && gDrive !== undefined && gDrive >= 0.95) {
+          addFinding(
+            'amp-gsg-bright-at-max-drive',
+            'info',
+            'amp_feel',
+            2,
+            `"${s0.modelId}" Bright=${actualBright} has no audible effect at near-maximum Drive (${Number(gDrive.toFixed(2))}); lower Drive or set Bright=0.`,
+            ref
+          )
+        }
       }
 
       const treb = toNormKnob(p.Treble)

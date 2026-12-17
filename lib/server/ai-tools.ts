@@ -1368,6 +1368,15 @@ export function buildCompactLocalParams(
       hint: 'ring out decay on bypass',
     }
   }
+  // [hx-gsg100-parity-polish-v5-7h]
+  if (model.model === 'HD2_AmpGSG100') {
+    for (const [pName, pDef] of Object.entries(model.params ?? {})) {
+      const target = compactParams[pName]
+      if (target && pDef?.note && !target.hint) {
+        target.hint = pDef.note
+      }
+    }
+  }
   return compactParams
 }
 
@@ -5604,23 +5613,113 @@ function applyModifyHelixTemplateCore(
           }
         }
 
-        // Coupling 4: Grammatico GSG (`HD2_AmpGSG100`) ODSwitch auto-enable & PAB tone-stack guard
-        if (
-          'ODSwitch' in modelEntry.params &&
-          ('ODDrive' in filteredParams || 'ODLevel' in filteredParams) &&
-          filteredParams.ODSwitch === undefined &&
-          existingFlat.ODSwitch === false
-        ) {
-          filteredParams.ODSwitch = true
+// [hx-gsg100-complete-v5-7g]
+        // Coupling 4: Grammatico GSG (`HD2_AmpGSG100`) full switch couplings (ODSwitch, PAB, JazzRock, MidSwitch, FETBoost, Bright)
+        if ('ODSwitch' in modelEntry.params) {
+          const editWantsOdOff =
+            /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:disabled|off|bypassed|false)\b|\b(?:disable|turn\s+off|bypass|no|without|avoid|don'?t\s+(?:use|enable|turn\s+on)|keep\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s+off)\b[^.\n]{0,20}\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+              recentUserIntentText
+            ) ||
+            /\b(?:disable|turn\s+off|bypass|no|without)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+              recentUserIntentText
+            )
+          const editWantsOdOn =
+            !editWantsOdOff &&
+            /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:enabled|on|active|true|engaged)\b|\b(?:enable|turn\s+on|engage|with)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+              recentUserIntentText
+            )
+          if (
+            ('ODDrive' in filteredParams || 'ODLevel' in filteredParams) &&
+            filteredParams.ODSwitch === undefined &&
+            existingFlat.ODSwitch === false &&
+            !editWantsOdOff
+          ) {
+            filteredParams.ODSwitch = true
+          } else if (editWantsOdOn && filteredParams.ODSwitch === undefined && existingFlat.ODSwitch === false) {
+            filteredParams.ODSwitch = true
+          } else if (editWantsOdOff && filteredParams.ODSwitch === undefined && existingFlat.ODSwitch === true) {
+            filteredParams.ODSwitch = false
+          }
         }
-        if (
-          'PAB' in modelEntry.params &&
-          ('Bass' in filteredParams || 'Mid' in filteredParams || 'Treble' in filteredParams) &&
-          filteredParams.PAB === undefined &&
-          existingFlat.PAB === true &&
-          !/\bpab\b|\bpreamp\s+boost\b/i.test(recentUserIntentText)
-        ) {
-          filteredParams.PAB = false
+// [hx-gsg100-parity-polish-v5-7h]
+        if ('PAB' in modelEntry.params) {
+          const editWantsPabOff =
+            /\b(?:keep\s+)?(?:the\s+)?(?:pab|preamp\s+boost)\s*(?:off|disabled|bypassed|false)\b|\b(?:no|without|disable|turn\s+off|bypass|avoid|don'?t\s+(?:use|enable))\s+(?:the\s+)?(?:pab|preamp\s+boost)\b/i.test(
+              recentUserIntentText
+            )
+          const editWantsPabOn = !editWantsPabOff && /\b(?:pab|preamp\s+boost)\b/i.test(recentUserIntentText)
+          if (editWantsPabOff && filteredParams.PAB === undefined && existingFlat.PAB === true) {
+            filteredParams.PAB = false
+          } else if (editWantsPabOn && filteredParams.PAB === undefined && existingFlat.PAB === false) {
+            filteredParams.PAB = true
+          } else if (
+            // Only Bass/Mid are fully bypassed under PAB; Treble still works slightly and MidSwitch still shapes lows/mids
+            ('Bass' in filteredParams || 'Mid' in filteredParams) &&
+            filteredParams.PAB === undefined &&
+            existingFlat.PAB === true &&
+            !editWantsPabOn
+          ) {
+            filteredParams.PAB = false
+          }
+        }
+        if ('JazzRock' in modelEntry.params) {
+          if (filteredParams.JazzRock === undefined) {
+            const editWantsRock =
+              /\brock\s+(?:voicing|mode|switch|channel|tonestack|tone\s*stack)\b|\bjazz\s*\/?\s*rock\s*(?:switch\s*)?(?:to|on|set\s+to|=|:)?\s*(?:rock|true)\b/i.test(
+                recentUserIntentText
+              )
+            const editWantsJazz =
+              /\bjazz\s+(?:voicing|mode|switch|channel|tonestack|tone\s*stack)\b|\bjazz\s*\/?\s*rock\s*(?:switch\s*)?(?:to|on|set\s+to|=|:)?\s*(?:jazz|false)\b/i.test(
+                recentUserIntentText
+              )
+            if (editWantsRock && !editWantsJazz && existingFlat.JazzRock !== true) {
+              filteredParams.JazzRock = true
+            } else if (editWantsJazz && !editWantsRock && existingFlat.JazzRock !== false) {
+              filteredParams.JazzRock = false
+            }
+          }
+          if (
+            typeof filteredParams.JazzRock === 'boolean' &&
+            typeof existingFlat.JazzRock === 'boolean' &&
+            filteredParams.JazzRock !== existingFlat.JazzRock
+          ) {
+            warnings.push(
+              filteredParams.JazzRock
+                ? 'Switched HD2_AmpGSG100 JazzRock -> Rock (louder, traditional mid center); tone-stack knobs rarely translate between Jazz and Rock—re-dial Bass/Mid/Treble and check ChVol.'
+                : 'Switched HD2_AmpGSG100 JazzRock -> Jazz (quieter, lower mid center); tone-stack knobs rarely translate between Jazz and Rock—re-dial Bass/Mid/Treble and check ChVol.'
+            )
+          }
+        }
+        if ('MidSwitch' in modelEntry.params && filteredParams.MidSwitch === undefined) {
+          const editWantsMidOff =
+            /\bmid\s*(?:switch|boost)\s*(?:off|disabled|bypassed|false)\b|\b(?:disable|turn\s+off|bypass|no|without|avoid|don'?t\s+use)\s+(?:the\s+)?mid\s*(?:switch|boost)\b/i.test(
+              recentUserIntentText
+            )
+          const editWantsMidOn =
+            !editWantsMidOff &&
+            /\bmid\s*(?:switch|boost)\s*(?:on|enabled|active|true|engaged)\b|\b(?:enable|turn\s+on|engage|with)\s+(?:the\s+)?mid\s*(?:switch|boost)\b/i.test(
+              recentUserIntentText
+            )
+          if (editWantsMidOn && existingFlat.MidSwitch !== true) {
+            filteredParams.MidSwitch = true
+          } else if (editWantsMidOff && existingFlat.MidSwitch !== false) {
+            filteredParams.MidSwitch = false
+          }
+        }
+        if ('FETBoost' in modelEntry.params && filteredParams.FETBoost === undefined) {
+          const editWantsFetOff =
+            /\b(?:no|without|disable|turn\s+off|bypass|avoid|don'?t\s+(?:use|enable|turn\s+on))\s+(?:the\s+)?fet\s*boost\b|\b(?:keep\s+)?(?:the\s+)?fet\s*boost\s*(?:off|disabled|false)\b/i.test(
+              recentUserIntentText
+            )
+          const editWantsFetOn = !editWantsFetOff && /\bfet\s*boost\b/i.test(recentUserIntentText)
+          if (editWantsFetOn && existingFlat.FETBoost !== true) {
+            filteredParams.FETBoost = true
+          } else if (editWantsFetOff && existingFlat.FETBoost !== false) {
+            filteredParams.FETBoost = false
+          }
+        }
+        if ('Bright' in modelEntry.params && typeof filteredParams.Bright === 'boolean') {
+          filteredParams.Bright = filteredParams.Bright ? 1 : 0
         }
 
         // Coupling 5: Modulation manual float Speed/Rate flips TempoSync1 -> false when SyncSelect1 was not passed
@@ -7175,23 +7274,50 @@ export function enforceStage4ToneSafetyOnFlows(
           }
         }
 
-// [hx-golden-audit-fixes-v5-7f]
-        // 4B-7b: Grammatico GSG100 Circuit-Aware Guards (PAB tone-stack bypass, explicit ODSwitch, & Bright@Max-Drive advisory)
+// [hx-gsg100-complete-v5-7g]
+        // 4B-7b: Grammatico GSG100 Complete Circuit-Aware Guards (PAB, ODSwitch, JazzRock, MidSwitch, FETBoost, Bright, & Drive+ODDrive)
         if (ampGainClass === 'cascaded_boutique') {
-          const userWantsPab = /\b(?:pab|preamp\s+boost)\b/i.test(userIntentText)
-          const hasExplicitTonestack = ap.Bass !== undefined || ap.Mid !== undefined
-          if ((ap.PAB === true || ap.PAB === 1) && !userWantsPab && hasExplicitTonestack) {
+          const userWantsPabOff =
+            /\b(?:keep\s+)?(?:the\s+)?(?:pab|preamp\s+boost)\s*(?:off|disabled|bypassed|false)\b|\b(?:no|without|disable|turn\s+off|bypass|avoid|don'?t\s+(?:use|enable))\s+(?:the\s+)?(?:pab|preamp\s+boost)\b/i.test(
+              userIntentText
+            )
+          const userWantsPabOn = !userWantsPabOff && /\b(?:pab|preamp\s+boost)\b/i.test(userIntentText)
+// [hx-gsg100-parity-polish-v5-7h]
+          // Under PAB, Bass and Mid are removed from the circuit, while Treble still works slightly and MidSwitch still shapes lows/mids
+          const hasExplicitBassMidTonestack = ap.Bass !== undefined || ap.Mid !== undefined
+          if (userWantsPabOff && (ap.PAB === true || ap.PAB === 1)) {
+            ap.PAB = false
+            mutatedAmp = true
+            warnings.push(`Disabled PAB on "${blk.modelId}" to match explicit PAB-off request.`)
+          } else if (userWantsPabOn && ap.PAB !== true && ap.PAB !== 1) {
+            ap.PAB = true
+            mutatedAmp = true
+            warnings.push(
+              `Enabled PAB on "${blk.modelId}" to match explicit request (note: PAB bypasses Bass/Mid for extra preamp boost; Treble still works slightly and MidSwitch still shapes lows/mids).`
+            )
+          } else if ((ap.PAB === true || ap.PAB === 1) && !userWantsPabOn && hasExplicitBassMidTonestack) {
             ap.PAB = false
             mutatedAmp = true
             warnings.push(
-              `Disabled unrequested PAB on "${blk.modelId}" because PAB bypasses the Bass/Mid/Treble tone stack (specify "PAB" or "Preamp Boost" to engage it intentionally).`
+              `Disabled unrequested PAB on "${blk.modelId}" because PAB bypasses Bass/Mid tone-stack controls (specify "PAB" or "Preamp Boost" to engage it intentionally).`
+            )
+          } else if ((ap.PAB === true || ap.PAB === 1) && userWantsPabOn && hasExplicitBassMidTonestack) {
+            warnings.push(
+              `Note: PAB is ON on "${blk.modelId}", so Bass/Mid are bypassed and output level rises (Treble still works slightly and MidSwitch still shapes lows/mids).`
             )
           }
-          const userWantsOdSwitch =
-            /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:enabled|on|active|true|engaged)\b|\b(?:enable|turn\s+on|engage)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+
+          // ODSwitch explicit ON / OFF parity
+          const userWantsOdOff =
+            /\b(?:keep\s+)?(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:disabled|off|bypassed|false)\b|\b(?:disable|turn\s+off|bypass|no|without|avoid|don'?t\s+(?:use|enable))\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
               userIntentText
             )
-          if (userWantsOdSwitch && ap.ODSwitch !== true && ap.ODSwitch !== 1) {
+          const userWantsOdOn =
+            !userWantsOdOff &&
+            /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:enabled|on|active|true|engaged)\b|\b(?:enable|turn\s+on|engage|with)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+              userIntentText
+            )
+          if (userWantsOdOn && ap.ODSwitch !== true && ap.ODSwitch !== 1) {
             ap.ODSwitch = true
             if (ap.ODDrive === undefined || Number(ap.ODDrive) === 0) ap.ODDrive = 0.45
             if (ap.ODLevel === undefined || Number(ap.ODLevel) === 0) ap.ODLevel = 0.55
@@ -7199,10 +7325,116 @@ export function enforceStage4ToneSafetyOnFlows(
             warnings.push(
               `Enabled ODSwitch on "${blk.modelId}" (ODDrive=${ap.ODDrive}, ODLevel=${ap.ODLevel}) to match explicit overdrive request.`
             )
+          } else if (userWantsOdOff && (ap.ODSwitch === true || ap.ODSwitch === 1)) {
+            ap.ODSwitch = false
+            mutatedAmp = true
+            warnings.push(`Disabled ODSwitch on "${blk.modelId}" to match explicit ODSwitch-off request.`)
           }
+
+          // JazzRock explicit voicing parity (false = Jazz, true = Rock)
+          const userWantsRockVoice =
+            /\brock\s+(?:voicing|mode|switch|channel|tonestack|tone\s*stack)\b|\bjazz\s*\/?\s*rock\s*(?:switch\s*)?(?:to|on|set\s+to|=|:)?\s*(?:rock|true)\b/i.test(
+              userIntentText
+            )
+          const userWantsJazzVoice =
+            /\bjazz\s+(?:voicing|mode|switch|channel|tonestack|tone\s*stack)\b|\bjazz\s*\/?\s*rock\s*(?:switch\s*)?(?:to|on|set\s+to|=|:)?\s*(?:jazz|false)\b/i.test(
+              userIntentText
+            )
+          if (userWantsRockVoice && !userWantsJazzVoice && ap.JazzRock !== true) {
+            ap.JazzRock = true
+            mutatedAmp = true
+            warnings.push(
+              `Set JazzRock=true ("Rock" voicing) on "${blk.modelId}" to match explicit Rock voicing request (note: Rock is louder with a higher mid center than Jazz).`
+            )
+          } else if (userWantsJazzVoice && !userWantsRockVoice && ap.JazzRock !== false) {
+            ap.JazzRock = false
+            mutatedAmp = true
+            warnings.push(
+              `Set JazzRock=false ("Jazz" voicing) on "${blk.modelId}" to match explicit Jazz voicing request (note: Jazz is quieter with a lower mid center than Rock).`
+            )
+          }
+
+          // MidSwitch explicit ON / OFF parity (false = Off/scooped, true = On/upper-mid boost)
+          const userWantsMidOff =
+            /\b(?:keep\s+)?(?:the\s+)?mid\s*(?:switch|boost)\s*(?:off|disabled|bypassed|false)\b|\b(?:disable|turn\s+off|bypass|no|without|avoid|don'?t\s+use)\s+(?:the\s+)?mid\s*(?:switch|boost)\b/i.test(
+              userIntentText
+            )
+          const userWantsMidOn =
+            !userWantsMidOff &&
+            /\bmid\s*(?:switch|boost)\s*(?:on|enabled|active|true|engaged)\b|\b(?:enable|turn\s+on|engage|with)\s+(?:the\s+)?mid\s*(?:switch|boost)\b/i.test(
+              userIntentText
+            )
+          if (userWantsMidOn && ap.MidSwitch !== true && ap.MidSwitch !== 1) {
+            ap.MidSwitch = true
+            mutatedAmp = true
+            warnings.push(`Enabled MidSwitch on "${blk.modelId}" for upper-mid boost.`)
+          } else if (userWantsMidOff && (ap.MidSwitch === true || ap.MidSwitch === 1)) {
+            ap.MidSwitch = false
+            mutatedAmp = true
+            warnings.push(`Disabled MidSwitch on "${blk.modelId}" for scooped mid response.`)
+          }
+
+          // FETBoost explicit ON / OFF parity (+7..9 dB input boost)
+          const userWantsFetOff =
+            /\b(?:no|without|disable|turn\s+off|bypass|avoid|don'?t\s+(?:use|enable|turn\s+on))\s+(?:the\s+)?fet\s*boost\b|\b(?:keep\s+)?(?:the\s+)?fet\s*boost\s*(?:off|disabled|false)\b/i.test(
+              userIntentText
+            )
+          const userWantsFetOn = !userWantsFetOff && /\bfet\s*boost\b/i.test(userIntentText)
+          if (userWantsFetOn && ap.FETBoost !== true && ap.FETBoost !== 1) {
+            ap.FETBoost = true
+            mutatedAmp = true
+            warnings.push(`Enabled FETBoost (+7–9 dB front-end boost) on "${blk.modelId}" to match explicit request.`)
+          } else if (userWantsFetOff && (ap.FETBoost === true || ap.FETBoost === 1)) {
+            ap.FETBoost = false
+            mutatedAmp = true
+            warnings.push(`Disabled FETBoost on "${blk.modelId}" to match explicit FET-off request.`)
+          }
+
+          // Bright integer normalization (0="Off", 1="1", 2="2") & explicit position parity
+          if (typeof ap.Bright === 'boolean') {
+            ap.Bright = ap.Bright ? 1 : 0
+            mutatedAmp = true
+          }
+          const brightMatch =
+            /\bbright\s+(?:switch\s+)?(?:(?:at|to|set\s+to|=|:|position|pos)\s*)?(off|0|1|2)(?!\s*(?:x\d|-?(?:ch|amp|cab|mic|band|watt|ohm|string)|%|\.\d|k\b|khz|hz|db|ms))\b/i.exec(
+              userIntentText
+            )
+          if (brightMatch) {
+            const wantBright = brightMatch[1].toLowerCase() === 'off' ? 0 : Number(brightMatch[1])
+            if (Number.isInteger(wantBright) && wantBright >= 0 && wantBright <= 2 && ap.Bright !== wantBright) {
+              ap.Bright = wantBright
+              mutatedAmp = true
+              warnings.push(
+                `Set Bright=${wantBright} (${wantBright === 0 ? 'Off' : `Pos ${wantBright}`}) on "${blk.modelId}" to match explicit request.`
+              )
+            }
+          }
+
+          // High Drive + high ODDrive two-stage mud/compression guard (even without FETBoost or external OD)
           const gsgDrive = ap.Drive !== undefined ? toNormKnob(ap.Drive) : undefined
-          const brightOn =
-            ap.Bright === true || (typeof ap.Bright === 'number' && ap.Bright > 0)
+          const gsgOdDrive = ap.ODDrive !== undefined ? toNormKnob(ap.ODDrive) : undefined
+          const gsgOdActive = ap.ODSwitch === true || ap.ODSwitch === 1
+          const userExplicitHotOdDrive =
+            /\bod\s*drive\s*(?:at|to|:|=)\s*(?:0\.[7-9]\d*|1(?:\.0)?\b|[7-9](?:\.\d)?\b|10\b|[7-9]\d%|100%)/i.test(
+              userIntentText
+            )
+          if (
+            gsgOdActive &&
+            !userExplicitHotOdDrive &&
+            gsgDrive !== undefined &&
+            gsgDrive >= 0.78 &&
+            gsgOdDrive !== undefined &&
+            gsgOdDrive >= 0.72
+          ) {
+            ap.ODDrive = 0.55
+            mutatedAmp = true
+            warnings.push(
+              `Balanced "${blk.modelId}" two-stage gain stack (Drive=${Number(gsgDrive.toFixed(2))} + ODDrive=${Number(gsgOdDrive.toFixed(2))} -> 0.55) to avoid woolly compression.`
+            )
+          }
+
+          // Bright@Max-Drive advisory (bright cap removed from circuit at Drive = 10)
+          const brightOn = typeof ap.Bright === 'number' && ap.Bright > 0
           if (brightOn && gsgDrive !== undefined && gsgDrive >= 0.95) {
             warnings.push(
               `Note: "${blk.modelId}" Bright switch has minimal audible effect when Drive is near maximum (${Number(gsgDrive.toFixed(2))}).`
