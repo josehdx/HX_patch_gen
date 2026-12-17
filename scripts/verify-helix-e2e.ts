@@ -101,6 +101,7 @@ import {
   isLocalDenseGridRequest,
   runChat,
 } from '../lib/server/ai-tools'
+import { compressRigSearchForLocalModel } from '../lib/server/ai-tools'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -9920,6 +9921,54 @@ async function main() {
 
     console.log(
       `[PASS] Dev-Time Full-Web Parameter Researcher & Safe Draft Merger (V5.7j Stage 3): dry-run queue=${dryDraft.totalGapGroupsAvailable} hardware group(s), safe apply-draft verified`
+    )
+  }
+
+  // [hx-local-rig-search-compress-v5-7k]
+  // Verify Local 9B search_rig_tone snippet compression: domain ranking, boilerplate stripping, gear-sentence extraction, & anchor NOTE preservation
+  {
+    const noisyRaw = [
+      'NOTE: Query was anchored to the user\'s exact request "David Gilmour Comfortably Numb" (missing: gilmour). Match that exact artist/song—do NOT substitute a different artist.',
+      'Accept all cookies | Privacy Policy | Terms of Service | Subscribe to our newsletter | Free shipping on orders over $99.',
+      'Home » Artists » Rock » Pink Floyd » Forum » Log in to create an account and add to cart.',
+      'For the Comfortably Numb solo, David Gilmour runs a Stratocaster into an Electro-Harmonix Ram\'s Head Big Muff fuzz, boosted into a clean Hiwatt DR103 head and 4x12 cabinet.',
+      'Modulation and ambience come from an Electric Mistress flanger (or rotary speaker) and a 380 ms delay at 127 BPM for wide sustain.',
+      'Click here to buy tickets and browse lyrics, merchandise, and affiliate commission links.',
+      'On Tom Morello\'s rig, a Marshall JCM800 2203 pairs with a 4x12 cab, DigiTech Whammy (+2 octaves) placed before the Boss DD-2 delay, and an MXR Phase 90.',
+      'Lorem ipsum filler paragraph without any musical instrument details that goes on and on about website updates and community badges for forum members.',
+    ].join('\n')
+
+    const compressed = compressRigSearchForLocalModel(
+      {
+        text: noisyRaw.repeat(3),
+        sources: [
+          { title: 'Random Pin Board', url: 'https://www.pinterest.com/pin/12345' },
+          { title: 'Comfortably Numb Lyrics', url: 'https://genius.com/Pink-floyd-comfortably-numb-lyrics' },
+          { title: 'Gilmourish — Comfortably Numb Solo Tone Guide', url: 'https://www.gilmourish.com/?page_id=66' },
+          { title: 'Equipboard — David Gilmour Guitar Rig & Pedals', url: 'https://equipboard.com/pros/david-gilmour' },
+          { title: 'FluidSolo Helix Patch Exchange', url: 'https://www.fluidsolo.com/patchexchange' },
+          { title: 'Premier Guitar Rig Rundown', url: 'https://www.premierguitar.com/videos/rig-rundowns/david-gilmour' },
+          { title: 'Duplicate Equipboard', url: 'https://equipboard.com/pros/david-gilmour' },
+        ],
+      },
+      { query: 'David Gilmour Comfortably Numb solo guitar rig', userSubject: 'David Gilmour Comfortably Numb' }
+    )
+
+    assert(
+      compressed.text.startsWith('NOTE: Query was anchored') &&
+        compressed.text.length <= 1250 &&
+        !/accept all cookies|privacy policy|add to cart|affiliate commission/i.test(compressed.text) &&
+        /Hiwatt DR103/i.test(compressed.text) &&
+        /Big Muff/i.test(compressed.text) &&
+        /380 ms delay/i.test(compressed.text) &&
+        compressed.sources.length === 4 &&
+        !compressed.sources.some((s) => /pinterest|genius\.com/i.test(s.url)) &&
+        /gilmourish|equipboard|fluidsolo|premierguitar/i.test(compressed.sources[0]?.url ?? ''),
+      `Expected clean <=1250-char gear-dense local rig brief + top-4 trusted sources; got len=${compressed.text.length} sources=${JSON.stringify(compressed.sources)} text=${compressed.text}`
+    )
+
+    console.log(
+      `[PASS] Local 9B Rig-Search Snippet Compressor (V5.7k): ${noisyRaw.length * 3} -> ${compressed.text.length} chars, boilerplate stripped, top-${compressed.sources.length} trusted rig domains ranked`
     )
   }
 }

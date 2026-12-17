@@ -12040,6 +12040,163 @@ async function fetchZeroKeyRigFallback(
   }
 }
 
+
+// [hx-local-rig-search-compress-v5-7k]
+const RIG_HIGH_TRUST_DOMAIN_RE =
+  /(?:line6\.com|helixhelp\.com|fluidsolo\.com|premierguitar\.com|equipboard\.com|rigrundown|guitarworld\.com|guitarplayer\.com|soundonsound\.com|sweetwater\.com|reverb\.com|gilmourish\.com|woodytone\.com)/i
+const RIG_LOW_SIGNAL_DOMAIN_RE =
+  /(?:pinterest\.|tiktok\.com|instagram\.com|facebook\.com|amazon\.|ebay\.|walmart\.|lyrics|genius\.com|songmeanings|azlyrics)/i
+const RIG_BOILERPLATE_RE =
+  /\b(?:accept\s+(?:all\s+)?cookies|privacy\s+policy|terms\s+of\s+(?:use|service)|sign\s+in|log\s+in|create\s+an?\s+account|subscribe\s+to\s+our\s+newsletter|skip\s+to\s+(?:main\s+)?content|all\s+rights\s+reserved|affiliate\s+commission|add\s+to\s+cart|free\s+shipping|cookie\s+preferences)\b/i
+const RIG_GEAR_KEYWORD_RE =
+  /\b(?:amp(?:lifier)?s?|preamps?|cabs?|cabinets?|speakers?|celestion|v30|greenback|creamback|jcm\s*800|2203|2204|plexi|super\s*lead|silver\s*jubilee|mark\s*(?:iic\+|ii\s*c\+|iv|v)|rectifier|dual\s*rec|lone\s*star|twin\s*reverb|deluxe\s*reverb|bassman|super\s*reverb|vibro|ac30|hiwatt|dr103|friedman|be-?100|bogner|ecstasy|uberschall|soldano|slo|diezel|vh4|5150|6505|evh|orange|dumble|grammatico|matchless|ampeg|svt|aguilar|pedals?|pedalboard|overdrive|distortion|fuzz|tube\s*screamer|ts-?808|ts-?9|klon|centaur|big\s*muff|ram'?s\s*head|rat|wah|cry\s*baby|whammy|pitch|octave|phaser|phase\s*90|flanger|electric\s*mistress|uni-?vibe|chorus|ce-?[12]|dimension|rotary|leslie|tremolo|delay|echoplex|space\s*echo|memory\s*man|dd-?\d+|sdd-?3000|2290|reverb|plate|spring|hall|shimmer|compressor|dyna\s*comp|la-?2a|1176|eq|graphic\s*eq|parametric|noise\s*gate|signal\s*chain|wet\/dry(?:\/wet)?|w\/d\/w|bi-?amp|gain|drive|treble|mid(?:s|range)?|bass|presence|master|tempo|bpm|hz|khz|ms|tuning|drop\s*[a-g]|eb\s*standard|d\s*standard|humbucker|single-?coil|strat(?:ocaster)?|tele(?:caster)?|les\s*paul)\b/i
+
+function scoreRigSourceDomain(url: string, title = ''): number {
+  if (!url && !title) return 0
+  let score = 0
+  if (RIG_HIGH_TRUST_DOMAIN_RE.test(url)) score += 6
+  if (/rig\s*rundown|equipboard|signal\s*chain|gear|pedalboard|tone|helix|settings/i.test(`${title} ${url}`)) score += 3
+  if (RIG_LOW_SIGNAL_DOMAIN_RE.test(url)) score -= 6
+  return score
+}
+
+function scoreRigGearSentence(sentence: string, subjectTokens: string[]): number {
+  const clean = sentence.trim()
+  if (clean.length < 18) return -5
+  if (RIG_BOILERPLATE_RE.test(clean)) return -10
+  if ((clean.match(/[|»›]/g)?.length ?? 0) >= 3) return -6
+
+  const gearMatches = clean.match(new RegExp(RIG_GEAR_KEYWORD_RE.source, 'gi')) ?? []
+  let score = gearMatches.length * 3
+  if (/\b\d+(?:\.\d+)?\s*(?:bpm|hz|khz|ms|db)\b/i.test(clean)) score += 2
+  const lower = clean.toLowerCase()
+  for (const tok of subjectTokens) {
+    if (tok.length >= 3 && lower.includes(tok)) score += 1
+  }
+  return score
+}
+
+export interface CompressLocalRigSearchOptions {
+  query?: string
+  userSubject?: string
+  maxSnippets?: number
+  maxChars?: number
+}
+
+/**
+ * Compresses verbose search_rig_tone output specifically for Local 9B models:
+ * - Preserves NOTE:/anchor guard prefixes verbatim
+ * - Deduplicates & ranks sources toward trusted rig/Helix domains (max 4 sources)
+ * - Strips navigation/cookie/storefront boilerplate
+ * - Extracts only gear-dense sentences (amps, cabs, pedals, settings, chain, BPM, tuning)
+ * - Caps output cleanly on sentence boundaries within maxChars (default 1250)
+ */
+export function compressRigSearchForLocalModel(
+  res: { text: string; sources: { title: string; url: string }[] },
+  options: CompressLocalRigSearchOptions = {}
+): { text: string; sources: { title: string; url: string }[] } {
+  const maxSnippets = Math.max(1, options.maxSnippets ?? 4)
+  const maxChars = Math.max(400, options.maxChars ?? 1250)
+  const rawText = String(res?.text ?? '').trim()
+  const rawSources = Array.isArray(res?.sources) ? res.sources : []
+
+  const seenUrls = new Set<string>()
+  const rankedSources = rawSources
+    .filter((s) => {
+      const key = String(s?.url || s?.title || '').trim().toLowerCase()
+      if (!key || seenUrls.has(key)) return false
+      seenUrls.add(key)
+      return true
+    })
+    .map((s, idx) => ({ s, idx, score: scoreRigSourceDomain(s.url || '', s.title || '') }))
+    .sort((a, b) => b.score - a.score || a.idx - b.idx)
+    .slice(0, maxSnippets)
+    .map((x) => x.s)
+
+  if (!rawText) {
+    return { text: '', sources: rankedSources }
+  }
+
+  const subjectTokens = `${options.userSubject ?? ''} ${options.query ?? ''}`
+    .toLowerCase()
+    .split(/[^a-z0-9+]+/)
+    .filter((t) => t.length >= 3 && !/^(?:the|and|for|with|from|guitar|rig|tone|preset|build|make)$/.test(t))
+
+  const lines = rawText.split(/\r?\n/)
+  const preservedNotes: string[] = []
+  const bodyLines: string[] = []
+  for (const ln of lines) {
+    const t = ln.trim()
+    if (!t) continue
+    if (/^(?:NOTE:|Stay strictly faithful to the user's requested artist)/i.test(t)) {
+      preservedNotes.push(t)
+    } else {
+      bodyLines.push(
+        t
+          .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
+          .replace(/https?:\/\/\S+/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      )
+    }
+  }
+
+  const candidates: { text: string; score: number; order: number }[] = []
+  const seenSent = new Set<string>()
+  let order = 0
+  for (const blk of bodyLines) {
+    if (!blk || RIG_BOILERPLATE_RE.test(blk)) continue
+    const parts = blk
+      .split(/(?<=[.!?])\s+|\s+[•·]\s+|\s+\|\s+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+    for (const part of parts) {
+      const norm = part.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+      if (norm.length < 15 || seenSent.has(norm)) continue
+      const sc = scoreRigGearSentence(part, subjectTokens)
+      if (sc < 0) continue
+      seenSent.add(norm)
+      const clipped = part.length > 260 ? `${part.slice(0, 257).trimEnd()}...` : part
+      candidates.push({ text: clipped, score: sc, order: order++ })
+    }
+  }
+
+  const gearPositive = candidates.filter((c) => c.score > 0)
+  const pool = (gearPositive.length > 0 ? gearPositive : candidates).sort(
+    (a, b) => b.score - a.score || a.order - b.order
+  )
+
+  const prefix = preservedNotes.join('\n')
+  const budgetForBody = Math.max(220, maxChars - (prefix ? prefix.length + 1 : 0))
+
+  const picked: { text: string; order: number }[] = []
+  let used = 0
+  for (const c of pool) {
+    if (picked.length >= maxSnippets * 3) break
+    const lineCost = c.text.length + (picked.length > 0 ? 3 : 2)
+    if (used + lineCost > budgetForBody) {
+      if (picked.length === 0) {
+        picked.push({ text: `${c.text.slice(0, Math.max(80, budgetForBody - 6)).trimEnd()}...`, order: c.order })
+      }
+      break
+    }
+    picked.push({ text: c.text, order: c.order })
+    used += lineCost
+  }
+
+  picked.sort((a, b) => a.order - b.order)
+  const bulletBody =
+    picked.length > 0
+      ? picked.map((p) => (p.text.startsWith('-') ? p.text : `- ${p.text}`)).join('\n')
+      : bodyLines.join(' ').slice(0, budgetForBody).trim()
+
+  const combined = [prefix, bulletBody].filter(Boolean).join('\n').slice(0, maxChars).trim()
+  return {
+    text: combined,
+    sources: rankedSources,
+  }
+}
+
 async function executeHelixToolCore(
   name: string,
   input: Record<string, unknown>,
@@ -12089,11 +12246,19 @@ async function executeHelixToolCore(
         text: `${res.text || 'No web results found.'}\nStay strictly faithful to the user's requested artist/subject: "${anchored.userSubject}" (do NOT substitute a different artist).`,
       }
     }
+    // [hx-local-rig-search-compress-v5-7k]
+    if (isLocal) {
+      const compressed = compressRigSearchForLocalModel(res, {
+        query: effectiveQuery,
+        userSubject: anchored.userSubject,
+      })
+      if (compressed.sources.length > 0) {
+        collectedSources.push(...compressed.sources)
+      }
+      return compressed as unknown as Record<string, unknown>
+    }
     if (res.sources.length > 0) {
       collectedSources.push(...res.sources)
-    }
-    if (isLocal && res.text.length > 1800) {
-      return { ...res, text: res.text.slice(0, 1800) } as unknown as Record<string, unknown>
     }
     return res as unknown as Record<string, unknown>
   }
