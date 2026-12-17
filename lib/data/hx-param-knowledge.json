@@ -318,7 +318,9 @@
     "Lo X Freq": "Low/Mid crossover frequency (3-Band Comp)",
     "F16_meta": "Internal multi-head tape rhythm selector",
     "DepthEF": "Envelope follower modulation depth",
-    "EAAttack": "Envelope attack time"
+    "EAAttack": "Envelope attack time",
+    "RandDepth": "Random Depth: controls how much random movement is applied to a frozen note or chord alongside RandSpeed and modulation to keep sustained pads from sounding rigid.",
+    "RandSpeed": "Random Speed: sets the rate of random movement applied with RandDepth to a frozen note or chord to prevent static, ear-fatiguing sustained pads."
   },
   "models": {
     "Agoura_AmpCali2CPlus": {
@@ -397,6 +399,10 @@
     },
     "HD2_Rotary3RotorStereo": {
       "Wobble": "Models mechanical imbalance of the rotating speaker and ballast weight around its axis for organic pitch/amplitude warble."
+    },
+    "VIC_DelayPolySustain": {
+      "RandDepth": "Random Depth: controls how much random movement is applied to a frozen note or chord alongside RandSpeed and modulation to keep sustained pads from sounding rigid.",
+      "RandSpeed": "Random Speed: sets the rate of random movement applied with RandDepth to a frozen note or chord to prevent static, ear-fatiguing sustained pads."
     }
   }
 }

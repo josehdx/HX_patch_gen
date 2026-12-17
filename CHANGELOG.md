@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.58] — 2026-12-17
+### Changed
+- Automated pre-commit version bump covering `lib/data/hx-param-knowledge.json`.
+
 ## [1.9.57] — 2026-12-17
 ### Changed
 - Automated pre-commit version bump covering `docs/preset_effect_couplings_and_recipes.md`, `lib/data/hx-param-knowledge.json`, `lib/server/ai-tools.ts`, `lib/server/helix-catalog.ts`, `lib/server/oem-amp-guards.ts`, `lib/server/sonic-linter.ts` (+7 more).

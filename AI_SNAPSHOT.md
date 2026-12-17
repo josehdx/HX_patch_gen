@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.57, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.58, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -30,6 +30,7 @@
 ```
 
 -- git log -n 8 --oneline --
+e47a8eb sync
 bfd037e sync
 b6a4af3 sync
 20f0eae sync
@@ -37,10 +38,9 @@ b6a4af3 sync
 8926f46 sync
 e237b42 sync
 f6d308b sync
-dafbcfb sync
 
 -- VERSION.txt --
-1.9.57
+1.9.58
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -68,7 +68,7 @@ DATABASE_URL=<SET>
   app/layout.tsx                                                 1047 bytes
   app/page.tsx                                                  42396 bytes
   lib/api.ts                                                     6379 bytes
-  lib/data/hx-param-knowledge.json                              25032 bytes
+  lib/data/hx-param-knowledge.json                              25770 bytes
   lib/gp-osc-types.ts                                           18001 bytes
   lib/preset-topology.ts                                        17618 bytes
   lib/server/acoustic-sim-guard.ts                              20924 bytes
