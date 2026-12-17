@@ -181,6 +181,7 @@ function main() {
   const quiet = getFlag(args, '--quiet')
   const noDesktop = getFlag(args, '--no-desktop')
   const includePreamps = getFlag(args, '--include-preamps')
+  const skipLine6Originals = getFlag(args, '--skip-line6-originals')
   const failOnSchemaErrors = getFlag(args, '--fail-on-schema-errors')
   const smokeEncode = getFlag(args, '--smoke-encode')
   const minAvgRaw = Number(getArgVal(args, '--fail-under', '0'))
@@ -194,8 +195,9 @@ function main() {
     return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''
   }
 
-  const aiToolsText = readText('lib/server/ai-tools.ts')
-  const linterText = readText('lib/server/sonic-linter.ts')
+  const oemAmpGuardsText = readText('lib/server/oem-amp-guards.ts')
+  const aiToolsText = readText('lib/server/ai-tools.ts') + '\n' + oemAmpGuardsText
+  const linterText = readText('lib/server/sonic-linter.ts') + '\n' + oemAmpGuardsText
   const playbookText = readText('docs/preset_effect_couplings_and_recipes.md')
   const e2eText = readText('scripts/verify-helix-e2e.ts')
   const suiteText = readText('scripts/run-rock-suite.mjs')
@@ -237,7 +239,11 @@ function main() {
     .map((m) => m.model)
     .sort()
 
-  const targetModels = includePreamps ? [...verifiedAmps, ...verifiedPreamps] : verifiedAmps
+  const isLine6Original = (m: CatalogModelEntry) =>
+    /line\s*6\s+original/i.test(m.basedOn ?? '') || /Line6/i.test(m.model)
+  const rawTargets = includePreamps ? [...verifiedAmps, ...verifiedPreamps] : verifiedAmps
+  const skippedLine6Originals = skipLine6Originals ? rawTargets.filter(isLine6Original).length : 0
+  const targetModels = skipLine6Originals ? rawTargets.filter((m) => !isLine6Original(m)) : rawTargets
 
   let totalParamsAudited = 0
   let totalSchemaErrors = 0
@@ -393,9 +399,33 @@ function main() {
     }
   }
 
+  const normalizeHardwareName = (basedOn: string, fallbackModel: string) => {
+    const cleaned = (basedOn || fallbackModel).replace(/\s*\([^)]*\)\s*$/g, '').trim()
+    return cleaned || fallbackModel
+  }
+  const hwGroupMap = new Map<string, { hardware: string; models: string[]; missingParams: Set<string> }>()
+  for (const r of byScoreAsc) {
+    if (r.missingSpecial.length === 0) continue
+    const hw = normalizeHardwareName(r.basedOn, r.model)
+    const g = hwGroupMap.get(hw) ?? { hardware: hw, models: [], missingParams: new Set<string>() }
+    g.models.push(r.model)
+    r.missingSpecial.forEach((p) => g.missingParams.add(p))
+    hwGroupMap.set(hw, g)
+  }
+  const hardwareGapGroups = [...hwGroupMap.values()]
+    .map((g) => ({
+      hardware: g.hardware,
+      modelCount: g.models.length,
+      models: g.models,
+      missingParams: [...g.missingParams].sort(),
+    }))
+    .sort((a, b) => b.modelCount - a.modelCount || b.missingParams.length - a.missingParams.length || a.hardware.localeCompare(b.hardware))
+
   const payload = {
     timestamp: new Date().toISOString(),
     includePreamps,
+    skipLine6Originals,
+    skippedLine6Originals,
     totalCatalogVerifiedModels: verifiedModels.length,
     totalVerifiedAmps: verifiedAmps.length,
     totalVerifiedPreamps: verifiedPreamps.length,
@@ -408,6 +438,7 @@ function main() {
     avgCoveragePct: avg,
     buckets: { b90, b75, b60, bLow },
     familyBreakdown,
+    hardwareGapGroups,
     ...(smokeEncode ? { smokeEncode: { checked: smokeChecked, passed: smokeChecked - smokeFailures.length, failures: smokeFailures } } : {}),
     amps: byScoreAsc,
   }
@@ -420,6 +451,20 @@ function main() {
     `- **Buckets:** 90–100%=${b90} | 75–89%=${b75} | 60–74%=${b60} | <60%=${bLow}`,
     `- **Note:** Hidden internal Agoura amp-cab resonance coefficients (\`AmpCab*\`, \`CabIdx\`, \`XPrePost\`) are excluded from user-facing special-control penalties and tracked separately.`,
     '',
+    `- **Line 6 Originals:** ${skipLine6Originals ? `skipped (${skippedLine6Originals} excluded via --skip-line6-originals)` : 'included (pass --skip-line6-originals to focus on real-world hardware)'} | **Hardware Gap Groups:** ${hardwareGapGroups.length}`,
+    '',
+    ...(hardwareGapGroups.length > 0
+      ? [
+          '## Deduplicated Hardware Gap Groups',
+          '',
+          '| Hardware Platform | Models | Missing User Controls |',
+          '|---|---:|---|',
+          ...hardwareGapGroups.map(
+            (g) => `| ${g.hardware} | ${g.modelCount} | ${g.missingParams.join(', ')} |`
+          ),
+          '',
+        ]
+      : []),
     '| % | Model ID | Family | Class | User Special | Internal | Schema | Class | Special | Guard | Docs/Test | Main Gaps |',
     '|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|',
     ...byScoreAsc.map(

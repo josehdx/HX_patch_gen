@@ -17,6 +17,7 @@ wah, volume, synth, etc.) for schema integrity, parameter hints, guards, and tes
 Options:
   --repo <path>           Override HX_patch_gen repository path (default: ${REPO})
   --category <name>       Filter to a single FX category (e.g. delay, reverb, distortion)
+  --skip-line6-originals  Exclude Line 6 Original FX models to focus on real hardware
   --fail-on-schema-errors Exit non-zero if any FX parameter schema error is found
   --fail-under <pct>      Exit non-zero if average coverage % is below <pct>
   --out-dir <dir>         Custom directory for timestamped .md/.json reports (default: ~/Desktop)

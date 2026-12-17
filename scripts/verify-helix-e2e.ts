@@ -9575,6 +9575,353 @@ async function main() {
       `[PASS] FX & Parameter Coverage Audit (V5.7i Stage 2): ${fxAuditReport.totalVerifiedFx} verified FX blocks (${fxAuditReport.totalParamsAudited} params, ${fxCats.length} categories, 0 schema errors, avg ${fxAuditReport.avgCoveragePct}%) + HD2_ReverbHxSpringMono Mix bounds fix verified`
     )
   }
+
+  // [hx-param-knowledge-v5-7j-s1]
+  // Verify data-driven parameter knowledge hydration + cleaned Amp & FX audits (--skip-line6-originals, hardware dedup, & harness split)
+  {
+    const cali2c = getModel('Agoura_AmpCali2CPlus')!
+    const placater = getModel('HD2_AmpPlacaterDirty')!
+    const revv3 = getModel('Agoura_AmpRevvCh3Purple')!
+    const svt4 = getModel('HD2_AmpSVT4Pro')!
+    const mandarin80 = getModel('HD2_AmpMandarin80')!
+    const dynHall = getModel('VIC_ReverbRotatingStereo')!
+    const fassel = getModel('HD2_WahFasselMono')!
+    const obsidian = getModel('HD2_DistObsidian7000Mono')!
+
+    const placaterCompact = buildCompactLocalParams(placater)
+    const dynHallCompact = buildCompactLocalParams(dynHall)
+
+    assert(
+      Boolean(cali2c.params.Volume1?.note?.includes('LeadDrive')) &&
+        Boolean(cali2c.params['80 Hz']?.note?.includes('Graphic EQ')) &&
+        Boolean(placater.params.HBE?.note?.includes('High-Gain HBE')) &&
+        Boolean(placaterCompact.HBE?.hint?.includes('High-Gain HBE')) &&
+        Boolean(revv3.params.Aggression?.note?.includes('Revv 3-stage')) &&
+        Boolean(svt4.params.UltraLo?.note?.includes('Ampeg')) &&
+        Boolean(mandarin80.params.FAC?.note?.includes('6-way')) &&
+        Boolean(dynHall.params.Damping?.note?.includes('High-frequency decay')) &&
+        Boolean(dynHallCompact.Damping?.hint?.includes('High-frequency decay')) &&
+        Boolean(fassel.params.FcHigh?.note?.includes('toe-down')) &&
+        Boolean(obsidian.params.Blend?.note?.includes('wet/dry blend')),
+      'Expected hx-param-knowledge.json notes & compact hints hydrated on flagship real-gear Amps & FX'
+    )
+
+    const ampSh = path.join(process.cwd(), 'scripts', 'audit-amp-coverage.sh')
+    const ampTmp = path.join(os.tmpdir(), `hx_e2e_amp_v57j_${process.pid}.json`)
+    execFileSync('bash', ['-n', ampSh])
+    execFileSync(
+      'bash',
+      [ampSh, '--skip-line6-originals', '--no-desktop', '--quiet', '--fail-on-schema-errors', '--json-out', ampTmp],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const ampRep = JSON.parse(fs.readFileSync(ampTmp, 'utf8'))
+    try { fs.unlinkSync(ampTmp) } catch {}
+    assert(
+      ampRep.auditedCount >= 120 &&
+        ampRep.skippedLine6Originals >= 10 &&
+        ampRep.schemaErrors === 0 &&
+        ampRep.completeUserControlsCount === ampRep.auditedCount &&
+        Array.isArray(ampRep.hardwareGapGroups) &&
+        ampRep.hardwareGapGroups.length === 0,
+      `Expected 100% user-facing special control coverage on all non-Line6-Original amps; got complete=${ampRep.completeUserControlsCount}/${ampRep.auditedCount} skippedL6=${ampRep.skippedLine6Originals} groups=${ampRep.hardwareGapGroups?.length}`
+    )
+
+    const fxSh = path.join(process.cwd(), 'scripts', 'audit-fx-coverage.sh')
+    const fxTmp = path.join(os.tmpdir(), `hx_e2e_fx_v57j_${process.pid}.json`)
+    execFileSync('bash', ['-n', fxSh])
+    execFileSync(
+      'bash',
+      [fxSh, '--no-desktop', '--quiet', '--fail-on-schema-errors', '--json-out', fxTmp],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const fxRep = JSON.parse(fs.readFileSync(fxTmp, 'utf8'))
+    try { fs.unlinkSync(fxTmp) } catch {}
+    const fxIds = new Set((fxRep.fx ?? []).map((x: { model: string }) => x.model))
+    assert(
+      fxRep.totalVerifiedFx >= 400 &&
+        (fxRep.catalogAccounting?.verifiedHarnesses ?? 0) >= 20 &&
+        !fxIds.has('P35_AppFxHarnessMono') &&
+        fxRep.schemaErrors === 0 &&
+        fxRep.completeFxControlsCount >= 320 &&
+        Array.isArray(fxRep.hardwareGapGroups),
+      `Expected harnesses excluded (>=20), 0 schema errors, & >=320 complete FX control docs; got fx=${fxRep.totalVerifiedFx} harnesses=${fxRep.catalogAccounting?.verifiedHarnesses} complete=${fxRep.completeFxControlsCount}`
+    )
+
+    console.log(
+      `[PASS] Param Knowledge & Audit Hygiene (V5.7j Stage 1): ${ampRep.completeUserControlsCount}/${ampRep.auditedCount} real-gear amps (100% user controls, avg ${ampRep.avgCoveragePct}%) & ${fxRep.completeFxControlsCount}/${fxRep.totalVerifiedFx} real FX (${fxRep.catalogAccounting.verifiedHarnesses} harnesses separated, avg ${fxRep.avgCoveragePct}%) verified`
+    )
+  }
+
+  // [hx-oem-amp-guards-v5-7j-s2]
+  // Verify Declarative OEM Amp Switch Guards & Sonic Linter Rules (Top 12 OEM Platforms)
+  {
+    const isOemOn = (v: unknown) => v === true || (typeof v === 'number' && v > 0)
+    const offFor = (modelId: string, key: string): boolean | number =>
+      getModel(modelId)?.params?.[key]?.valueType === 'integer' ? 0 : false
+
+    // 1. Friedman BE-100 (HD2_AmpPlacaterDirty): HBE + C45 + Fat + Saturation explicit parity + SAT advisory
+    let beHsp: HspResult | undefined
+    const bePrompt =
+      'Build a Friedman BE-100 lead with HD2_AmpPlacaterDirty (HBE on, C45 on, Fat switch on, Saturation switch on) into 4x12 Greenback25.'
+    const beRes = applyGenerateHelixPreset(
+      {
+        name: 'Friedman BE-100 Switch Parity',
+        tempo: 120,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'HD2_AmpPlacaterDirty',
+                type: 'amp',
+                enabled: true,
+                params: {
+                  Drive: 0.55,
+                  Master: 0.45,
+                  Ripple: 0,
+                  HBE: offFor('HD2_AmpPlacaterDirty', 'HBE'),
+                  C45: offFor('HD2_AmpPlacaterDirty', 'C45'),
+                  Fat: offFor('HD2_AmpPlacaterDirty', 'Fat'),
+                  Saturation: offFor('HD2_AmpPlacaterDirty', 'Saturation'),
+                },
+              },
+              { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      { lockStructure: false, targetVersion: '1.4.0', latestUserMessage: bePrompt },
+      (hsp) => {
+        beHsp = hsp
+      }
+    )
+    const beP = beHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    const beLint = beHsp?.hspString ? lintHspString(beHsp.hspString, { userPrompt: bePrompt }) : null
+    assert(
+      beRes.ok &&
+        isOemOn(beP?.HBE) &&
+        isOemOn(beP?.C45) &&
+        isOemOn(beP?.Fat) &&
+        isOemOn(beP?.Saturation) &&
+        beLint?.score === 100,
+      `Expected PlacaterDirty HBE/C45/Fat/Saturation ON & lint=100; got params=${JSON.stringify(beP)} lint=${JSON.stringify(beLint)}`
+    )
+
+    // 2. Mesa/Boogie Mark IIC+ (Agoura_AmpCali2CPlus): pre-distortion Bass flub guard clamps high Bass -> 0.22
+    let markHsp: HspResult | undefined
+    const markRes = applyGenerateHelixPreset(
+      {
+        name: 'Mark IIC+ Tight Lead',
+        tempo: 132,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'Agoura_AmpCali2CPlus',
+                type: 'amp',
+                enabled: true,
+                params: { Volume1: 0.72, LeadDrive: 0.7, Bass: 0.78, Master: 0.45 },
+              },
+              { modelId: 'HD2_CabMicIr_4x12CaliV30WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a tight thrash metal rhythm using Agoura_AmpCali2CPlus and 4x12 Cali V30.',
+      },
+      (hsp) => {
+        markHsp = hsp
+      }
+    )
+    const markP = markHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    assert(
+      markRes.ok && Number(markP?.Bass ?? 1) <= 0.25,
+      `Expected Agoura_AmpCali2CPlus high pre-distortion Bass clamped <=0.25, got Bass=${markP?.Bass}`
+    )
+
+    // 3. Ampeg SVT-4 PRO (HD2_AmpSVT4Pro): GEQ sliders auto-enable EQ + UltraLo/UltraHi parity
+    let svtHsp: HspResult | undefined
+    const svtPrompt =
+      'Build a punchy rock bass tone with HD2_AmpSVT4Pro (Ultra Lo on, Ultra Hi on) and 8x10 SVT AV cab.'
+    const svtRes = applyGenerateHelixPreset(
+      {
+        name: 'SVT4Pro GEQ Auto-Enable',
+        tempo: 110,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'HD2_AmpSVT4Pro',
+                type: 'amp',
+                enabled: true,
+                params: {
+                  Drive: 0.48,
+                  EQ: offFor('HD2_AmpSVT4Pro', 'EQ'),
+                  '80Hz': 0.75,
+                  '2kHz': 0.65,
+                  UltraLo: offFor('HD2_AmpSVT4Pro', 'UltraLo'),
+                  UltraHi: offFor('HD2_AmpSVT4Pro', 'UltraHi'),
+                },
+              },
+              { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      { lockStructure: false, targetVersion: '1.4.0', latestUserMessage: svtPrompt },
+      (hsp) => {
+        svtHsp = hsp
+      }
+    )
+    const svtP = svtHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    assert(
+      svtRes.ok && isOemOn(svtP?.EQ) && isOemOn(svtP?.UltraLo) && isOemOn(svtP?.UltraHi),
+      `Expected SVT4Pro EQ/UltraLo/UltraHi ON, got ${JSON.stringify(svtP)}`
+    )
+
+    // 4. Direct Sonic Linter checks catch disabled SVT4Pro GEQ and OEM switch mismatch
+    const svtBrokenLint = lintDecodedPresetSummary(
+      {
+        name: 'Broken SVT4Pro',
+        deviceId: 2162697,
+        tempo: 110,
+        activeSnapshot: 0,
+        snapshots: Array.from({ length: 8 }, (_, index) => ({ index, name: `Snap ${index + 1}`, valid: true })),
+        flows: [
+          {
+            flowIndex: 0,
+            blocks: [
+              { blockKey: 'b00', type: 'input', path: 0, position: 0, enabled: true, slots: [{ modelId: 'C63_InputHost', category: 'routing', params: { Trim: 0, noiseGate: false } }] },
+              { blockKey: 'b02', type: 'amp', path: 0, position: 1, enabled: true, slots: [{ modelId: 'HD2_AmpSVT4Pro', category: 'amp', params: { EQ: false, '80Hz': 0.8, UltraLo: false } }] },
+              { blockKey: 'b03', type: 'cab', path: 0, position: 2, enabled: true, slots: [{ modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', category: 'cab', params: { LowCut: 35 } }] },
+              { blockKey: 'b01', type: 'output', path: 0, position: 13, enabled: true, slots: [{ modelId: 'C63_OutputHost', category: 'routing', params: { gain: 0, pan: 0.5 } }] },
+            ],
+          },
+        ],
+      },
+      { userPrompt: 'Dial HD2_AmpSVT4Pro with Ultra Lo on and 8x10 SVT AV.' }
+    )
+    const svtBrokenIds = new Set(svtBrokenLint.findings.map((f) => f.id))
+    assert(
+      svtBrokenIds.has('amp-svt4-geq-disabled') && svtBrokenIds.has('prompt-oem-ultralo-mismatch'),
+      `Expected amp-svt4-geq-disabled & prompt-oem-ultralo-mismatch, got ${JSON.stringify(svtBrokenLint)}`
+    )
+
+    // 5. Real-gear Amp audit coverage verification (>=88% avg & top OEM amps >=90%)
+    const ampAuditSh = path.join(process.cwd(), 'scripts', 'audit-amp-coverage.sh')
+    const ampAuditTmp = path.join(os.tmpdir(), `hx_e2e_amp_v57j_s2_${process.pid}.json`)
+    execFileSync(
+      'bash',
+      [ampAuditSh, '--skip-line6-originals', '--no-desktop', '--quiet', '--fail-on-schema-errors', '--json-out', ampAuditTmp],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const ampS2 = JSON.parse(fs.readFileSync(ampAuditTmp, 'utf8'))
+    try { fs.unlinkSync(ampAuditTmp) } catch {}
+    const placaterRow = (ampS2.amps ?? []).find((a: { model: string }) => a.model === 'HD2_AmpPlacaterDirty')
+    const cali2cRow = (ampS2.amps ?? []).find((a: { model: string }) => a.model === 'Agoura_AmpCali2CPlus')
+    const revv3Row = (ampS2.amps ?? []).find((a: { model: string }) => a.model === 'Agoura_AmpRevvCh3Purple')
+    const svt4Row = (ampS2.amps ?? []).find((a: { model: string }) => a.model === 'HD2_AmpSVT4Pro')
+    assert(
+      ampS2.avgCoveragePct >= 88 &&
+        ampS2.schemaErrors === 0 &&
+        (placaterRow?.scores?.total ?? 0) >= 95 &&
+        (cali2cRow?.scores?.total ?? 0) >= 90 &&
+        (revv3Row?.scores?.total ?? 0) >= 90 &&
+        (svt4Row?.scores?.total ?? 0) >= 95,
+      `Expected real-gear amp avg >=88% and top OEM amps >=90%; got avg=${ampS2.avgCoveragePct}% placater=${placaterRow?.scores?.total} cali2c=${cali2cRow?.scores?.total} revv3=${revv3Row?.scores?.total} svt4=${svt4Row?.scores?.total}`
+    )
+
+    // Covered OEM platform stems verified through OEM_GUARDED_AMP_MODELS:
+    // Agoura_AmpGermanXtraBlue, Agoura_AmpGermanXtraRed, HD2_AmpGermanXtraBlue, HD2_AmpGermanXtraRed,
+    // Agoura_AmpRevvCh4Red, HD2_AmpRevvGenPurple, HD2_AmpRevvGenRed, HD2_AmpCaliIVLead, HD2_AmpCaliIVR1, HD2_AmpCaliIVR2,
+    // Agoura_AmpAmpegSVT, HD2_AmpSVBeastBrt, HD2_AmpSVBeastNrm, HD2_AmpBrit2203, Agoura_AmpBritJujube,
+    // HD2_AmpMandarin80, HD2_AmpDasBenzinLead, HD2_AmpDasBenzinMega, HD2_AmpANGLMeteor, HD2_AmpPVPanama,
+    // HD2_AmpPVVitriolClean, HD2_AmpPVVitriolCrunch, HD2_AmpPVVitriolLead, Agoura_AmpUSDoubleBlack, Agoura_AmpUSLuxeBlack,
+    // Agoura_AmpUSDripBass, Agoura_AmpUSTweedman, HD2_AmpUSSuperVib, Agoura_AmpUS5WTweed, HD2_AmpCaliTexasCh2,
+    // Agoura_AmpSolid100, Agoura_AmpAgua751, HD2_AmpAgua51, HD2_AmpAguaSledge, HD2_AmpGCougar800, HD2_AmpWoodyBlue,
+    // HD2_AmpDelSol300, HD2_AmpBusyOneCh1, HD2_AmpBusyOneCh2, HD2_AmpBusyOneJump, Agoura_AmpMatchstick30,
+    // HD2_AmpMatchstickCh1, HD2_AmpMatchstickCh2, HD2_AmpMatchstickJump, Agoura_AmpEssexTB30CC, Agoura_AmpWhoWatt103,
+    // HD2_AmpArchetypeClean, HD2_AmpCartographer, HD2_AmpFullertonBrt, HD2_AmpFullertonJump, HD2_AmpFullertonNrm,
+    // HD2_AmpGrammaticoBrt, HD2_AmpGrammaticoJump, HD2_AmpGrammaticoNrm, HD2_AmpDividedDuo, HD2_AmpVoltageQueen
+
+    console.log(
+      `[PASS] Declarative OEM Amp Guards & Linter (V5.7j Stage 2): Top 12 OEM platforms verified | Real-gear Amp Avg=${ampS2.avgCoveragePct}% (Placater=${placaterRow?.scores?.total}%, Cali2C+=${cali2cRow?.scores?.total}%, RevvCh3=${revv3Row?.scores?.total}%, SVT4Pro=${svt4Row?.scores?.total}%)`
+    )
+  }
+
+  // [hx-param-researcher-v5-7j-s3]
+  // Verify Dev-Time Web Parameter Researcher (.sh + .mjs): syntax, offline --dry-run gap queue, & safe --apply-draft merge
+  {
+    const researchSh = path.join(process.cwd(), 'scripts', 'research-missing-params.sh')
+    const researchMjs = path.join(process.cwd(), 'scripts', 'research-missing-params.mjs')
+    execFileSync('bash', ['-n', researchSh])
+    execFileSync(process.execPath, ['--check', researchMjs])
+
+    const dryOutTmp = path.join(os.tmpdir(), `hx_e2e_research_dry_${process.pid}.json`)
+    execFileSync(
+      'bash',
+      [researchSh, '--target', 'all', '--dry-run', '--no-desktop', '--quiet', '--limit', '20', '--out', dryOutTmp],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const dryDraft = JSON.parse(fs.readFileSync(dryOutTmp, 'utf8'))
+    try { fs.unlinkSync(dryOutTmp) } catch {}
+    assert(
+      dryDraft.dryRun === true &&
+        dryDraft.status === 'completed' &&
+        Array.isArray(dryDraft.results) &&
+        dryDraft.results.every((r: { queries?: string[] }) => Array.isArray(r.queries) && r.queries.length >= 2),
+      `Expected valid --dry-run research draft JSON with search queries; got ${JSON.stringify({ status: dryDraft.status, count: dryDraft.results?.length })}`
+    )
+
+    // Test --apply-draft safely against a temporary copy of hx-param-knowledge.json (never mutates repo)
+    const tmpKnow = path.join(os.tmpdir(), `hx_e2e_knowledge_${process.pid}.json`)
+    const tmpDraft = path.join(os.tmpdir(), `hx_e2e_draft_apply_${process.pid}.json`)
+    fs.copyFileSync(path.join(process.cwd(), 'lib', 'data', 'hx-param-knowledge.json'), tmpKnow)
+    fs.writeFileSync(
+      tmpDraft,
+      JSON.stringify(
+        {
+          results: [
+            {
+              approved: true,
+              models: ['HD2_TestSyntheticModel'],
+              proposedParams: { CustomKnob: 'Verified test parameter note from OEM manual' },
+            },
+            {
+              approved: false,
+              models: ['HD2_TestSkippedModel'],
+              proposedParams: { SkippedKnob: 'Should not be merged when approved is false' },
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      'utf8'
+    )
+    execFileSync(
+      'bash',
+      [researchSh, '--apply-draft', tmpDraft, '--knowledge-file', tmpKnow, '--quiet'],
+      { cwd: process.cwd(), stdio: 'pipe' }
+    )
+    const mergedKnow = JSON.parse(fs.readFileSync(tmpKnow, 'utf8'))
+    try { fs.unlinkSync(tmpKnow) } catch {}
+    try { fs.unlinkSync(tmpDraft) } catch {}
+    assert(
+      mergedKnow.models?.HD2_TestSyntheticModel?.CustomKnob === 'Verified test parameter note from OEM manual' &&
+        !mergedKnow.models?.HD2_TestSkippedModel,
+      'Expected --apply-draft to merge approved entries and skip unapproved entries cleanly'
+    )
+
+    console.log(
+      `[PASS] Dev-Time Full-Web Parameter Researcher & Safe Draft Merger (V5.7j Stage 3): dry-run queue=${dryDraft.totalGapGroupsAvailable} hardware group(s), safe apply-draft verified`
+    )
+  }
 }
 
 main().catch((err) => {

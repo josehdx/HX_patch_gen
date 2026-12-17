@@ -514,3 +514,35 @@ Metadata comments per `##` section:
 - **`Essex Vibe` (Modulation, v1.4)**: Vox AC-30 Top Boost Vibrato—`Rate` (tempo-syncable), `Depth` (vibrato), `Trem` (tremolo volume fluctuation), `Stages` (`1` or `2` RC phase-shift stages), and stereo `Spread`.
 - **`Dimension W` (Modulation, v1.4)**: BOSS DC-2W Waza Craft spatial chorus—choose `Version` (`"C"` 1985 pedal vs. `"D"` 1979 SDD-320 rack), `Mode` (`1`–`4` or dual-button combos `1+2`, `1+3`, `1+4`, `2+3`, `2+4`, `3+4` for richer static stereo width), `Mix`, and `Level`.
 - **Mono/Stereo Swapping & Reverse Delay Safety**: Swapping a block between Mono and Stereo retains parameter values but clears snapshot/controller assignments. Never set `Time: 0` on Legacy Reverse Delay (use `>= 0.20 s`).
+
+---
+
+## 39. Real-World OEM Amp Switch & Circuit Reference (Top 12 Platforms)
+
+<!-- [hx-oem-amp-guards-v5-7j-s2] -->
+
+1. **Mesa/Boogie Mark IIC+ & Mark IV (`Agoura_AmpCali2CPlus`, `HD2_AmpCaliIVLead`, `HD2_AmpCaliIVR1`, `HD2_AmpCaliIVR2`):**
+   - The passive `Bass`, `Mid`, and `Treble` controls sit *before* the cascading overdrive stages; keep `Bass` low (`0.15–0.28`) on high-gain Lead tones to prevent low-end flub, then sculpt tight punch and mid scoop *after* distortion using the 5-band Graphic EQ (`80 Hz`/`80Hz`, `240 Hz`/`240Hz`, `750 Hz`/`750Hz`, `2_2 KHz`/`2200Hz`, `6_6 KHz`/`6600Hz`).
+   - `Volume1` sets clean headroom and feeds `LeadDrive`; `ShiftBass`, `ShiftTreble`, `LeadBright`, `Deep`, and `Class` (Simul-Class vs. Class A) fine-tune voicing and feel.
+2. **Friedman BE-100 (`HD2_AmpPlacaterDirty`, `HD2_AmpPlacaterClean`):**
+   - `HBE` engages the extra high-gain stage; `C45` adds custom high-mid crunch; `Fat` thickens single-coil/lead low-mids; `Saturation` adds diode clipping compression with a slight volume drop (compensate with `ChVol`); `SSwitch` shifts gain structure.
+3. **Bogner Ecstasy 101B (`Agoura_AmpGermanXtraBlue`, `Agoura_AmpGermanXtraRed`, `HD2_AmpGermanXtraBlue`, `HD2_AmpGermanXtraRed`):**
+   - `Excursion_Depth` controls power-amp speaker damping (`Loose` = huge sub-lows, `Medium` = balanced, `Tight` = modern punch); `Structure` (`L` = vintage Plexi headroom, `H` = modern high-gain); `Class_AB_A` trades tight headroom for sweet Class A sag; `Old_New` selects triode/vintage vs. pentode/modern feel; `Boost` adds lead saturation.
+4. **Revv Generator 120 (`Agoura_AmpRevvCh3Purple`, `Agoura_AmpRevvCh4Red`, `HD2_AmpRevvGenPurple`, `HD2_AmpRevvGenRed`):**
+   - `Aggression` steps saturation and tightness across 3 levels (Off / Blue / Red); `Contour` shifts midrange focus; `Bright` adds cutting presence; `Fat` thickens low-mids; `Resonance` tunes power-amp thump.
+5. **Ampeg SVT-4 PRO & Heritage SVT (`HD2_AmpSVT4Pro`, `Agoura_AmpAmpegSVT`, `HD2_AmpSVBeastBrt`, `HD2_AmpSVBeastNrm`):**
+   - `UltraLo` boosts sub-lows with a subtle mid cut; `UltraHi` adds string snap; `MidFreq` steps midrange center frequency; on `HD2_AmpSVT4Pro`, engage `EQ: true` whenever dialing the 9-band Graphic EQ (`33Hz–8kHz`).
+6. **Marshall JCM800 2203 & Silver Jubilee (`HD2_AmpBrit2203`, `Agoura_AmpBrit2203MV`, `Agoura_AmpBritJujube`):**
+   - `InputType` (`High` vs. `Low`) adds or bypasses the extra JCM800 gain stage; `Chan` on `Agoura_AmpBritJujube` selects Rhythm, Rhythm Clip (diode), or Lead; `TonestackSel` switches tone-stack voicing.
+7. **Orange OR80 (`HD2_AmpMandarin80`):**
+   - `FAC` (6-position Frequency Attenuation Control) switches input coupling capacitors from tight/lean lows to massive fuzz-ready bass.
+8. **Diezel VH4, ENGL Fireball & Peavey 5150 / Invective (`HD2_AmpDasBenzinLead`, `HD2_AmpDasBenzinMega`, `HD2_AmpANGLMeteor`, `HD2_AmpPVPanama`, `HD2_AmpPVVitriolClean`, `HD2_AmpPVVitriolCrunch`, `HD2_AmpPVVitriolLead`):**
+   - Use `Deep` (VH4) or `Resonance` (5150) for controlled power-amp cabinet thump without muddying pre-distortion `Bass`; use `MidBoost` (Fireball) for lead cut; balance `PreGain` vs. `PostGain` on Invective channels.
+9. **Fender AB763 & Bassman Platforms (`Agoura_AmpUSDoubleBlack`, `Agoura_AmpUSLuxeBlack`, `Agoura_AmpUSDripBass`, `Agoura_AmpUSTweedman`, `HD2_AmpUSSuperVib`, `Agoura_AmpUS5WTweed`, `HD2_AmpUSDripmanNorm`):**
+   - Match `Bright`/`NrmBright`/`VibBright` to pickup warmth; blend `BrightDrive` and `NormalDrive` on jumped Tweed/Bassman channels; use `BasDeep` for bass-channel girth.
+10. **Mesa Lone Star & Soldano SLO-100 (`HD2_AmpCaliTexasCh2`, `Agoura_AmpSolid100`):**
+    - Balance cascaded `Drive 1` + `Drive 2` and `TS Shape` (Normal/Thick/Thicker) on `HD2_AmpCaliTexasCh2`; use `NrmBright` on `Agoura_AmpSolid100` Normal channel for chime.
+11. **Bass Preamp & Head Flagships (`Agoura_AmpAgua751`, `HD2_AmpAgua51`, `HD2_AmpAguaSledge`, `HD2_AmpGCougar800`, `HD2_AmpWoodyBlue`, `HD2_AmpDelSol300`, `HD2_AmpBusyOneCh1`, `HD2_AmpBusyOneCh2`, `HD2_AmpBusyOneJump`):**
+    - Use `Deep`/`Bright` (Aguilar), `Contour` (GK 800RB / Sunn Coliseum 300), `Variamp` + `TuningFork` fuzz (Acoustic 360), and `Input Pad` + `Limiter`/`Threshold` (Pearce BC-1).
+12. **Boutique & Classic Multi-Input Amps (`Agoura_AmpMatchstick30`, `HD2_AmpMatchstickCh1`, `HD2_AmpMatchstickCh2`, `HD2_AmpMatchstickJump`, `Agoura_AmpEssexTB30CC`, `Agoura_AmpWhoWatt103`, `HD2_AmpArchetypeClean`, `HD2_AmpCartographer`, `HD2_AmpFullertonBrt`, `HD2_AmpFullertonJump`, `HD2_AmpFullertonNrm`, `HD2_AmpGrammaticoBrt`, `HD2_AmpGrammaticoJump`, `HD2_AmpGrammaticoNrm`, `HD2_AmpDividedDuo`, `HD2_AmpVoltageQueen`):**
+    - Blend jumped channel drives (`DriveBright`/`DriveNorm`, `Ch1Drive`/`Ch2Drive`, `BrtDrv`/`NrmDrv`, `Drive 1`/`Drive 2`) to voice treble attack against midrange body; use `BrightSW`/`Bright1`/`Bright2` at lower gain for shimmer.

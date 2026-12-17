@@ -22,6 +22,7 @@ import {
   userExplicitlyRequestsDelayOscillation,
   userExplicitlyRequestsNoCab,
 } from './helix-catalog'
+import { lintOemAmpSwitches } from './oem-amp-guards'
 import { decodeHspString, type DecodedPresetSummary } from './hsp-decoder'
 
 export type {
@@ -601,6 +602,12 @@ export function lintDecodedPresetSummary(
             `"${s0.modelId}" Bright=${actualBright} has no audible effect at near-maximum Drive (${Number(gDrive.toFixed(2))}); lower Drive or set Bright=0.`,
             ref
           )
+        }
+      }
+      // [hx-oem-amp-guards-v5-7j-s2]
+      if (ampClass !== 'cascaded_boutique') {
+        for (const f of lintOemAmpSwitches(s0.modelId, p, userText, ref)) {
+          addFinding(f.id, f.severity, f.category, f.penalty, f.message, f.blockRef)
         }
       }
 

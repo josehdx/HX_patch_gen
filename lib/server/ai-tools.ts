@@ -69,6 +69,7 @@ import {
   userRequestsWhammyDryStart,
   validateAndClampParams,
 } from './helix-catalog'
+import { applyOemAmpSwitchGuards } from './oem-amp-guards'
 import {
   type HspBlock,
   HspDocument,
@@ -1369,12 +1370,11 @@ export function buildCompactLocalParams(
     }
   }
   // [hx-gsg100-parity-polish-v5-7h]
-  if (model.model === 'HD2_AmpGSG100') {
-    for (const [pName, pDef] of Object.entries(model.params ?? {})) {
-      const target = compactParams[pName]
-      if (target && pDef?.note && !target.hint) {
-        target.hint = pDef.note
-      }
+  // [hx-param-knowledge-v5-7j-s1]
+  for (const [pName, pDef] of Object.entries(model.params ?? {})) {
+    const target = compactParams[pName]
+    if (target && pDef?.note && !target.hint && pDef.note.length <= 180) {
+      target.hint = pDef.note
     }
   }
   return compactParams
@@ -5722,6 +5722,18 @@ function applyModifyHelixTemplateCore(
           filteredParams.Bright = filteredParams.Bright ? 1 : 0
         }
 
+        // [hx-oem-amp-guards-v5-7j-s2]
+        if (modelEntry.category === 'amp' && modelEntry.model !== 'HD2_AmpGSG100') {
+          const oemEditRes = applyOemAmpSwitchGuards(
+            modelEntry.model,
+            filteredParams,
+            modelEntry.params,
+            recentUserIntentText,
+            existingFlat
+          )
+          if (oemEditRes.warnings.length > 0) warnings.push(...oemEditRes.warnings)
+        }
+
         // Coupling 5: Modulation manual float Speed/Rate flips TempoSync1 -> false when SyncSelect1 was not passed
         if (
           modelEntry.category === 'modulation' &&
@@ -7440,6 +7452,13 @@ export function enforceStage4ToneSafetyOnFlows(
               `Note: "${blk.modelId}" Bright switch has minimal audible effect when Drive is near maximum (${Number(gsgDrive.toFixed(2))}).`
             )
           }
+        }
+
+        // [hx-oem-amp-guards-v5-7j-s2]
+        if (mEntry && blk.modelId !== 'HD2_AmpGSG100') {
+          const oemGenRes = applyOemAmpSwitchGuards(blk.modelId, ap, mEntry.params, userIntentText)
+          if (oemGenRes.mutated) mutatedAmp = true
+          if (oemGenRes.warnings.length > 0) warnings.push(...oemGenRes.warnings)
         }
 
         if (mutatedAmp) blk.params = ap

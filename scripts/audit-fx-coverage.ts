@@ -42,6 +42,13 @@ const STANDARD_FX_PARAMS = new Set([
 
 const NON_FX_CATEGORIES = new Set(['amp', 'preamp', 'cab', 'routing'])
 
+function isStandardFxParam(pName: string): boolean {
+  if (STANDARD_FX_PARAMS.has(pName)) return true
+  if (/^\d+(?:[p_.]\d+)?\s*(?:Hz|kHz)$/i.test(pName)) return true
+  if (/^(?:Low|Lo|Mid|Hi|High)(?:Mid)?(?:Freq|Gain|Q|ShelfFreq|ShelfGain|Cut)$/i.test(pName)) return true
+  return false
+}
+
 function getFlag(args: string[], flag: string): boolean {
   return args.includes(flag)
 }
@@ -186,6 +193,7 @@ function main() {
   const quiet = getFlag(args, '--quiet')
   const noDesktop = getFlag(args, '--no-desktop')
   const failOnSchemaErrors = getFlag(args, '--fail-on-schema-errors')
+  const skipLine6Originals = getFlag(args, '--skip-line6-originals')
   const categoryFilter = getArgVal(args, '--category', '').trim().toLowerCase()
   const minAvgRaw = Number(getArgVal(args, '--fail-under', '0'))
   const minAvg = Number.isFinite(minAvgRaw) && minAvgRaw > 0 ? minAvgRaw : 0
@@ -230,14 +238,23 @@ function main() {
     (m) => m.category === 'preamp' || (/Preamp/i.test(m.model) && !/Cab/i.test(m.model))
   ).length
   const verifiedCabsCount = verifiedModels.filter((m) => m.category === 'cab').length
-  const verifiedRoutingCount = verifiedModels.filter((m) => m.category === 'routing').length
+  const isInternalHarness = (m: CatalogModelEntry) => /^P35_App.*Harness/i.test(m.model)
+  const verifiedHarnessesCount = verifiedModels.filter(isInternalHarness).length
+  const verifiedRoutingCount = verifiedModels.filter((m) => m.category === 'routing' && !isInternalHarness(m)).length
 
   let verifiedFx = verifiedModels.filter((m) => {
+    if (isInternalHarness(m)) return false
     const cat = String(m.category ?? 'unknown').toLowerCase()
     if (NON_FX_CATEGORIES.has(cat)) return false
     if (/^(?:Agoura|HD2|HX2)_(?:Amp|Preamp)/i.test(m.model)) return false
     return true
   })
+
+  const isLine6OriginalFx = (m: CatalogModelEntry) => /line\s*6\s+original/i.test(m.basedOn ?? '')
+  const skippedLine6Originals = skipLine6Originals ? verifiedFx.filter(isLine6OriginalFx).length : 0
+  if (skipLine6Originals) {
+    verifiedFx = verifiedFx.filter((m) => !isLine6OriginalFx(m))
+  }
 
   if (categoryFilter) {
     verifiedFx = verifiedFx.filter((m) => String(m.category ?? '').toLowerCase() === categoryFilter)
@@ -283,7 +300,7 @@ function main() {
         paramNames.some((p) => /SyncSelect|NoteSync/i.test(p))
       const channelMetaScore = (cat !== 'unknown' ? 10 : 0) + (stereoTag || monoTag ? 5 : 3) + (hasValidSyncPairing ? 5 : 2)
 
-      const specialParams = paramNames.filter((p) => !STANDARD_FX_PARAMS.has(p))
+      const specialParams = paramNames.filter((p) => !isStandardFxParam(p))
       const documentedSpecial = specialParams.filter(
         (p) =>
           Boolean(m.params?.[p]?.note?.trim()) ||
@@ -380,15 +397,38 @@ function main() {
     .slice(0, 30)
     .map(([param, count]) => ({ param, count }))
 
+  const hwFxMap = new Map<string, { hardware: string; category: string; models: string[]; missingParams: Set<string> }>()
+  for (const r of byScoreAsc) {
+    if (r.missingSpecial.length === 0) continue
+    const hw = (r.basedOn || r.model.replace(/(?:Mono|Stereo)$/i, '')).trim()
+    const key = `${r.category}::${hw}`
+    const g = hwFxMap.get(key) ?? { hardware: hw, category: r.category, models: [], missingParams: new Set<string>() }
+    g.models.push(r.model)
+    r.missingSpecial.forEach((p) => g.missingParams.add(p))
+    hwFxMap.set(key, g)
+  }
+  const hardwareGapGroups = [...hwFxMap.values()]
+    .map((g) => ({
+      hardware: g.hardware,
+      category: g.category,
+      modelCount: g.models.length,
+      models: g.models,
+      missingParams: [...g.missingParams].sort(),
+    }))
+    .sort((a, b) => b.missingParams.length - a.missingParams.length || b.modelCount - a.modelCount || a.hardware.localeCompare(b.hardware))
+
   const payload = {
     timestamp: new Date().toISOString(),
     categoryFilter: categoryFilter || 'all',
+    skipLine6Originals,
+    skippedLine6Originals,
     catalogAccounting: {
       totalCatalogVerifiedModels: verifiedModels.length,
       verifiedAmps: verifiedAmpsCount,
       verifiedPreamps: verifiedPreampsCount,
       verifiedCabs: verifiedCabsCount,
       verifiedRouting: verifiedRoutingCount,
+      verifiedHarnesses: verifiedHarnessesCount,
       verifiedFx: rows.length,
     },
     totalVerifiedFx: rows.length,
@@ -400,13 +440,15 @@ function main() {
     buckets: { b90, b75, b60, bLow },
     categoryBreakdown,
     topUnhintedParams,
+    hardwareGapGroups,
     fx: byScoreAsc,
   }
 
   const mdLines = [
     `# HX_patch_gen FX & Parameter Coverage Audit (${rows.length} Verified FX Blocks, ${totalParamsAudited} Params — Avg ${avg}%)`,
     '',
-    `- **Catalog Accounting:** ${verifiedModels.length} Total Verified Models = ${verifiedAmpsCount} Amps + ${verifiedPreampsCount} Preamps + ${verifiedCabsCount} Cabs + ${verifiedRoutingCount} Routing + **${rows.length} FX**`,
+    `- **Catalog Accounting:** ${verifiedModels.length} Total Verified Models = ${verifiedAmpsCount} Amps + ${verifiedPreampsCount} Preamps + ${verifiedCabsCount} Cabs + ${verifiedRoutingCount} Routing + ${verifiedHarnessesCount} Internal DSP Harnesses + **${rows.length} Real FX**${skipLine6Originals ? ` (${skippedLine6Originals} Line 6 Originals skipped)` : ''}`,
+    `- **Deduplicated FX Hardware Gap Groups:** ${hardwareGapGroups.length}`,
     `- **Parameters Audited:** ${totalParamsAudited} | **Schema Errors:** ${totalSchemaErrors} | **Schema Warnings:** ${totalSchemaWarnings} | **Complete Special-Control Docs:** ${completeFxControlsCount}/${rows.length}`,
     `- **Buckets:** 90–100%=${b90} | 75–89%=${b75} | 60–74%=${b60} | <60%=${bLow}`,
     '',
@@ -463,7 +505,7 @@ function main() {
   if (!quiet) {
     console.log('============================================================')
     console.log(` HX_patch_gen FX & Parameter Coverage Audit — ${rows.length} FX Blocks (${totalParamsAudited} Params) | Avg: ${avg}%`)
-    console.log(` Accounting: ${verifiedModels.length} verified = ${verifiedAmpsCount} Amps + ${verifiedPreampsCount} Preamps + ${verifiedCabsCount} Cabs + ${verifiedRoutingCount} Routing + ${rows.length} FX`)
+    console.log(` Accounting: ${verifiedModels.length} verified = ${verifiedAmpsCount} Amps + ${verifiedPreampsCount} Preamps + ${verifiedCabsCount} Cabs + ${verifiedRoutingCount} Routing + ${verifiedHarnessesCount} Harnesses + ${rows.length} FX`)
     console.log(` Integrity : Schema Errors=${totalSchemaErrors} | Schema Warnings=${totalSchemaWarnings} | Complete Special Controls=${completeFxControlsCount}/${rows.length}`)
     console.log(` Buckets   : 90-100%=${b90} | 75-89%=${b75} | 60-74%=${b60} | <60%=${bLow}`)
     console.log('============================================================')

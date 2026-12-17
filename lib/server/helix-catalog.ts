@@ -512,6 +512,46 @@ function loadCatalog(): {
       }
     }
   }
+
+  // [hx-param-knowledge-v5-7j-s1]
+  // Hydrate missing catalog parameter notes from lib/data/hx-param-knowledge.json + standard band/tap patterns
+  try {
+    const knowledgeCandidates = [
+      path.join(process.cwd(), 'lib', 'data', 'hx-param-knowledge.json'),
+    ]
+    if (typeof __dirname === 'string') {
+      knowledgeCandidates.push(path.resolve(__dirname, '..', 'data', 'hx-param-knowledge.json'))
+    }
+    const knowledgeFile = knowledgeCandidates.find((p) => fs.existsSync(p))
+    if (knowledgeFile) {
+      const pk = JSON.parse(fs.readFileSync(knowledgeFile, 'utf8')) as {
+        sharedAmpParams?: Record<string, string>
+        sharedFxParams?: Record<string, string>
+        models?: Record<string, Record<string, string>>
+      }
+      const eqBandNote = (k: string): string | null => {
+        if (/^\d+(?:[p_.]\d+)?\s*(?:Hz|kHz)$/i.test(k)) return `Graphic EQ ${k.replace(/(\d)p(\d)/gi, '$1.$2').replace(/_/g, '.')} band cut/boost slider`
+        if (/^(?:Low|Lo|Mid|Hi|High)(?:Mid)?(?:Freq|Gain|Q|ShelfFreq|ShelfGain|Cut)$/i.test(k)) return `Parametric/Shelf EQ ${k} control`
+        if (/^Tap(\d+)(Delay|Level|Pan|Filter|Scale)$/i.test(k)) return `Multitap delay ${k} parameter`
+        if (/^Osc(\d+)(Freq|Level|Pan|Octave|Wave|Duty|Shape|Detune|Note)$/i.test(k)) return `Synth oscillator ${k} parameter`
+        if (/^(?:Step|SW|HD|Depth|Level|DutyVoice|DelayVoice|IntervalVoice|Rotor)\d*(?:Level|Pan|Gain|Freq)?$/i.test(k)) return `Multi-stage / voice ${k} parameter`
+        return null
+      }
+      for (const [mId, mEntry] of models.entries()) {
+        if (!mEntry?.params) continue
+        const isAmpLike = mEntry.category === 'amp' || String(mEntry.category) === 'preamp' || /^(?:Agoura|HD2|HX2)_(?:Amp|Preamp)/i.test(mId)
+        const modelOverrides = pk.models?.[mId]
+        for (const [pName, pDef] of Object.entries(mEntry.params)) {
+          if (!pDef || pDef.note) continue
+          const note =
+            modelOverrides?.[pName] ??
+            (isAmpLike ? pk.sharedAmpParams?.[pName] : pk.sharedFxParams?.[pName]) ??
+            eqBandNote(pName)
+          if (note) pDef.note = note
+        }
+      }
+    }
+  } catch {}
   return {
     models,
     verifiedCount,

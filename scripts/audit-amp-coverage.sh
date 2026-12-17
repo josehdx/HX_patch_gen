@@ -17,6 +17,7 @@ Stage 4 & Sonic Linter guards, and playbook/E2E/benchmark coverage.
 Options:
   --repo <path>           Override HX_patch_gen repository path (default: ${REPO})
   --include-preamps       Also include verified Preamp models in the main coverage table
+  --skip-line6-originals  Exclude Line 6 Original amp models to focus on real hardware
   --smoke-encode          Deterministically encode a test preset for every audited amp
   --fail-on-schema-errors Exit non-zero if any amp parameter schema error is found
   --fail-under <pct>      Exit non-zero if average coverage % is below <pct>
