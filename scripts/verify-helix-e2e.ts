@@ -5475,16 +5475,18 @@ async function main() {
   )
   console.log('[PASS] Deterministic 1-into-2 & 2-Loop Sequential Split->Merge Compilers: Turn-1 role-based graph assembly verified')
 
-  // ── Verify Gemini 2.5 Retirement Purge & Cloud Busy / Free-Tier Fallback Engine ──
+  // ── Verify Gemini 2.5 & 3.5 Retirement Purge & Cloud Busy / Free-Tier Fallback Engine ──
   const legacyGemFlash = ['gemini', '2.5', 'flash'].join('-')
   const legacyGemPro = 'models/' + ['gemini', '2.5', 'pro'].join('-')
-  const legacyRegex = new RegExp('gemini-2\\.5', 'i')
+  const legacyGem35 = ['gemini', '3.5', 'flash', 'lite'].join('-')
+  const legacyRegex = new RegExp('gemini-(?:2\\.5|3\\.5)', 'i')
   assert(
-    normalizeCloudModelForProvider('gemini', legacyGemFlash) === 'gemini-3.5-flash-lite' &&
-      normalizeCloudModelForProvider('gemini', legacyGemPro) === 'gemini-3.5-flash-lite' &&
-      normalizeCloudModelForProvider('gemini', '') === 'gemini-3.5-flash-lite' &&
+    normalizeCloudModelForProvider('gemini', legacyGemFlash) === 'gemini-4-hydrogen' &&
+      normalizeCloudModelForProvider('gemini', legacyGemPro) === 'gemini-4-hydrogen' &&
+      normalizeCloudModelForProvider('gemini', legacyGem35) === 'gemini-4-hydrogen' &&
+      normalizeCloudModelForProvider('gemini', '') === 'gemini-4-hydrogen' &&
       !getCloudModelFallbackChain('gemini', legacyGemFlash).some((m) => legacyRegex.test(m)),
-    'Expected all legacy 2.5 Gemini models to normalize to gemini-3.5-flash-lite and never appear in fallback chains'
+    'Expected all legacy 2.5/3.5 Gemini models to normalize to gemini-4-hydrogen and never appear in fallback chains'
   )
 
   for (const relCheck of [
@@ -5496,7 +5498,7 @@ async function main() {
     const fileContent = fs.readFileSync(path.join(process.cwd(), relCheck), 'utf8')
     assert(
       !legacyRegex.test(fileContent),
-      `Expected zero retired 2.5 Gemini references in ${relCheck}`
+      `Expected zero retired 2.5/3.5 Gemini references in ${relCheck}`
     )
   }
 
@@ -5505,7 +5507,7 @@ async function main() {
     {
       messages: [{ role: 'user', content: 'Build a clean Vox AC30 preset' }],
       provider: 'gemini',
-      model: 'gemini-3.5-pro',
+      model: 'gemini-4-hydrogen',
       apiKey: 'test-gemini-key',
       systemInstruction: 'test',
       retryDelayMs: 0,
@@ -5515,10 +5517,10 @@ async function main() {
     },
     async (attempt) => {
       busyAttempts.push(`${attempt.provider}:${attempt.model}`)
-      if (attempt.model === 'gemini-3.5-pro') {
+      if (attempt.model === 'gemini-4-hydrogen') {
         throw new Error('{"error":{"code":429,"message":"Resource has been exhausted (e.g. check quota).","status":"RESOURCE_EXHAUSTED"}}')
       }
-      if (attempt.model === 'gemini-3.5-flash-lite') {
+      if (attempt.model === 'gemini-3.8-flash') {
         throw new Error('{"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}')
       }
       return { message: `Completed via ${attempt.provider}/${attempt.model}` }
@@ -5527,10 +5529,10 @@ async function main() {
   assert(
     fallbackRes.fallbackUsed === true &&
       fallbackRes.activeProvider === 'gemini' &&
-      fallbackRes.activeModel === 'gemini-3.5-flash' &&
+      fallbackRes.activeModel === 'gemini-3.1-flash-lite' &&
       fallbackRes.fallbackEvents?.length === 2 &&
       busyAttempts.length === 5,
-    `Expected busy retry + model cascade to land on gemini-3.5-flash (attempts=${busyAttempts.join(' -> ')})`
+    `Expected busy retry + model cascade to land on gemini-3.1-flash-lite (attempts=${busyAttempts.join(' -> ')})`
   )
 
   const authAttempts: string[] = []
@@ -5538,7 +5540,7 @@ async function main() {
     {
       messages: [{ role: 'user', content: 'Build a Plexi preset' }],
       provider: 'gemini',
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-4-hydrogen',
       apiKey: 'bad-gemini-key',
       systemInstruction: 'test',
       retryDelayMs: 0,

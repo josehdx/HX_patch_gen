@@ -15,7 +15,7 @@ const MAX_LIBRARY = 30
 
 // [hx-tier2-stage1-storage]
 export const DEFAULT_MODEL_BY_PROVIDER: Record<AiProvider, string> = {
-  gemini: 'gemini-3.5-flash-lite',
+  gemini: 'gemini-4-hydrogen',
   anthropic: 'claude-sonnet-4-6',
   openai: 'gpt-5-mini',
   local: 'qwen3.5',
@@ -31,7 +31,7 @@ export function getDefaultModelForProvider(provider: string): string {
 export function migrateDeprecatedModelId(provider: string, model?: string): string {
   const cleaned = (model ?? '').trim().replace(/^models\//i, '')
   if (provider === 'gemini') {
-    if (!cleaned || /^gemini-(?:1\.|2\.[05])/i.test(cleaned)) {
+    if (!cleaned || /^gemini-(?:1\.|2\.[05]|3\.5)/i.test(cleaned)) {
       return DEFAULT_MODEL_BY_PROVIDER.gemini
     }
   }
@@ -65,7 +65,7 @@ function stripDocumentFromHsp(hsp: HspPresetResult): HspPresetResult {
 
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   provider: 'gemini',
-  model: 'gemini-3.5-flash-lite',
+  model: 'gemini-4-hydrogen',
   apiKey: '',
   tavilyApiKey: '',
   localBaseUrl: 'http://127.0.0.1:1234/v1',

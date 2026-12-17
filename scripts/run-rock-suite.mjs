@@ -261,7 +261,7 @@ async function resolveModel() {
   if (MODEL) return MODEL;
   if (PROVIDER === "anthropic") return "claude-sonnet-4-6";
   if (PROVIDER === "openai") return "gpt-5-mini";
-  if (PROVIDER !== "local") return "gemini-3.5-flash-lite";
+  if (PROVIDER !== "local") return "gemini-4-hydrogen";
   try {
     const r = await fetch(`${LM_URL.replace(/\/$/, "")}/models`, {
       signal: AbortSignal.timeout(3000),

@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.52, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.53, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -20,12 +20,15 @@
 ### Empirical Build Telemetry from Repo Logs (`logs/chat/runs` & `logs/replay/runs`)
 | Provider | Topology / Workflow | Runs | Save OK | Turn-1 Save | Replay Pass | Avg Heals | Avg Time |
 |---|---|---:|---:|---:|---:|---:|---:|
+| `cloud` | `serial_dual_cab` | 1 | 1/1 (100%) | 1/1 | n/a | 1.0 | 11.5s |
+| `cloud` | `wdw_3bus` | 1 | 1/1 (100%) | 1/1 | n/a | 0.0 | 126.3s |
 | `local` | `serial_dual_cab` | 1 | 1/1 (100%) | 1/1 | n/a | 2.0 | 129.3s |
 
 ## Git Status, Commits, Version & Redacted Env
 ```
 
 -- git log -n 8 --oneline --
+8926f46 sync
 e237b42 sync
 f6d308b sync
 dafbcfb sync
@@ -33,10 +36,9 @@ ac4ee78 sync
 8c18ca6 sync
 f263613 sync
 aeed62f sync
-f4e66bb sync
 
 -- VERSION.txt --
-1.9.52
+1.9.53
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -48,7 +50,7 @@ DATABASE_URL=<SET>
 ```
   app/UpdateBanner.tsx                                           2198 bytes
   app/api/catalog-meta/route.ts                                   764 bytes
-  app/api/chat/route.ts                                         28775 bytes
+  app/api/chat/route.ts                                         28771 bytes
   app/api/convert/route.ts                                       2555 bytes
   app/api/decode/route.ts                                        2254 bytes
   app/api/gp-export-rackspace/route.ts                           3262 bytes
@@ -58,7 +60,7 @@ DATABASE_URL=<SET>
   app/components/GpConnectionLed.tsx                             7151 bytes
   app/components/GpOscDrawer.tsx                                20172 bytes
   app/components/HspImportControl.tsx                            3485 bytes
-  app/components/SettingsModal.tsx                              16642 bytes
+  app/components/SettingsModal.tsx                              16676 bytes
   app/components/SignalChainCard.tsx                            43037 bytes
   app/globals.css                                               11191 bytes
   app/layout.tsx                                                 1047 bytes
@@ -67,7 +69,7 @@ DATABASE_URL=<SET>
   lib/gp-osc-types.ts                                           18001 bytes
   lib/preset-topology.ts                                        17618 bytes
   lib/server/acoustic-sim-guard.ts                              20924 bytes
-  lib/server/ai-tools.ts                                       556498 bytes
+  lib/server/ai-tools.ts                                       556521 bytes
   lib/server/data/03_binary_blocks_filtered.txt                 29008 bytes
   lib/server/data/04_binary_registry_slice.txt                  23776 bytes
   lib/server/data/stadium-catalog.json                        1599815 bytes
@@ -81,17 +83,17 @@ DATABASE_URL=<SET>
   lib/server/hsp-decoder.ts                                      4403 bytes
   lib/server/hsp-encoder.ts                                     74296 bytes
   lib/server/tavily.ts                                           6643 bytes
-  lib/storage.ts                                                11209 bytes
+  lib/storage.ts                                                11206 bytes
   lib/types.ts                                                   1777 bytes
   scripts/bump_version.py                                       17169 bytes
   scripts/dev-with-logs.mjs                                     10955 bytes
   scripts/doctor.mjs                                             9736 bytes
   scripts/ensure-deps.mjs                                        3351 bytes
   scripts/replay-chat-log.ts                                    11625 bytes
-  scripts/run-rock-suite.mjs                                    13256 bytes
+  scripts/run-rock-suite.mjs                                    13252 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  383180 bytes
+  scripts/verify-helix-e2e.ts                                  383349 bytes
   docs/000_Like a Stone.hsp                                     62083 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10072 bytes
@@ -104,7 +106,7 @@ DATABASE_URL=<SET>
 ```
 
 ## Core Route, Storage, Settings, Logger & Suite Runner
-### `app/api/chat/route.ts` (28775 bytes)
+### `app/api/chat/route.ts` (28771 bytes)
 ```ts
     1: import { NextRequest, NextResponse } from 'next/server'
     2: import {
@@ -191,7 +193,7 @@ DATABASE_URL=<SET>
    83:   const candidate =
    84:     trimmed ||
    85:     (provider === 'gemini'
-   86:       ? process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+   86:       ? process.env.GEMINI_MODEL || 'gemini-4-hydrogen'
    87:       : provider === 'anthropic'
    88:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
    89:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
@@ -802,7 +804,7 @@ DATABASE_URL=<SET>
    83: }
 ```
 
-### `lib/storage.ts` (11209 bytes)
+### `lib/storage.ts` (11206 bytes)
 ```ts
     1: import { v4 as uuidv4 } from 'uuid'
     2: import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
@@ -821,7 +823,7 @@ DATABASE_URL=<SET>
    15: 
    16: // [hx-tier2-stage1-storage]
    17: export const DEFAULT_MODEL_BY_PROVIDER: Record<AiProvider, string> = {
-   18:   gemini: 'gemini-3.5-flash-lite',
+   18:   gemini: 'gemini-4-hydrogen',
    19:   anthropic: 'claude-sonnet-4-6',
    20:   openai: 'gpt-5-mini',
    21:   local: 'qwen3.5',
@@ -837,7 +839,7 @@ DATABASE_URL=<SET>
    31: export function migrateDeprecatedModelId(provider: string, model?: string): string {
    32:   const cleaned = (model ?? '').trim().replace(/^models\//i, '')
    33:   if (provider === 'gemini') {
-   34:     if (!cleaned || /^gemini-(?:1\.|2\.[05])/i.test(cleaned)) {
+   34:     if (!cleaned || /^gemini-(?:1\.|2\.[05]|3\.5)/i.test(cleaned)) {
    35:       return DEFAULT_MODEL_BY_PROVIDER.gemini
    36:     }
    37:   }
@@ -871,7 +873,7 @@ DATABASE_URL=<SET>
    65: 
    66: export const DEFAULT_AI_SETTINGS: AiSettings = {
    67:   provider: 'gemini',
-   68:   model: 'gemini-3.5-flash-lite',
+   68:   model: 'gemini-4-hydrogen',
    69:   apiKey: '',
    70:   tavilyApiKey: '',
    71:   localBaseUrl: 'http://127.0.0.1:1234/v1',
@@ -1647,7 +1649,7 @@ DATABASE_URL=<SET>
   314: }
 ```
 
-### `app/components/SettingsModal.tsx` (16642 bytes)
+### `app/components/SettingsModal.tsx` (16676 bytes)
 ```ts
     1: 'use client'
     2: 
@@ -1662,439 +1664,440 @@ DATABASE_URL=<SET>
    11: }
    12: 
    13: export const PROVIDER_MODELS: Record<AiProvider, { label: string; models: string[] }> = {
-   14:   gemini: {
-   15:     label: 'Google Gemini',
-   16:     models: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-pro', 'gemini-3.1-flash-lite'],
-   17:   },
-   18:   anthropic: {
-   19:     label: 'Anthropic Claude',
-   20:     models: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
-   21:   },
-   22:   openai: {
-   23:     label: 'OpenAI',
-   24:     models: ['gpt-5-mini', 'gpt-4.1'],
-   25:   },
-   26:   local: {
-   27:     label: 'Local LLM (Ollama / LM Studio)',
-   28:     models: ['qwen3.5', 'qwen2.5-coder-14b-instruct-mlx', 'qwen2.5:14b', 'llama3.1:8b'],
-   29:   },
-   30: }
-   31: 
-   32: const WEB_SEARCH_MODES: { id: WebSearchMode; label: string }[] = [
-   33:   { id: 'auto', label: 'Auto (Tavily if key set, else DuckDuckGo)' },
-   34:   { id: 'tavily', label: 'Tavily API' },
-   35:   { id: 'duckduckgo', label: 'DuckDuckGo (Free, no key)' },
-   36:   { id: 'searxng', label: 'Local SearXNG' },
-   37:   { id: 'off', label: 'Off' },
-   38: ]
-   39: 
-   40: export default function SettingsModal({
-   41:   initialSettings,
-   42:   onClose,
-   43:   onSaved,
-   44: }: SettingsModalProps) {
-   45:   const [provider, setProvider] = useState<AiProvider>(initialSettings.provider)
-   46:   const [model, setModel] = useState<string>(initialSettings.model)
-   47:   const [customModel, setCustomModel] = useState<string>(() => {
-   48:     const presets = PROVIDER_MODELS[initialSettings.provider].models
-   49:     return presets.includes(initialSettings.model) ? '' : initialSettings.model
-   50:   })
-   51:   const [apiKey, setApiKey] = useState<string>(initialSettings.apiKey)
-   52:   const [localBaseUrl, setLocalBaseUrl] = useState<string>(
-   53:     initialSettings.localBaseUrl || 'http://127.0.0.1:1234/v1'
-   54:   )
-   55:   const [detectedModels, setDetectedModels] = useState<string[]>([])
-   56:   const [detectStatus, setDetectStatus] = useState<{
-   57:     state: 'idle' | 'loading' | 'ok' | 'error'
-   58:     message?: string
-   59:   }>({ state: 'idle' })
-   60: 
-   61:   const [webSearchMode, setWebSearchMode] = useState<WebSearchMode>(
-   62:     initialSettings.webSearchMode ?? 'auto'
-   63:   )
-   64:   const [tavilyApiKey, setTavilyApiKey] = useState<string>(
-   65:     initialSettings.tavilyApiKey ?? ''
-   66:   )
-   67:   const [searxngUrl, setSearxngUrl] = useState<string>(
-   68:     initialSettings.searxngUrl || 'http://127.0.0.1:8080'
-   69:   )
-   70: 
-   71:   const [showKey, setShowKey] = useState(false)
-   72:   const [showTavily, setShowTavily] = useState(false)
-   73:   const [targetVersion, setTargetVersion] = useState<string>(
-   74:     initialSettings.targetVersion || '1.3.3.1'
-   75:   )
-   76:   const [catalogMeta, setCatalogMeta] = useState<{
-   77:     availableVersions: string[]
-   78:     countsByVersion: Record<string, number>
-   79:   }>({
-   80:     availableVersions: ['1.3.3.1', '1.4.0'],
-   81:     countsByVersion: {},
-   82:   })
-   83: 
-   84:   // [hx-tier2-stage2-settings]
-   85:   useEffect(() => {
-   86:     const onKeyDown = (ev: KeyboardEvent) => {
-   87:       if (ev.key === 'Escape') onClose()
-   88:     }
-   89:     window.addEventListener('keydown', onKeyDown)
-   90:     return () => window.removeEventListener('keydown', onKeyDown)
-   91:   }, [onClose])
-   92: 
-   93:   useEffect(() => {
-   94:     fetch('/api/catalog-meta')
-   95:       .then((r) => r.json())
-   96:       .then((d) => {
-   97:         if (Array.isArray(d?.availableVersions) && d.availableVersions.length > 0) {
-   98:           setCatalogMeta({
-   99:             availableVersions: d.availableVersions,
-  100:             countsByVersion: d.countsByVersion ?? {},
-  101:           })
-  102:         }
-  103:       })
-  104:       .catch(() => {})
-  105:   }, [])
-  106: 
-  107:   const handleProviderChange = (next: AiProvider) => {
-  108:     setProvider(next)
-  109:     setModel(PROVIDER_MODELS[next].models[0])
-  110:     setCustomModel('')
-  111:     setDetectStatus({ state: 'idle' })
-  112:   }
-  113: 
-  114:   const handleDetectModels = async () => {
-  115:     setDetectStatus({ state: 'loading', message: 'Connecting…' })
-  116:     try {
-  117:       const res = await fetch('/api/local-models', {
-  118:         method: 'POST',
-  119:         headers: { 'Content-Type': 'application/json' },
-  120:         body: JSON.stringify({ baseUrl: localBaseUrl }),
-  121:       })
-  122:       const data = (await res.json()) as { ok: boolean; models?: string[]; error?: string }
-  123:       if (!data.ok || !data.models) {
-  124:         setDetectStatus({
-  125:           state: 'error',
-  126:           message: data.error ?? 'Could not reach local server',
-  127:         })
-  128:         return
-  129:       }
-  130:       setDetectedModels(data.models)
-  131:       if (data.models.length > 0) {
-  132:         setModel(data.models[0])
-  133:         setCustomModel('')
-  134:       }
-  135:       setDetectStatus({
-  136:         state: 'ok',
-  137:         message: `Connected (${data.models.length} model${data.models.length === 1 ? '' : 's'})`,
-  138:       })
-  139:     } catch {
-  140:       setDetectStatus({ state: 'error', message: 'Failed to detect local models' })
-  141:     }
-  142:   }
-  143: 
-  144:   const handleSave = (e: React.FormEvent) => {
-  145:     e.preventDefault()
-  146:     const resolvedModel = customModel.trim() || model
-  147:     const next: AiSettings = {
-  148:       provider,
-  149:       model: resolvedModel,
-  150:       apiKey: apiKey.trim(),
-  151:       tavilyApiKey: tavilyApiKey.trim(),
-  152:       localBaseUrl: localBaseUrl.trim() || 'http://127.0.0.1:1234/v1',
-  153:       webSearchMode,
-  154:       searxngUrl: searxngUrl.trim() || 'http://127.0.0.1:8080',
-  155:       targetVersion,
-  156:     }
-  157:     saveAiSettings(next)
-  158:     onSaved(next)
-  159:     onClose()
-  160:   }
-  161: 
-  162:   const presetModels =
-  163:     provider === 'local' && detectedModels.length > 0
-  164:       ? detectedModels
-  165:       : PROVIDER_MODELS[provider].models
-  166: 
-  167:   return (
-  168:     <div
-  169:       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-  170:       onClick={onClose}
-  171:     >
-  172:       <form
-  173:         onSubmit={handleSave}
-  174:         onClick={(e) => e.stopPropagation()}
-  175:         className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-surface-1 p-5 shadow-2xl space-y-4"
-  176:       >
-  177:         <div className="flex items-center justify-between">
-  178:           <div>
-  179:             <h2 className="text-sm font-semibold text-fg">AI Provider &amp; Settings</h2>
-  180:             <p className="text-[11px] text-fg-3 mt-0.5">
-  181:               Cloud BYOK or Local LLM (stored in this browser).
-  182:             </p>
-  183:           </div>
-  184:           <button
-  185:             type="button"
-  186:             onClick={onClose}
-  187:             className="rounded-lg px-2 py-1 text-xs text-fg-3 hover:text-fg"
-  188:           >
-  189:             ✕
-  190:           </button>
-  191:         </div>
-  192: 
-  193:         {/* Provider */}
-  194:         <div className="space-y-1.5">
-  195:           <label className="block text-xs font-medium text-fg-2">AI Provider</label>
-  196:           <div className="grid grid-cols-4 gap-1.5">
-  197:             {(Object.keys(PROVIDER_MODELS) as AiProvider[]).map((p) => (
-  198:               <button
-  199:                 key={p}
-  200:                 type="button"
-  201:                 onClick={() => handleProviderChange(p)}
-  202:                 className={`rounded-xl border px-2 py-2 text-xs font-medium transition-colors ${
-  203:                   provider === p
-  204:                     ? 'border-accent bg-accent/15 text-fg'
-  205:                     : 'border-white/10 bg-surface-2 text-fg-3 hover:text-fg'
-  206:                 }`}
-  207:               >
-  208:                 {p === 'local' ? 'Local' : PROVIDER_MODELS[p].label.split(' ')[0]}
-  209:               </button>
-  210:             ))}
-  211:           </div>
-  212:         </div>
-  213: 
-  214:         {/* Local Server URL + Detect */}
-  215:         {provider === 'local' && (
-  216:           <div className="space-y-2 rounded-xl border border-white/10 bg-surface-2/60 p-3">
-  217:             <div className="flex items-center justify-between">
-  218:               <label className="text-xs font-medium text-fg-2">Local Server URL</label>
-  219:               <div className="flex items-center gap-1.5">
-  220:                 <button
-  221:                   type="button"
-  222:                   onClick={() => setLocalBaseUrl('http://127.0.0.1:11434/v1')}
-  223:                   className="rounded-lg border border-white/10 bg-surface-1 px-2 py-0.5 text-[10px] text-fg-2 hover:text-fg"
-  224:                 >
-  225:                   Ollama
-  226:                 </button>
-  227:                 <button
-  228:                   type="button"
-  229:                   onClick={() => setLocalBaseUrl('http://127.0.0.1:1234/v1')}
-  230:                   className="rounded-lg border border-white/10 bg-surface-1 px-2 py-0.5 text-[10px] text-fg-2 hover:text-fg"
-  231:                 >
-  232:                   LM Studio
-  233:                 </button>
-  234:               </div>
-  235:             </div>
-  236:             <div className="flex items-center gap-1.5">
-  237:               <input
-  238:                 type="text"
-  239:                 value={localBaseUrl}
-  240:                 onChange={(e) => setLocalBaseUrl(e.target.value)}
-  241:                 placeholder="http://127.0.0.1:11434/v1"
-  242:                 className="flex-1 rounded-xl border border-white/10 bg-surface-1 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
-  243:               />
-  244:               <button
-  245:                 type="button"
-  246:                 onClick={handleDetectModels}
-  247:                 disabled={detectStatus.state === 'loading'}
-  248:                 className="rounded-xl bg-accent px-3 py-2 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
-  249:               >
-  250:                 {detectStatus.state === 'loading' ? '…' : 'Detect'}
-  251:               </button>
-  252:             </div>
-  253:             {detectStatus.state !== 'idle' && (
-  254:               <div
-  255:                 className={`text-[11px] ${
-  256:                   detectStatus.state === 'ok'
-  257:                     ? 'text-emerald-400'
-  258:                     : detectStatus.state === 'error'
-  259:                       ? 'text-red-400'
-  260:                       : 'text-fg-3'
-  261:                 }`}
-  262:               >
-  263:                 {detectStatus.message}
-  264:               </div>
-  265:             )}
-  266:           </div>
-  267:         )}
-  268: 
-  269:         {/* Preset Model */}
-  270:         <div className="space-y-1.5">
-  271:           <label className="block text-xs font-medium text-fg-2">Model</label>
-  272:           <select
-  273:             value={presetModels.includes(model) ? model : presetModels[0]}
-  274:             onChange={(e) => {
-  275:               setModel(e.target.value)
-  276:               setCustomModel('')
-  277:             }}
-  278:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
-  279:           >
-  280:             {presetModels.map((m) => (
-  281:               <option key={m} value={m}>
-  282:                 {m}
-  283:               </option>
-  284:             ))}
-  285:           </select>
-  286:         </div>
-  287: 
-  288:         {/* Custom Model ID */}
-  289:         <div className="space-y-1.5">
-  290:           <label className="block text-xs font-medium text-fg-2">
-  291:             Custom Model ID <span className="text-fg-4">(optional override)</span>
-  292:           </label>
-  293:           <input
-  294:             type="text"
-  295:             value={customModel}
-  296:             onChange={(e) => setCustomModel(e.target.value)}
-  297:             placeholder={
-  298:               provider === 'local'
-  299:                 ? 'e.g. qwen3.5, qwen2.5-coder-14b-instruct-mlx, or llama3.1:8b'
-  300:                 : 'e.g. gemini-3.5-pro or claude-opus-4-6'
-  301:             }
-  302:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
-  303:           />
-  304:         </div>
-  305: 
-  306:         {/* Personal API Key */}
-  307:         <div className="space-y-1.5">
-  308:           <div className="flex items-center justify-between">
-  309:             <label className="block text-xs font-medium text-fg-2">
-  310:               {provider === 'local' ? 'API Key (optional for local)' : 'Personal API Key'}
-  311:             </label>
-  312:             {apiKey && (
-  313:               <button
-  314:                 type="button"
-  315:                 onClick={() => setApiKey('')}
-  316:                 className="text-[11px] text-fg-4 hover:text-red-400"
-  317:               >
-  318:                 Clear
-  319:               </button>
-  320:             )}
-  321:           </div>
-  322:           <div className="flex items-center gap-1.5">
-  323:             <input
-  324:               type={showKey ? 'text' : 'password'}
-  325:               value={apiKey}
-  326:               onChange={(e) => setApiKey(e.target.value)}
-  327:               placeholder={
-  328:                 provider === 'local'
-  329:                   ? 'Optional (leave blank for Ollama / LM Studio)'
-  330:                   : 'Leave blank to use .env.local fallback'
-  331:               }
-  332:               className="flex-1 rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
-  333:             />
-  334:             <button
-  335:               type="button"
-  336:               onClick={() => setShowKey((v) => !v)}
-  337:               className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-3 hover:text-fg"
-  338:             >
-  339:               {showKey ? 'Hide' : 'Show'}
-  340:             </button>
-  341:           </div>
-  342:         </div>
-  343: 
-  344:         {/* Web Search (for Rig Research) */}
-  345:         <div className="space-y-2 pt-2 border-t border-white/10">
-  346:           <label className="block text-xs font-medium text-fg-2">
-  347:             Web Search <span className="text-fg-4">(for Rig Research)</span>
-  348:           </label>
-  349:           <select
-  350:             value={webSearchMode}
-  351:             onChange={(e) => setWebSearchMode(e.target.value as WebSearchMode)}
-  352:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
-  353:           >
-  354:             {WEB_SEARCH_MODES.map((m) => (
-  355:               <option key={m.id} value={m.id}>
-  356:                 {m.label}
-  357:               </option>
-  358:             ))}
-  359:           </select>
-  360: 
-  361:           {(webSearchMode === 'auto' || webSearchMode === 'tavily') && (
-  362:             <div className="flex items-center gap-1.5">
-  363:               <input
-  364:                 type={showTavily ? 'text' : 'password'}
-  365:                 value={tavilyApiKey}
-  366:                 onChange={(e) => setTavilyApiKey(e.target.value)}
-  367:                 placeholder="Tavily API Key (tvly-... optional)"
-  368:                 className="flex-1 rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
-  369:               />
-  370:               <button
-  371:                 type="button"
-  372:                 onClick={() => setShowTavily((v) => !v)}
-  373:                 className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-3 hover:text-fg"
-  374:               >
-  375:                 {showTavily ? 'Hide' : 'Show'}
-  376:               </button>
-  377:               {tavilyApiKey && (
-  378:                 <button
-  379:                   type="button"
-  380:                   onClick={() => setTavilyApiKey('')}
-  381:                   className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-4 hover:text-red-400"
-  382:                 >
-  383:                   Clear
-  384:                 </button>
-  385:               )}
-  386:             </div>
-  387:           )}
-  388: 
-  389:           {webSearchMode === 'searxng' && (
-  390:             <input
-  391:               type="text"
-  392:               value={searxngUrl}
-  393:               onChange={(e) => setSearxngUrl(e.target.value)}
-  394:               placeholder="http://127.0.0.1:8080"
-  395:               className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
-  396:             />
-  397:           )}
-  398:         </div>
-  399: 
-  400:         {/* Helix Stadium Native Version */}
-  401:         <div className="space-y-1.5 pt-2 border-t border-white/10">
-  402:           <label className="block text-xs font-medium text-fg-2">
-  403:             Helix Stadium Native Version
-  404:           </label>
-  405:           <select
-  406:             value={targetVersion}
-  407:             onChange={(e) => setTargetVersion(e.target.value)}
-  408:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
-  409:           >
-  410:             {catalogMeta.availableVersions.map((ver) => {
-  411:               const count = catalogMeta.countsByVersion[ver]
-  412:               return (
-  413:                 <option key={ver} value={ver}>
-  414:                   v{ver}
-  415:                   {typeof count === 'number' ? ` (${count} models)` : ''}
-  416:                 </option>
-  417:               )
-  418:             })}
-  419:           </select>
-  420:           <p className="text-[10px] text-fg-4">
-  421:             Selecting 1.3.3.1 restricts amps and FX to models compatible with v1.3.3.1; selecting 1.4.0 unlocks newer v1.4 models.
-  422:           </p>
-  423:         </div>
-  424: 
-  425:         <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
-  426:           <button
-  427:             type="button"
-  428:             onClick={onClose}
-  429:             className="rounded-xl border border-white/10 px-3.5 py-2 text-xs text-fg-2 hover:text-fg"
-  430:           >
-  431:             Cancel
-  432:           </button>
-  433:           <button
-  434:             type="submit"
-  435:             className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
-  436:           >
-  437:             Save
-  438:           </button>
-  439:         </div>
-  440:       </form>
-  441:     </div>
-  442:   )
-  443: }
+   14:   // [hx-gemini-models-v2]
+   15:   gemini: {
+   16:     label: 'Google Gemini',
+   17:     models: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'],
+   18:   },
+   19:   anthropic: {
+   20:     label: 'Anthropic Claude',
+   21:     models: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
+   22:   },
+   23:   openai: {
+   24:     label: 'OpenAI',
+   25:     models: ['gpt-5-mini', 'gpt-4.1'],
+   26:   },
+   27:   local: {
+   28:     label: 'Local LLM (Ollama / LM Studio)',
+   29:     models: ['qwen3.5', 'qwen2.5-coder-14b-instruct-mlx', 'qwen2.5:14b', 'llama3.1:8b'],
+   30:   },
+   31: }
+   32: 
+   33: const WEB_SEARCH_MODES: { id: WebSearchMode; label: string }[] = [
+   34:   { id: 'auto', label: 'Auto (Tavily if key set, else DuckDuckGo)' },
+   35:   { id: 'tavily', label: 'Tavily API' },
+   36:   { id: 'duckduckgo', label: 'DuckDuckGo (Free, no key)' },
+   37:   { id: 'searxng', label: 'Local SearXNG' },
+   38:   { id: 'off', label: 'Off' },
+   39: ]
+   40: 
+   41: export default function SettingsModal({
+   42:   initialSettings,
+   43:   onClose,
+   44:   onSaved,
+   45: }: SettingsModalProps) {
+   46:   const [provider, setProvider] = useState<AiProvider>(initialSettings.provider)
+   47:   const [model, setModel] = useState<string>(initialSettings.model)
+   48:   const [customModel, setCustomModel] = useState<string>(() => {
+   49:     const presets = PROVIDER_MODELS[initialSettings.provider].models
+   50:     return presets.includes(initialSettings.model) ? '' : initialSettings.model
+   51:   })
+   52:   const [apiKey, setApiKey] = useState<string>(initialSettings.apiKey)
+   53:   const [localBaseUrl, setLocalBaseUrl] = useState<string>(
+   54:     initialSettings.localBaseUrl || 'http://127.0.0.1:1234/v1'
+   55:   )
+   56:   const [detectedModels, setDetectedModels] = useState<string[]>([])
+   57:   const [detectStatus, setDetectStatus] = useState<{
+   58:     state: 'idle' | 'loading' | 'ok' | 'error'
+   59:     message?: string
+   60:   }>({ state: 'idle' })
+   61: 
+   62:   const [webSearchMode, setWebSearchMode] = useState<WebSearchMode>(
+   63:     initialSettings.webSearchMode ?? 'auto'
+   64:   )
+   65:   const [tavilyApiKey, setTavilyApiKey] = useState<string>(
+   66:     initialSettings.tavilyApiKey ?? ''
+   67:   )
+   68:   const [searxngUrl, setSearxngUrl] = useState<string>(
+   69:     initialSettings.searxngUrl || 'http://127.0.0.1:8080'
+   70:   )
+   71: 
+   72:   const [showKey, setShowKey] = useState(false)
+   73:   const [showTavily, setShowTavily] = useState(false)
+   74:   const [targetVersion, setTargetVersion] = useState<string>(
+   75:     initialSettings.targetVersion || '1.3.3.1'
+   76:   )
+   77:   const [catalogMeta, setCatalogMeta] = useState<{
+   78:     availableVersions: string[]
+   79:     countsByVersion: Record<string, number>
+   80:   }>({
+   81:     availableVersions: ['1.3.3.1', '1.4.0'],
+   82:     countsByVersion: {},
+   83:   })
+   84: 
+   85:   // [hx-tier2-stage2-settings]
+   86:   useEffect(() => {
+   87:     const onKeyDown = (ev: KeyboardEvent) => {
+   88:       if (ev.key === 'Escape') onClose()
+   89:     }
+   90:     window.addEventListener('keydown', onKeyDown)
+   91:     return () => window.removeEventListener('keydown', onKeyDown)
+   92:   }, [onClose])
+   93: 
+   94:   useEffect(() => {
+   95:     fetch('/api/catalog-meta')
+   96:       .then((r) => r.json())
+   97:       .then((d) => {
+   98:         if (Array.isArray(d?.availableVersions) && d.availableVersions.length > 0) {
+   99:           setCatalogMeta({
+  100:             availableVersions: d.availableVersions,
+  101:             countsByVersion: d.countsByVersion ?? {},
+  102:           })
+  103:         }
+  104:       })
+  105:       .catch(() => {})
+  106:   }, [])
+  107: 
+  108:   const handleProviderChange = (next: AiProvider) => {
+  109:     setProvider(next)
+  110:     setModel(PROVIDER_MODELS[next].models[0])
+  111:     setCustomModel('')
+  112:     setDetectStatus({ state: 'idle' })
+  113:   }
+  114: 
+  115:   const handleDetectModels = async () => {
+  116:     setDetectStatus({ state: 'loading', message: 'Connecting…' })
+  117:     try {
+  118:       const res = await fetch('/api/local-models', {
+  119:         method: 'POST',
+  120:         headers: { 'Content-Type': 'application/json' },
+  121:         body: JSON.stringify({ baseUrl: localBaseUrl }),
+  122:       })
+  123:       const data = (await res.json()) as { ok: boolean; models?: string[]; error?: string }
+  124:       if (!data.ok || !data.models) {
+  125:         setDetectStatus({
+  126:           state: 'error',
+  127:           message: data.error ?? 'Could not reach local server',
+  128:         })
+  129:         return
+  130:       }
+  131:       setDetectedModels(data.models)
+  132:       if (data.models.length > 0) {
+  133:         setModel(data.models[0])
+  134:         setCustomModel('')
+  135:       }
+  136:       setDetectStatus({
+  137:         state: 'ok',
+  138:         message: `Connected (${data.models.length} model${data.models.length === 1 ? '' : 's'})`,
+  139:       })
+  140:     } catch {
+  141:       setDetectStatus({ state: 'error', message: 'Failed to detect local models' })
+  142:     }
+  143:   }
+  144: 
+  145:   const handleSave = (e: React.FormEvent) => {
+  146:     e.preventDefault()
+  147:     const resolvedModel = customModel.trim() || model
+  148:     const next: AiSettings = {
+  149:       provider,
+  150:       model: resolvedModel,
+  151:       apiKey: apiKey.trim(),
+  152:       tavilyApiKey: tavilyApiKey.trim(),
+  153:       localBaseUrl: localBaseUrl.trim() || 'http://127.0.0.1:1234/v1',
+  154:       webSearchMode,
+  155:       searxngUrl: searxngUrl.trim() || 'http://127.0.0.1:8080',
+  156:       targetVersion,
+  157:     }
+  158:     saveAiSettings(next)
+  159:     onSaved(next)
+  160:     onClose()
+  161:   }
+  162: 
+  163:   const presetModels =
+  164:     provider === 'local' && detectedModels.length > 0
+  165:       ? detectedModels
+  166:       : PROVIDER_MODELS[provider].models
+  167: 
+  168:   return (
+  169:     <div
+  170:       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+  171:       onClick={onClose}
+  172:     >
+  173:       <form
+  174:         onSubmit={handleSave}
+  175:         onClick={(e) => e.stopPropagation()}
+  176:         className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-surface-1 p-5 shadow-2xl space-y-4"
+  177:       >
+  178:         <div className="flex items-center justify-between">
+  179:           <div>
+  180:             <h2 className="text-sm font-semibold text-fg">AI Provider &amp; Settings</h2>
+  181:             <p className="text-[11px] text-fg-3 mt-0.5">
+  182:               Cloud BYOK or Local LLM (stored in this browser).
+  183:             </p>
+  184:           </div>
+  185:           <button
+  186:             type="button"
+  187:             onClick={onClose}
+  188:             className="rounded-lg px-2 py-1 text-xs text-fg-3 hover:text-fg"
+  189:           >
+  190:             ✕
+  191:           </button>
+  192:         </div>
+  193: 
+  194:         {/* Provider */}
+  195:         <div className="space-y-1.5">
+  196:           <label className="block text-xs font-medium text-fg-2">AI Provider</label>
+  197:           <div className="grid grid-cols-4 gap-1.5">
+  198:             {(Object.keys(PROVIDER_MODELS) as AiProvider[]).map((p) => (
+  199:               <button
+  200:                 key={p}
+  201:                 type="button"
+  202:                 onClick={() => handleProviderChange(p)}
+  203:                 className={`rounded-xl border px-2 py-2 text-xs font-medium transition-colors ${
+  204:                   provider === p
+  205:                     ? 'border-accent bg-accent/15 text-fg'
+  206:                     : 'border-white/10 bg-surface-2 text-fg-3 hover:text-fg'
+  207:                 }`}
+  208:               >
+  209:                 {p === 'local' ? 'Local' : PROVIDER_MODELS[p].label.split(' ')[0]}
+  210:               </button>
+  211:             ))}
+  212:           </div>
+  213:         </div>
+  214: 
+  215:         {/* Local Server URL + Detect */}
+  216:         {provider === 'local' && (
+  217:           <div className="space-y-2 rounded-xl border border-white/10 bg-surface-2/60 p-3">
+  218:             <div className="flex items-center justify-between">
+  219:               <label className="text-xs font-medium text-fg-2">Local Server URL</label>
+  220:               <div className="flex items-center gap-1.5">
+  221:                 <button
+  222:                   type="button"
+  223:                   onClick={() => setLocalBaseUrl('http://127.0.0.1:11434/v1')}
+  224:                   className="rounded-lg border border-white/10 bg-surface-1 px-2 py-0.5 text-[10px] text-fg-2 hover:text-fg"
+  225:                 >
+  226:                   Ollama
+  227:                 </button>
+  228:                 <button
+  229:                   type="button"
+  230:                   onClick={() => setLocalBaseUrl('http://127.0.0.1:1234/v1')}
+  231:                   className="rounded-lg border border-white/10 bg-surface-1 px-2 py-0.5 text-[10px] text-fg-2 hover:text-fg"
+  232:                 >
+  233:                   LM Studio
+  234:                 </button>
+  235:               </div>
+  236:             </div>
+  237:             <div className="flex items-center gap-1.5">
+  238:               <input
+  239:                 type="text"
+  240:                 value={localBaseUrl}
+  241:                 onChange={(e) => setLocalBaseUrl(e.target.value)}
+  242:                 placeholder="http://127.0.0.1:11434/v1"
+  243:                 className="flex-1 rounded-xl border border-white/10 bg-surface-1 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+  244:               />
+  245:               <button
+  246:                 type="button"
+  247:                 onClick={handleDetectModels}
+  248:                 disabled={detectStatus.state === 'loading'}
+  249:                 className="rounded-xl bg-accent px-3 py-2 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+  250:               >
+  251:                 {detectStatus.state === 'loading' ? '…' : 'Detect'}
+  252:               </button>
+  253:             </div>
+  254:             {detectStatus.state !== 'idle' && (
+  255:               <div
+  256:                 className={`text-[11px] ${
+  257:                   detectStatus.state === 'ok'
+  258:                     ? 'text-emerald-400'
+  259:                     : detectStatus.state === 'error'
+  260:                       ? 'text-red-400'
+  261:                       : 'text-fg-3'
+  262:                 }`}
+  263:               >
+  264:                 {detectStatus.message}
+  265:               </div>
+  266:             )}
+  267:           </div>
+  268:         )}
+  269: 
+  270:         {/* Preset Model */}
+  271:         <div className="space-y-1.5">
+  272:           <label className="block text-xs font-medium text-fg-2">Model</label>
+  273:           <select
+  274:             value={presetModels.includes(model) ? model : presetModels[0]}
+  275:             onChange={(e) => {
+  276:               setModel(e.target.value)
+  277:               setCustomModel('')
+  278:             }}
+  279:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+  280:           >
+  281:             {presetModels.map((m) => (
+  282:               <option key={m} value={m}>
+  283:                 {m}
+  284:               </option>
+  285:             ))}
+  286:           </select>
+  287:         </div>
+  288: 
+  289:         {/* Custom Model ID */}
+  290:         <div className="space-y-1.5">
+  291:           <label className="block text-xs font-medium text-fg-2">
+  292:             Custom Model ID <span className="text-fg-4">(optional override)</span>
+  293:           </label>
+  294:           <input
+  295:             type="text"
+  296:             value={customModel}
+  297:             onChange={(e) => setCustomModel(e.target.value)}
+  298:             placeholder={
+  299:               provider === 'local'
+  300:                 ? 'e.g. qwen3.5, qwen2.5-coder-14b-instruct-mlx, or llama3.1:8b'
+  301:                 : 'e.g. gemini-4-hydrogen or claude-opus-4-6'
+  302:             }
+  303:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
+  304:           />
+  305:         </div>
+  306: 
+  307:         {/* Personal API Key */}
+  308:         <div className="space-y-1.5">
+  309:           <div className="flex items-center justify-between">
+  310:             <label className="block text-xs font-medium text-fg-2">
+  311:               {provider === 'local' ? 'API Key (optional for local)' : 'Personal API Key'}
+  312:             </label>
+  313:             {apiKey && (
+  314:               <button
+  315:                 type="button"
+  316:                 onClick={() => setApiKey('')}
+  317:                 className="text-[11px] text-fg-4 hover:text-red-400"
+  318:               >
+  319:                 Clear
+  320:               </button>
+  321:             )}
+  322:           </div>
+  323:           <div className="flex items-center gap-1.5">
+  324:             <input
+  325:               type={showKey ? 'text' : 'password'}
+  326:               value={apiKey}
+  327:               onChange={(e) => setApiKey(e.target.value)}
+  328:               placeholder={
+  329:                 provider === 'local'
+  330:                   ? 'Optional (leave blank for Ollama / LM Studio)'
+  331:                   : 'Leave blank to use .env.local fallback'
+  332:               }
+  333:               className="flex-1 rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
+  334:             />
+  335:             <button
+  336:               type="button"
+  337:               onClick={() => setShowKey((v) => !v)}
+  338:               className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-3 hover:text-fg"
+  339:             >
+  340:               {showKey ? 'Hide' : 'Show'}
+  341:             </button>
+  342:           </div>
+  343:         </div>
+  344: 
+  345:         {/* Web Search (for Rig Research) */}
+  346:         <div className="space-y-2 pt-2 border-t border-white/10">
+  347:           <label className="block text-xs font-medium text-fg-2">
+  348:             Web Search <span className="text-fg-4">(for Rig Research)</span>
+  349:           </label>
+  350:           <select
+  351:             value={webSearchMode}
+  352:             onChange={(e) => setWebSearchMode(e.target.value as WebSearchMode)}
+  353:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+  354:           >
+  355:             {WEB_SEARCH_MODES.map((m) => (
+  356:               <option key={m.id} value={m.id}>
+  357:                 {m.label}
+  358:               </option>
+  359:             ))}
+  360:           </select>
+  361: 
+  362:           {(webSearchMode === 'auto' || webSearchMode === 'tavily') && (
+  363:             <div className="flex items-center gap-1.5">
+  364:               <input
+  365:                 type={showTavily ? 'text' : 'password'}
+  366:                 value={tavilyApiKey}
+  367:                 onChange={(e) => setTavilyApiKey(e.target.value)}
+  368:                 placeholder="Tavily API Key (tvly-... optional)"
+  369:                 className="flex-1 rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
+  370:               />
+  371:               <button
+  372:                 type="button"
+  373:                 onClick={() => setShowTavily((v) => !v)}
+  374:                 className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-3 hover:text-fg"
+  375:               >
+  376:                 {showTavily ? 'Hide' : 'Show'}
+  377:               </button>
+  378:               {tavilyApiKey && (
+  379:                 <button
+  380:                   type="button"
+  381:                   onClick={() => setTavilyApiKey('')}
+  382:                   className="rounded-xl border border-white/10 bg-surface-2 px-2.5 py-2 text-[11px] text-fg-4 hover:text-red-400"
+  383:                 >
+  384:                   Clear
+  385:                 </button>
+  386:               )}
+  387:             </div>
+  388:           )}
+  389: 
+  390:           {webSearchMode === 'searxng' && (
+  391:             <input
+  392:               type="text"
+  393:               value={searxngUrl}
+  394:               onChange={(e) => setSearxngUrl(e.target.value)}
+  395:               placeholder="http://127.0.0.1:8080"
+  396:               className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
+  397:             />
+  398:           )}
+  399:         </div>
+  400: 
+  401:         {/* Helix Stadium Native Version */}
+  402:         <div className="space-y-1.5 pt-2 border-t border-white/10">
+  403:           <label className="block text-xs font-medium text-fg-2">
+  404:             Helix Stadium Native Version
+  405:           </label>
+  406:           <select
+  407:             value={targetVersion}
+  408:             onChange={(e) => setTargetVersion(e.target.value)}
+  409:             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
+  410:           >
+  411:             {catalogMeta.availableVersions.map((ver) => {
+  412:               const count = catalogMeta.countsByVersion[ver]
+  413:               return (
+  414:                 <option key={ver} value={ver}>
+  415:                   v{ver}
+  416:                   {typeof count === 'number' ? ` (${count} models)` : ''}
+  417:                 </option>
+  418:               )
+  419:             })}
+  420:           </select>
+  421:           <p className="text-[10px] text-fg-4">
+  422:             Selecting 1.3.3.1 restricts amps and FX to models compatible with v1.3.3.1; selecting 1.4.0 unlocks newer v1.4 models.
+  423:           </p>
+  424:         </div>
+  425: 
+  426:         <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+  427:           <button
+  428:             type="button"
+  429:             onClick={onClose}
+  430:             className="rounded-xl border border-white/10 px-3.5 py-2 text-xs text-fg-2 hover:text-fg"
+  431:           >
+  432:             Cancel
+  433:           </button>
+  434:           <button
+  435:             type="submit"
+  436:             className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:opacity-90"
+  437:           >
+  438:             Save
+  439:           </button>
+  440:         </div>
+  441:       </form>
+  442:     </div>
+  443:   )
+  444: }
 ```
 
-### `scripts/run-rock-suite.mjs` (13256 bytes)
+### `scripts/run-rock-suite.mjs` (13252 bytes)
 ```ts
     1: #!/usr/bin/env node
     2: /**
@@ -2359,7 +2362,7 @@ DATABASE_URL=<SET>
   261:   if (MODEL) return MODEL;
   262:   if (PROVIDER === "anthropic") return "claude-sonnet-4-6";
   263:   if (PROVIDER === "openai") return "gpt-5-mini";
-  264:   if (PROVIDER !== "local") return "gemini-3.5-flash-lite";
+  264:   if (PROVIDER !== "local") return "gemini-4-hydrogen";
   265:   try {
   266:     const r = await fetch(`${LM_URL.replace(/\/$/, "")}/models`, {
   267:       signal: AbortSignal.timeout(3000),
@@ -3626,13 +3629,13 @@ DATABASE_URL=<SET>
 12692:   }
 12693: }
 12694: 
-12695: const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05])/i
+12695: const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05]|3\.5)/i
 12696: 
 12697: export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: string): string {
 12698:   const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '')
 12699:   if (provider === 'gemini') {
 12700:     if (!cleaned || RETIRED_GEMINI_MODEL_RE.test(cleaned)) {
-12701:       return 'gemini-3.5-flash-lite'
+12701:       return 'gemini-4-hydrogen'
 12702:     }
 12703:     return cleaned
 12704:   }
@@ -3648,7 +3651,7 @@ DATABASE_URL=<SET>
 12714: export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: string): string[] {
 12715:   const normPrimary = normalizeCloudModelForProvider(provider, primaryModel)
 12716:   const defaults: Record<AiProvider, string[]> = {
-12717:     gemini: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'],
+12717:     gemini: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'],
 12718:     openai: ['gpt-5-mini', 'gpt-4.1-mini', 'gpt-4.1'],
 12719:     anthropic: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
 12720:     local: [],
@@ -4309,7 +4312,7 @@ DATABASE_URL=<SET>
  2067: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 8138 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 8140 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4588,253 +4591,253 @@ DATABASE_URL=<SET>
  5440:           { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, path: 0 },
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5549..5629]`
+`[scripts/verify-helix-e2e.ts lines 5551..5631]`
 ```ts
- 5549:     async (attempt) => {
- 5550:       authAttempts.push(`${attempt.provider}:${attempt.model}`)
- 5551:       if (attempt.provider === 'gemini') {
- 5552:         throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
- 5553:       }
- 5554:       return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
- 5555:     }
- 5556:   )
- 5557:   assert(
- 5558:     crossProvRes.activeProvider === 'openai' &&
- 5559:       crossProvRes.activeModel === 'gpt-5-mini' &&
- 5560:       authAttempts.length === 2 &&
- 5561:       classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
- 5562:     `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
- 5563:   )
- 5564:   console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
- 5565: 
- 5566:   // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
- 5567:   let case5BraceHsp: HspResult | undefined
- 5568:   const case5CorruptFlows =
- 5569:     '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
- 5570:   const case5BraceRes = applyGenerateHelixPreset(
- 5571:     {
- 5572:       name: 'Like a Stone — Ambient Lead',
- 5573:       tempo: 108,
- 5574:       topology: 'wdw',
- 5575:       flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
- 5576:     },
- 5577:     {
- 5578:       lockStructure: false,
- 5579:       targetVersion: '1.3.3.1',
- 5580:       provider: 'local',
- 5581:       latestUserMessage:
- 5582:         'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
- 5583:     },
- 5584:     (hsp) => {
- 5585:       case5BraceHsp = hsp
- 5586:     }
- 5587:   )
- 5588:   const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
- 5589:   const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
- 5590:   const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
- 5591:   const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
- 5592:   const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
- 5593:   assert(
- 5594:     case5BraceRes.ok === true &&
- 5595:       c5Flows.length === 2 &&
- 5596:       Boolean(c5DualCab) &&
- 5597:       c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
- 5598:       Math.abs(c5DelayNum - 0.018) < 0.002,
- 5599:     `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
- 5600:   )
- 5601:   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
- 5602: 
- 5603:   // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
- 5604:   const {
- 5605:     CAB_AUTO_DELAY_SENTINEL,
- 5606:     isLegacyPre350CabModelId,
- 5607:     resolveLegacyPre350CabModel,
- 5608:   } = await import('../lib/server/helix-catalog')
- 5609: 
- 5610:   // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
- 5611:   //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
- 5612:   const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
- 5613:   const expectedBritAutoDelay =
- 5614:     typeof britV30DelayMin === 'number' && britV30DelayMin < 0
- 5615:       ? britV30DelayMin
- 5616:       : CAB_AUTO_DELAY_SENTINEL
- 5617: 
- 5618:   const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
- 5619:     Delay: 'Auto',
- 5620:     Distance: '2.38"',
- 5621:     MicAngle: '45 deg',
- 5622:     Level: -2.5,
- 5623:   })
- 5624:   const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
- 5625:     Phase: 'Inverted',
- 5626:     Delay: 'Auto',
- 5627:   })
- 5628:   assert(
- 5629:     cabArchParams.Delay === expectedBritAutoDelay &&
+ 5551:     async (attempt) => {
+ 5552:       authAttempts.push(`${attempt.provider}:${attempt.model}`)
+ 5553:       if (attempt.provider === 'gemini') {
+ 5554:         throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
+ 5555:       }
+ 5556:       return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
+ 5557:     }
+ 5558:   )
+ 5559:   assert(
+ 5560:     crossProvRes.activeProvider === 'openai' &&
+ 5561:       crossProvRes.activeModel === 'gpt-5-mini' &&
+ 5562:       authAttempts.length === 2 &&
+ 5563:       classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
+ 5564:     `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
+ 5565:   )
+ 5566:   console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
+ 5567: 
+ 5568:   // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
+ 5569:   let case5BraceHsp: HspResult | undefined
+ 5570:   const case5CorruptFlows =
+ 5571:     '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
+ 5572:   const case5BraceRes = applyGenerateHelixPreset(
+ 5573:     {
+ 5574:       name: 'Like a Stone — Ambient Lead',
+ 5575:       tempo: 108,
+ 5576:       topology: 'wdw',
+ 5577:       flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
+ 5578:     },
+ 5579:     {
+ 5580:       lockStructure: false,
+ 5581:       targetVersion: '1.3.3.1',
+ 5582:       provider: 'local',
+ 5583:       latestUserMessage:
+ 5584:         'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
+ 5585:     },
+ 5586:     (hsp) => {
+ 5587:       case5BraceHsp = hsp
+ 5588:     }
+ 5589:   )
+ 5590:   const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
+ 5591:   const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
+ 5592:   const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
+ 5593:   const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
+ 5594:   const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
+ 5595:   assert(
+ 5596:     case5BraceRes.ok === true &&
+ 5597:       c5Flows.length === 2 &&
+ 5598:       Boolean(c5DualCab) &&
+ 5599:       c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+ 5600:       Math.abs(c5DelayNum - 0.018) < 0.002,
+ 5601:     `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
+ 5602:   )
+ 5603:   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
+ 5604: 
+ 5605:   // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
+ 5606:   const {
+ 5607:     CAB_AUTO_DELAY_SENTINEL,
+ 5608:     isLegacyPre350CabModelId,
+ 5609:     resolveLegacyPre350CabModel,
+ 5610:   } = await import('../lib/server/helix-catalog')
+ 5611: 
+ 5612:   // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
+ 5613:   //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
+ 5614:   const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
+ 5615:   const expectedBritAutoDelay =
+ 5616:     typeof britV30DelayMin === 'number' && britV30DelayMin < 0
+ 5617:       ? britV30DelayMin
+ 5618:       : CAB_AUTO_DELAY_SENTINEL
+ 5619: 
+ 5620:   const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
+ 5621:     Delay: 'Auto',
+ 5622:     Distance: '2.38"',
+ 5623:     MicAngle: '45 deg',
+ 5624:     Level: -2.5,
+ 5625:   })
+ 5626:   const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
+ 5627:     Phase: 'Inverted',
+ 5628:     Delay: 'Auto',
+ 5629:   })
+ 5630:   assert(
+ 5631:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 7978..8138]`
+`[scripts/verify-helix-e2e.ts lines 7980..8140]`
 ```ts
- 7978:                   role: 'assistant',
- 7979:                   content: null,
- 7980:                   tool_calls: [{
- 7981:                     id: 'm3',
- 7982:                     type: 'function',
- 7983:                     function: {
- 7984:                       name: 'modify_helix_template',
- 7985:                       arguments: JSON.stringify({
- 7986:                         name: 'Template Lock Test',
- 7987:                         tempo: 120,
- 7988:                         updates: [{ flowIndex: 0, blockKey: 'b08', params: { Drive: 0.6 } }],
- 7989:                       }),
- 7990:                     },
- 7991:                   }],
- 7992:                 },
- 7993:               }],
- 7994:             }),
- 7995:             { status: 200, headers: { 'Content-Type': 'application/json' } }
- 7996:           )
- 7997:         }
- 7998:         return new Response(
- 7999:           JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Updated Template Lock Test.' } }] }),
- 8000:           { status: 200, headers: { 'Content-Type': 'application/json' } }
- 8001:         )
- 8002:       }) as typeof fetch
- 8003: 
- 8004:       const modRes = await runChat({
- 8005:         provider: 'local',
- 8006:         model: 'qwen3.5-9b-mlx',
- 8007:         apiKey: 'local-llm',
- 8008:         localBaseUrl: 'http://127.0.0.1:1234/v1',
- 8009:         targetVersion: '1.3.3.1',
- 8010:         lockStructure: true,
- 8011:         currentPresetDocument: tplDec.document,
- 8012:         webSearchMode: 'off',
- 8013:         systemInstruction: 'Test system prompt',
- 8014:         messages: [{ role: 'user', content: 'Give this preset slightly more amp drive' }],
- 8015:       })
- 8016:       const modRetryTools = ((modBodies[3]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
- 8017:       assert(
- 8018:         Boolean(modRes.hsp) &&
- 8019:           modRetryTools.length === 1 &&
- 8020:           modRetryTools[0] === 'modify_helix_template',
- 8021:         `V5.6d modify save-tool lock failed: modRetryTools=${JSON.stringify(modRetryTools)}`
- 8022:       )
- 8023:       console.log('[PASS] Local Save-Tool Physical Lock V5.6d: LM Studio 400 fallback restricts tools[] to generate_helix_preset / modify_helix_template')
- 8024:     } finally {
- 8025:       globalThis.fetch = origFetchV56d
- 8026:     }
- 8027:   }
- 8028: 
- 8029:   // [hx-local-anti-loop-v5-6e]
- 8030:   {
- 8031:     // 1. Unit check repetition detector (catches Run-2 verbatim loop; ignores normal summary)
- 8032:     const repeatedLoopSample = Array.from(
- 8033:       { length: 6 },
- 8034:       () => "*   Let's try: Path 1A = HD2_DistScream808Mono -> Agoura_AmpBrit2203MV.\n*   Wait, this is not right. The cab should be after the amp on the same path or in parallel."
- 8035:     ).join('\n')
- 8036:     assert(hasLocalRepetitionLoop(repeatedLoopSample) === true, 'V5.6e failed to detect repeated routing loop')
- 8037:     assert(
- 8038:       hasLocalRepetitionLoop('### Slash Intro Tone\n1. Amp: Agoura_AmpBrit2203MV\n2. Cab: 4x12BritV30\n3. Delay: VintageDigitalStereoV2 (318 ms, Feedback 0.30)') === false,
- 8039:       'V5.6e falsely flagged clean summary as repetition loop'
- 8040:     )
- 8041: 
- 8042:     // 2. End-to-end loop rescue: local payload sends presence/frequency penalty, catches looped prose,
- 8043:     // locks save tool after 400 named tool_choice rejection, and saves preset cleanly
- 8044:     const origFetchV56e = globalThis.fetch
- 8045:     try {
- 8046:       const loopBodies: Array<Record<string, unknown>> = []
- 8047:       let loopCall = 0
- 8048:       globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
- 8049:         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
- 8050:         loopBodies.push(body)
- 8051:         loopCall++
- 8052:         if (loopCall === 1) {
- 8053:           return new Response(
- 8054:             JSON.stringify({
- 8055:               choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: repeatedLoopSample, tool_calls: [] } }],
- 8056:             }),
- 8057:             { status: 200, headers: { 'Content-Type': 'application/json' } }
- 8058:           )
- 8059:         }
- 8060:         if (loopCall === 2 && body.tool_choice) {
- 8061:           return new Response(
- 8062:             JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
- 8063:             { status: 400, headers: { 'Content-Type': 'application/json' } }
- 8064:           )
- 8065:         }
- 8066:         if (loopCall === 3) {
- 8067:           return new Response(
- 8068:             JSON.stringify({
- 8069:               choices: [{
- 8070:                 finish_reason: 'tool_calls',
- 8071:                 message: {
- 8072:                   role: 'assistant',
- 8073:                   content: null,
- 8074:                   tool_calls: [{
- 8075:                     id: 'c_loop_save',
- 8076:                     type: 'function',
- 8077:                     function: {
- 8078:                       name: 'generate_helix_preset',
- 8079:                       arguments: JSON.stringify({
- 8080:                         name: 'Welcome to the Jungle Intro Delay',
- 8081:                         tempo: 123,
- 8082:                         flows: [{
- 8083:                           blocks: [
- 8084:                             { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true },
- 8085:                             { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
- 8086:                             { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
- 8087:                             { modelId: 'HD2_DelayVintageDigitalStereoV2', type: 'fx', enabled: true, params: { Time: 0.318, Feedback: 0.3, Mix: 0.35 } },
- 8088:                           ],
- 8089:                         }],
- 8090:                       }),
- 8091:                     },
- 8092:                   }],
- 8093:                 },
- 8094:               }],
- 8095:             }),
- 8096:             { status: 200, headers: { 'Content-Type': 'application/json' } }
- 8097:           )
- 8098:         }
- 8099:         return new Response(
- 8100:           JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved Welcome to the Jungle Intro Delay.' } }] }),
- 8101:           { status: 200, headers: { 'Content-Type': 'application/json' } }
- 8102:         )
- 8103:       }) as typeof fetch
- 8104: 
- 8105:       const rescued = await runChat({
- 8106:         provider: 'local',
- 8107:         model: 'qwen3.5-9b-mlx',
- 8108:         apiKey: 'local-llm',
- 8109:         localBaseUrl: 'http://127.0.0.1:1234/v1',
- 8110:         targetVersion: '1.3.3.1',
- 8111:         lockStructure: false,
- 8112:         webSearchMode: 'off',
- 8113:         systemInstruction: 'Test system prompt',
- 8114:         messages: [{ role: 'user', content: 'i need the intro tone in welcome to the jungle with delay repetitions' }],
- 8115:       })
- 8116:       const lockedRetryTools = ((loopBodies[2]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
- 8117:       assert(
- 8118:         Boolean(rescued.hsp) &&
- 8119:           loopBodies[0]?.presence_penalty === 0.4 &&
- 8120:           loopBodies[0]?.frequency_penalty === 0.15 &&
- 8121:           loopBodies[0]?.max_tokens === 2560 &&
- 8122:           lockedRetryTools.length === 1 &&
- 8123:           lockedRetryTools[0] === 'generate_helix_preset' &&
- 8124:           loopBodies[3]?.presence_penalty === 0.35 &&
- 8125:           !rescued.message.includes('Wait, this is not right'),
- 8126:         `V5.6e anti-loop rescue failed: b0=${JSON.stringify({ pp: loopBodies[0]?.presence_penalty, fp: loopBodies[0]?.frequency_penalty, mt: loopBodies[0]?.max_tokens })} lockedTools=${JSON.stringify(lockedRetryTools)}`
- 8127:       )
- 8128:       console.log('[PASS] Local Anti-Repetition & Loop Rescue V5.6e: presence/frequency penalties, 2560 non-dense cap, & loop-to-save rescue verified')
- 8129:     } finally {
- 8130:       globalThis.fetch = origFetchV56e
- 8131:     }
- 8132:   }
- 8133: }
- 8134: 
- 8135: main().catch((err) => {
- 8136:   console.error(err)
- 8137:   process.exit(1)
- 8138: })
+ 7980:                   role: 'assistant',
+ 7981:                   content: null,
+ 7982:                   tool_calls: [{
+ 7983:                     id: 'm3',
+ 7984:                     type: 'function',
+ 7985:                     function: {
+ 7986:                       name: 'modify_helix_template',
+ 7987:                       arguments: JSON.stringify({
+ 7988:                         name: 'Template Lock Test',
+ 7989:                         tempo: 120,
+ 7990:                         updates: [{ flowIndex: 0, blockKey: 'b08', params: { Drive: 0.6 } }],
+ 7991:                       }),
+ 7992:                     },
+ 7993:                   }],
+ 7994:                 },
+ 7995:               }],
+ 7996:             }),
+ 7997:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 7998:           )
+ 7999:         }
+ 8000:         return new Response(
+ 8001:           JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Updated Template Lock Test.' } }] }),
+ 8002:           { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8003:         )
+ 8004:       }) as typeof fetch
+ 8005: 
+ 8006:       const modRes = await runChat({
+ 8007:         provider: 'local',
+ 8008:         model: 'qwen3.5-9b-mlx',
+ 8009:         apiKey: 'local-llm',
+ 8010:         localBaseUrl: 'http://127.0.0.1:1234/v1',
+ 8011:         targetVersion: '1.3.3.1',
+ 8012:         lockStructure: true,
+ 8013:         currentPresetDocument: tplDec.document,
+ 8014:         webSearchMode: 'off',
+ 8015:         systemInstruction: 'Test system prompt',
+ 8016:         messages: [{ role: 'user', content: 'Give this preset slightly more amp drive' }],
+ 8017:       })
+ 8018:       const modRetryTools = ((modBodies[3]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+ 8019:       assert(
+ 8020:         Boolean(modRes.hsp) &&
+ 8021:           modRetryTools.length === 1 &&
+ 8022:           modRetryTools[0] === 'modify_helix_template',
+ 8023:         `V5.6d modify save-tool lock failed: modRetryTools=${JSON.stringify(modRetryTools)}`
+ 8024:       )
+ 8025:       console.log('[PASS] Local Save-Tool Physical Lock V5.6d: LM Studio 400 fallback restricts tools[] to generate_helix_preset / modify_helix_template')
+ 8026:     } finally {
+ 8027:       globalThis.fetch = origFetchV56d
+ 8028:     }
+ 8029:   }
+ 8030: 
+ 8031:   // [hx-local-anti-loop-v5-6e]
+ 8032:   {
+ 8033:     // 1. Unit check repetition detector (catches Run-2 verbatim loop; ignores normal summary)
+ 8034:     const repeatedLoopSample = Array.from(
+ 8035:       { length: 6 },
+ 8036:       () => "*   Let's try: Path 1A = HD2_DistScream808Mono -> Agoura_AmpBrit2203MV.\n*   Wait, this is not right. The cab should be after the amp on the same path or in parallel."
+ 8037:     ).join('\n')
+ 8038:     assert(hasLocalRepetitionLoop(repeatedLoopSample) === true, 'V5.6e failed to detect repeated routing loop')
+ 8039:     assert(
+ 8040:       hasLocalRepetitionLoop('### Slash Intro Tone\n1. Amp: Agoura_AmpBrit2203MV\n2. Cab: 4x12BritV30\n3. Delay: VintageDigitalStereoV2 (318 ms, Feedback 0.30)') === false,
+ 8041:       'V5.6e falsely flagged clean summary as repetition loop'
+ 8042:     )
+ 8043: 
+ 8044:     // 2. End-to-end loop rescue: local payload sends presence/frequency penalty, catches looped prose,
+ 8045:     // locks save tool after 400 named tool_choice rejection, and saves preset cleanly
+ 8046:     const origFetchV56e = globalThis.fetch
+ 8047:     try {
+ 8048:       const loopBodies: Array<Record<string, unknown>> = []
+ 8049:       let loopCall = 0
+ 8050:       globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+ 8051:         const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+ 8052:         loopBodies.push(body)
+ 8053:         loopCall++
+ 8054:         if (loopCall === 1) {
+ 8055:           return new Response(
+ 8056:             JSON.stringify({
+ 8057:               choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: repeatedLoopSample, tool_calls: [] } }],
+ 8058:             }),
+ 8059:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8060:           )
+ 8061:         }
+ 8062:         if (loopCall === 2 && body.tool_choice) {
+ 8063:           return new Response(
+ 8064:             JSON.stringify({ error: { message: "Invalid tool_choice: expected string 'auto' or 'none'" } }),
+ 8065:             { status: 400, headers: { 'Content-Type': 'application/json' } }
+ 8066:           )
+ 8067:         }
+ 8068:         if (loopCall === 3) {
+ 8069:           return new Response(
+ 8070:             JSON.stringify({
+ 8071:               choices: [{
+ 8072:                 finish_reason: 'tool_calls',
+ 8073:                 message: {
+ 8074:                   role: 'assistant',
+ 8075:                   content: null,
+ 8076:                   tool_calls: [{
+ 8077:                     id: 'c_loop_save',
+ 8078:                     type: 'function',
+ 8079:                     function: {
+ 8080:                       name: 'generate_helix_preset',
+ 8081:                       arguments: JSON.stringify({
+ 8082:                         name: 'Welcome to the Jungle Intro Delay',
+ 8083:                         tempo: 123,
+ 8084:                         flows: [{
+ 8085:                           blocks: [
+ 8086:                             { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true },
+ 8087:                             { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+ 8088:                             { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+ 8089:                             { modelId: 'HD2_DelayVintageDigitalStereoV2', type: 'fx', enabled: true, params: { Time: 0.318, Feedback: 0.3, Mix: 0.35 } },
+ 8090:                           ],
+ 8091:                         }],
+ 8092:                       }),
+ 8093:                     },
+ 8094:                   }],
+ 8095:                 },
+ 8096:               }],
+ 8097:             }),
+ 8098:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8099:           )
+ 8100:         }
+ 8101:         return new Response(
+ 8102:           JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved Welcome to the Jungle Intro Delay.' } }] }),
+ 8103:           { status: 200, headers: { 'Content-Type': 'application/json' } }
+ 8104:         )
+ 8105:       }) as typeof fetch
+ 8106: 
+ 8107:       const rescued = await runChat({
+ 8108:         provider: 'local',
+ 8109:         model: 'qwen3.5-9b-mlx',
+ 8110:         apiKey: 'local-llm',
+ 8111:         localBaseUrl: 'http://127.0.0.1:1234/v1',
+ 8112:         targetVersion: '1.3.3.1',
+ 8113:         lockStructure: false,
+ 8114:         webSearchMode: 'off',
+ 8115:         systemInstruction: 'Test system prompt',
+ 8116:         messages: [{ role: 'user', content: 'i need the intro tone in welcome to the jungle with delay repetitions' }],
+ 8117:       })
+ 8118:       const lockedRetryTools = ((loopBodies[2]?.tools as Array<{ function?: { name?: string } }>) ?? []).map((t) => t.function?.name)
+ 8119:       assert(
+ 8120:         Boolean(rescued.hsp) &&
+ 8121:           loopBodies[0]?.presence_penalty === 0.4 &&
+ 8122:           loopBodies[0]?.frequency_penalty === 0.15 &&
+ 8123:           loopBodies[0]?.max_tokens === 2560 &&
+ 8124:           lockedRetryTools.length === 1 &&
+ 8125:           lockedRetryTools[0] === 'generate_helix_preset' &&
+ 8126:           loopBodies[3]?.presence_penalty === 0.35 &&
+ 8127:           !rescued.message.includes('Wait, this is not right'),
+ 8128:         `V5.6e anti-loop rescue failed: b0=${JSON.stringify({ pp: loopBodies[0]?.presence_penalty, fp: loopBodies[0]?.frequency_penalty, mt: loopBodies[0]?.max_tokens })} lockedTools=${JSON.stringify(lockedRetryTools)}`
+ 8129:       )
+ 8130:       console.log('[PASS] Local Anti-Repetition & Loop Rescue V5.6e: presence/frequency penalties, 2560 non-dense cap, & loop-to-save rescue verified')
+ 8131:     } finally {
+ 8132:       globalThis.fetch = origFetchV56e
+ 8133:     }
+ 8134:   }
+ 8135: }
+ 8136: 
+ 8137: main().catch((err) => {
+ 8138:   console.error(err)
+ 8139:   process.exit(1)
+ 8140: })
 ```
 

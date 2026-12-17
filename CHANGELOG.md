@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.53] — 2026-12-17
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/components/SettingsModal.tsx`, `lib/server/ai-tools.ts`, `lib/storage.ts`, `scripts/run-rock-suite.mjs`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.52] — 2026-12-16
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/components/SignalChainCard.tsx`, `app/globals.css`, `app/page.tsx`, `docs/preset_effect_couplings_and_recipes.md`, `lib/server/acoustic-sim-guard.ts` (+2 more).

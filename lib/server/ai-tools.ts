@@ -12692,13 +12692,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 }
 
-const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05])/i
+const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05]|3\.5)/i
 
 export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: string): string {
   const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '')
   if (provider === 'gemini') {
     if (!cleaned || RETIRED_GEMINI_MODEL_RE.test(cleaned)) {
-      return 'gemini-3.5-flash-lite'
+      return 'gemini-4-hydrogen'
     }
     return cleaned
   }
@@ -12714,7 +12714,7 @@ export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: 
 export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: string): string[] {
   const normPrimary = normalizeCloudModelForProvider(provider, primaryModel)
   const defaults: Record<AiProvider, string[]> = {
-    gemini: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.1-flash-lite'],
+    gemini: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'],
     openai: ['gpt-5-mini', 'gpt-4.1-mini', 'gpt-4.1'],
     anthropic: ['claude-sonnet-4-6', 'claude-haiku-4-5'],
     local: [],

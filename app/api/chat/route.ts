@@ -83,7 +83,7 @@ function resolveModel(provider: AiProvider, clientModel?: string): string {
   const candidate =
     trimmed ||
     (provider === 'gemini'
-      ? process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'
+      ? process.env.GEMINI_MODEL || 'gemini-4-hydrogen'
       : provider === 'anthropic'
         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
         : process.env.OPENAI_MODEL || 'gpt-5-mini')

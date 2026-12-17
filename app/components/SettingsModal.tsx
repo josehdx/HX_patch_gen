@@ -11,9 +11,10 @@ interface SettingsModalProps {
 }
 
 export const PROVIDER_MODELS: Record<AiProvider, { label: string; models: string[] }> = {
+  // [hx-gemini-models-v2]
   gemini: {
     label: 'Google Gemini',
-    models: ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.5-pro', 'gemini-3.1-flash-lite'],
+    models: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'],
   },
   anthropic: {
     label: 'Anthropic Claude',
@@ -297,7 +298,7 @@ export default function SettingsModal({
             placeholder={
               provider === 'local'
                 ? 'e.g. qwen3.5, qwen2.5-coder-14b-instruct-mlx, or llama3.1:8b'
-                : 'e.g. gemini-3.5-pro or claude-opus-4-6'
+                : 'e.g. gemini-4-hydrogen or claude-opus-4-6'
             }
             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
           />
