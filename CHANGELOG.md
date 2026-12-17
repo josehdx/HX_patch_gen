@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.54] — 2026-12-17
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/api/decode/route.ts`, `app/components/HspImportControl.tsx`, `app/components/SignalChainCard.tsx`, `docs/preset_effect_couplings_and_recipes.md`, `lib/api.ts` (+9 more).
+
 ## [1.9.53] — 2026-12-17
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/components/SettingsModal.tsx`, `lib/server/ai-tools.ts`, `lib/storage.ts`, `scripts/run-rock-suite.mjs`, `scripts/verify-helix-e2e.ts`.

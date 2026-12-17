@@ -29,6 +29,7 @@ export default function HspImportControl({
         hspString: result.hspString,
         summary: result.summary,
         document: result.document,
+        ...(result.sonicLint ? { sonicLint: result.sonicLint } : {}),
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to import .hsp file')

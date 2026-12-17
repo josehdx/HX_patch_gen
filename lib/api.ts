@@ -1,4 +1,5 @@
 import type { AiProvider, DecodedPresetSummary, HspPresetResult, Message } from './types'
+import type { SonicLintReport } from './sonic-lint-types'
 import type { HspDocument } from './server/helix-schema'
 import { getAiSettings } from './storage'
 // [hx-gp-osc-api-v5]
@@ -93,6 +94,7 @@ export async function decodeHspFile(
   document: HspDocument
   hspString: string
   filename: string
+  sonicLint?: SonicLintReport
 }> {
   const formData = new FormData()
   formData.append('file', file)
@@ -118,6 +120,7 @@ export async function decodeHspFile(
     document: data.document,
     hspString,
     filename: file.name.endsWith('.hsp') ? file.name : `${file.name}.hsp`,
+    ...(data.sonicLint ? { sonicLint: data.sonicLint as SonicLintReport } : {}),
   }
 }
 

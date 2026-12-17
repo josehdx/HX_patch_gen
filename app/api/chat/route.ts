@@ -24,6 +24,7 @@ import {
   userRequestsWdwTopology,
 } from '@/lib/server/helix-catalog'
 import { analyzePresetTopology } from '@/lib/preset-topology'
+import { lintDecodedPresetSummary } from '@/lib/server/sonic-linter'
 import {
   summarizeToolOutputForLog,
   writeChatDebugLog,
@@ -545,6 +546,12 @@ export async function POST(request: NextRequest) {
     const effectiveProvider = result.activeProvider ?? provider
     const effectiveModel = result.activeModel ?? model
 
+    if (result.hsp?.summary) {
+      result.hsp.sonicLint = lintDecodedPresetSummary(result.hsp.summary, {
+        userPrompt: rawUserPrompt,
+      })
+    }
+
     writeChatDebugLog({
       provider: effectiveProvider,
       model: effectiveModel,
@@ -575,6 +582,23 @@ export async function POST(request: NextRequest) {
               ? { topology: result.hsp.summary.topology.shortBadge }
               : {}),
             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
+            ...(result.hsp.sonicLint
+              ? {
+                  sonicLint: {
+                    score: result.hsp.sonicLint.score,
+                    grade: result.hsp.sonicLint.grade,
+                    categoryScores: result.hsp.sonicLint.categoryScores,
+                    findingsCount: result.hsp.sonicLint.findings.length,
+                    findings: result.hsp.sonicLint.findings.map((fn) => ({
+                      id: fn.id,
+                      severity: fn.severity,
+                      category: fn.category,
+                      ...(fn.blockRef ? { blockRef: fn.blockRef } : {}),
+                      message: fn.message,
+                    })),
+                  },
+                }
+              : {}),
           }
         : null,
       assistantMessage: result.message,

@@ -1,0 +1,799 @@
+// [hx-sonic-linter-v5-7e-s1]
+import type {
+  SonicLintCategory,
+  SonicLintFinding,
+  SonicLintGrade,
+  SonicLintReport,
+  SonicLintSeverity,
+} from '../sonic-lint-types'
+import {
+  classifyAmpGainTopology,
+  getModel,
+  getSafeDelayFeedbackCeiling,
+  isAgouraAmpModel,
+  isAmpBlockHighGainActive,
+  isBassAmpModel,
+  isBassCabModel,
+  isKnownMonoCollapseFxModel,
+  isOverdriveTightenerPedal,
+  isRightSlotNoCabSpecifier,
+  isStereoEffectModel,
+  normalizeRoutingModelAlias,
+  userExplicitlyRequestsDelayOscillation,
+  userExplicitlyRequestsNoCab,
+} from './helix-catalog'
+import { decodeHspString, type DecodedPresetSummary } from './hsp-decoder'
+
+export type {
+  SonicLintCategory,
+  SonicLintFinding,
+  SonicLintGrade,
+  SonicLintReport,
+  SonicLintSeverity,
+}
+
+function toNum(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+}
+
+function toNormKnob(v: unknown): number | undefined {
+  const n = toNum(v)
+  if (n === undefined) return undefined
+  if (n > 1 && n <= 10) return Number((n / 10).toFixed(4))
+  if (n > 10 && n <= 100) return Number((n / 100).toFixed(4))
+  return n
+}
+
+function scoreToGrade(score: number): SonicLintGrade {
+  if (score >= 90) return 'A'
+  if (score >= 80) return 'B'
+  if (score >= 70) return 'C'
+  if (score >= 60) return 'D'
+  return 'F'
+}
+
+export function lintDecodedPresetSummary(
+  summary: DecodedPresetSummary,
+  opts?: { userPrompt?: string }
+): SonicLintReport {
+  const userText = (opts?.userPrompt ?? '').trim()
+  const categoryScores: Record<SonicLintCategory, number> = {
+    amp_feel: 25,
+    cab_stereo: 25,
+    gain_headroom: 25,
+    playability: 25,
+  }
+  const findings: SonicLintFinding[] = []
+  let checkedBlocks = 0
+
+  const addFinding = (
+    id: string,
+    severity: SonicLintSeverity,
+    category: SonicLintCategory,
+    penalty: number,
+    message: string,
+    blockRef?: string
+  ) => {
+    findings.push({ id, severity, category, penalty, ...(blockRef ? { blockRef } : {}), message })
+    categoryScores[category] = Math.max(0, categoryScores[category] - penalty)
+  }
+
+  const allowNoCab = userExplicitlyRequestsNoCab(userText)
+  const allowHighHype =
+    /\bhype\s*(?:at|to|:|=|up|high|max|heavy|full|100%|0\.[89]|1\.0|[89]\b|10\b)/i.test(userText) ||
+    /\b(?:high|heavy|max(?:imum)?|cranked)\s+hype\b/i.test(userText)
+  const allowSpongyFeel =
+    /\b(?:spongy|loose|high\s+sag|max\s+sag|heavy\s+sag|sag\s*(?:at|to|:|=)\s*(?:0\.[6-9]|1\.0|[6-9]\b|10\b)|high\s+bias\s*x|bias\s*x\s*(?:at|to|:|=)\s*(?:0\.[7-9]|1\.0|[7-9]\b|10\b))\b/i.test(
+      userText
+    )
+  const allowHumRipple =
+    /\b(?:60\s*hz\s*hum|120\s*hz\s*ripple|power\s+supply\s+(?:hum|ripple)|vintage\s+(?:hum|ripple)|\b(?:hum|ripple)\s*(?:at|to|:|=)\s*(?:0\.[3-9]|1\.0|[3-9]\b|10\b))\b/i.test(
+      userText
+    )
+  const allowHighMaster =
+    /\b(?:crank(?:ed|ing)?\s+(?:the\s+)?master|high\s+master|max(?:ed)?\s+master|power[-\s]*tube\s+(?:saturation|clipping|distort)|chunky\s+low\s*end|master\s*(?:vol(?:ume)?)?\s*(?:at|to|:|=)\s*(?:0\.[6-9]\d*|1(?:\.0)?\b|[6-9](?:\.\d)?\b|10\b|[6-9]\d%|100%))\b/i.test(
+      userText
+    )
+  const allowPab = /\b(?:pab|preamp\s+boost)\b/i.test(userText)
+  const allowBrightFizz =
+    /\b(?:treble|presence)\s*(?:at|to|:|=)\s*(?:0\.[89]\d*|1(?:\.0)?\b|[89](?:\.\d)?\b|10\b|[89]\d%|100%)/i.test(
+      userText
+    )
+  const allowLowCutSub60 =
+    /\blow\s*cut\s*(?:at|to|:|=)?\s*(?:off|19(?:\.9)?|2\d|3\d|4\d|5\d)\b/i.test(userText)
+  const allowHighCutHigh =
+    /\bhigh\s*cut\s*(?:at|to|:|=)?\s*(?:off|20\.?1?k|20\d{3}|1[2-9]\d{3}|1[2-9]k)\b|\b(?:unfiltered|no\s+high\s*cut|full[-\s]*range\s+cab)\b/i.test(
+      userText
+    )
+  const allowIdenticalMics =
+    /\b(?:same\s+mic\s+on\s+both|identical\s+mics?|both\s+(?:slots?|cabs?)\s+(?:with|using)\s+(?:the\s+)?same\s+mic)\b/i.test(
+      userText
+    )
+  const targetsMonoPlayback =
+    /\b(?:mono\s+(?:pa|foh|front\s+of\s+house|live|sum|output|rig|monitor|speaker)|sum(?:med|ming)?\s+to\s+mono|mono[-\s]*safe|single\s+speaker)\b/i.test(
+      userText
+    )
+  const allowLongHaas = /\b(?:delay|haas)\s*(?:at|to|:|=|of)?\s*(?:2[6-9]|[3-5]\d)\s*ms\b/i.test(userText)
+  const allowSingleCabPan =
+    /\bpan(?:ned)?\b[^.\n]{0,35}\bcab\b|\bcab\b[^.\n]{0,35}\bpan(?:ned)?\b/i.test(userText)
+  const allowAcousticBodyIr =
+    /\b(?:acoustic\s+(?:body|guitar)\s+ir|body\s+resonance\s+ir|acoustic\s+ir)\b/i.test(userText)
+  const allowInputTrim =
+    /\b(?:input\s+trim|trim\s*(?:at|to|:|=|of)?\s*[+-]?\d|input\s+pad|pad\s+(?:the\s+)?input|(?:hot|weak|low[-\s]*output|active)\s+pickups?|(?:boost|cut|attenuate)\s+(?:the\s+)?input(?:\s+level)?)\b/i.test(
+      userText
+    )
+  const allowPositiveGain =
+    /\b(?:amp|cab|output|master)\s+level\s*(?:at|to|:|=)\s*\+?\d/i.test(userText)
+  const allowStackedDrives =
+    /\b(?:stack(?:ed|ing)?\s+(?:drives?|overdrives?|fuzz(?:es)?|distortions?)|wall\s+of\s+(?:fuzz|gain|sound)|doom|sludge|stoner|shoegaze\s+fuzz|double\s+fuzz|both\s+(?:drives?|pedals?)\s+(?:cranked|high|max))\b/i.test(
+      userText
+    )
+  const allowActiveWah =
+    /\b(?:cocked[-\s]*wah|fixed[-\s]*wah|parked[-\s]*wah|half[-\s]*cocked|wah\s+(?:on|engaged|enabled|active|pedal\s+at)|engage\s+(?:the\s+)?wah|with\s+(?:an?\s+)?active\s+wah|auto[-\s]*wah|touch[-\s]*wah|envelope\s+filter)\b/i.test(
+      userText
+    )
+  const allowDelayOsc = userExplicitlyRequestsDelayOscillation(userText)
+  const allowGateOn =
+    /\b(?:enable|turn\s+on|with\s+an?|use\s+an?|add\s+an?)\s+(?:input\s+)?(?:noise\s+)?gate\b|\bnoise\s*gate\s*[:=]?\s*(?:on|true|enabled)\b/i.test(
+      userText
+    )
+  const allowGateOff = /\b(?:no\s+(?:noise\s+)?gate|disable\s+(?:the\s+)?(?:noise\s+)?gate|gate\s*off)\b/i.test(
+    userText
+  )
+  const allowPolySustainOn =
+    /\b(?:start\s+with|leave|keep|turn\s+on|enable|activate|engage)\b[^.\n]{0,40}\b(?:poly\s*sustain|polysustain|freeze\s+(?:block|pedal))\b/i.test(
+      userText
+    )
+
+  const flows = Array.isArray(summary?.flows) ? summary.flows : []
+  const isWdwFamily = Boolean(summary?.topology?.isWdwFamily)
+  const presetHasAnyCab = flows.some((f) =>
+    f.blocks.some((b) => b.enabled && (b.type === 'cab' || b.slots.some((s) => s.category === 'cab')))
+  )
+  const presetHasAcousticSim = flows.some((f) =>
+    f.blocks.some((b) => b.enabled && b.slots.some((s) => /AcousGtrSim/i.test(s.modelId)))
+  )
+
+  for (const flow of flows) {
+    const fIdx = flow.flowIndex
+    const blocks = Array.isArray(flow.blocks) ? flow.blocks : []
+    const procBlocks = blocks.filter((b) => b.type !== 'input' && b.type !== 'output')
+    checkedBlocks += procBlocks.length
+
+    const flowHasAcousticSim = blocks.some(
+      (b) => b.enabled && b.slots.some((s) => /AcousGtrSim/i.test(s.modelId))
+    )
+    const flowHasBassGear = blocks.some(
+      (b) => b.enabled && b.slots.some((s) => isBassAmpModel(s.modelId) || isBassCabModel(s.modelId))
+    )
+    const activeAmps = blocks.filter(
+      (b) => b.enabled && (b.type === 'amp' || b.slots[0]?.category === 'amp')
+    )
+    const activeCabs = blocks.filter(
+      (b) => b.enabled && (b.type === 'cab' || b.slots[0]?.category === 'cab')
+    )
+    const activeDrives = blocks.filter(
+      (b) => b.enabled && b.slots[0]?.category === 'distortion'
+    )
+    const activeModernHgAmps = activeAmps.filter((b) =>
+      isAmpBlockHighGainActive(b.slots[0]?.modelId ?? '', b.slots[0]?.params)
+    )
+    const isSustainOrSwellFlow =
+      /\b(?:e[-\s]*bow|natural\s+(?:guitar\s+)?feedback|feedback\s+simulat(?:ion|or)|autoswell|auto[-\s]*swell|violin[-\s]*swell)\b/i.test(
+        userText
+      ) ||
+      blocks.some((b) =>
+        b.slots.some(
+          (s) =>
+            s.modelId === 'VIC_FeedbackSim' ||
+            s.modelId === 'VIC_DelayPolySustain' ||
+            /AutoSwell/i.test(s.modelId)
+        )
+      )
+    const hasDedicatedGateFx = blocks.some(
+      (b) => b.enabled && b.slots.some((s) => /(?:gate|horizondrive)/i.test(s.modelId))
+    )
+
+    // 1. Missing Cab on active Amp flow
+    if (activeAmps.length > 0 && !presetHasAnyCab && !presetHasAcousticSim && !allowNoCab) {
+      addFinding(
+        'amp-missing-cab',
+        'error',
+        'amp_feel',
+        15,
+        `Active amp "${activeAmps[0].slots[0]?.modelId}" has no speaker Cab or IR block in the preset.`,
+        `${fIdx}:${activeAmps[0].blockKey}`
+      )
+    }
+
+    // 2. Input & Output Block Gain-Staging + Gate Playability
+    for (const blk of blocks) {
+      const s0 = blk.slots[0]
+      if (!s0) continue
+      const ref = `${fIdx}:${blk.blockKey}`
+      const p = s0.params ?? {}
+
+      if (blk.type === 'input' && normalizeRoutingModelAlias(s0.modelId) === 'C63_InputHost') {
+        const trimVal = toNum(p.Trim)
+        if (!allowInputTrim && trimVal !== undefined && Math.abs(trimVal) > 0.05) {
+          addFinding(
+            'input-nonzero-trim',
+            'warn',
+            'gain_headroom',
+            5,
+            `Input Host Trim is ${trimVal} dB (keep 0.0 dB unless compensating hot/weak DAW input to preserve amp/pedal modeling accuracy).`,
+            ref
+          )
+        }
+        const gateOn = p.noiseGate === true
+        if (blk.path === 0) {
+          if (
+            activeModernHgAmps.length > 0 &&
+            !isSustainOrSwellFlow &&
+            !hasDedicatedGateFx &&
+            !allowGateOff &&
+            !gateOn
+          ) {
+            addFinding(
+              'highgain-missing-gate',
+              'warn',
+              'playability',
+              6,
+              `High-gain amp "${activeModernHgAmps[0].slots[0]?.modelId}" has Input Host Gate OFF and no dedicated gate block.`,
+              ref
+            )
+          } else if (
+            gateOn &&
+            !allowGateOn &&
+            (isSustainOrSwellFlow || (activeModernHgAmps.length === 0 && activeDrives.length === 0))
+          ) {
+            const thr = toNum(p.threshold) ?? -48
+            if (!(activeModernHgAmps.length > 0 && isSustainOrSwellFlow && thr <= -58)) {
+              addFinding(
+                'clean-unwanted-gate',
+                'warn',
+                'playability',
+                6,
+                `Input Host Gate is ON on a clean or swell/feedback chain and may chop natural note decay.`,
+                ref
+              )
+            }
+          }
+        }
+      }
+
+      if (blk.type === 'output' && normalizeRoutingModelAlias(s0.modelId) === 'C63_OutputHost') {
+        const outGain = toNum(p.gain) ?? 0
+        if (!allowPositiveGain && outGain > 0.05) {
+          addFinding(
+            'output-positive-gain',
+            'warn',
+            'gain_headroom',
+            5,
+            `Output Host gain is +${outGain} dB (> 0.0 dB unity); balance loudness via Amp ChVol/Level instead.`,
+            ref
+          )
+        }
+      }
+    }
+
+    // 3. Amp & Deep-Feel Hygiene
+    for (const blk of activeAmps) {
+      const s0 = blk.slots[0]
+      if (!s0) continue
+      const ref = `${fIdx}:${blk.blockKey}`
+      const p = s0.params ?? {}
+      const ampClass = classifyAmpGainTopology(s0.modelId, p)
+      const isTightModern =
+        ampClass === 'modern_high_gain' ||
+        /\b(?:tight\s+(?:modern|metal|rhythm|high[-\s]*gain)|djent|chug|palm[-\s]*mut(?:e|ed|ing))\b/i.test(
+          userText
+        )
+      const isCleanLowGain = activeModernHgAmps.length === 0 && activeDrives.length === 0
+
+      if (isAgouraAmpModel(s0.modelId)) {
+        const hype = toNormKnob(p.Hype)
+        if (!allowHighHype && hype !== undefined && hype > 0.75) {
+          addFinding(
+            'amp-agoura-extreme-hype',
+            'warn',
+            'amp_feel',
+            6,
+            `Agoura "${s0.modelId}" Hype=${Number(hype.toFixed(2))} exceeds 0.75 without an explicit high-Hype request.`,
+            ref
+          )
+        }
+      }
+      if (isTightModern && !allowSpongyFeel) {
+        const sag = toNormKnob(p.Sag)
+        const biasX = toNormKnob(p.BiasX)
+        if (sag !== undefined && sag > 0.65) {
+          addFinding(
+            'amp-tight-spongy-sag',
+            'warn',
+            'amp_feel',
+            5,
+            `Tight modern high-gain "${s0.modelId}" has spongy Sag=${Number(sag.toFixed(2))} (> 0.65).`,
+            ref
+          )
+        }
+        if (biasX !== undefined && biasX > 0.65) {
+          addFinding(
+            'amp-tight-spongy-biasx',
+            'warn',
+            'amp_feel',
+            4,
+            `Tight modern high-gain "${s0.modelId}" has high BiasX=${Number(biasX.toFixed(2))} (> 0.65).`,
+            ref
+          )
+        }
+      }
+      if ((isTightModern || isCleanLowGain) && !allowHumRipple) {
+        const maxNoise = isTightModern ? 0.35 : 0.45
+        const hum = toNormKnob(p.Hum)
+        const ripple = toNormKnob(p.Ripple)
+        if ((hum !== undefined && hum > maxNoise) || (ripple !== undefined && ripple > maxNoise)) {
+          addFinding(
+            'amp-noisy-hum-ripple',
+            'info',
+            'amp_feel',
+            4,
+            `"${s0.modelId}" has elevated Hum/Ripple (${hum ?? 0}/${ripple ?? 0}) on a clean or tight modern preset.`,
+            ref
+          )
+        }
+      }
+
+      const masterVal = toNormKnob(p.Master ?? p.MasterVol ?? p.ODMaster)
+      const omegaLowVol = /OmegaGrano/i.test(s0.modelId) && (toNormKnob(p.Volume) ?? 1) <= 0.45
+      if (!allowHighMaster && !omegaLowVol && masterVal !== undefined) {
+        if (ampClass === 'cascaded_boutique' && masterVal > 0.58) {
+          addFinding(
+            'amp-gsg-master-high',
+            'warn',
+            'amp_feel',
+            6,
+            `Grammatico GSG100 Master=${Number(masterVal.toFixed(2))} (> 0.58) risks harsh 100W power-amp clipping.`,
+            ref
+          )
+        } else if (ampClass === 'modern_high_gain' && masterVal > 0.65) {
+          addFinding(
+            'amp-modern-master-high',
+            'warn',
+            'amp_feel',
+            5,
+            `Preamp-driven high-gain "${s0.modelId}" Master=${Number(masterVal.toFixed(2))} (> 0.65) can cause flubby power-tube sag.`,
+            ref
+          )
+        }
+      }
+
+      if (
+        ampClass === 'cascaded_boutique' &&
+        !allowPab &&
+        (p.PAB === true || p.PAB === 1) &&
+        (p.Bass !== undefined || p.Mid !== undefined)
+      ) {
+        addFinding(
+          'amp-gsg-pab-tonestack',
+          'warn',
+          'amp_feel',
+          4,
+          `GSG100 PAB is ON while Bass/Mid tone-stack knobs are configured (PAB bypasses Bass/Mid/Treble).`,
+          ref
+        )
+      }
+
+      const treb = toNormKnob(p.Treble)
+      const pres = toNormKnob(p.Presence)
+      if (!allowBrightFizz && treb !== undefined && pres !== undefined && treb > 0.8 && pres > 0.8) {
+        addFinding(
+          'amp-treble-presence-fizz',
+          'warn',
+          'amp_feel',
+          5,
+          `"${s0.modelId}" has simultaneous extreme Treble (${Number(treb.toFixed(2))}) and Presence (${Number(pres.toFixed(2))}).`,
+          ref
+        )
+      }
+    }
+
+    // 4. Cab, Cab IR & Stereo/Phase Hygiene
+    for (const blk of activeCabs) {
+      const ref = `${fIdx}:${blk.blockKey}`
+      const s0 = blk.slots[0]
+      const s1 = blk.slots[1]
+      if (!s0) continue
+      const hasSecondRealSlot = Boolean(s1 && !isRightSlotNoCabSpecifier(s1.modelId))
+
+      for (const [sIdx, slot] of blk.slots.entries()) {
+        if (sIdx === 1 && isRightSlotNoCabSpecifier(slot.modelId)) continue
+        const p = slot.params ?? {}
+        if (slot.modelId.startsWith('HD2_CabMicIr_')) {
+          const isBassCab = isBassCabModel(slot.modelId)
+          const lc = toNum(p.LowCut)
+          const hc = toNum(p.HighCut)
+          if (isBassCab) {
+            if (lc !== undefined && lc > 60) {
+              addFinding(
+                'cab-bass-excessive-lowcut',
+                'warn',
+                'cab_stereo',
+                6,
+                `Bass cab "${slot.modelId}" LowCut=${Math.round(lc)} Hz strips sub-bass fundamental (keep <= 45 Hz).`,
+                ref
+              )
+            }
+          } else if (!flowHasBassGear) {
+            if (!allowLowCutSub60 && lc !== undefined && lc < 60) {
+              addFinding(
+                'cab-electric-missing-lowcut',
+                'warn',
+                'cab_stereo',
+                5,
+                `Electric guitar cab "${slot.modelId}" LowCut=${Math.round(lc)} Hz (< 60 Hz) leaves low-end rumble.`,
+                ref
+              )
+            }
+            if (!allowHighCutHigh && hc !== undefined && hc > 12000) {
+              addFinding(
+                'cab-electric-missing-highcut',
+                'warn',
+                'cab_stereo',
+                5,
+                `Electric guitar cab "${slot.modelId}" HighCut=${Math.round(hc)} Hz (> 12 kHz) leaves upper-end digital fizz.`,
+                ref
+              )
+            }
+          }
+        } else if (
+          slot.modelId === 'HX2_ImpulseResponseWithPan' &&
+          !allowAcousticBodyIr &&
+          !flowHasAcousticSim
+        ) {
+          const irMix = toNormKnob(p.Mix)
+          if (irMix !== undefined && irMix < 0.99) {
+            addFinding(
+              'cab-ir-dry-bleed',
+              'error',
+              'cab_stereo',
+              8,
+              `Electric Cab IR "HX2_ImpulseResponseWithPan" Mix=${Number(irMix.toFixed(2))} (< 1.0) leaks raw un-cabbed amp buzz.`,
+              ref
+            )
+          }
+        }
+      }
+
+      if (!hasSecondRealSlot && s0.modelId.startsWith('HD2_CabMicIr_')) {
+        const d0 = toNum(s0.params?.Delay) ?? 0
+        if (d0 > 0) {
+          addFinding(
+            'cab-single-positive-haas',
+            'warn',
+            'cab_stereo',
+            6,
+            `Single-slot cab "${s0.modelId}" has positive Haas Delay (${Math.round(d0 * 1000)} ms).`,
+            ref
+          )
+        }
+        const pan0 = toNum(s0.params?.Pan)
+        if (!allowSingleCabPan && !isWdwFamily && activeCabs.length === 1 && pan0 !== undefined && Math.abs(pan0 - 0.5) > 0.05) {
+          addFinding(
+            'cab-single-noncenter-pan',
+            'warn',
+            'cab_stereo',
+            4,
+            `Single-slot cab "${s0.modelId}" Pan=${Number(pan0.toFixed(2))} is off-center.`,
+            ref
+          )
+        }
+      } else if (hasSecondRealSlot && s1) {
+        const d0 = toNum(s0.params?.Delay) ?? 0
+        const d1 = toNum(s1.params?.Delay) ?? 0
+        if (targetsMonoPlayback && (d0 > 0.005 || d1 > 0.005)) {
+          addFinding(
+            'cab-dual-mono-haas',
+            'warn',
+            'cab_stereo',
+            6,
+            `Dual Cab "${s0.modelId}" uses Haas delay (${Math.round(Math.max(d0, d1) * 1000)} ms) on a mono PA/FOH prompt (risks comb filtering).`,
+            ref
+          )
+        } else if (!allowLongHaas && (d0 > 0.025 || d1 > 0.025)) {
+          addFinding(
+            'cab-dual-excessive-haas',
+            'warn',
+            'cab_stereo',
+            5,
+            `Dual Cab "${s0.modelId}" Haas delay (${Math.round(Math.max(d0, d1) * 1000)} ms) exceeds 25 ms slapback threshold.`,
+            ref
+          )
+        }
+
+        if (
+          !allowIdenticalMics &&
+          s0.modelId === s1.modelId &&
+          s0.modelId.startsWith('HD2_CabMicIr_')
+        ) {
+          const m0 = s0.params?.Mic
+          const m1 = s1.params?.Mic
+          const sameMic = m0 !== undefined && m1 !== undefined && String(m0) === String(m1)
+          const a0 = toNum(s0.params?.Angle) ?? 0
+          const a1 = toNum(s1.params?.Angle) ?? 0
+          const dist0 = toNum(s0.params?.Distance) ?? 2
+          const dist1 = toNum(s1.params?.Distance) ?? 2
+          const pos0 = toNum(s0.params?.Position) ?? 0.25
+          const pos1 = toNum(s1.params?.Position) ?? 0.25
+          if (sameMic && a0 === a1 && Math.abs(dist0 - dist1) < 0.5 && Math.abs(pos0 - pos1) < 0.15) {
+            addFinding(
+              'cab-dual-identical-mics',
+              'warn',
+              'cab_stereo',
+              5,
+              `Dual Cab "${s0.modelId}" duplicates identical Mic/Angle/Distance/Position on both slots.`,
+              ref
+            )
+          }
+        }
+      }
+    }
+
+    // 5. Stereo-to-Mono Collapse Check per Path (Path A and Path B separately)
+    for (const pathNum of [0, 1] as const) {
+      let pathIsStereo = false
+      const laneBlocks = procBlocks
+        .filter((b) => b.path === pathNum && b.enabled)
+        .sort((a, b) => a.position - b.position)
+      for (const blk of laneBlocks) {
+        if (blk.type === 'split' || blk.type === 'join') continue
+        const s0 = blk.slots[0]
+        if (!s0) continue
+        const isDualCab = blk.type === 'cab' && blk.slots.length >= 2 && !isRightSlotNoCabSpecifier(blk.slots[1]?.modelId ?? '')
+        if (isDualCab || isStereoEffectModel(s0.modelId)) {
+          pathIsStereo = true
+        } else if (
+          pathIsStereo &&
+          (blk.type === 'amp' || isKnownMonoCollapseFxModel(s0.modelId))
+        ) {
+          addFinding(
+            'stereo-mono-collapse',
+            'error',
+            'cab_stereo',
+            10,
+            `Mono block "${s0.modelId}" at Path ${fIdx + 1}${pathNum === 0 ? 'A' : 'B'} pos ${blk.position} collapses upstream stereo imaging to mono.`,
+            `${fIdx}:${blk.blockKey}`
+          )
+          pathIsStereo = false
+        }
+      }
+    }
+
+    // 6. Parallel Path B Wet Mix=1.0 Check
+    const hasPathB = procBlocks.some((b) => b.path === 1 && b.enabled)
+    if (hasPathB && !isWdwFamily) {
+      const pathBTimeFx = procBlocks.filter(
+        (b) =>
+          b.path === 1 &&
+          b.enabled &&
+          (b.slots[0]?.category === 'delay' || b.slots[0]?.category === 'reverb') &&
+          b.slots[0]?.modelId !== 'VIC_DelayPolySustain'
+      )
+      for (const wb of pathBTimeFx) {
+        const mixVal = toNormKnob(wb.slots[0]?.params?.Mix)
+        if (mixVal !== undefined && mixVal < 0.99) {
+          addFinding(
+            'parallel-wet-dry-bleed',
+            'warn',
+            'cab_stereo',
+            6,
+            `Parallel Path B "${wb.slots[0]?.modelId}" Mix=${Number(mixVal.toFixed(2))} (< 1.0) doubles dry signal against Path A.`,
+            `${fIdx}:${wb.blockKey}`
+          )
+        }
+      }
+    }
+
+    // 7. Multi-Drive Stacking, High-Gain OD Tightener, Merge Level & Cumulative Signed-dB Headroom
+    const firstAmpIdx = procBlocks.findIndex(
+      (b) => b.enabled && (b.type === 'amp' || b.slots[0]?.category === 'amp')
+    )
+    const preAmpDrives = (firstAmpIdx >= 0 ? procBlocks.slice(0, firstAmpIdx) : procBlocks).filter(
+      (b) => b.enabled && b.path === 0 && b.slots[0]?.category === 'distortion'
+    )
+    if (!allowStackedDrives && preAmpDrives.length >= 2) {
+      const hotDrives = preAmpDrives.filter((d) => {
+        const dp = d.slots[0]?.params ?? {}
+        for (const k of ['Gain', 'Drive', 'Distortion', 'Sustain', 'Fuzz']) {
+          const n = toNormKnob(dp[k])
+          if (n !== undefined && n > 0.45) return true
+        }
+        return false
+      })
+      if (hotDrives.length >= 2) {
+        addFinding(
+          'multidrive-hot-stack',
+          'warn',
+          'gain_headroom',
+          6,
+          `Multiple pre-amp distortion pedals ("${hotDrives[0].slots[0]?.modelId}" + "${hotDrives[1].slots[0]?.modelId}") are both dialed > 0.45 gain.`,
+          `${fIdx}:${hotDrives[0].blockKey}`
+        )
+      }
+    }
+    if (firstAmpIdx > 0 && activeModernHgAmps.length > 0 && !allowStackedDrives) {
+      for (const od of preAmpDrives) {
+        const mid = od.slots[0]?.modelId ?? ''
+        if (!isOverdriveTightenerPedal(mid)) continue
+        const odG = toNormKnob(od.slots[0]?.params?.Gain ?? od.slots[0]?.params?.Drive)
+        if (odG !== undefined && odG > 0.38) {
+          addFinding(
+            'highgain-od-not-tightener',
+            'warn',
+            'gain_headroom',
+            5,
+            `Pre-amp overdrive "${mid}" Gain=${Number(odG.toFixed(2))} (> 0.38) before high-gain amp may add mud instead of tightening.`,
+            `${fIdx}:${od.blockKey}`
+          )
+        }
+      }
+    }
+
+    if (!allowPositiveGain && !isWdwFamily) {
+      const outA = blocks.find((b) => b.type === 'output' && b.path === 0)
+      let netDb = toNum(outA?.slots[0]?.params?.gain) ?? 0
+      const signedCats = new Set(['amp', 'cab', 'eq', 'dynamics', 'modulation', 'delay', 'reverb', 'join', 'routing'])
+      for (const blk of procBlocks) {
+        if (!blk.enabled || blk.path === 1) continue
+        const s0 = blk.slots[0]
+        if (!s0) continue
+        const normId = normalizeRoutingModelAlias(s0.modelId)
+        if (blk.type === 'join' || normId === 'P35_AppDSPJoin') {
+          const mLvl = toNum(s0.params?.Level) ?? 0
+          const aLvl = toNum(s0.params?.['A Level']) ?? 0
+          const bLvl = toNum(s0.params?.['B Level']) ?? 0
+          if (mLvl > 0.05 && aLvl >= -1 && bLvl >= -1) {
+            addFinding(
+              'merge-positive-level',
+              'warn',
+              'gain_headroom',
+              5,
+              `Merge block Level is +${mLvl} dB while parallel A/B branches are near 0 dB (parallel summing already raises output).`,
+              `${fIdx}:${blk.blockKey}`
+            )
+          }
+          netDb += mLvl
+          continue
+        }
+        if (!signedCats.has(s0.category)) continue
+        const mEntry = getModel(s0.modelId)
+        const lvlMin = mEntry?.params?.Level?.min ?? mEntry?.params?.Level?.observedMin
+        const lv = toNum(s0.params?.Level)
+        if (lv !== undefined && typeof lvlMin === 'number' && lvlMin < 0) {
+          netDb += lv
+        }
+      }
+      if (netDb > 4.0) {
+        addFinding(
+          'chain-excessive-db-boost',
+          'warn',
+          'gain_headroom',
+          8,
+          `Path ${fIdx + 1}A cumulative signed-dB boosts total +${Number(netDb.toFixed(1))} dB (risk of DAW output clipping).`
+        )
+      } else if (netDb < -12.0) {
+        addFinding(
+          'chain-very-quiet',
+          'info',
+          'gain_headroom',
+          6,
+          `Path ${fIdx + 1}A cumulative signed-dB trims total ${Number(netDb.toFixed(1))} dB (preset may sound unusually quiet).`
+        )
+      }
+    }
+
+    // 8. Playability & Safety Hygiene (Wah, PolySustain, Delay Feedback, Reverse Delay Time=0, Trails)
+    for (const blk of procBlocks) {
+      const s0 = blk.slots[0]
+      if (!s0) continue
+      const ref = `${fIdx}:${blk.blockKey}`
+      const p = s0.params ?? {}
+
+      const isPedalWah =
+        (s0.category === 'wah' || /^(?:HD2|HX2)_Wah/i.test(s0.modelId)) &&
+        !/auto|env|touch|murf|filter/i.test(s0.modelId)
+      if (isPedalWah && blk.enabled && !allowActiveWah) {
+        addFinding(
+          'wah-active-default',
+          'warn',
+          'playability',
+          5,
+          `Wah "${s0.modelId}" is ON by default without a cocked/active wah request.`,
+          ref
+        )
+      }
+
+      if (s0.modelId === 'VIC_DelayPolySustain' && blk.enabled && !allowPolySustainOn) {
+        addFinding(
+          'polysustain-on-default',
+          'info',
+          'playability',
+          4,
+          `Poly Sustain is ON by default (typically loaded bypassed so you can strike a note/chord before engaging freeze).`,
+          ref
+        )
+      }
+
+      if (blk.enabled && s0.category === 'delay') {
+        if (/DL4Reverse|Legacy.*Reverse/i.test(s0.modelId)) {
+          const tVal = toNum(p.Time)
+          if (tVal !== undefined && tVal <= 0) {
+            addFinding(
+              'delay-reverse-zero-time',
+              'error',
+              'playability',
+              10,
+              `Legacy Reverse Delay "${s0.modelId}" has Time=0.0 ms (can mute audio).`,
+              ref
+            )
+          }
+        }
+        if (!allowDelayOsc) {
+          const ceil = getSafeDelayFeedbackCeiling(s0.modelId)
+          for (const fbKey of ['Feedback', 'FeedbackA', 'FeedbackB', 'LFeedback', 'RFeedback']) {
+            const fb = toNormKnob(p[fbKey])
+            if (fb !== undefined && fb > ceil + 0.02) {
+              addFinding(
+                'delay-runaway-feedback',
+                'error',
+                'playability',
+                10,
+                `Delay "${s0.modelId}" ${fbKey}=${Number(fb.toFixed(2))} exceeds safe non-oscillating ceiling (${ceil}).`,
+                ref
+              )
+              break
+            }
+          }
+        }
+      }
+
+      if (
+        blk.enabled &&
+        (s0.category === 'delay' || s0.category === 'reverb') &&
+        blk.trails === false
+      ) {
+        addFinding(
+          'time-fx-trails-off',
+          'info',
+          'playability',
+          3,
+          `Active time effect "${s0.modelId}" has Trails=Off (tails cut abruptly when bypassed).`,
+          ref
+        )
+      }
+    }
+  }
+
+  const totalScore =
+    categoryScores.amp_feel +
+    categoryScores.cab_stereo +
+    categoryScores.gain_headroom +
+    categoryScores.playability
+
+  return {
+    score: totalScore,
+    grade: scoreToGrade(totalScore),
+    categoryScores,
+    findings,
+    checkedBlocks,
+  }
+}
+
+export function lintHspString(
+  hspString: string,
+  opts?: { userPrompt?: string }
+): SonicLintReport | null {
+  const decoded = decodeHspString(hspString)
+  if (!decoded.ok || !decoded.summary) return null
+  return lintDecodedPresetSummary(decoded.summary, opts)
+}

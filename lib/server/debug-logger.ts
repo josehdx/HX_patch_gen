@@ -39,6 +39,13 @@ export interface ChatDebugLogPayload {
     tempo: number
     topology?: string
     blockCount: number
+    sonicLint?: {
+      score: number
+      grade: string
+      categoryScores: Record<string, number>
+      findingsCount: number
+      findings: Array<{ id: string; severity: string; category: string; blockRef?: string; message: string }>
+    }
   } | null
   assistantMessage?: string
   sourcesCount?: number

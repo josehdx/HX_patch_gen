@@ -784,6 +784,16 @@ export function isAmpCloneModelId(rawModelId: string): boolean {
   return /clone/i.test(rawModelId)
 }
 
+// [hx-agoura-deep-feel-v5-7a]
+/**
+ * Returns true for Line 6 Agoura™ amp models (which expose deep-feel controls such as
+ * Hype, Sag, Hum, Ripple, Bias, BiasX, ZPrePost, and baked-in multi-channel switching).
+ */
+export function isAgouraAmpModel(rawModelId: string): boolean {
+  if (!rawModelId) return false
+  return /^Agoura_Amp/i.test(rawModelId.trim())
+}
+
 export function resolveChannelSiblingModel(
   modelId: string,
   desired: 'mono' | 'stereo',
@@ -906,6 +916,64 @@ export function isBassCabModel(modelId: string): boolean {
   )
 }
 
+// [hx-cab-cut-complementary-mic-v5-7b]
+/**
+ * Picks a verified complementary Mic option index for Dual-Cab slot[1] based on slot[0]'s mic
+ * and whether the cabinet is a Guitar Cab (12 mics including 121/160/4038/84 Ribbons) or a
+ * Bass Cab (12 mics including 421/52/112/D6 Dynamics & 4038 Ribbon, no 121 Ribbon).
+ */
+export function resolveComplementaryCabMicIndex(
+  cabModelId: string,
+  primaryMicVal?: unknown
+): { index: number; label: string } | undefined {
+  const entry = getModel(cabModelId)
+  const micSchema = entry?.params?.Mic
+  const options = micSchema?.options
+  if (!entry || !micSchema || !Array.isArray(options) || options.length < 2) {
+    return undefined
+  }
+  const base =
+    typeof micSchema.min === 'number' && Number.isFinite(micSchema.min)
+      ? Math.round(micSchema.min)
+      : 0
+
+  let primaryIdx = 0
+  if (typeof primaryMicVal === 'number' && Number.isFinite(primaryMicVal)) {
+    const rel = Math.round(primaryMicVal) - base
+    if (rel >= 0 && rel < options.length) primaryIdx = rel
+  } else if (typeof primaryMicVal === 'string' && primaryMicVal.trim()) {
+    const resolved = resolveSemanticOptionValue('Mic', micSchema, primaryMicVal, entry)
+    if (typeof resolved === 'number' && Number.isFinite(resolved)) {
+      const rel = Math.round(resolved) - base
+      if (rel >= 0 && rel < options.length) primaryIdx = rel
+    }
+  } else if (typeof micSchema.sampleValue === 'number' && Number.isFinite(micSchema.sampleValue)) {
+    const rel = Math.round(micSchema.sampleValue) - base
+    if (rel >= 0 && rel < options.length) primaryIdx = rel
+  }
+
+  const primaryLabel = options[primaryIdx] ?? ''
+  const primaryIsDynamic = /dynamic/i.test(primaryLabel)
+  const isBass = isBassCabModel(cabModelId)
+
+  const preferredMatchers: RegExp[] = isBass
+    ? primaryIsDynamic
+      ? [/^4038\b/i, /^47\b/i, /^67\b/i, /^414\b/i, /ribbon/i, /cond/i]
+      : [/^421\b/i, /^112\b/i, /^52\b/i, /^d6\b/i, /^57\b/i, /dynamic/i]
+    : primaryIsDynamic
+      ? [/^121\b/i, /^160\b/i, /^4038\b/i, /^84\b/i, /^414\b/i, /ribbon/i, /cond/i]
+      : [/^57\b/i, /^421\b/i, /^906\b/i, /^7\b/i, /dynamic/i]
+
+  for (const re of preferredMatchers) {
+    const hit = options.findIndex((opt, i) => i !== primaryIdx && re.test(opt))
+    if (hit >= 0) {
+      return { index: base + hit, label: options[hit] }
+    }
+  }
+  const fallbackIdx = primaryIdx === 0 ? 1 : 0
+  return { index: base + fallbackIdx, label: options[fallbackIdx] }
+}
+
 /**
  * Stage 3B: Classifies whether a user prompt targets a dedicated bass guitar rig, an electric/acoustic
  * guitar rig, or a multi-instrument / neutral rig.
@@ -993,7 +1061,7 @@ export function isUnsupportedHardwareLoopOrLooperModel(
  */
 export function isModernHighGainAmpModel(modelId: string): boolean {
   if (!modelId) return false
-  return /^(?:Agoura_Amp(?:EVPanama(?:Red|Blue)|RevvCh(?:4Red|3Purple)|GermanXtraRed|OmegaGrano|Line6Prosecutor|Solid100|Cali2CPlus)|HD2_Amp(?:ANGLMeteor|ArchetypeLead|CaliIVLead|CaliRectifire|DasBenzin(?:Lead|Mega)|EVPanama(?:Red|Blue)|GermanUbersonic|GermanXtraRed|Line6(?:Badonk|Doom|Epic|Fatality|Oblivion)|PVPanama|PVVitriol(?:Crunch|Lead)|PlacaterDirty|RevvGen(?:Purple|Red)|SoloLeadOD))$/i.test(
+  return /^(?:Agoura_Amp(?:EVPanama(?:Red|Blue)|RevvCh(?:4Red|3Purple)|GermanXtraRed|OmegaGrano|Solid100|Cali2CPlus)|HD2_Amp(?:ANGLMeteor|ArchetypeLead|CaliIVLead|CaliRectifire|DasBenzin(?:Lead|Mega)|EVPanama(?:Red|Blue)|GermanUbersonic|GermanXtraRed|Line6(?:Badonk|Doom|Epic|Fatality|Oblivion)|PVPanama|PVVitriol(?:Crunch|Lead)|PlacaterDirty|RevvGen(?:Purple|Red)|SoloLeadOD))$/i.test(
     modelId.trim()
   )
 }
@@ -1002,9 +1070,104 @@ export function isModernHighGainAmpModel(modelId: string): boolean {
  * Stage 4B: True for classic pre-amp overdrive / boost tightener pedals (TS808, SD-1, Plumes,
  * Horizon Precision Drive, Klon/Minotaur, Timmy, Prince of Tone, EP Boost, OD-250).
  */
+// [hx-gain-staging-v5-7c-s1]
+export type AmpGainTopologyClass =
+  | 'vintage_power_sag'
+  | 'modern_high_gain'
+  | 'cascaded_boutique'
+  | 'clean_headroom_master'
+
+function resolveAmpChannelLabel(
+  modelId: string,
+  params?: Record<string, unknown>
+): string | undefined {
+  if (!params || typeof params !== 'object') return undefined
+  const rawCh = params.Channel ?? params.channel
+  if (rawCh === undefined || rawCh === null) return undefined
+  if (typeof rawCh === 'string' && rawCh.trim()) {
+    const trimmed = rawCh.trim()
+    const asNum = Number(trimmed)
+    if (!Number.isFinite(asNum)) return trimmed
+  }
+  const entry = getModel(modelId)
+  const chSchema = entry?.params?.Channel
+  if (chSchema && Array.isArray(chSchema.options) && chSchema.options.length > 0) {
+    const base =
+      typeof chSchema.min === 'number' && Number.isFinite(chSchema.min)
+        ? Math.round(chSchema.min)
+        : 0
+    const idx = Math.round(Number(rawCh)) - base
+    if (idx >= 0 && idx < chSchema.options.length) {
+      return chSchema.options[idx]
+    }
+  }
+  return typeof rawCh === 'string' ? rawCh : undefined
+}
+
+/**
+ * Classifies an amp block into 4 gain-staging families while respecting baked-in multi-channel
+ * Agoura `Channel` selection (e.g., Normal/Clean vs. Overdrive/Lead/Red):
+ * - `cascaded_boutique`: Grammatico GSG100 (100W preamp-driven D-style with 4 serial stages; keep Master moderate)
+ * - `modern_high_gain`: Preamp-driven modern high-gain heads (keep Master controlled; ChVol/Level sets loudness)
+ * - `clean_headroom_master`: High-headroom clean guitar & bass amps
+ * - `vintage_power_sag`: Non-master / power-tube driven vintage & boutique crunch amps (Plexi, SL100, Matchstick 30, Prosecutor, Tweed, AC30)
+ */
+export function classifyAmpGainTopology(
+  modelId: string,
+  params?: Record<string, unknown>
+): AmpGainTopologyClass {
+  const id = (modelId ?? '').trim()
+  if (!id) return 'vintage_power_sag'
+  if (/^HD2_(?:Amp|Preamp)GSG100$/i.test(id)) {
+    return 'cascaded_boutique'
+  }
+
+  const chLabel = resolveAmpChannelLabel(id, params)
+  if (chLabel) {
+    const isCleanCh =
+      /\b(?:clean|normal|nrm|green|jazz|rhythm\s*clean|ch\s*1)\b/i.test(chLabel) &&
+      !/\b(?:lead|red|purple|blue|overdrive|od|dirty|hi[-\s]*gain|modern|crunch|jumped|bright)\b/i.test(
+        chLabel
+      )
+    const isHighGainCh =
+      /\b(?:lead|red|purple|blue|overdrive|od|dirty|hi[-\s]*gain|modern|extreme|ultra)\b/i.test(
+        chLabel
+      )
+    if (isCleanCh) {
+      return /(?:BritPlexi|Brit2203|BritSL100|BritJ45|Tweed|Essex|A30|Matchstick)/i.test(id)
+        ? 'vintage_power_sag'
+        : 'clean_headroom_master'
+    }
+    if (isHighGainCh && isAgouraAmpModel(id)) {
+      return 'modern_high_gain'
+    }
+  }
+
+  if (isModernHighGainAmpModel(id)) {
+    return 'modern_high_gain'
+  }
+  if (
+    isBassAmpModel(id) ||
+    /(?:JazzRivet|USDouble|USTwin|USPrincess|USDeluxe|ArchetypeClean|CaliTexasCh1|MatchstickCh1|MailOrderTwin)/i.test(
+      id
+    )
+  ) {
+    return 'clean_headroom_master'
+  }
+  return 'vintage_power_sag'
+}
+
+export function isAmpBlockHighGainActive(
+  modelId: string,
+  params?: Record<string, unknown>
+): boolean {
+  return classifyAmpGainTopology(modelId, params) === 'modern_high_gain'
+}
+
 export function isOverdriveTightenerPedal(modelId: string): boolean {
   if (!modelId) return false
-  return /^(?:HD2_Dist(?:Scream808|StuporOD|HorizonDrive|Pillars|Minotaur|Teemah|HeirApparent|KinkyBoost|TopSecretOD)(?:Mono|Stereo)?|HD2_DM4Screamer)$/i.test(
+// [hx-v14-fx-and-e2e-v5-7c-s2]
+  return /^(?:HD2_Dist(?:Scream808|StuporOD|HorizonDrive|Pillars|Minotaur|Teemah|HeirApparent|KinkyBoost|TopSecretOD|RockBoxBoost|VitalBoost)(?:Mono|Stereo)?|HD2_DM4Screamer)$/i.test(
     modelId.trim()
   )
 }
@@ -1173,7 +1336,10 @@ export function listModelsByCategory(
 }
 
 const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
-  [['dumble', 'overdrive special', 'ods', 'two-rock', 'two rock'], ['litigator', 'grammatico', 'gsg']],
+  [['dumble', 'overdrive special', 'ods', 'two-rock', 'two rock'], ['litigator', 'prosecutor', 'grammatico', 'gsg']],
+  [['matchless', 'dc30', 'dc-30', 'matchstick'], ['matchstick']],
+  [['orange', 'rockerverb', 'mandarin rock'], ['mandarin']],
+  [['granophyre', 'omega ampworks'], ['omegagrano']],
   [['mesa', 'boogie', 'mark iv', 'mark', 'rectifier', 'flux'], ['cali', 'rectifire', 'caliiv', 'calitexas']],
   [
     ['fender', 'vibroverb', 'vibra', 'twin', 'deluxe', 'princeton', 'super reverb', 'bassman', 'blues'],
@@ -1283,6 +1449,11 @@ const GEAR_SYNONYM_MAP: Array<[string[], string[]]> = [
   [['arion', 'sch-1', 'sch-z'], ['plasti']],
   [['vb-2', 'boss vibrato'], ['bubble']],
   [['uni-vibe', 'univibe', 'shin-ei'], ['ubiquitous']],
+  [['mercator', 'cartographer pedal'], ['mercator']],
+  [['box of rock', 'rock box', 'z.vex box'], ['rockbox']],
+  [['portabox', 'portastudio', 'jhs 424', 'tascam 424', '424 gain'], ['portabox', '424']],
+  [['essex vibe', 'ac30 vibrato', 'ac-30 vibrato', 'vib-trem'], ['essexvibe']],
+  [['dimension w', 'dc-2w', 'dc2w', 'waza chorus', 'dimension c', 'dimension d', 'sdd-320'], ['dimensionw', 'dimension']],
   [['phase 90', 'mxr phase', 'script phase'], ['scriptmod', 'deluxephaser']],
   [['small stone', 'ehx phaser'], ['pebble']],
   [['electric mistress', 'deluxe mistress'], ['courtesan']],
@@ -1324,6 +1495,11 @@ const NORMALIZED_AMP_KNOB_NAMES = new Set([
   'leadmaster',
   'oddrive',
   'odlevel',
+  'odmaster',
+  'attenuator',
+  'depth',
+  'ch1drive',
+  'ch2drive',
   'chvol',
   'ch vol',
   'master',
@@ -1336,6 +1512,9 @@ const NORMALIZED_AMP_KNOB_NAMES = new Set([
   'biasx',
   'hum',
   'hype',
+  'sag',
+  'ripple',
+  'zprepost',
   'pregain',
   'postgain',
 ])
@@ -1352,8 +1531,17 @@ const DISCRETE_BINARY_SELECTOR_NAMES = new Set([
   'bright',
   'channel',
   'clipping',
+  'bright1',
+  'bright2',
+  'brightcap',
+  'ch2tone',
   'deck2pol',
+  'era',
   'fuzztype',
+  'nfb',
+  'stages',
+  'version',
+  'voice',
   'irdata',
   'jack',
   'leadbright',
@@ -1364,7 +1552,6 @@ const DISCRETE_BINARY_SELECTOR_NAMES = new Set([
   'shapevoice2',
   'shapevoice3',
   'smart',
-  'zprepost',
 ])
 
 const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
@@ -1408,6 +1595,10 @@ const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'ch2drive',
   'oddrive',
   'odlevel',
+  'odmaster',
+  'attenuator',
+  'gain1',
+  'gain2',
   'mastervol',
   'volume',
   'volume1',
@@ -1417,6 +1608,7 @@ const CONTINUOUS_NUMERIC_PARAM_NAMES = new Set([
   'bias',
   'biasx',
   'hype',
+  'zprepost',
   'body',
   'top',
   'shimmer',
@@ -1685,7 +1877,9 @@ export function getSafeDefaultParamValue(
 
   if (
     isAmp &&
-    (lowerParam === 'chvol' || lowerParam === 'ch vol') &&
+    (lowerParam === 'chvol' ||
+      lowerParam === 'ch vol' ||
+      (lowerParam === 'level' && isNormalizedZeroToOne)) &&
     (num === undefined || num === 0)
   ) {
     num = 0.7
@@ -2109,9 +2303,14 @@ export function resolveSemanticOptionValue(
     // "SM7B" -> "7 Dynamic", "R121" -> "121 Ribbon", "E906" -> "906 Dynamic", "C414" -> "414 Cond",
     // "U47" -> "47 Cond FET", "U67" -> "67 Cond") against each option's leading model code.
     const strippedMicCode = target
-      .replace(/^(?:shure|sennheiser|royer|neumann|akg|beyerdynamic|audix|coles|electrovoice|ev)/, '')
-      .replace(/^(?:sm|md|km|re|at|beta|b|e|r|m|c|u)/, '')
-      .replace(/(?:b|ii|fet|xl|xls|buls)$/, '')
+      .replace(/[-+]/g, '')
+      .replace(
+        /^(?:shure|sennheiser|royer|neumann|akg|beyerdynamic|audix|coles|heilsound|heil|aea|electrovoice|ev)/,
+        ''
+      )
+      .replace(/^(?:sm|md|km|re|at|pr|beta|b|e|r|m|c|u)/, '')
+      .replace(/^d(?=\d{2,})/, '')
+      .replace(/(?:tg|tlii|buls|xls|fet|xl|ii|a|b|u)$/, '')
     if (strippedMicCode) {
       const codeHits: number[] = []
       for (let idx = 0; idx < schema.options.length; idx++) {
@@ -2548,6 +2747,11 @@ export function reconcileTimeEffectParams(
       ['OD Gain', 'ODGain'],
       ['OD Tone', 'ODTone'],
       ['OD Level', 'ODLevel'],
+      ['Drive 2', 'Drive2'],
+      ['Bright 1', 'Bright1'],
+      ['Bright 2', 'Bright2'],
+      ['Gain 1', 'Gain1'],
+      ['Gain 2', 'Gain2'],
     ]
     for (const [fromKey, toKey] of distAliases) {
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
@@ -2589,6 +2793,7 @@ export function reconcileTimeEffectParams(
   if (model.type === 'amp' || model.category === 'amp') {
     const ampAliases: Array<[string, string]> = [
       ['Gain', 'Drive'],
+      ['Drive', 'Gain'],
       ['MasterVol', 'Master'],
       ['Master', 'MasterVol'],
       ['ChannelVol', 'ChVol'],
@@ -2599,13 +2804,42 @@ export function reconcileTimeEffectParams(
       ['OD Switch', 'ODSwitch'],
       ['OD Drive', 'ODDrive'],
       ['OD Level', 'ODLevel'],
+      ['OD Master', 'ODMaster'],
       ['FET Boost', 'FETBoost'],
       ['Bias X', 'BiasX'],
+      ['Z PrePost', 'ZPrePost'],
+      ['Z Pre Post', 'ZPrePost'],
+      ['Z Pre/Post', 'ZPrePost'],
+      ['ZPre/Post', 'ZPrePost'],
+      ['Bright Cap', 'BrightCap'],
+      ['Nrm Drive', 'NrmDrive'],
+      ['Nrm Drive', 'NormDrv'],
+      ['Brt Drive', 'BrtDrive'],
+      ['Brt Drive', 'BrightDrv'],
+      ['Ch1 Drive', 'Ch1Drive'],
+      ['Ch2 Drive', 'Ch2Drive'],
+      ['Ch2 Tone', 'Ch2Tone'],
+      ['High Cut', 'HighCut'],
     ]
     for (const [fromKey, toKey] of ampAliases) {
       if (fromKey in out && !(fromKey in paramsSchema) && toKey in paramsSchema && !(toKey in out)) {
         out[toKey] = out[fromKey]
         delete out[fromKey]
+      }
+    }
+
+    // Scale-safe ChVol <-> Level cross-alias (Agoura amps use normalized Level, HX amps use ChVol)
+    if ('ChVol' in out && !('ChVol' in paramsSchema) && 'Level' in paramsSchema && !('Level' in out)) {
+      const lvlBounds = resolveNumericBounds('Level', paramsSchema.Level, model)
+      if (lvlBounds.minBound === 0 && lvlBounds.maxBound === 1) {
+        out.Level = out.ChVol
+        delete out.ChVol
+      }
+    } else if ('Level' in out && !('Level' in paramsSchema) && 'ChVol' in paramsSchema && !('ChVol' in out)) {
+      const nLvl = typeof out.Level === 'number' ? out.Level : Number(out.Level)
+      if (Number.isFinite(nLvl) && nLvl >= 0 && nLvl <= 10) {
+        out.ChVol = out.Level
+        delete out.Level
       }
     }
 

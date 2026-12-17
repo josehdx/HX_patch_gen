@@ -16,6 +16,7 @@
  */
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -41,6 +42,9 @@ const CASES_FILTER =
   getArg("--case", "") ||
   process.env.HX_CASES ||
   "";
+const SUITE_MODE = (getArg("--suite", process.env.HX_SUITE || "all") || "all").toLowerCase();
+const rawMinLint = Number(getArg("--min-lint-score", process.env.HX_MIN_LINT_SCORE || "0"));
+const MIN_LINT_SCORE = Number.isFinite(rawMinLint) && rawMinLint > 0 ? rawMinLint : 0;
 const rawTimeoutMs = Number(getArg("--timeout-ms", process.env.HX_TIMEOUT_MS || "600000"));
 const TIMEOUT_MS = Number.isFinite(rawTimeoutMs) && rawTimeoutMs >= 5000 ? rawTimeoutMs : 600000;
 
@@ -136,10 +140,67 @@ const TEST_CASES = [
     expectSplitMerge: false,
     auditOutOfPhase: false,
   },
+  // [hx-sonic-linter-ui-golden-v5-7e-s2] Golden Tone Native-Plugin Archetypes (Cases 12..16)
+  {
+    num: 12,
+    id: "agoura_brit_sl100_crunch",
+    suite: "golden",
+    title: "Agoura Brit SL100 ('71 Jumped) Classic Rock Crunch",
+    prompt:
+      "Build a classic 70s rock crunch preset using Agoura_AmpBritSL100 (1971 Jumped channel), a Dual 4x12 Greenback25 cab with complementary dynamic and ribbon mics, and subtle plate reverb.",
+    expectSplitMerge: false,
+    auditOutOfPhase: false,
+  },
+  {
+    num: 13,
+    id: "modern_metal_tight_agoura",
+    suite: "golden",
+    title: "Tight Modern Metal Rhythm (Agoura High-Gain + Boost)",
+    prompt:
+      "Design a tight modern metal palm-muted rhythm preset at 140 BPM with Scream 808 clean tightener boost, Agoura_AmpEVPanamaBlue, Dual V30 cabs (80Hz low cut, 8000Hz high cut), tight Sag, and Input Gate.",
+    expectSplitMerge: false,
+    auditOutOfPhase: false,
+  },
+  {
+    num: 14,
+    id: "gsg100_dstyle_lead",
+    suite: "golden",
+    title: "Grammatico GSG100 Singing D-Style Lead",
+    prompt:
+      "Build a singing D-style blues-rock lead using HD2_AmpGSG100 (Rock voicing, ODSwitch enabled, controlled Master, PAB off), 1x12 Grammatico cab, stereo delay, and dynamic hall reverb.",
+    expectSplitMerge: false,
+    auditOutOfPhase: false,
+  },
+  {
+    num: 15,
+    id: "wdw_3bus_ambient_clean",
+    suite: "golden",
+    title: "True 3-Bus Kill-Dry W/D/W Stereo Ambient Clean",
+    prompt:
+      "Create a true Wet/Dry/Wet (W/D/W) ambient clean preset at 92 BPM using Agoura_AmpUSDoubleBlack, Dual 2x12 Double C12N cabs, and two 100% kill-dry parallel wet buses with stereo delay and hall reverb.",
+    expectSplitMerge: false,
+    auditOutOfPhase: false,
+  },
+  {
+    num: 16,
+    id: "bass_biamp_xover",
+    suite: "golden",
+    title: "Crossover Bi-Amp Rock Bass Rig",
+    prompt:
+      "Build a rock bass guitar preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.",
+    expectSplitMerge: true,
+    auditOutOfPhase: false,
+  },
 ];
 
 function selectCases(filterStr) {
-  if (!filterStr.trim()) return TEST_CASES;
+  let pool = TEST_CASES;
+  if (SUITE_MODE === "rock") {
+    pool = TEST_CASES.filter((c) => c.suite !== "golden");
+  } else if (SUITE_MODE === "golden") {
+    pool = TEST_CASES.filter((c) => c.suite === "golden");
+  }
+  if (!filterStr.trim()) return pool;
   const wanted = new Set(
     filterStr
       .split(",")
@@ -287,8 +348,8 @@ async function main() {
 
   const activeModel = await resolveModel();
   console.log("============================================================");
-  console.log(`  HX Patch Gen 11-Case Automated Suite (${selected.length}/${TEST_CASES.length} selected)`);
-  console.log(`  App: ${APP_URL} | Provider: ${PROVIDER} | Model: ${activeModel} | Web: ${WEB_MODE}`);
+  console.log(`  HX Patch Gen Golden Tone & Rock Suite (${selected.length}/${TEST_CASES.length} selected, suite=${SUITE_MODE})`);
+  console.log(`  App: ${APP_URL} | Provider: ${PROVIDER} | Model: ${activeModel} | Web: ${WEB_MODE}${MIN_LINT_SCORE ? ` | MinLint: ${MIN_LINT_SCORE}` : ""}`);
   console.log("============================================================");
 
   const results = [];
@@ -349,20 +410,28 @@ async function main() {
       fs.writeFileSync(outFile, raw, "utf8");
 
       const check = inspectPreset(doc, replyText, tc);
+      const sonicLint = resJson?.hsp?.sonicLint || null;
       if (!check.ok) {
         console.error(`  [FAIL] Case ${tc.num} (${elapsedSec}s): ${check.reason}`);
-        results.push({ case: tc.num, id: tc.id, ok: false, elapsedSec, error: check.reason, file: outFile });
+        results.push({ case: tc.num, id: tc.id, ok: false, elapsedSec, error: check.reason, sonicLint, file: outFile });
+        continue;
+      }
+      if (MIN_LINT_SCORE > 0 && sonicLint && typeof sonicLint.score === "number" && sonicLint.score < MIN_LINT_SCORE) {
+        const msg = `Sonic Linter score ${sonicLint.score}/100 (${sonicLint.grade}) below threshold ${MIN_LINT_SCORE}`;
+        console.error(`  [FAIL] Case ${tc.num} (${elapsedSec}s): ${msg}`);
+        results.push({ case: tc.num, id: tc.id, ok: false, elapsedSec, ...check, sonicLint, error: msg, file: outFile });
         continue;
       }
 
       passed++;
+      const lintTag = sonicLint ? ` | Tone ${sonicLint.score}/100 (${sonicLint.grade}, ${sonicLint.findings?.length ?? 0} findings)` : "";
       console.log(
-        `  [PASS] Case ${tc.num} (${elapsedSec}s) -> "${check.presetName}" | flows=${check.flowCount} blocks=${check.blockCount} | saved=${outFile}`
+        `  [PASS] Case ${tc.num} (${elapsedSec}s) -> "${check.presetName}" | flows=${check.flowCount} blocks=${check.blockCount}${lintTag} | saved=${outFile}`
       );
       if (check.oopNote) {
         console.log(`  [OUT-OF-PHASE AUDIT] Case ${tc.num}: ${check.oopNote}`);
       }
-      results.push({ case: tc.num, id: tc.id, ok: true, elapsedSec, ...check, file: outFile });
+      results.push({ case: tc.num, id: tc.id, ok: true, elapsedSec, ...check, sonicLint, file: outFile });
     } catch (err) {
       clearTimeout(timer);
       const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
@@ -371,10 +440,42 @@ async function main() {
     }
   }
 
+  const scoredLint = results.map((r) => r?.sonicLint?.score).filter((s) => typeof s === "number");
+  const avgSonicScore =
+    scoredLint.length > 0 ? Number((scoredLint.reduce((a, b) => a + b, 0) / scoredLint.length).toFixed(1)) : null;
+
+  const summaryPayload = {
+    timestamp: new Date().toISOString(),
+    provider: PROVIDER,
+    model: activeModel,
+    suite: SUITE_MODE,
+    targetVersion: TARGET_VERSION,
+    total: selected.length,
+    passed,
+    avgSonicScore,
+    results,
+  };
   const summaryPath = "/tmp/rock_suite_summary.json";
-  fs.writeFileSync(summaryPath, JSON.stringify({ total: selected.length, passed, results }, null, 2), "utf8");
+  fs.writeFileSync(summaryPath, JSON.stringify(summaryPayload, null, 2), "utf8");
+
+  let desktopReportPath = "";
+  try {
+    const deskDir = process.env.HX_DESKTOP || path.join(os.homedir(), "Desktop");
+    if (fs.existsSync(deskDir)) {
+      const safeMod = String(activeModel).replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 40);
+      const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+      desktopReportPath = path.join(deskDir, `hx_golden_tone_report_${PROVIDER}_${safeMod}_${stamp}.json`);
+      fs.writeFileSync(desktopReportPath, JSON.stringify(summaryPayload, null, 2), "utf8");
+    }
+  } catch {}
+
   console.log("\n============================================================");
-  console.log(`  SUITE SUMMARY: ${passed}/${selected.length} PASSED | Report: ${summaryPath}`);
+  console.log(
+    `  SUITE SUMMARY: ${passed}/${selected.length} PASSED${avgSonicScore !== null ? ` | Avg Tone Score: ${avgSonicScore}/100` : ""} | Report: ${summaryPath}`
+  );
+  if (desktopReportPath) {
+    console.log(`  Desktop Report: ${desktopReportPath}`);
+  }
   console.log("============================================================");
   process.exit(passed === selected.length ? 0 : 1);
 }

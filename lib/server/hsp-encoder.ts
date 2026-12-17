@@ -41,16 +41,62 @@ export interface HighLevelBlockSpec {
   dualCabSlot?: HighLevelSlotSpec
 }
 
+// [hx-io-merge-gain-staging-v5-7c-3]
 export interface HighLevelInputParams {
   Trim?: number
+  trim?: number
   noiseGate?: boolean
+  Gate?: boolean
+  gate?: boolean
   threshold?: number
+  Threshold?: number
   decay?: number
+  Decay?: number
 }
 
 export interface HighLevelOutputParams {
   gain?: number
+  Level?: number
+  level?: number
   pan?: number
+  Pan?: number
+}
+
+function normalizeHighLevelInputParams(
+  raw?: HighLevelInputParams
+): Record<string, number | boolean | string> {
+  const src = (raw ?? {}) as Record<string, unknown>
+  const out: Record<string, number | boolean | string> = {}
+  const rawGate = src.noiseGate ?? src.Gate ?? src.gate
+  out.noiseGate = typeof rawGate === 'boolean' ? rawGate : false
+  const rawThresh = src.threshold ?? src.Threshold
+  if (typeof rawThresh === 'number' && Number.isFinite(rawThresh)) out.threshold = rawThresh
+  const rawDecay = src.decay ?? src.Decay
+  if (typeof rawDecay === 'number' && Number.isFinite(rawDecay)) out.decay = rawDecay
+  const rawTrim = src.Trim ?? src.trim
+  if (typeof rawTrim === 'number' && Number.isFinite(rawTrim)) out.Trim = rawTrim
+  for (const [k, v] of Object.entries(src)) {
+    if (
+      ['noisegate', 'gate', 'threshold', 'decay', 'trim'].includes(k.toLowerCase()) ||
+      (typeof v !== 'number' && typeof v !== 'boolean' && typeof v !== 'string')
+    ) {
+      continue
+    }
+    out[k] = v
+  }
+  return out
+}
+
+function normalizeHighLevelOutputParams(
+  raw?: HighLevelOutputParams
+): { gain: number; pan: number } {
+  const src = (raw ?? {}) as Record<string, unknown>
+  const rawGain = src.gain ?? src.Level ?? src.level
+  const rawPan = src.pan ?? src.Pan
+  return {
+    gain: typeof rawGain === 'number' && Number.isFinite(rawGain) ? rawGain : 0,
+    pan: typeof rawPan === 'number' && Number.isFinite(rawPan) ? rawPan : 0.5,
+  }
 }
 
 export interface HighLevelFlowSpec {
@@ -1266,10 +1312,7 @@ export function encodeHspPreset(
       slot: [
         {
           model: inputModel,
-          params: toParamMap(inputModel, {
-            noiseGate: false,
-            ...(flowSpec.inputParams ?? {}),
-          }),
+          params: toParamMap(inputModel, normalizeHighLevelInputParams(flowSpec.inputParams)),
         },
       ],
       type: 'input',
@@ -1284,10 +1327,7 @@ export function encodeHspPreset(
       slot: [
         {
           model: outputModel,
-          params: toParamMap(outputModel, {
-            gain: flowSpec.outputParams?.gain ?? 0,
-            pan: flowSpec.outputParams?.pan ?? 0.5,
-          }),
+          params: toParamMap(outputModel, normalizeHighLevelOutputParams(flowSpec.outputParams)),
         },
       ],
       type: 'output',
@@ -1901,10 +1941,10 @@ export function encodeHspPreset(
         slot: [
           {
             model: resolvedPath1InModel,
-            params: toParamMap(resolvedPath1InModel, {
-              noiseGate: false,
-              ...(flowSpec.path1InputParams ?? {}),
-            }),
+            params: toParamMap(
+              resolvedPath1InModel,
+              normalizeHighLevelInputParams(flowSpec.path1InputParams)
+            ),
           },
         ],
         type: 'input',
@@ -1985,10 +2025,10 @@ export function encodeHspPreset(
         slot: [
           {
             model: resolvedPath1OutModel,
-            params: toParamMap(resolvedPath1OutModel, {
-              gain: flowSpec.path1OutputParams?.gain ?? 0,
-              pan: flowSpec.path1OutputParams?.pan ?? 0.5,
-            }),
+            params: toParamMap(
+              resolvedPath1OutModel,
+              normalizeHighLevelOutputParams(flowSpec.path1OutputParams)
+            ),
           },
         ],
         type: 'output',

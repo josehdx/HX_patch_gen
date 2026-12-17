@@ -14,7 +14,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import dgram from 'dgram'
-import { decodeHspString } from '../lib/server/hsp-decoder'
+import { decodeHspString, type DecodedPresetSummary } from '../lib/server/hsp-decoder'
+import { lintDecodedPresetSummary, lintHspString } from '../lib/server/sonic-linter'
 // [hx-gp-osc-e2e-v5]
 import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffersUdp } from '../lib/server/gp-osc'
 // [hx-gp-osc-e2e-v5-2]
@@ -26,6 +27,9 @@ import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/he
 import {
   areChannelSiblingModels,
   detectPresetInstrumentRole,
+  classifyAmpGainTopology,
+  isAgouraAmpModel,
+  isAmpBlockHighGainActive,
   isModernHighGainAmpModel,
   isOverdriveTightenerPedal,
   isUnsupportedHardwareLoopOrLooperModel,
@@ -36,6 +40,7 @@ import {
   isFreeRunningOscillatorModel,
   isInternalNonSelectableModel,
   isStrippedAmpPreampModel,
+  resolveComplementaryCabMicIndex,
   resolveFullAmpHeadForPreamp,
   getCountsByVersion,
   getModel,
@@ -8131,6 +8136,993 @@ async function main() {
     } finally {
       globalThis.fetch = origFetchV56e
     }
+  }
+
+  // [hx-agoura-deep-feel-v5-7a]
+  // Verify Agoura Deep-Feel Controls (Hype, Sag, BiasX, ZPrePost, Hum, Ripple, Channel) & v1.5 Amp/Preamp Rules
+  {
+    assert(
+      isAgouraAmpModel('Agoura_AmpBrit2203MV') &&
+        isAgouraAmpModel('Agoura_AmpEVPanamaBlue') &&
+        !isAgouraAmpModel('HD2_AmpBrit2203'),
+      'Expected isAgouraAmpModel to identify Agoura_Amp* models only'
+    )
+
+    const agouraModels = searchModels('Agoura_Amp', 'amp', true, '1.4.0')
+    assert(agouraModels.length > 0, 'Expected verified Agoura_Amp models in catalog')
+    const agouraWithDeepFeel =
+      agouraModels.find(
+        (m) => 'Hype' in m.params || 'Sag' in m.params || 'BiasX' in m.params || 'ZPrePost' in m.params
+      ) ?? agouraModels[0]
+    const compactAgoura = buildCompactLocalParams(agouraWithDeepFeel)
+    if ('Hype' in compactAgoura) {
+      assert(
+        String(compactAgoura.Hype.hint ?? '').toLowerCase().includes('vintage'),
+        `Expected Hype compact hint on ${agouraWithDeepFeel.model}, got ${JSON.stringify(compactAgoura.Hype)}`
+      )
+    }
+    if ('Sag' in compactAgoura) {
+      assert(
+        String(compactAgoura.Sag.hint ?? '').toLowerCase().includes('modern'),
+        `Expected Sag compact hint on ${agouraWithDeepFeel.model}, got ${JSON.stringify(compactAgoura.Sag)}`
+      )
+    }
+    if ('ZPrePost' in agouraWithDeepFeel.params) {
+      const zClamped = validateAndClampParams(agouraWithDeepFeel.model, { 'Z PrePost': 7 })
+      const zSchema = agouraWithDeepFeel.params.ZPrePost
+      const zIsDiscrete = Array.isArray(zSchema.options) && zSchema.options.length >= 2
+      if (!zIsDiscrete && zSchema.valueType !== 'boolean') {
+        assert(
+          Math.abs(Number(zClamped.ZPrePost) - 0.7) < 0.001,
+          `Expected Z PrePost alias + 0-10 scaling (7 -> 0.7) on ${agouraWithDeepFeel.model}, got ${JSON.stringify(zClamped.ZPrePost)}`
+        )
+      } else {
+        assert(
+          'ZPrePost' in zClamped,
+          `Expected Z PrePost alias to map to ZPrePost on ${agouraWithDeepFeel.model}`
+        )
+      }
+    }
+
+    const hgAgoura =
+      agouraModels.find((m) => isModernHighGainAmpModel(m.model) && 'Hype' in m.params) ??
+      agouraModels.find((m) => isModernHighGainAmpModel(m.model)) ??
+      getModel('Agoura_AmpEVPanamaBlue')!
+    const rawDeepParams: Record<string, number> = { Drive: 0.65, Master: 0.45 }
+    if ('Hype' in hgAgoura.params) rawDeepParams.Hype = 0.92
+    if ('Sag' in hgAgoura.params) rawDeepParams.Sag = 0.85
+    if ('BiasX' in hgAgoura.params) rawDeepParams.BiasX = 0.82
+    if ('Hum' in hgAgoura.params) rawDeepParams.Hum = 0.6
+    if ('Ripple' in hgAgoura.params) rawDeepParams.Ripple = 0.6
+
+    let tightHsp: HspResult | undefined
+    const tightRes = applyGenerateHelixPreset(
+      {
+        name: 'Tight Metal Deep Feel Test',
+        tempo: 140,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: hgAgoura.model, type: 'amp', enabled: true, params: rawDeepParams },
+              { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a tight modern metal rhythm tone with palm-muted chug',
+      },
+      (hsp) => {
+        tightHsp = hsp
+      }
+    )
+    const guardedAmpParams =
+      tightHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots?.[0]?.params ?? {}
+    assert(tightRes.ok === true, `Expected Tight Metal Deep Feel Test to pass, errors=${JSON.stringify(tightRes.errors)}`)
+    if ('Hype' in hgAgoura.params) {
+      assert(guardedAmpParams.Hype === 0.45, `Expected unrequested Hype=0.92 clamped to 0.45, got ${guardedAmpParams.Hype}`)
+    }
+    if ('Sag' in hgAgoura.params) {
+      assert(guardedAmpParams.Sag === 0.3, `Expected tight modern Sag=0.85 tightened to 0.30, got ${guardedAmpParams.Sag}`)
+    }
+    if ('BiasX' in hgAgoura.params) {
+      assert(guardedAmpParams.BiasX === 0.35, `Expected tight modern BiasX=0.82 tightened to 0.35, got ${guardedAmpParams.BiasX}`)
+    }
+    if ('Hum' in hgAgoura.params) {
+      assert(guardedAmpParams.Hum === 0.1, `Expected tight modern Hum=0.60 trimmed to 0.10, got ${guardedAmpParams.Hum}`)
+    }
+    if ('Ripple' in hgAgoura.params) {
+      assert(guardedAmpParams.Ripple === 0.1, `Expected tight modern Ripple=0.60 trimmed to 0.10, got ${guardedAmpParams.Ripple}`)
+    }
+
+    if ('Hype' in hgAgoura.params) {
+      let explicitHypeHsp: HspResult | undefined
+      const explicitHypeRes = applyGenerateHelixPreset(
+        {
+          name: 'Max Hype Override Test',
+          tempo: 120,
+          topology: 'standard',
+          flows: [
+            {
+              blocks: [
+                { modelId: hgAgoura.model, type: 'amp', enabled: true, params: { Drive: 0.6, Hype: 0.9 } },
+                { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+              ],
+            },
+          ],
+        },
+        {
+          lockStructure: false,
+          targetVersion: '1.4.0',
+          latestUserMessage: 'Dial in a super polished modern tone with Hype at 0.9',
+        },
+        (hsp) => {
+          explicitHypeHsp = hsp
+        }
+      )
+      const explicitHypeVal =
+        explicitHypeHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots?.[0]?.params?.Hype
+      assert(
+        explicitHypeRes.ok === true && explicitHypeVal === 0.9,
+        `Expected explicit Hype=0.9 override preserved, got ok=${explicitHypeRes.ok} Hype=${explicitHypeVal}`
+      )
+    }
+
+    const hwLimitRes = applyGenerateHelixPreset(
+      {
+        name: 'Triple Amp Path',
+        tempo: 120,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+              { modelId: 'Agoura_AmpBritPlexi', type: 'amp', enabled: true },
+              { modelId: 'Agoura_AmpEVPanamaBlue', type: 'amp', enabled: true },
+              { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Stack three Agoura amps on Path 1',
+      }
+    )
+    assert(
+      hwLimitRes.ok === true &&
+        Array.isArray(hwLimitRes.warnings) &&
+        hwLimitRes.warnings.some((w) => String(w).includes('Hardware Compatibility Mode = Off')),
+      `Expected >2 amps on Path 1 to emit Hardware Compatibility warning, got ${JSON.stringify(hwLimitRes.warnings)}`
+    )
+
+    const agouraPb = selectRelevantPlaybookGuidance('Tune Agoura Hype, Sag, and Z PrePost amp feel', false)
+    const neutralBluesPb = selectRelevantPlaybookGuidance('Build a clean Fender Deluxe blues tone', false)
+    assert(
+      agouraPb.includes('38. Agoura') &&
+        agouraPb.includes('ZPrePost') &&
+        neutralBluesPb === '',
+      `Expected Section 38 Agoura playbook match and neutral blues silence, got agoura=${agouraPb.length} neutral=${neutralBluesPb.length}`
+    )
+    console.log('[PASS] Agoura Deep-Feel Controls & v1.5 Amp Rules (V5.7a): Hype/Sag/BiasX/ZPrePost/Hum/Ripple guards, compact hints, HW limit advisory, & Section 38 playbook verified')
+  }
+
+  // [hx-cab-cut-complementary-mic-v5-7b]
+  // Verify Universal Electric Cab High-Cut/Low-Cut, Dual-Cab Complementary Mic Guard, 3.50 Mic Aliases, Mono-Safe Haas, & Cab IR Mix=1.0
+  {
+    const v30Pr30 = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', { Mic: 'Heil Sound PR 30' })
+    const v30R84 = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', { Mic: 'AEA R84' })
+    const v30Md421U = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', { Mic: 'Sennheiser MD 421-U' })
+    const v30R121Dash = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', { Mic: 'Royer R-121' })
+    const svtBeta52 = validateAndClampParams('HD2_CabMicIr_8x10SVTAVWithPan', { Mic: 'Shure Beta 52A' })
+    const svtD112 = validateAndClampParams('HD2_CabMicIr_8x10SVTAVWithPan', { Mic: 'AKG D112' })
+    const svtD6 = validateAndClampParams('HD2_CabMicIr_8x10SVTAVWithPan', { Mic: 'Audix D6' })
+    const svtM88 = validateAndClampParams('HD2_CabMicIr_8x10SVTAVWithPan', { Mic: 'Beyerdynamic M88TG' })
+    const svtC414 = validateAndClampParams('HD2_CabMicIr_8x10SVTAVWithPan', { Mic: 'AKG C414 TLII' })
+
+    const v30Opts = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Mic?.options ?? []
+    const svtOpts = getModel('HD2_CabMicIr_8x10SVTAVWithPan')?.params?.Mic?.options ?? []
+    assert(
+      v30Opts[Number(v30Pr30.Mic)]?.startsWith('30 ') &&
+        v30Opts[Number(v30R84.Mic)]?.startsWith('84 ') &&
+        v30Opts[Number(v30Md421U.Mic)]?.startsWith('421 ') &&
+        v30Opts[Number(v30R121Dash.Mic)]?.startsWith('121 ') &&
+        svtOpts[Number(svtBeta52.Mic)]?.startsWith('52 ') &&
+        svtOpts[Number(svtD112.Mic)]?.startsWith('112 ') &&
+        svtOpts[Number(svtD6.Mic)]?.startsWith('D6 ') &&
+        svtOpts[Number(svtM88.Mic)]?.startsWith('88 ') &&
+        svtOpts[Number(svtC414.Mic)]?.startsWith('414 '),
+      `Expected all 3.50 Guitar & Bass mic aliases to resolve cleanly, got v30=${JSON.stringify({ pr30: v30Opts[Number(v30Pr30.Mic)], r84: v30Opts[Number(v30R84.Mic)], md421u: v30Opts[Number(v30Md421U.Mic)], r121: v30Opts[Number(v30R121Dash.Mic)] })} svt=${JSON.stringify({ b52: svtOpts[Number(svtBeta52.Mic)], d112: svtOpts[Number(svtD112.Mic)], d6: svtOpts[Number(svtD6.Mic)], m88: svtOpts[Number(svtM88.Mic)], c414: svtOpts[Number(svtC414.Mic)] })}`
+    )
+
+    let hgDualHsp: HspResult | undefined
+    const hgDualRes = applyGenerateHelixPreset(
+      {
+        name: 'Dual V30 Complementary Mic Test',
+        tempo: 132,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpEVPanamaBlue', type: 'amp', enabled: true, params: { Drive: 0.65, Master: 0.45 } },
+              {
+                modelId: 'HD2_CabMicIr_4x12BritV30WithPan',
+                type: 'cab',
+                enabled: true,
+                params: { Mic: 0, Distance: 2.0, HighCut: 20100, LowCut: 20, Pan: 0.0 },
+                dualCabSlot: {
+                  modelId: 'HD2_CabMicIr_4x12BritV30WithPan',
+                  params: { Mic: 0, Distance: 2.0, HighCut: 20100, LowCut: 20, Pan: 1.0, Delay: 0.04 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a tight stereo metal rhythm tone with dual V30 cabs',
+      },
+      (hsp) => {
+        hgDualHsp = hsp
+      }
+    )
+    const hgCab = hgDualHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'cab')
+    const compGuitarMic = resolveComplementaryCabMicIndex('HD2_CabMicIr_4x12BritV30WithPan', 0)
+    assert(
+      hgDualRes.ok === true &&
+        hgCab?.slots[0]?.params?.LowCut === 80 &&
+        hgCab?.slots[0]?.params?.HighCut === 8000 &&
+        hgCab?.slots[1]?.params?.LowCut === 80 &&
+        hgCab?.slots[1]?.params?.HighCut === 8000 &&
+        hgCab?.slots[0]?.params?.Mic === 0 &&
+        hgCab?.slots[1]?.params?.Mic === compGuitarMic?.index &&
+        Number(hgCab?.slots[1]?.params?.Distance ?? 0) === 3 &&
+        Math.abs(Number(hgCab?.slots[1]?.params?.Delay ?? 0) - 0.015) < 0.001,
+      `Expected high-gain Dual V30 cuts (80/8000Hz), complementary slot[1] mic (${compGuitarMic?.label}), Distance=3", & 40ms Haas cap->15ms; got s0=${JSON.stringify(hgCab?.slots[0]?.params)} s1=${JSON.stringify(hgCab?.slots[1]?.params)}`
+    )
+
+    let monoCleanHsp: HspResult | undefined
+    const monoCleanRes = applyGenerateHelixPreset(
+      {
+        name: 'Mono PA Clean Dual Cab Test',
+        tempo: 100,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', enabled: true, params: { Drive: 0.3 } },
+              {
+                modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan',
+                type: 'cab',
+                enabled: true,
+                params: { Mic: 0, HighCut: 18500, Pan: 0.0 },
+                dualCabSlot: {
+                  modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan',
+                  params: { Mic: 5, HighCut: 18500, Pan: 1.0, Delay: 0.018 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a clean Fender Twin preset for a mono PA live rig',
+      },
+      (hsp) => {
+        monoCleanHsp = hsp
+      }
+    )
+    const monoCleanCab = monoCleanHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'cab')
+    assert(
+      monoCleanRes.ok === true &&
+        monoCleanCab?.slots[0]?.params?.HighCut === 9500 &&
+        monoCleanCab?.slots[1]?.params?.HighCut === 9500 &&
+        Number(monoCleanCab?.slots[1]?.params?.Delay ?? 1) === 0,
+      `Expected clean HighCut=9500Hz & mono-PA Haas zeroed to 0ms, got s0=${JSON.stringify(monoCleanCab?.slots[0]?.params)} s1=${JSON.stringify(monoCleanCab?.slots[1]?.params)}`
+    )
+
+    let bassDualHsp: HspResult | undefined
+    const bassDualRes = applyGenerateHelixPreset(
+      {
+        name: 'Bass Dual SVT Complementary Mic Test',
+        tempo: 110,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'HD2_AmpSVT4Pro', type: 'amp', enabled: true },
+              {
+                modelId: 'HD2_CabMicIr_8x10SVTAVWithPan',
+                type: 'cab',
+                enabled: true,
+                params: { Mic: 1, LowCut: 35, Pan: 0.0 },
+                dualCabSlot: {
+                  modelId: 'HD2_CabMicIr_8x10SVTAVWithPan',
+                  params: { Mic: 1, LowCut: 35, Pan: 1.0 },
+                },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a rock bass guitar preset with SVT and dual 8x10 cabs',
+      },
+      (hsp) => {
+        bassDualHsp = hsp
+      }
+    )
+    const bassDualCab = bassDualHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'cab')
+    const compBassMic = resolveComplementaryCabMicIndex('HD2_CabMicIr_8x10SVTAVWithPan', 1)
+    assert(
+      bassDualRes.ok === true &&
+        compBassMic?.label.startsWith('4038') &&
+        bassDualCab?.slots[1]?.params?.Mic === compBassMic.index &&
+        Number(bassDualCab?.slots[0]?.params?.LowCut ?? 99) <= 45,
+      `Expected Bass Dual SVT complementary mic=4038 Ribbon (${compBassMic?.index}) & LowCut<=45Hz, got s1Mic=${bassDualCab?.slots[1]?.params?.Mic} (${svtOpts[Number(bassDualCab?.slots[1]?.params?.Mic)]}) lowCut=${bassDualCab?.slots[0]?.params?.LowCut}`
+    )
+
+    let elecIrHsp: HspResult | undefined
+    const elecIrRes = applyGenerateHelixPreset(
+      {
+        name: 'Electric Cab IR Mix Guard Test',
+        tempo: 120,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', enabled: true },
+              { modelId: 'HX2_ImpulseResponseWithPan', type: 'cab', enabled: true, params: { Mix: 0.45 } },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a Marshall JCM800 preset using an external IR block',
+      },
+      (hsp) => {
+        elecIrHsp = hsp
+      }
+    )
+    const elecIrBlock = elecIrHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'cab')
+    assert(
+      elecIrRes.ok === true && Number(elecIrBlock?.slots[0]?.params?.Mix ?? 0) === 1,
+      `Expected electric Cab IR Mix=0.45 healed to 1.0, got ${elecIrBlock?.slots[0]?.params?.Mix}`
+    )
+
+    console.log('[PASS] Universal Cab Cuts, Complementary Dual-Cab Mics, 3.50 Mic Aliases, Mono-Safe Haas & Cab IR Mix (V5.7b) verified')
+  }
+
+  // [hx-gain-staging-v5-7c-s1] [hx-v14-fx-and-e2e-v5-7c-s2]
+  // Verify Chain Gain-Staging, Fixed Boolean Hints, v1.3/v1.4 Agoura Amp Rules, & v1.4 New Effects
+  {
+    assert(
+      classifyAmpGainTopology('HD2_AmpGSG100') === 'cascaded_boutique' &&
+        classifyAmpGainTopology('Agoura_AmpEVPanamaBlue') === 'modern_high_gain' &&
+        classifyAmpGainTopology('Agoura_AmpBritPlexi') === 'vintage_power_sag' &&
+        classifyAmpGainTopology('Agoura_AmpBritSL100') === 'vintage_power_sag' &&
+        classifyAmpGainTopology('Agoura_AmpLine6Prosecutor') === 'vintage_power_sag' &&
+        !isModernHighGainAmpModel('Agoura_AmpLine6Prosecutor') &&
+        classifyAmpGainTopology('Agoura_AmpUSDoubleBlack') === 'clean_headroom_master' &&
+        classifyAmpGainTopology('Agoura_AmpEVPanamaBlue', { Channel: 'Clean' }) === 'clean_headroom_master' &&
+        !isAmpBlockHighGainActive('Agoura_AmpEVPanamaBlue', { Channel: 'Clean' }) &&
+        isAmpBlockHighGainActive('Agoura_AmpUSDoubleBlack', { Channel: 'Lead' }),
+      'Expected 4-class amp gain topology, Prosecutor boutique crunch class, and channel-aware Agoura Clean vs. Lead detection'
+    )
+
+    const gsgCompactV57c = buildCompactLocalParams(getModel('HD2_AmpGSG100')!)
+    assert(
+      String(gsgCompactV57c.PAB?.hint ?? '').includes('bypasses Bass/Mid/Treble') &&
+        String(gsgCompactV57c.FETBoost?.hint ?? '').includes('+7..+9 dB') &&
+        String(gsgCompactV57c.Bright?.hint ?? '').includes('low Drive') &&
+        String(gsgCompactV57c.JazzRock?.hint ?? '').includes('rewires tone stack'),
+      `Expected GSG100 boolean+integer compact hints for PAB/FETBoost/Bright/JazzRock, got ${JSON.stringify({ pab: gsgCompactV57c.PAB, fet: gsgCompactV57c.FETBoost, brt: gsgCompactV57c.Bright, jr: gsgCompactV57c.JazzRock })}`
+    )
+
+    let gsgStackHsp: HspResult | undefined
+    const gsgStackRes = applyGenerateHelixPreset(
+      {
+        name: 'GSG100 Gain Staging Guard Test',
+        tempo: 112,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, params: { Gain: 0.78, Level: 0.8 } },
+              {
+                modelId: 'HD2_AmpGSG100',
+                type: 'amp',
+                enabled: true,
+                params: {
+                  Drive: 0.65,
+                  Bass: 0.35,
+                  Mid: 0.55,
+                  Treble: 0.52,
+                  Master: 0.88,
+                  PAB: true,
+                  FETBoost: true,
+                  ODSwitch: true,
+                  ODDrive: 0.85,
+                },
+              },
+              { modelId: 'HD2_CabMicIr_1x12GrammaticoWithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a singing D-style blues lead with Grammatico GSG100 and Tube Screamer',
+      },
+      (hsp) => {
+        gsgStackHsp = hsp
+      }
+    )
+    const gsgAmpOut = gsgStackHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    const gsgOdOut = gsgStackHsp?.summary.flows[0]?.blocks.find((b) => b.slots[0]?.modelId === 'HD2_DistScream808Mono')?.slots[0]?.params
+    assert(
+      gsgStackRes.ok === true &&
+        gsgAmpOut?.Master === 0.45 &&
+        gsgAmpOut?.PAB === false &&
+        Number(gsgAmpOut?.ODDrive ?? 1) <= 0.55 &&
+        Number(gsgOdOut?.Gain ?? 1) <= 0.25,
+      `Expected GSG100 Master->0.45, PAB->false, ODDrive<=0.55 & external OD Gain<=0.25; got amp=${JSON.stringify(gsgAmpOut)} od=${JSON.stringify(gsgOdOut)}`
+    )
+
+    let hgMasterHsp: HspResult | undefined
+    const hgMasterRes = applyGenerateHelixPreset(
+      {
+        name: 'Modern Master Cap Test',
+        tempo: 136,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpEVPanamaBlue', type: 'amp', enabled: true, params: { Drive: 0.65, Master: 0.85 } },
+              { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a tight modern rock rhythm tone with EV Panama Blue',
+      },
+      (hsp) => {
+        hgMasterHsp = hsp
+      }
+    )
+    let plexiMasterHsp: HspResult | undefined
+    const plexiMasterRes = applyGenerateHelixPreset(
+      {
+        name: 'Vintage Plexi Master Preserve Test',
+        tempo: 120,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpBritPlexi', type: 'amp', enabled: true, params: { Drive: 0.55, Master: 0.85 } },
+              { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a classic 70s Marshall Plexi rock crunch preset',
+      },
+      (hsp) => {
+        plexiMasterHsp = hsp
+      }
+    )
+    let omegaChunkyHsp: HspResult | undefined
+    const omegaChunkyRes = applyGenerateHelixPreset(
+      {
+        name: 'Omega Granophyre Low Vol High Master Test',
+        tempo: 130,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpOmegaGrano', type: 'amp', enabled: true, params: { Drive: 0.6, Volume: 0.35, Master: 0.78 } },
+              { modelId: 'HD2_CabMicIr_4x12UberV30WithPan', type: 'cab', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build an Omega Granophyre rhythm tone with low Volume and higher Master',
+      },
+      (hsp) => {
+        omegaChunkyHsp = hsp
+      }
+    )
+    const hgMasterOut = hgMasterHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params?.Master
+    const plexiMasterOut = plexiMasterHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params?.Master
+    const omegaMasterOut = omegaChunkyHsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params?.Master
+    assert(
+      hgMasterRes.ok === true &&
+        hgMasterOut === 0.48 &&
+        plexiMasterRes.ok === true &&
+        plexiMasterOut === 0.85 &&
+        omegaChunkyRes.ok === true &&
+        omegaMasterOut === 0.78,
+      `Expected modern high-gain Master=0.48, Plexi Master=0.85, & Omega low-Vol Master=0.78 preserved, got modern=${hgMasterOut} plexi=${plexiMasterOut} omega=${omegaMasterOut}`
+    )
+
+    let multiDrvHsp: HspResult | undefined
+    const multiDrvRes = applyGenerateHelixPreset(
+      {
+        name: 'Multi-Drive Stack & Headroom Test',
+        tempo: 118,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, params: { Gain: 0.8, Level: 0.5 } },
+              { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, params: { Gain: 0.72, Level: 0.7 } },
+              { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', enabled: true, params: { Drive: 0.35 } },
+              { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', enabled: true, params: { Level: 2 } },
+              { modelId: 'HX2_EQParametricStereo', type: 'fx', enabled: true, params: { Level: 5 } },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a blues-rock tone with Scream 808 into Minotaur and Fender Twin',
+      },
+      (hsp) => {
+        multiDrvHsp = hsp
+      }
+    )
+    const mdBlocks = multiDrvHsp?.summary.flows[0]?.blocks ?? []
+    const upDrv = mdBlocks.find((b) => b.slots[0]?.modelId === 'HD2_DistScream808Mono')?.slots[0]?.params
+    const cabLvl = Number(mdBlocks.find((b) => b.type === 'cab')?.slots[0]?.params?.Level ?? 0)
+    const eqLvl = Number(mdBlocks.find((b) => b.slots[0]?.modelId === 'HX2_EQParametricStereo')?.slots[0]?.params?.Level ?? 0)
+    assert(
+      multiDrvRes.ok === true &&
+        upDrv?.Gain === 0.2 &&
+        Number(upDrv?.Level ?? 0) >= 0.75 &&
+        cabLvl + eqLvl <= 2.05,
+      `Expected upstream stacked drive staged (Gain=0.20, Level>=0.75) & cumulative dB <= 2 dB; got upDrv=${JSON.stringify(upDrv)} cabLvl=${cabLvl} eqLvl=${eqLvl}`
+    )
+
+    const v14FxPb = selectRelevantPlaybookGuidance('Build a lo-fi indie preset with PortaBox 424, Essex Vibe, and Dimension W', false)
+    const sl100Pb = selectRelevantPlaybookGuidance('Dial in Agoura Brit SL100 Era and Omega Granophyre NFB', false)
+    assert(
+      v14FxPb.includes('39. Helix Stadium v1.4 New Effects') &&
+        v14FxPb.includes('PortaBox 424') &&
+        v14FxPb.includes('Dimension W') &&
+        sl100Pb.includes('Brit SL100') &&
+        sl100Pb.includes('Omega Granophyre'),
+      `Expected Section 38 & Section 39 playbook retrieval for v1.4 amps/FX, got fx=${v14FxPb.length} sl100=${sl100Pb.length}`
+    )
+    const omegaModel = getModel('Agoura_AmpOmegaGrano')
+    if (omegaModel && 'ZPrePost' in omegaModel.params) {
+      const twoSpaceZ = validateAndClampParams('Agoura_AmpOmegaGrano', { 'Z Pre Post': 0.65 })
+      assert('ZPrePost' in twoSpaceZ, `Expected 'Z Pre Post' two-space alias to map to ZPrePost on Agoura_AmpOmegaGrano`)
+    }
+
+    console.log('[PASS] Chain Gain-Staging, Fixed Boolean Hints, v1.3/v1.4 Agoura Amps & v1.4 New Effects (V5.7c) verified')
+  }
+
+  // [hx-io-merge-gain-staging-v5-7c-3]
+  // Verify Official v1.5 Input/Output/Split/Merge Gain-Staging & UI Alias Hardening
+  {
+    const ioAliasEnc = encodeHspPreset(
+      {
+        name: 'IO Alias Parity Test',
+        tempo: 120,
+        flows: [
+          {
+            inputModelId: 'C63_InputHost',
+            inputParams: { Gate: true, Threshold: -45, Decay: 0.12, Trim: -1.5 },
+            outputModelId: 'C63_OutputHost',
+            outputParams: { Level: -2.0, Pan: 0.25 },
+            path1InputModelId: 'C63_InputHost',
+            path1InputParams: { Gate: true, Threshold: -50, Decay: 0.2 },
+            path1OutputModelId: 'C63_OutputHost',
+            path1OutputParams: { Level: -3.0, Pan: 0.75 },
+            blocks: [
+              { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, position: 1, enabled: true },
+              { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2, enabled: true },
+              { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 1, position: 1, enabled: true },
+              { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1, position: 2, enabled: true },
+            ],
+          },
+        ],
+      },
+      '1.4.0'
+    )
+    assert(ioAliasEnc.ok && Boolean(ioAliasEnc.hspString), `Expected IO Alias Parity Test to encode cleanly: ${JSON.stringify(ioAliasEnc.errors)}`)
+    const ioDec = decodeHspString(ioAliasEnc.hspString!)
+    const f0Blocks = ioDec.summary?.flows[0]?.blocks ?? []
+    const inA = f0Blocks.find((b) => b.type === 'input' && b.path === 0)?.slots[0]?.params
+    const outA = f0Blocks.find((b) => b.type === 'output' && b.path === 0)?.slots[0]?.params
+    const inB = f0Blocks.find((b) => b.type === 'input' && b.path === 1)?.slots[0]?.params
+    const outB = f0Blocks.find((b) => b.type === 'output' && b.path === 1)?.slots[0]?.params
+    assert(
+      inA?.noiseGate === true &&
+        inA?.threshold === -45 &&
+        Math.abs(Number(inA?.decay ?? 0) - 0.12) < 0.001 &&
+        inA?.Trim === -1.5 &&
+        outA?.gain === -2 &&
+        outA?.pan === 0.25 &&
+        inB?.noiseGate === true &&
+        outB?.gain === -3 &&
+        outB?.pan === 0.75,
+      `Expected Gate/Threshold/Decay & Level/Pan UI aliases on Path A+B I/O blocks, got inA=${JSON.stringify(inA)} outA=${JSON.stringify(outA)} inB=${JSON.stringify(inB)} outB=${JSON.stringify(outB)}`
+    )
+
+    let ioGuardHsp: HspResult | undefined
+    const ioGuardRes = applyGenerateHelixPreset(
+      {
+        name: 'IO & Merge Gain Staging Guard Test',
+        tempo: 116,
+        topology: 'standard',
+        flows: [
+          {
+            inputModelId: 'C63_InputHost',
+            inputParams: { Trim: 6.0, noiseGate: false },
+            outputModelId: 'C63_OutputHost',
+            outputParams: { Level: 2.5, Pan: 0.5 },
+            blocks: [
+              { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1, enabled: true, params: { Drive: 0.55 } },
+              { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2, enabled: true, params: { Level: 1.5 } },
+              { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 3, enabled: true },
+              { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 1, position: 4, enabled: true, params: { Mix: 1.0, Level: 0 } },
+              { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 5, enabled: true, params: { 'A Level': 0, 'B Level': 0, Level: 3.0 } },
+              { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', path: 0, position: 6, enabled: true, params: { Level: 3.0 } },
+              { modelId: 'HX2_EQParametricStereo', type: 'fx', path: 0, position: 7, enabled: true, params: { Level: 2.5 } },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a classic rock Plexi preset with parallel plate reverb and stereo delay',
+      },
+      (hsp) => {
+        ioGuardHsp = hsp
+      }
+    )
+    const igBlocks = ioGuardHsp?.summary.flows[0]?.blocks ?? []
+    const igInA = igBlocks.find((b) => b.type === 'input' && b.path === 0)?.slots[0]?.params
+    const igOutA = igBlocks.find((b) => b.type === 'output' && b.path === 0)?.slots[0]?.params
+    const igJoin = igBlocks.find((b) => b.type === 'join')?.slots[0]?.params
+    const igCabLvl = Number(igBlocks.find((b) => b.type === 'cab')?.slots[0]?.params?.Level ?? 0)
+    const igDlyLvl = Number(igBlocks.find((b) => b.slots[0]?.modelId === 'HD2_DelayCrissCrossStereo')?.slots[0]?.params?.Level ?? 0)
+    const igEqLvl = Number(igBlocks.find((b) => b.slots[0]?.modelId === 'HX2_EQParametricStereo')?.slots[0]?.params?.Level ?? 0)
+    assert(
+      ioGuardRes.ok === true &&
+        igInA?.Trim === 0 &&
+        igOutA?.gain === 0 &&
+        igJoin?.Level === 0 &&
+        igCabLvl + igDlyLvl + igEqLvl <= 2.05,
+      `Expected unrequested Trim->0, Out gain->0, Merge Level->0, & full-chain Cab+Delay+EQ dB <= 2 dB; got inA=${JSON.stringify(igInA)} outA=${JSON.stringify(igOutA)} join=${JSON.stringify(igJoin)} sumDb=${igCabLvl + igDlyLvl + igEqLvl}`
+    )
+
+    let expTrimHsp: HspResult | undefined
+    const expTrimRes = applyGenerateHelixPreset(
+      {
+        name: 'Explicit Input Trim & Path1B Output Guard Test',
+        tempo: 110,
+        topology: 'standard',
+        flows: [
+          {
+            inputModelId: 'C63_InputHost',
+            inputParams: { Trim: -3.0, noiseGate: false },
+            outputModelId: 'C63_OutputHost',
+            outputParams: { Level: 0, Pan: 0.5 },
+            path1InputModelId: 'C63_InputHost',
+            path1InputParams: { Trim: 4.5, noiseGate: false },
+            path1OutputModelId: 'C63_OutputHost',
+            path1OutputParams: { Level: 4.0, Pan: 0.5 },
+            blocks: [
+              { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 0, position: 1, enabled: true },
+              { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 0, position: 2, enabled: true },
+              { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 1, position: 1, enabled: true },
+              { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 1, position: 2, enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a dual independent amp preset with input trim at -3 dB for hot pickups',
+      },
+      (hsp) => {
+        expTrimHsp = hsp
+      }
+    )
+    const expBlocks = expTrimHsp?.summary.flows[0]?.blocks ?? []
+    const expTrimVal = expBlocks.find((b) => b.type === 'input' && b.path === 0)?.slots[0]?.params?.Trim
+    const expOutB = expBlocks.find((b) => b.type === 'output' && b.path === 1)?.slots[0]?.params?.gain
+    assert(
+      expTrimRes.ok === true && expTrimVal === -3 && expOutB === 0,
+      `Expected explicit input trim -3 dB preserved & unrequested positive Path 1B output Level->0, got trim=${expTrimVal} outB=${expOutB}`
+    )
+
+    const hostCompact = buildCompactLocalParams(getModel('C63_InputHost')!)
+    const joinCompactV57c3 = buildCompactLocalParams(getModel('P35_AppDSPJoin')!)
+    assert(
+      String(hostCompact.Trim?.hint ?? '').includes('0 dB default') &&
+        String(joinCompactV57c3.Level?.hint ?? '').includes('parallel paths'),
+      `Expected C63_InputHost.Trim & P35_AppDSPJoin.Level compact hints, got trim=${JSON.stringify(hostCompact.Trim)} joinLvl=${JSON.stringify(joinCompactV57c3.Level)}`
+    )
+
+    console.log('[PASS] Official v1.5 Input/Output/Split/Merge Gain-Staging & Alias Hardening (V5.7c-3) verified')
+  }
+
+  // [hx-sonic-linter-v5-7e-s1]
+  // Verify Deterministic Sonic Linter Scorecard across all 4 Native-plugin dimensions
+  {
+    let cleanLintHsp: HspResult | undefined
+    const cleanLintRes = applyGenerateHelixPreset(
+      {
+        name: 'Clean Sonic Linter Gold Test',
+        tempo: 124,
+        topology: 'standard',
+        flows: [
+          {
+            inputModelId: 'C63_InputHost',
+            inputParams: { noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 },
+            outputModelId: 'C63_OutputHost',
+            outputParams: { gain: 0, pan: 0.5 },
+            blocks: [
+              { modelId: 'HD2_DistScream808Mono', type: 'fx', enabled: true, params: { Gain: 0.15, Tone: 0.65, Level: 0.8 } },
+              {
+                modelId: 'Agoura_AmpEVPanamaBlue',
+                type: 'amp',
+                enabled: true,
+                params: { Drive: 0.65, Master: 0.45, Treble: 0.65, Presence: 0.6, Sag: 0.3, BiasX: 0.35, Hum: 0.1, Ripple: 0.1, Hype: 0.25 },
+              },
+              {
+                modelId: 'HD2_CabMicIr_4x12BritV30WithPan',
+                type: 'cab',
+                enabled: true,
+                params: { Mic: 0, Distance: 2.0, LowCut: 80, HighCut: 8000, Pan: 0.0, Delay: 0, Level: 0 },
+                dualCabSlot: {
+                  modelId: 'HD2_CabMicIr_4x12BritV30WithPan',
+                  params: { Mic: 5, Distance: 3.0, LowCut: 80, HighCut: 8000, Pan: 1.0, Delay: 0.012, Level: 0 },
+                },
+              },
+              { modelId: 'VIC_DynPlateStereo', type: 'fx', enabled: true, params: { Mix: 0.22, Decay: 1.8, LowCut: 160, Level: 0, Trails: true } },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Build a tight modern stereo metal rhythm tone',
+      },
+      (hsp) => {
+        cleanLintHsp = hsp
+      }
+    )
+    assert(cleanLintRes.ok && Boolean(cleanLintHsp?.hspString), 'Expected Clean Sonic Linter Gold Test to generate cleanly')
+    const cleanReport = lintHspString(cleanLintHsp!.hspString, {
+      userPrompt: 'Build a tight modern stereo metal rhythm tone',
+    })
+    assert(
+      cleanReport !== null &&
+        cleanReport.score >= 95 &&
+        cleanReport.grade === 'A' &&
+        cleanReport.findings.length === 0,
+      `Expected clean metal dual-cab preset to score >=95 (A) with 0 findings, got ${JSON.stringify(cleanReport)}`
+    )
+
+    const flawedSummary: DecodedPresetSummary = {
+      name: 'Flawed Lint Stress Test',
+      deviceId: 2162697,
+      tempo: 130,
+      activeSnapshot: 0,
+      snapshots: Array.from({ length: 8 }, (_, index) => ({ index, name: `Snap ${index + 1}`, valid: true })),
+      flows: [
+        {
+          flowIndex: 0,
+          blocks: [
+            {
+              blockKey: 'b00',
+              type: 'input',
+              path: 0,
+              position: 0,
+              enabled: true,
+              slots: [{ modelId: 'C63_InputHost', category: 'routing', params: { noiseGate: false, Trim: 5.5 } }],
+            },
+            {
+              blockKey: 'b01',
+              type: 'fx',
+              path: 0,
+              position: 1,
+              enabled: true,
+              slots: [{ modelId: 'HD2_WahFasselMono', category: 'wah', params: { Pedal: 0.5 } }],
+            },
+            {
+              blockKey: 'b02',
+              type: 'fx',
+              path: 0,
+              position: 2,
+              enabled: true,
+              slots: [{ modelId: 'HD2_DistScream808Mono', category: 'distortion', params: { Gain: 0.85, Level: 0.8 } }],
+            },
+            {
+              blockKey: 'b03',
+              type: 'fx',
+              path: 0,
+              position: 3,
+              enabled: true,
+              slots: [{ modelId: 'HD2_DistMinotaurMono', category: 'distortion', params: { Gain: 0.8, Level: 0.8 } }],
+            },
+            {
+              blockKey: 'b04',
+              type: 'amp',
+              path: 0,
+              position: 4,
+              enabled: true,
+              slots: [
+                {
+                  modelId: 'Agoura_AmpEVPanamaBlue',
+                  category: 'amp',
+                  params: { Drive: 0.7, Master: 0.88, Treble: 0.92, Presence: 0.9, Hype: 0.95, Sag: 0.85 },
+                },
+              ],
+            },
+            {
+              blockKey: 'b05',
+              type: 'cab',
+              path: 0,
+              position: 5,
+              enabled: true,
+              slots: [
+                { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', category: 'cab', params: { Mic: 0, Distance: 2, Angle: 0, LowCut: 20, HighCut: 20100, Pan: 0, Delay: 0 } },
+                { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', category: 'cab', params: { Mic: 0, Distance: 2, Angle: 0, LowCut: 20, HighCut: 20100, Pan: 1, Delay: 0.04 } },
+              ],
+            },
+            {
+              blockKey: 'b06',
+              type: 'fx',
+              path: 0,
+              position: 6,
+              enabled: true,
+              trails: false,
+              slots: [{ modelId: 'HD2_DelayCosmosEchoStereo', category: 'delay', params: { Feedback: 0.8, Level: 5 } }],
+            },
+            {
+              blockKey: 'b07',
+              type: 'fx',
+              path: 0,
+              position: 7,
+              enabled: true,
+              slots: [{ modelId: 'HD2_Chorus70sChorusMono', category: 'modulation', params: { Mix: 0.5 } }],
+            },
+            {
+              blockKey: 'b08',
+              type: 'output',
+              path: 0,
+              position: 13,
+              enabled: true,
+              slots: [{ modelId: 'C63_OutputHost', category: 'routing', params: { gain: 3.0, pan: 0.5 } }],
+            },
+          ],
+        },
+      ],
+    }
+    const flawedReport = lintDecodedPresetSummary(flawedSummary, {
+      userPrompt: 'Build a tight modern metal rhythm tone',
+    })
+    const findingIds = new Set(flawedReport.findings.map((f) => f.id))
+    assert(
+      flawedReport.score < 60 &&
+        flawedReport.grade === 'F' &&
+        findingIds.has('amp-agoura-extreme-hype') &&
+        findingIds.has('amp-modern-master-high') &&
+        findingIds.has('cab-dual-identical-mics') &&
+        findingIds.has('stereo-mono-collapse') &&
+        findingIds.has('input-nonzero-trim') &&
+        findingIds.has('multidrive-hot-stack') &&
+        findingIds.has('delay-runaway-feedback') &&
+        findingIds.has('wah-active-default'),
+      `Expected flawed preset to score <60 (F) and flag all 4 categories, got score=${flawedReport.score} ids=${JSON.stringify([...findingIds])}`
+    )
+
+    const overrideReport = lintDecodedPresetSummary(
+      {
+        ...flawedSummary,
+        flows: [
+          {
+            flowIndex: 0,
+            blocks: [
+              {
+                blockKey: 'b00',
+                type: 'input',
+                path: 0,
+                position: 0,
+                enabled: true,
+                slots: [{ modelId: 'C63_InputHost', category: 'routing', params: { noiseGate: false, Trim: -3.0 } }],
+              },
+              {
+                blockKey: 'b01',
+                type: 'amp',
+                path: 0,
+                position: 1,
+                enabled: true,
+                slots: [{ modelId: 'Agoura_AmpBritPlexi', category: 'amp', params: { Drive: 0.55, Master: 0.8, Hype: 0.9 } }],
+              },
+              {
+                blockKey: 'b02',
+                type: 'cab',
+                path: 0,
+                position: 2,
+                enabled: true,
+                slots: [{ modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', category: 'cab', params: { LowCut: 80, HighCut: 9000, Pan: 0.5, Delay: 0 } }],
+              },
+              {
+                blockKey: 'b03',
+                type: 'output',
+                path: 0,
+                position: 13,
+                enabled: true,
+                slots: [{ modelId: 'C63_OutputHost', category: 'routing', params: { gain: 0, pan: 0.5 } }],
+              },
+            ],
+          },
+        ],
+      },
+      { userPrompt: 'Build a Plexi preset with input trim at -3 dB and Hype at 0.9' }
+    )
+    assert(
+      overrideReport.score === 100 && overrideReport.grade === 'A',
+      `Expected explicit Trim & Hype overrides to score 100 (A), got ${JSON.stringify(overrideReport)}`
+    )
+
+    console.log('[PASS] Deterministic Sonic Linter Scorecard (V5.7e Stage 1): 4-category 0-100 scoring, flaw detection, & explicit override tolerance verified')
+  }
+
+  // [hx-sonic-linter-ui-golden-v5-7e-s2]
+  // Verify SignalChainCard Tone Health UI, /api/decode import linting, & 16-Case Golden Tone Suite
+  {
+    const cardDiskV57e = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'), 'utf8')
+    const decodeDiskV57e = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'decode', 'route.ts'), 'utf8')
+    const importDiskV57e = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'HspImportControl.tsx'), 'utf8')
+    const suiteDiskV57e = fs.readFileSync(path.join(process.cwd(), 'scripts', 'run-rock-suite.mjs'), 'utf8')
+    assert(
+      cardDiskV57e.includes('Sonic Linter Scorecard') &&
+        cardDiskV57e.includes('Tone {sonicLint.score}/100') &&
+        decodeDiskV57e.includes('lintDecodedPresetSummary') &&
+        importDiskV57e.includes('result.sonicLint') &&
+        suiteDiskV57e.includes('agoura_brit_sl100_crunch') &&
+        suiteDiskV57e.includes('gsg100_dstyle_lead') &&
+        suiteDiskV57e.includes('wdw_3bus_ambient_clean') &&
+        suiteDiskV57e.includes('bass_biamp_xover') &&
+        suiteDiskV57e.includes('avgSonicScore') &&
+        suiteDiskV57e.includes('--min-lint-score'),
+      'Expected Stage 2 Sonic Linter UI badge/drawer, /api/decode import linting, & 16-case Golden Tone Suite wiring'
+    )
+    execFileSync(process.execPath, ['--check', path.join(process.cwd(), 'scripts', 'run-rock-suite.mjs')])
+    console.log('[PASS] SignalChainCard Tone Health UI, Import Linting & 16-Case Golden Tone Suite (V5.7e Stage 2) verified')
   }
 }
 

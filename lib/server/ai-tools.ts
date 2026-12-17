@@ -8,13 +8,17 @@ import {
 import fs from 'fs'
 import path from 'path'
 import type { AiProvider, WebSearchMode } from '../types'
+import type { SonicLintReport } from '../sonic-lint-types'
 import {
   areChannelSiblingModels,
   detectPresetInstrumentRole,
+  isAgouraAmpModel,
   isAmpCloneModelId,
   isLegacyPre350CabModelId,
   isRightSlotNoCabSpecifier,
   resolveLegacyPre350CabModel,
+  classifyAmpGainTopology,
+  isAmpBlockHighGainActive,
   isModernHighGainAmpModel,
   isOverdriveTightenerPedal,
   isUnsupportedHardwareLoopOrLooperModel,
@@ -27,6 +31,7 @@ import {
   isInternalNonSelectableModel,
   isModelRestrictedInIntroLicense,
   isStrippedAmpPreampModel,
+  resolveComplementaryCabMicIndex,
   resolveFullAmpHeadForPreamp,
   resolveMatchingDefaultCabForAmp,
   userExplicitlyRequestsDroneGenerator,
@@ -124,6 +129,7 @@ export interface HspResult {
   hspString: string
   summary: DecodedPresetSummary
   document?: HspDocument
+  sonicLint?: SonicLintReport
 }
 
 export interface CloudFallbackEvent {
@@ -1017,15 +1023,24 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 - **Whammy Pitch Rules (\`L6SPB_PolyWham\` \`-36..+24\`, \`HD2_PitchPitchWhamMono\`/\`Stereo\` \`-24..+24\`, whole integers only, \`0\`=original pitch)**:
   - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
   - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
-- **Amp (always mono)**: \`Agoura_Amp*\` (preferred) or \`HD2_Amp*\`.
+- **Amp, Preamp & Agoura™ Deep-Feel Rules (v1.5, always mono)**:
+  - **Agoura vs. Legacy HX Amps & Hardware Limit**: Prefer \`Agoura_Amp*\` models for highest sonic detail and responsiveness; \`Legacy\` HX amps (\`HD2_Amp*\`) use considerably less DSP when DSP conservation or classic HX voicing is requested. Under **Hardware Compatibility: On**, keep at most **2 Amp/Preamp/Clone blocks per path** and **4 max per preset** (Hardware Compatibility: Off lifts this cap for Native-only presets). **Proxy™ Clones** support Amp, Amp+Cab, Preamp, and Distortion Clones.
+  - **Multi-Channel Agoura Switching (\`Channel\`)**: Many Agoura amps include 2+ amp channels baked into a single block—select \`Channel\` directly rather than stacking duplicate amps when switching voicings.
+  - **\`Master\` vs. \`Level\` / \`ChVol\` & Preamp Volume**: \`Master\` is highly interactive with all other amp controls and drives power-tube saturation/feel; \`Level\` (or \`ChVol\`) adjusts overall output volume cleanly with minimum coloration—use \`Level\` to balance loudness between presets. Preamp models (\`HD2_Preamp*\`) vary widely in output volume by circuit; adjust \`Drive\`/\`Volume\` accordingly.
+  - **Agoura & Tube Power-Amp Deep-Feel Controls**:
+    - **\`Hype\`** (Agoura-only): \`0.0\` = 100% authentic original amp accuracy; raising \`Hype\` (\`0.15–0.35\`) tightens lows, smooths highs, and feels fuller/more forgiving at the expense of vintage accuracy. Avoid \`Hype > 0.75\` unless the user explicitly asks for heavy/max Hype.
+    - **\`Sag\`**: Power-supply droop/compression under hard pick attack—set **lower** (\`0.15–0.35\`) for tight modern metal responsiveness and **higher** (\`0.55–0.75\`) for spongy vintage touch dynamics and sustain.
+    - **\`Bias\` & \`BiasX\` (\`Bias X\`)**: \`Bias\` shifts power-tube tonality/distortion character; \`BiasX\` (Bias Excursion, highly reactive with \`Drive\` and \`Master\`) sets low (\`0.20–0.35\`) for tighter feel and high (\`0.55–0.75\`) for more power-tube compression.
+    - **\`ZPrePost\` (\`Z PrePost\`)**: Places speaker-impedance negative feedback—**higher** values apply impedance interaction at the power-amp output (**Post**), **lower** values feed more interaction back to the power-amp input (**Pre**).
+    - **\`Hum\` & \`Ripple\`**: Inject subtle 60 Hz preamp heater hum and 120 Hz rectified AC power-supply ripple for vintage distorted tube realism; keep low (\`<= 0.15\`) on clean, ambient, and tight modern high-gain presets unless vintage grit is requested.
 - **Cab Routing, Cab IRs & Haas / Air-Delay Rules**:
-  - **Single Cab (1 slot used)**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab or mono-summed chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (~80 Hz guitar / 30–45 Hz bass), \`HighCut\` (~8000–10000 Hz), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` to approximate acoustic air-path delay from \`Distance\`); place \`*Stereo\` FX **after** a Single Cab.
-  - **Dual Cab & Mixed \`[Cab + Cab IR]\` Blocks (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), keep \`slot[0]\` \`Delay: 0\`, and optionally add \`8–22 ms\` Haas delay on \`slot[1]\` (\`0.008\`–\`0.022\` s). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)** to revert a Dual Cab to Single Cab.
-  - **Cab IRs, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (processed internally at 2048-sample, 48 kHz, 32-bit float mono, with optional per-snapshot IR recall across up to 8 snapshots; \`.hir\` Marketplace files are unsupported). When blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin, set IR \`Polarity: true\` (\`Inverted\`). \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
+  - **Single Cab (1 slot used) & Universal Cut Rules**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (\`80–100 Hz\` electric guitar / \`30–45 Hz\` bass to clear rumble), \`HighCut\` (\`7500–8500 Hz\` on high-gain guitar to eliminate digital fizz / \`8500–10500 Hz\` on cleans), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` for air-path delay); place \`*Stereo\` FX **after** a Single Cab.
+  - **Dual Cab Complementary Mics & Mono-Safe Haas (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), and on same-cab Dual Cabs ALWAYS pair **complementary mics** (Guitar: Dynamic \`57/421/906\` + Ribbon \`121/160/4038\` or Condenser \`414/47/67\`, with varied \`Distance\`/\`Angle\`; Bass: Dynamic \`421/52/112/D6\` + \`4038 Ribbon\` or \`47 Cond FET\`—Bass Cabs have no 121 Ribbon). Keep \`slot[0]\` \`Delay: 0\`; only add \`8–22 ms\` (\`0.008–0.022 s\`) Haas delay on \`slot[1]\` for **stereo** playback (keep \`Delay: 0\` when targeting mono PA/FOH/single-speaker rigs to prevent comb filtering). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)**.
+  - **Cab IRs, \`Mix: 1.0\`, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (2048-sample, 48 kHz, 32-bit float mono; \`.hir\` unsupported). Leave Cab IR \`Mix: 1.0\` (100% wet) for electric guitar/bass cabinets—only blend \`Mix < 1.0\` for acoustic body-resonance IRs. Flip IR \`Polarity: true\` (\`Inverted\`) whenever blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin. \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
 - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
-  - **Conditional Input Gate, Default Wah Bypass & Unity Cab Pairing**: Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
+  - **Conditional Input Gate, Input \`Trim: 0.0 dB\` Accuracy, Default Wah Bypass & Unity Cab Pairing**: Keep \`Trim: 0\` dB on \`C63_InputHost\` unless explicitly adjusting hot/weak DAW input—per official v1.5 docs, non-zero \`Trim\` boosts/attenuates into the first block and alters modeling response. Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
   - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
     - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
@@ -1035,6 +1050,13 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
   - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
     - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
     - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
+    - **Chain Gain-Staging, 4-Class \`Master\` vs. \`ChVol\`/\`Level\`, GSG100 & v1.3/v1.4 Agoura Amp Nuances**: Keep \`Master\` controlled (\`0.35–0.55\`) on preamp-driven modern high-gain heads AND on \`HD2_AmpGSG100\` (whose 100W power stage turns harsh when cranked), while vintage non-master & boutique crunch amps (Plexi, \`Brit SL100\`, \`Matchstick 30\`, \`Prosecutor\`, Tweed, AC30) may run higher \`Master\` (\`0.65–0.85\`) for authentic power-tube saturation; use \`ChVol\`/\`Level\` for clean loudness matching.
+      - **\`Brit SL100\` (v1.4)**: Combines 4 Superlead eras (\`Era\`: \`'67\`, \`'68\`, \`'70\`, \`'71\`) × 3 channels (\`Normal\`, \`Bright\`, \`Jumped\`); later eras add preamp gain, tighter bass, and upper-mid crunch. \`BrightCap\` adds treble bleed on \`Brt Drive\` at lower gain (no effect on \`Normal\`); inactive \`Nrm/Brt Drive\` can subtly bleed into the active channel.
+      - **\`Omega Granophyre\` (v1.4)**: \`Jack\` (\`Low\`/\`High\`), \`Voice\` (lower vs. higher Mid focus), \`NFB\` (\`Open\` smoother/darker vs. \`Closed\` tighter/more aggressive), \`Depth\`, and inverse \`Volume\` vs. \`Master\` balance (low \`Volume\` + higher \`Master\` = big chunky lows; high \`Volume\` + lower \`Master\` = darker midrange grit).
+      - **\`Prosecutor\` (v1.4)**: Agoura evolution of the Line 6 Litigator (smooth, touch-sensitive boutique crunch/overdrive, not a metal amp).
+      - **\`Matchstick 30\` (v1.3)**: \`Ch 1\` (Bass/Treble), \`Ch 2\` (6-position \`Ch2 Tone\` thin-to-thick envelope), or \`Jumped\`, plus normalized \`High Cut\`.
+      - **\`Mandarin Rock 3\` (v1.3)**: \`Normal\` vs. \`Overdrive\` channels, \`OD Master\` (OD channel power saturation), and \`Attenuator\` (trims signal between phase inverter and power tubes).
+      - **\`HD2_AmpGSG100\` & Multi-Drive Stacking**: On GSG100, \`FETBoost\` (+7–9 dB), \`Drive\`, \`PAB\` (bypasses Bass/Mid/Treble), and \`ODSwitch\`/\`ODDrive\` cascade in series—avoid stacking hot pedals over all 4 stages and keep \`PAB: false\` when dialing Bass/Mid EQ. When stacking 2+ pre-amp drives, run the upstream pedal as a clean boost (\`Gain <= 0.25\`, \`Level >= 0.75\`) unless wall-of-fuzz/doom is requested, and keep cumulative post-amp/cab/EQ/output dB trims near \`0 dB\` unity.
     - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` (\`<= 0.48\` on \`Cosmos Echo\`, which self-oscillates around 50%) unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab. On distorted rigs, place non-poly monophonic harmonizers (\`Twin Harmony\`, \`Simple Pitch\`, \`Dual Pitch\`) **after distortion (between Amp and Cab)** for clean tracking, and route any intentionally requested \`3 Note Generator\` / \`4 OSC Generator\` drone onto a **parallel Path B** branch (\`DryLevel: -60 dB\`).
   - **Never** place a \`*Mono\`, Poly, Preamp, Amp, or Clone block after a Dual Cab or \`*Stereo\` block—doing so collapses the stereo field to mono and causes comb-filtering phase cancellation when Haas cab delay is active.
 
@@ -1054,7 +1076,7 @@ Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\`
 ## Parallel Split, Merge & Official v1.4 Multi-Path Configurations
 - **Split A/B (\`P35_AppDSPSplitAB\`)**: \`RouteTo\` (\`0.0\`..\`1.0\`) balances signal between Path A (\`0.0\`=100% Path A), Even (\`0.5\`=50/50), and Path B (\`1.0\`=100% Path B). On dual-path presets where Path 1B feeds Path 2 (e.g., Path 2 tremolo/rotary/reverb), setting \`RouteTo: 1.0\` sends 100% of signal through Path 2 for full-depth modulation without dry Path 1A bleed, while \`0.5\` blends dry + wet in parallel.
 - **Split Y (\`P35_AppDSPSplitY\`) / Crossover (\`P35_AppDSPSplitXOver\`) / Dynamic (\`P35_AppDSPSplitDyn\`)**: \`Split Y\` has ONLY \`BalanceA\` and \`BalanceB\` (NO \`RouteTo\`). Tune \`Frequency\` (Hz) on Crossover or \`Threshold\`/\`Attack\`/\`Decay\` on Dynamic Split while keeping \`enable: true\`.
-- **Join / Mixer (\`P35_AppDSPJoin\`, UI: Merge) & Stereo Pan Preservation Tip**: Adjust \`A Level\`, \`B Level\`, \`A Pan\`, \`B Pan\`, and \`Level\` (dB) to blend parallel branches; keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase or building an intentional phase-cancellation recipe (*Blooming Reverb*, *Through-Zero Auto Flanger*, *Wild Lezlies*, *Talk Box*, *DIY Wah*, or *1,640 Cabs*). **Official v1.4 Pan Tip**: When panning a Dual Cab upstream and wanting full L/R stereo preserved through parallel Split/Merge branches, pan Split \`BalanceA/B\` and Merge \`A Pan\` / \`B Pan\` hard Left (\`0.0\`) and hard Right (\`1.0\`). A standalone \`P35_AppDSPJoin\` without an upstream \`Split\` automatically creates a Path B Input block (\`path1InputModelId\`: \`C63_InputHost\` or \`C63_InputNone\` when fed by \`P35_OutputPath2B\`/\`P35_OutputPath2A_B\`).
+- **Join / Mixer (\`P35_AppDSPJoin\`, UI: Merge) & Stereo Pan Preservation Tip**: Adjust \`A Level\`, \`B Level\`, \`A Pan\`, \`B Pan\`, and \`Level\` (dB) to blend parallel branches (note: overall output level rises slightly with each additional parallel path—trim Merge \`Level\` if needed rather than boosting \`> 0 dB\` when A/B Levels are at \`0 dB\`); keep \`B Polarity: false\` (Normal) unless explicitly asked to invert phase or building an intentional phase-cancellation recipe (*Blooming Reverb*, *Through-Zero Auto Flanger*, *Wild Lezlies*, *Talk Box*, *DIY Wah*, or *1,640 Cabs*). **Official v1.4 Pan Tip**: When panning a Dual Cab upstream and wanting full L/R stereo preserved through parallel Split/Merge branches, pan Split \`BalanceA/B\` and Merge \`A Pan\` / \`B Pan\` hard Left (\`0.0\`) and hard Right (\`1.0\`). A standalone \`P35_AppDSPJoin\` without an upstream \`Split\` automatically creates a Path B Input block (\`path1InputModelId\`: \`C63_InputHost\` or \`C63_InputNone\` when fed by \`P35_OutputPath2B\`/\`P35_OutputPath2A_B\`).
 - **4 Independent Inputs / 4 Independent Paths (Gig Performer Multi-Bus Routing)**: Helix Stadium Native exposes 4 stereo input/output bus pairs (8 audio channels) to hosts like Gig Performer. To build up to **4 completely independent stereo paths** (e.g., Guitar 1, Guitar 2, Bass/Acoustic, Vocals/Synth), omit Split/Merge/bridge blocks and configure **Path 1A** (\`flow[0], path: 0\`), **Path 1B** (\`flow[0], path: 1\`), **Path 2A** (\`flow[1], path: 0\`), and **Path 2B** (\`flow[1], path: 1\`) each with \`inputModelId: "C63_InputHost"\` / \`path1InputModelId: "C63_InputHost"\` and \`outputModelId: "C63_OutputHost"\` / \`path1OutputModelId: "C63_OutputHost"\`.
 - **Parallel Dual-Amp into Shared Cab & 1-into-2 Routing**: For two amps in parallel, place \`Split\` -> Amp A on Path A & Amp B on Path B -> \`Merge\` -> shared Cab (1 or 2 slots with individual pan/mic settings), moving post-FX to Path 2A/2B to balance hardware DSP; or omit Merge for **1-into-2 routing** with independent Amp/Cab/FX and separate Path A & Path B Host outputs.
 - **24-Block Serial & 48-Block Super-Serial Path Routing**: To exceed 12 blocks serially on Path 1, place an unmerged \`Split\` at the end of Path 1A (pos 12, giving 11 blocks on 1A + up to 12 blocks on 1B = 23–24 slots) and mute Output 1A (\`P35_OutputNone\` or \`gain: -60 dB\`) so only Output 1B is heard. To reach up to **48** block locations (with **Hardware Compatibility: Off**), set Path 1B's output to \`P35_OutputPath2A\` and repeat the 2A->2B serial extension on Path 2.
@@ -1105,7 +1127,26 @@ export function buildCompactLocalParams(
             ? { default: Boolean(pDef.sampleValue) }
             : {}),
       }
-      if (
+      const isAmpBool = model.type === 'amp' || model.category === 'amp'
+      const isDistBool = model.category === 'distortion'
+      const isModBool = model.category === 'modulation'
+      if (isAmpBool && lowerParam === 'pab') {
+        boolEntry.hint = 'Preamp Boost: bypasses Bass/Mid/Treble for raw stage 1->2 level (keep false when sculpting EQ)'
+      } else if (isAmpBool && lowerParam === 'fetboost') {
+        boolEntry.hint = 'solid-state +7..+9 dB front-end input boost'
+      } else if (isAmpBool && lowerParam === 'jazzrock') {
+        boolEntry.hint = 'false=Jazz (quieter/lower mids), true=Rock (louder/traditional mids); rewires tone stack'
+      } else if (isAmpBool && lowerParam === 'jack') {
+        boolEntry.hint = 'input jack sensitivity (Low vs High)'
+      } else if (isAmpBool && lowerParam === 'voice') {
+        boolEntry.hint = 'switches Mid focus between lower-mid and higher-mid voicing'
+      } else if (isAmpBool && lowerParam === 'nfb') {
+        boolEntry.hint = 'power-amp Negative Feedback: Open=smoother/darker, Closed=more aggression/attack'
+      } else if ((isAmpBool || isDistBool) && (lowerParam === 'bright1' || lowerParam === 'bright2')) {
+        boolEntry.hint = 'post-tube-stage high boost (subtle at higher Drive)'
+      } else if (isModBool && lowerParam === 'version') {
+        boolEntry.hint = 'C=1985 pedal voicing vs D=1979 SDD-320 rack voicing'
+      } else if (
         Array.isArray(pDef.options) &&
         pDef.options.length === 2 &&
         !(pDef.options[0].toLowerCase() === 'off' && pDef.options[1].toLowerCase() === 'on')
@@ -1155,11 +1196,18 @@ export function buildCompactLocalParams(
         (typeof safeDefault !== 'number' || safeDefault < 60)
       ) {
         safeDefault = 80
+      } else if (
+        lowerParam === 'highcut' &&
+        !isBassCabModel(model.model) &&
+        (typeof safeDefault !== 'number' || safeDefault >= 15000)
+      ) {
+        safeDefault = 8500
       }
     }
     if (safeDefault !== undefined) {
       entry.default = formatCompactValue(safeDefault)
     }
+    const isAmp = model.type === 'amp' || model.category === 'amp'
     const isDelay = model.type === 'delay' || model.category === 'delay'
     const isReverb = model.type === 'reverb' || model.category === 'reverb'
     const isPitch = model.category === 'pitch'
@@ -1196,6 +1244,81 @@ export function buildCompactLocalParams(
       entry.hint = 'false/0=Normal, true/1=Inverted (fixes Cab+IR phase thinness)'
     } else if (isCab && lowerParam === 'pan') {
       entry.hint = '0.5 ONLY on Single Cab; Dual Cab: slot 0=0.0 (L), slot 1=1.0 (R)'
+    } else if (isCab && lowerParam === 'lowcut') {
+      entry.unit = 'Hz'
+      entry.hint = isBassCabModel(model.model)
+        ? '30..45Hz bass sub-rumble filter'
+        : '80..100Hz electric guitar rumble filter'
+    } else if (isCab && lowerParam === 'highcut') {
+      entry.unit = 'Hz'
+      entry.hint = isBassCabModel(model.model)
+        ? '5000..12000Hz bass horn/fizz control'
+        : '7500..8500Hz high-gain / 8500..10500Hz clean (removes harshness)'
+    } else if (isAmp && lowerParam === 'hype') {
+      entry.hint = '0=authentic vintage; 0.15..0.35=tighter/smoother studio polish (avoid >0.75 unless asked)'
+    } else if (isAmp && lowerParam === 'sag') {
+      entry.hint = 'low=tight modern attack; high=spongy vintage compression/sustain'
+    } else if (isAmp && lowerParam === 'biasx') {
+      entry.hint = 'Bias Excursion: low=tighter feel, high=more power-tube compression (reactive w/ Drive+Master)'
+    } else if (isAmp && lowerParam === 'bias') {
+      entry.hint = 'power-tube bias voicing & distortion character'
+    } else if (isAmp && lowerParam === 'zprepost') {
+      entry.hint = 'speaker impedance NFB: low=Pre (input), high=Post (output)'
+    } else if (isAmp && (lowerParam === 'hum' || lowerParam === 'ripple')) {
+      entry.hint =
+        lowerParam === 'hum'
+          ? '60Hz heater hum realism (keep <=0.15 on clean/tight metal)'
+          : '120Hz power-supply ripple realism (keep <=0.15 on clean/tight metal)'
+    } else if (isAmp && lowerParam === 'channel') {
+      entry.hint = 'baked-in Agoura amp channel selector'
+    } else if (isAmp && (lowerParam === 'master' || lowerParam === 'mastervol' || lowerParam === 'leadmaster')) {
+      entry.hint = 'interactive power-tube saturation/feel (use Level/ChVol for clean loudness)'
+    } else if (isAmp && (lowerParam === 'chvol' || lowerParam === 'ch vol' || lowerParam === 'level')) {
+      entry.hint = 'clean overall output volume without altering tone'
+    } else if (isAmp && lowerParam === 'era') {
+      entry.hint = 'Superlead model year (1967/1968/1970/1971 — later eras add gain & upper-mid crunch)'
+    } else if (isAmp && lowerParam === 'brightcap') {
+      entry.hint = 'treble-bleed cap (pF) on Brt Drive at low gain (no effect on Normal channel)'
+    } else if (isAmp && lowerParam === 'bright') {
+      entry.hint = 'bright cap switch (most audible at low Drive; fades out near Drive=1.0)'
+    } else if (isAmp && (lowerParam === 'nrmdrive' || lowerParam === 'normdrv' || lowerParam === 'brtdrive' || lowerParam === 'brightdrv')) {
+      entry.hint = 'channel gain (inactive Normal/Bright channel can subtly bleed into active channel)'
+    } else if (isAmp && lowerParam === 'volume' && /OmegaGrano/i.test(model.model)) {
+      entry.hint = 'preamp-to-PI drive: low Vol + high Master = chunky lows; high Vol + low Master = darker mid grit'
+    } else if (isAmp && lowerParam === 'voice') {
+      entry.hint = 'switches Mid focus between lower-mid and higher-mid voicing'
+    } else if (isAmp && lowerParam === 'nfb') {
+      entry.hint = 'power-amp Negative Feedback: Open=smoother/darker, Closed=more aggression/attack'
+    } else if (isAmp && lowerParam === 'depth') {
+      entry.hint = 'power-amp low-frequency depth/resonance'
+    } else if (isAmp && lowerParam === 'jack') {
+      entry.hint = 'input jack sensitivity (Low vs High)'
+    } else if (isAmp && lowerParam === 'ch2tone') {
+      entry.hint = '6-position Ch 2 tone envelope width (lower=thinner, higher=thicker)'
+    } else if (isAmp && lowerParam === 'odmaster') {
+      entry.hint = 'Overdrive channel Master Volume (power-amp saturation & sag)'
+    } else if (isAmp && lowerParam === 'attenuator') {
+      entry.hint = 'attenuates signal between phase inverter and power tubes'
+    } else if (isAmp && lowerParam === 'highcut') {
+      entry.hint = 'increasing attenuates amp high frequencies'
+    } else if (isAmp && lowerParam === 'pab') {
+      entry.hint = 'Preamp Boost: bypasses Bass/Mid/Treble for raw stage 1->2 level (keep false when sculpting EQ)'
+    } else if (isAmp && lowerParam === 'fetboost') {
+      entry.hint = 'solid-state +7..+9 dB front-end input boost'
+    } else if (isAmp && lowerParam === 'jazzrock') {
+      entry.hint = 'false=Jazz (quieter/lower mids), true=Rock (louder/traditional mids); rewires tone stack'
+    } else if (model.category === 'distortion' && (lowerParam === 'drive2' || lowerParam === 'drive 2')) {
+      entry.hint = '2nd-to-3rd tube stage gain (balance ratio against Drive for voicing)'
+    } else if (model.category === 'distortion' && (lowerParam === 'gain1' || lowerParam === 'gain 1')) {
+      entry.hint = '4-track preamp input trim level'
+    } else if (model.category === 'distortion' && (lowerParam === 'gain2' || lowerParam === 'gain 2')) {
+      entry.hint = '2nd gain stage / 4-track channel fader'
+    } else if (model.category === 'modulation' && lowerParam === 'trem') {
+      entry.hint = 'tremolo volume-fluctuation depth (pairs with vibrato Depth)'
+    } else if (model.category === 'modulation' && lowerParam === 'stages') {
+      entry.hint = '1 or 2 RC phase-shift stages'
+    } else if (model.category === 'modulation' && lowerParam === 'version') {
+      entry.hint = 'C=1985 pedal voicing vs D=1979 SDD-320 rack voicing'
     } else if (lowerParam.startsWith('syncselect')) {
       entry.hint = HELIX_NOTE_SYNC_HINT
     } else if (isDelay && DELAY_TIME_PARAM_NAMES.has(lowerParam)) {
@@ -1221,6 +1344,12 @@ export function buildCompactLocalParams(
       entry.hint = 's (ms auto-converted)'
     } else if (isHzFrequencyParam(pName, pDef, model)) {
       entry.unit = 'Hz'
+    } else if (model.model === 'C63_InputHost' && lowerParam === 'trim') {
+      entry.unit = 'dB'
+      entry.hint = '0 dB default; non-zero boosts/attenuates into 1st block and alters amp/pedal modeling response'
+    } else if (model.model === 'P35_AppDSPJoin' && lowerParam === 'level') {
+      entry.unit = 'dB'
+      entry.hint = 'overall Merge output dB; parallel paths raise summed level slightly (trim if hot)'
     } else if (
       pDef.unit &&
       ['db', 's', 'degrees', 'oct', 'pan'].includes(pDef.unit.toLowerCase())
@@ -1471,6 +1600,13 @@ function formatSingleSlotStateMeta(
     if (typeof p.Presence === 'number') parts.push(`Pres:${round2(p.Presence)}`)
     if (typeof p.ChVol === 'number') parts.push(`ChVol:${round2(p.ChVol)}`)
     if (typeof p.Master === 'number') parts.push(`Master:${round2(p.Master)}`)
+    if (typeof p.Channel === 'number' || typeof p.Channel === 'string') parts.push(`Ch:${p.Channel}`)
+    if (typeof p.Hype === 'number') parts.push(`Hype:${round2(p.Hype)}`)
+    if (typeof p.Sag === 'number') parts.push(`Sag:${round2(p.Sag)}`)
+    if (typeof p.BiasX === 'number') parts.push(`BiasX:${round2(p.BiasX)}`)
+    if (typeof p.ZPrePost === 'number') parts.push(`ZPrePost:${round2(p.ZPrePost)}`)
+    if (typeof p.Hum === 'number' && p.Hum > 0.05) parts.push(`Hum:${round2(p.Hum)}`)
+    if (typeof p.Ripple === 'number' && p.Ripple > 0.05) parts.push(`Ripple:${round2(p.Ripple)}`)
     if (p.ODSwitch === true) {
       parts.push('OD:On')
       if (typeof p.ODDrive === 'number') parts.push(`ODDrive:${round2(p.ODDrive)}`)
@@ -6626,10 +6762,13 @@ export function enforceStage4ToneSafetyOnFlows(
     }
 
     const modernHighGainAmps = fl.blocks.filter(
-      (b) => b && b.enabled !== false && isModernHighGainAmpModel(b.modelId)
+      (b) => b && b.enabled !== false && isAmpBlockHighGainActive(b.modelId, b.params)
     )
     const highGainAmps = fl.blocks.filter(
-      (b) => b && b.enabled !== false && (isModernHighGainAmpModel(b.modelId) || isBoostedBritishHighGainAmp(b))
+      (b) =>
+        b &&
+        b.enabled !== false &&
+        (isAmpBlockHighGainActive(b.modelId, b.params) || isBoostedBritishHighGainAmp(b))
     )
     const isSustainOrSwellFlow =
       wantsEbowGen ||
@@ -6695,7 +6834,10 @@ export function enforceStage4ToneSafetyOnFlows(
 
     if (highGainAmps.length > 0) {
       const firstHgIdx = fl.blocks.findIndex(
-        (b) => b && b.enabled !== false && (isModernHighGainAmpModel(b.modelId) || isBoostedBritishHighGainAmp(b))
+        (b) =>
+          b &&
+          b.enabled !== false &&
+          (isAmpBlockHighGainActive(b.modelId, b.params) || isBoostedBritishHighGainAmp(b))
       )
       for (const ampBlk of modernHighGainAmps) {
         const ampEntry = getModel(ampBlk.modelId)
@@ -6759,6 +6901,22 @@ export function enforceStage4ToneSafetyOnFlows(
       /\b(?:amp|cab|output|master)\s+level\s*(?:at|to|:|=)\s*\+?\d/i.test(userIntentText)
     const userExplicitLowCutSub60 =
       /\blow\s*cut\s*(?:at|to|:|=)?\s*(?:off|19(?:\.9)?|2\d|3\d|4\d|5\d)\b/i.test(userIntentText)
+    const userExplicitHighCutHigh =
+      /\bhigh\s*cut\s*(?:at|to|:|=)?\s*(?:off|20\.?1?k|20\d{3}|1[2-9]\d{3}|1[2-9]k)\b|\b(?:unfiltered|no\s+high\s*cut|full[-\s]*range\s+cab)\b/i.test(
+        userIntentText
+      )
+    const userExplicitIdenticalMics =
+      /\b(?:same\s+mic\s+on\s+both|identical\s+mics?|both\s+(?:slots?|cabs?)\s+(?:with|using)\s+(?:the\s+)?same\s+mic)\b/i.test(
+        userIntentText
+      )
+    const userTargetsMonoPlayback =
+      /\b(?:mono\s+(?:pa|foh|front\s+of\s+house|live|sum|output|rig|monitor|speaker)|sum(?:med|ming)?\s+to\s+mono|mono[-\s]*safe|single\s+speaker)\b/i.test(
+        userIntentText
+      )
+    const userExplicitLongHaas =
+      /\b(?:delay|haas)\s*(?:at|to|:|=|of)?\s*(?:2[6-9]|[3-5]\d)\s*ms\b/i.test(userIntentText)
+    const userRequestsAcousticBodyIr =
+      /\b(?:acoustic\s+(?:body|guitar)\s+ir|body\s+resonance\s+ir|acoustic\s+ir)\b/i.test(userIntentText)
     const userExplicitSingleCabPan =
       /\bpan(?:ned)?\b[^.\n]{0,35}\bcab\b|\bcab\b[^.\n]{0,35}\bpan(?:ned)?\b/i.test(userIntentText)
     const flowHasBassGear = fl.blocks.some(
@@ -6768,14 +6926,85 @@ export function enforceStage4ToneSafetyOnFlows(
       (b) => b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
     ).length
 
-    if (
-      !userExplicitPositiveGain &&
-      fl.outputParams &&
-      typeof fl.outputParams.gain === 'number' &&
-      fl.outputParams.gain > 0
-    ) {
-      fl.outputParams = { ...fl.outputParams, gain: 0 }
+// [hx-io-merge-gain-staging-v5-7c-3]
+    // 4B-4a: Official v1.5 Input Host Trim=0.0 dB accuracy guard (Path A & Path B)
+    const userExplicitInputTrim =
+      /\b(?:input\s+trim|trim\s*(?:at|to|:|=|of)?\s*[+-]?\d|input\s+pad|pad\s+(?:the\s+)?input|(?:hot|weak|low[-\s]*output|active)\s+pickups?|(?:boost|cut|attenuate)\s+(?:the\s+)?input(?:\s+level)?)\b/i.test(
+        userIntentText
+      )
+    if (!userExplicitInputTrim) {
+      const inA = fl.inputParams as Record<string, unknown> | undefined
+      const trimA = typeof inA?.Trim === 'number' ? inA.Trim : typeof inA?.trim === 'number' ? inA.trim : undefined
+      if (trimA !== undefined && Math.abs(trimA) > 0.05) {
+        fl.inputParams = { ...(fl.inputParams ?? {}), Trim: 0 }
+        delete (fl.inputParams as Record<string, unknown>).trim
+        warnings.push(
+          `Reset unrequested Path ${flowIdx + 1}A Input Host Trim (${trimA} dB -> 0.0 dB) so first-block amp/pedal modeling response stays accurate.`
+        )
+      }
+      const inB = fl.path1InputParams as Record<string, unknown> | undefined
+      const trimB = typeof inB?.Trim === 'number' ? inB.Trim : typeof inB?.trim === 'number' ? inB.trim : undefined
+      if (trimB !== undefined && Math.abs(trimB) > 0.05) {
+        fl.path1InputParams = { ...(fl.path1InputParams ?? {}), Trim: 0 }
+        delete (fl.path1InputParams as Record<string, unknown>).trim
+        warnings.push(
+          `Reset unrequested Path ${flowIdx + 1}B Input Host Trim (${trimB} dB -> 0.0 dB) so first-block modeling response stays accurate.`
+        )
+      }
+    }
+
+    // 4B-4b: Normalize Output Block UI keys (Level -> gain, Pan -> pan) & clamp unrequested positive gain on Path A & Path B outputs
+    const readOutGain = (op: Record<string, unknown> | undefined): number | undefined => {
+      if (!op) return undefined
+      const v = op.gain ?? op.Level ?? op.level
+      return typeof v === 'number' && Number.isFinite(v) ? v : undefined
+    }
+    const outGainA = readOutGain(fl.outputParams as Record<string, unknown> | undefined)
+    if (!userExplicitPositiveGain && outGainA !== undefined && outGainA > 0) {
+      const nextOutA: Record<string, unknown> = { ...(fl.outputParams ?? {}), gain: 0 }
+      delete nextOutA.Level
+      delete nextOutA.level
+      fl.outputParams = nextOutA as HighLevelPresetSpec['flows'][number]['outputParams']
       warnings.push(`Clamped unrequested positive master output gain on Path ${flowIdx + 1}A back to 0.0 dB unity.`)
+    }
+    const outGainB = readOutGain(fl.path1OutputParams as Record<string, unknown> | undefined)
+    if (!userExplicitPositiveGain && outGainB !== undefined && outGainB > 0) {
+      const nextOutB: Record<string, unknown> = { ...(fl.path1OutputParams ?? {}), gain: 0 }
+      delete nextOutB.Level
+      delete nextOutB.level
+      fl.path1OutputParams = nextOutB as HighLevelPresetSpec['flows'][number]['path1OutputParams']
+      warnings.push(`Clamped unrequested positive output gain on Path ${flowIdx + 1}B back to 0.0 dB unity.`)
+    }
+
+    // v1.5 Hardware Compatibility Mode advisory: max 2 Amp/Preamp/Clone blocks per path, 4 max per preset
+    const isAmpPreampOrCloneBlock = (
+      b: HighLevelPresetSpec['flows'][number]['blocks'][number] | undefined
+    ): boolean => {
+      if (!b || typeof b.modelId !== 'string') return false
+      const entry = getModel(b.modelId)
+      return (
+        b.type === 'amp' ||
+        entry?.category === 'amp' ||
+        isStrippedAmpPreampModel(b.modelId) ||
+        isAmpCloneModelId(b.modelId)
+      )
+    }
+    const flowAmpPreampCount = fl.blocks.filter(isAmpPreampOrCloneBlock).length
+    if (flowAmpPreampCount > 2) {
+      warnings.push(
+        `Path ${flowIdx + 1} has ${flowAmpPreampCount} Amp/Preamp/Clone blocks (>2 hardware limit per path): requires Hardware Compatibility Mode = Off in Helix Stadium Native (not compatible with Helix Stadium hardware).`
+      )
+    }
+    if (flowIdx === 0 && Array.isArray(spec.flows)) {
+      const totalAmpPreampCount = spec.flows.reduce(
+        (sum, fItem) => sum + (Array.isArray(fItem?.blocks) ? fItem.blocks.filter(isAmpPreampOrCloneBlock).length : 0),
+        0
+      )
+      if (totalAmpPreampCount > 4) {
+        warnings.push(
+          `Preset has ${totalAmpPreampCount} Amp/Preamp/Clone blocks (>4 hardware limit per preset): requires Hardware Compatibility Mode = Off in Helix Stadium Native.`
+        )
+      }
     }
 
     for (const blk of fl.blocks) {
@@ -6837,6 +7066,136 @@ export function enforceStage4ToneSafetyOnFlows(
             mutatedAmp = true
           }
         }
+
+        // [hx-agoura-deep-feel-v5-7a]
+        // 4B-5: Agoura™ & Tube Power-Amp Deep-Feel Guards (Hype, Sag, BiasX, Hum, Ripple)
+        const userExplicitHype =
+          /\bhype\s*(?:at|to|:|=|up|high|max|heavy|full|100%|0\.[89]|1\.0|[89]\b|10\b)/i.test(userIntentText) ||
+          /\b(?:high|heavy|max(?:imum)?|cranked)\s+hype\b/i.test(userIntentText)
+        const userExplicitSpongyFeel =
+          /\b(?:spongy|loose|high\s+sag|max\s+sag|heavy\s+sag|sag\s*(?:at|to|:|=)\s*(?:0\.[6-9]|1\.0|[6-9]\b|10\b)|high\s+bias\s*x|bias\s*x\s*(?:at|to|:|=)\s*(?:0\.[7-9]|1\.0|[7-9]\b|10\b))\b/i.test(
+            userIntentText
+          )
+        const userExplicitHumRipple =
+          /\b(?:60\s*hz\s*hum|120\s*hz\s*ripple|power\s+supply\s+(?:hum|ripple)|vintage\s+(?:hum|ripple)|\b(?:hum|ripple)\s*(?:at|to|:|=)\s*(?:0\.[3-9]|1\.0|[3-9]\b|10\b))\b/i.test(
+            userIntentText
+          )
+        const isTightModernAmp =
+          isModernHighGainAmpModel(blk.modelId) ||
+          /\b(?:tight\s+(?:modern|metal|rhythm|high[-\s]*gain)|djent|chug|palm[-\s]*mut(?:e|ed|ing))\b/i.test(
+            userIntentText
+          )
+        const isCleanOrLowGainAmp = highGainAmps.length === 0 && !flowHasActiveDrive
+
+        if (mEntry && 'Hype' in mEntry.params && ap.Hype !== undefined && !userExplicitHype) {
+          const normHype = toNormKnob(ap.Hype)
+          if (normHype !== undefined && normHype > 0.75) {
+            ap.Hype = 0.45
+            mutatedAmp = true
+            warnings.push(
+              `Clamped unrequested extreme Hype (${Number(normHype.toFixed(2))}) on "${blk.modelId}" to 0.45 to preserve natural amp response.`
+            )
+          }
+        }
+        if (isTightModernAmp && !userExplicitSpongyFeel) {
+          if (mEntry && 'Sag' in mEntry.params && ap.Sag !== undefined) {
+            const normSag = toNormKnob(ap.Sag)
+            if (normSag !== undefined && normSag > 0.55) {
+              ap.Sag = 0.3
+              mutatedAmp = true
+              warnings.push(
+                `Tightened Sag (${Number(normSag.toFixed(2))} -> 0.30) on tight modern high-gain amp "${blk.modelId}" for crisp pick attack.`
+              )
+            }
+          }
+          if (mEntry && 'BiasX' in mEntry.params && ap.BiasX !== undefined) {
+            const normBiasX = toNormKnob(ap.BiasX)
+            if (normBiasX !== undefined && normBiasX > 0.6) {
+              ap.BiasX = 0.35
+              mutatedAmp = true
+              warnings.push(
+                `Tightened BiasX (${Number(normBiasX.toFixed(2))} -> 0.35) on tight modern high-gain amp "${blk.modelId}" to reduce flubby power-tube compression.`
+              )
+            }
+          }
+        }
+        if ((isTightModernAmp || isCleanOrLowGainAmp) && !userExplicitHumRipple) {
+          const maxHumRipple = isTightModernAmp ? 0.25 : 0.35
+          const targetHumRipple = isTightModernAmp ? 0.1 : 0.15
+          for (const noiseKey of ['Hum', 'Ripple'] as const) {
+            if (mEntry && noiseKey in mEntry.params && ap[noiseKey] !== undefined) {
+              const normNoise = toNormKnob(ap[noiseKey])
+              if (normNoise !== undefined && normNoise > maxHumRipple) {
+                ap[noiseKey] = targetHumRipple
+                mutatedAmp = true
+                warnings.push(
+                  `Trimmed ${noiseKey} (${Number(normNoise.toFixed(2))} -> ${targetHumRipple}) on "${blk.modelId}" to prevent unmusical 60/120Hz artifacts.`
+                )
+              }
+            }
+          }
+        }
+        if (isAgouraAmpModel(blk.modelId) && mEntry && 'Channel' in mEntry.params && ap.Channel === undefined) {
+          // Leave default Channel intact; explicit channel switching is handled per-model schema
+        }
+
+        // [hx-gain-staging-v5-7c-s1]
+        // 4B-7a: 4-Class Amp Master Volume Guard (preamp-driven modern heads + GSG100 vs. vintage power-tube amps)
+        const userExplicitHighMaster =
+          /\b(?:crank(?:ed|ing)?\s+(?:the\s+)?master|high\s+master|max(?:ed)?\s+master|power[-\s]*tube\s+(?:saturation|clipping|distort)|chunky\s+low\s*end|master\s*(?:vol(?:ume)?)?\s*(?:at|to|:|=)\s*(?:0\.[6-9]\d*|1(?:\.0)?\b|[6-9](?:\.\d)?\b|10\b|[6-9]\d%|100%))\b/i.test(
+            userIntentText
+          )
+        const ampGainClass = classifyAmpGainTopology(blk.modelId, ap)
+        const masterKey =
+          mEntry && 'Master' in mEntry.params
+            ? 'Master'
+            : mEntry && 'MasterVol' in mEntry.params
+              ? 'MasterVol'
+              : mEntry && 'ODMaster' in mEntry.params
+                ? 'ODMaster'
+                : undefined
+        // Omega Granophyre intentional trick: low Volume (<=0.45) + higher Master yields big chunky low end
+        const omegaVolVal = /OmegaGrano/i.test(blk.modelId) && ap.Volume !== undefined ? toNormKnob(ap.Volume) : undefined
+        const isOmegaChunkyLowBalance = omegaVolVal !== undefined && omegaVolVal <= 0.45
+
+        if (masterKey && ap[masterKey] !== undefined && !userExplicitHighMaster && !isOmegaChunkyLowBalance) {
+          const normMaster = toNormKnob(ap[masterKey])
+          if (ampGainClass === 'cascaded_boutique' && normMaster !== undefined && normMaster > 0.58) {
+            ap[masterKey] = 0.45
+            mutatedAmp = true
+            warnings.push(
+              `Controlled "${blk.modelId}" ${masterKey} (${Number(normMaster.toFixed(2))} -> 0.45) to avoid harsh 100W power-amp clipping; use ChVol for clean output loudness.`
+            )
+          } else if (ampGainClass === 'modern_high_gain' && normMaster !== undefined && normMaster > 0.65) {
+            ap[masterKey] = 0.48
+            mutatedAmp = true
+            warnings.push(
+              `Controlled preamp-driven high-gain "${blk.modelId}" ${masterKey} (${Number(normMaster.toFixed(2))} -> 0.48) to prevent flubby power-tube sag; use ChVol/Level for loudness.`
+            )
+          }
+        }
+
+        // 4B-7b: Grammatico GSG100 Circuit-Aware Guards (PAB tone-stack bypass & Bright@Max-Drive advisory)
+        if (ampGainClass === 'cascaded_boutique') {
+          const userWantsPab = /\b(?:pab|preamp\s+boost)\b/i.test(userIntentText)
+          const hasExplicitTonestack = ap.Bass !== undefined || ap.Mid !== undefined
+          if ((ap.PAB === true || ap.PAB === 1) && !userWantsPab && hasExplicitTonestack) {
+            ap.PAB = false
+            mutatedAmp = true
+            warnings.push(
+              `Disabled unrequested PAB on "${blk.modelId}" because PAB bypasses the Bass/Mid/Treble tone stack (specify "PAB" or "Preamp Boost" to engage it intentionally).`
+            )
+          }
+          const gsgDrive = ap.Drive !== undefined ? toNormKnob(ap.Drive) : undefined
+          const brightOn =
+            ap.Bright === true || (typeof ap.Bright === 'number' && ap.Bright > 0)
+          if (brightOn && gsgDrive !== undefined && gsgDrive >= 0.95) {
+            warnings.push(
+              `Note: "${blk.modelId}" Bright switch has minimal audible effect when Drive is near maximum (${Number(gsgDrive.toFixed(2))}).`
+            )
+          }
+        }
+
         if (mutatedAmp) blk.params = ap
       }
 
@@ -6869,10 +7228,24 @@ export function enforceStage4ToneSafetyOnFlows(
           cp.LowCut = 80
           mutatedCab = true
         }
+        const highCutCeiling = highGainAmps.length > 0 ? 9500 : 11500
+        const highCutTarget = highGainAmps.length > 0 ? 8000 : 9500
         if (isWomanToneIntent && (typeof cp.HighCut !== 'number' || cp.HighCut > 5000)) {
           cp.HighCut = 4500
           mutatedCab = true
           warnings.push(`Set "${blk.modelId}" HighCut to 4500 Hz for Woman Tone rolloff.`)
+        } else if (
+          !isWomanToneIntent &&
+          !flowHasBassGear &&
+          !isBassCabModel(blk.modelId) &&
+          !userExplicitHighCutHigh &&
+          (typeof cp.HighCut !== 'number' || cp.HighCut > highCutCeiling)
+        ) {
+          cp.HighCut = highCutTarget
+          mutatedCab = true
+          warnings.push(
+            `Applied universal electric guitar HighCut (${highCutTarget} Hz) on "${blk.modelId}" to remove upper-end fizz.`
+          )
         }
         if (!blk.dualCabSlot) {
           if (typeof cp.Delay === 'number' && cp.Delay > 0) {
@@ -6910,6 +7283,17 @@ export function enforceStage4ToneSafetyOnFlows(
           if (isWomanToneIntent && (typeof dcp.HighCut !== 'number' || dcp.HighCut > 5000)) {
             dcp.HighCut = 4500
             mutatedDual = true
+          } else if (
+            !isWomanToneIntent &&
+            !flowHasBassGear &&
+            !isBassCabModel(blk.dualCabSlot.modelId) &&
+            !isRightSlotNoCabSpecifier(blk.dualCabSlot.modelId) &&
+            blk.dualCabSlot.modelId.startsWith('HD2_CabMicIr_') &&
+            !userExplicitHighCutHigh &&
+            (typeof dcp.HighCut !== 'number' || dcp.HighCut > highCutCeiling)
+          ) {
+            dcp.HighCut = highCutTarget
+            mutatedDual = true
           }
           const p0 = typeof cp.Pan === 'number' ? cp.Pan : undefined
           const p1 = typeof dcp.Pan === 'number' ? dcp.Pan : undefined
@@ -6924,9 +7308,102 @@ export function enforceStage4ToneSafetyOnFlows(
             mutatedDual = true
             warnings.push(`Balanced Dual Cab "${blk.modelId}" stereo pans to 0.0 (Left) / 1.0 (Right).`)
           }
+
+          // [hx-cab-cut-complementary-mic-v5-7b]
+          // 4B-6a: Dual-Cab Complementary Mic Guard (prevent identical duplicate mic/placement on same-cab Dual Cabs)
+          if (
+            !userExplicitIdenticalMics &&
+            !isRightSlotNoCabSpecifier(blk.dualCabSlot.modelId) &&
+            blk.modelId === blk.dualCabSlot.modelId &&
+            blk.dualCabSlot.modelId.startsWith('HD2_CabMicIr_')
+          ) {
+            const m0Val = cp.Mic
+            const m1Val = dcp.Mic
+            const sameMic =
+              (m0Val === undefined && m1Val === undefined) ||
+              (m0Val !== undefined && m1Val !== undefined && String(m0Val).toLowerCase() === String(m1Val).toLowerCase())
+            const a0 = typeof cp.Angle === 'number' ? cp.Angle : cp.Angle === true ? 45 : 0
+            const a1 = typeof dcp.Angle === 'number' ? dcp.Angle : dcp.Angle === true ? 45 : 0
+            const dist0 = typeof cp.Distance === 'number' ? cp.Distance : 2.0
+            const dist1 = typeof dcp.Distance === 'number' ? dcp.Distance : 2.0
+            const pos0 = typeof cp.Position === 'number' ? cp.Position : 0.25
+            const pos1 = typeof dcp.Position === 'number' ? dcp.Position : 0.25
+            if (sameMic && a0 === a1 && Math.abs(dist0 - dist1) < 0.5 && Math.abs(pos0 - pos1) < 0.15) {
+              const comp = resolveComplementaryCabMicIndex(blk.dualCabSlot.modelId, m0Val)
+              if (comp) {
+                dcp.Mic = comp.index
+                const nextDist = Math.min(12, Math.max(1, Math.round((dist0 + 1.0) * 4) / 4))
+                if (dcp.Distance === undefined || Math.abs(dist0 - dist1) < 0.25) {
+                  dcp.Distance = nextDist
+                }
+                mutatedDual = true
+                warnings.push(
+                  `Paired complementary right-slot mic "${comp.label}" (Distance=${dcp.Distance}") on Dual Cab "${blk.modelId}" so both slots add tonal depth instead of duplicating the same mic.`
+                )
+              }
+            }
+          }
+
+          // 4B-6b: Mono-Safe Haas Guard & Extreme Haas (>25ms) Cap on Dual Cabs
+          const toSecDelay = (raw: unknown): number | undefined => {
+            if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) return undefined
+            return raw > 1 ? raw / 1000 : raw
+          }
+          const d0Sec = toSecDelay(cp.Delay)
+          const d1Sec = toSecDelay(dcp.Delay)
+          if (userTargetsMonoPlayback) {
+            if (d0Sec !== undefined && d0Sec > 0.005) {
+              cp.Delay = 0
+              mutatedCab = true
+              warnings.push(`Zeroed Dual Cab slot 0 Haas delay (${Math.round(d0Sec * 1000)} ms -> 0 ms) for mono PA/FOH phase safety.`)
+            }
+            if (d1Sec !== undefined && d1Sec > 0.005) {
+              dcp.Delay = 0
+              mutatedDual = true
+              warnings.push(`Zeroed Dual Cab slot 1 Haas delay (${Math.round(d1Sec * 1000)} ms -> 0 ms) for mono PA/FOH phase safety.`)
+            }
+          } else if (!userExplicitLongHaas) {
+            if (d0Sec !== undefined && d0Sec > 0.025) {
+              cp.Delay = 0.015
+              mutatedCab = true
+              warnings.push(`Capped excessive Dual Cab slot 0 Haas delay (${Math.round(d0Sec * 1000)} ms -> 15 ms) to avoid slapback separation.`)
+            }
+            if (d1Sec !== undefined && d1Sec > 0.025) {
+              dcp.Delay = 0.015
+              mutatedDual = true
+              warnings.push(`Capped excessive Dual Cab slot 1 Haas delay (${Math.round(d1Sec * 1000)} ms -> 15 ms) to avoid slapback separation.`)
+            }
+          }
+
+          // 4B-6c: Right-slot Electric Cab IR Mix=1.0 Guard
+          if (
+            blk.dualCabSlot.modelId === 'HX2_ImpulseResponseWithPan' &&
+            !userRequestsAcousticBodyIr &&
+            !fl.blocks.some((b) => /AcousGtrSim/i.test(String(b?.modelId ?? '')))
+          ) {
+            const irMix = dcp.Mix !== undefined ? toNormKnob(dcp.Mix) : undefined
+            if (irMix !== undefined && irMix < 0.99) {
+              dcp.Mix = 1.0
+              mutatedDual = true
+              warnings.push(`Enforced Mix=1.0 on right-slot Cab IR "HX2_ImpulseResponseWithPan" so raw un-cabbed amp buzz does not leak through.`)
+            }
+          }
+
           if (mutatedDual) blk.dualCabSlot.params = dcp
         }
         if (mutatedCab) blk.params = cp
+      } else if (
+        blk.modelId === 'HX2_ImpulseResponseWithPan' &&
+        !userRequestsAcousticBodyIr &&
+        !fl.blocks.some((b) => /AcousGtrSim/i.test(String(b?.modelId ?? '')))
+      ) {
+        const irp: Record<string, number | boolean | string> = { ...(blk.params ?? {}) }
+        const irMix = irp.Mix !== undefined ? toNormKnob(irp.Mix) : undefined
+        if (irMix !== undefined && irMix < 0.99) {
+          irp.Mix = 1.0
+          blk.params = irp
+          warnings.push(`Enforced Mix=1.0 on Cab IR "HX2_ImpulseResponseWithPan" (use Mix < 1.0 only for acoustic body-resonance IRs).`)
+        }
       }
 
       if (isVaiLeadIntent && cat === 'eq' && /Parametric/i.test(blk.modelId) && blk.params) {
@@ -7022,6 +7499,184 @@ export function enforceStage4ToneSafetyOnFlows(
             if (b) delete b.position
           }
           warnings.push('Inserted pre-amp HX2_EQParametricMono for Peter Green out-of-phase voicing.')
+        }
+      }
+    }
+
+// [hx-gain-staging-v5-7c-s1]
+    // 4B-7c: Multi-Drive Stacking Guard & GSG100 Internal+External Gain Cascade Guard
+    const userExplicitStackedDrives =
+      /\b(?:stack(?:ed|ing)?\s+(?:drives?|overdrives?|fuzz(?:es)?|distortions?)|wall\s+of\s+(?:fuzz|gain|sound)|doom|sludge|stoner|shoegaze\s+fuzz|double\s+fuzz|both\s+(?:drives?|pedals?)\s+(?:cranked|high|max))\b/i.test(
+        userIntentText
+      )
+    const firstAmpIdxForStack = fl.blocks.findIndex(
+      (b) => b && b.enabled !== false && (b.type === 'amp' || getModel(b.modelId)?.category === 'amp')
+    )
+    const preAmpSliceEnd = firstAmpIdxForStack >= 0 ? firstAmpIdxForStack : fl.blocks.length
+    const activePreAmpDrives = fl.blocks
+      .slice(0, preAmpSliceEnd)
+      .filter((b) => b && b.enabled !== false && getModel(b.modelId)?.category === 'distortion')
+
+    if (!userExplicitStackedDrives && !userExplicitPedalGain && activePreAmpDrives.length >= 2) {
+      const highGainPreDrives = activePreAmpDrives.filter((dBlk) => {
+        const dEntry = getModel(dBlk.modelId)
+        if (!dEntry || !dBlk.params) return false
+        const dp = dBlk.params as Record<string, unknown>
+        for (const gKey of ['Gain', 'Drive', 'Distortion', 'Sustain', 'Fuzz']) {
+          if (gKey in dEntry.params && dp[gKey] !== undefined) {
+            const n = toNormKnob(dp[gKey])
+            if (n !== undefined && n > 0.45) return true
+          }
+        }
+        return false
+      })
+      if (highGainPreDrives.length >= 2) {
+        const upstreamDrive = highGainPreDrives[0]
+        const uEntry = getModel(upstreamDrive.modelId)
+        if (uEntry) {
+          const up: Record<string, number | boolean | string> = { ...(upstreamDrive.params ?? {}) }
+          let stagedUpstream = false
+          for (const gKey of ['Gain', 'Drive', 'Distortion', 'Sustain']) {
+            if (gKey in uEntry.params && up[gKey] !== undefined) {
+              const n = toNormKnob(up[gKey])
+              if (n !== undefined && n > 0.3) {
+                up[gKey] = 0.2
+                stagedUpstream = true
+              }
+            }
+          }
+          if (stagedUpstream) {
+            for (const lKey of ['Level', 'Output']) {
+              if (!(lKey in uEntry.params)) continue
+              const normLvl = up[lKey] !== undefined ? toNormKnob(up[lKey]) : undefined
+              if (normLvl === undefined || normLvl < 0.65) up[lKey] = 0.75
+            }
+            upstreamDrive.params = up
+            warnings.push(
+              `Staged upstream stacked drive "${upstreamDrive.modelId}" as a clean boost (Gain=0.20, Level>=0.75) ahead of "${highGainPreDrives[1].modelId}" to prevent square-wave gain mush.`
+            )
+          }
+        }
+      }
+    }
+
+    // GSG100 internal+external cascade guard: FETBoost (+7-9 dB) + ODSwitch + external OD all hot simultaneously
+    if (!userExplicitStackedDrives && firstAmpIdxForStack >= 0 && activePreAmpDrives.length >= 1) {
+      const targetAmp = fl.blocks[firstAmpIdxForStack]
+      if (targetAmp && classifyAmpGainTopology(targetAmp.modelId, targetAmp.params) === 'cascaded_boutique') {
+        const gp: Record<string, number | boolean | string> = { ...(targetAmp.params ?? {}) }
+        const fetOn = gp.FETBoost === true || gp.FETBoost === 1
+        const odOn = gp.ODSwitch === true || gp.ODSwitch === 1
+        if (fetOn && odOn) {
+          let trimmedCascade = false
+          for (const dBlk of activePreAmpDrives) {
+            const dEntry = getModel(dBlk.modelId)
+            if (!dEntry) continue
+            const dp: Record<string, number | boolean | string> = { ...(dBlk.params ?? {}) }
+            for (const gKey of ['Gain', 'Drive']) {
+              if (gKey in dEntry.params && dp[gKey] !== undefined && !userExplicitPedalGain) {
+                const n = toNormKnob(dp[gKey])
+                if (n !== undefined && n > 0.3) {
+                  dp[gKey] = 0.2
+                  trimmedCascade = true
+                }
+              }
+            }
+            dBlk.params = dp
+          }
+          const odDrv = gp.ODDrive !== undefined ? toNormKnob(gp.ODDrive) : undefined
+          if (odDrv !== undefined && odDrv > 0.6) {
+            gp.ODDrive = 0.55
+            targetAmp.params = gp
+            trimmedCascade = true
+          }
+          if (trimmedCascade) {
+            warnings.push(
+              `Balanced "${targetAmp.modelId}" multi-stage cascade (FETBoost + ODSwitch + external overdrive) by clean-staging the pre-amp pedal and capping ODDrive<=0.55.`
+            )
+          }
+        }
+      }
+    }
+
+// [hx-io-merge-gain-staging-v5-7c-3]
+    // 4B-7d: Official v1.5 Merge Parallel-Summing & Full-Chain Signed-dB Headroom Guard
+    if (!userExplicitPositiveGain && spec.topology !== 'wdw') {
+      const dbLevelHolders: Array<{ label: string; params: Record<string, number | boolean | string>; key: string; db: number }> = []
+      let netChainDb = 0
+      const outGainFinal = readOutGain(fl.outputParams as Record<string, unknown> | undefined) ?? 0
+      netChainDb += outGainFinal
+
+      const headroomCats = new Set(['amp', 'cab', 'eq', 'dynamics', 'modulation', 'delay', 'reverb', 'join', 'routing'])
+      for (const blk of fl.blocks) {
+        if (!blk || blk.enabled === false || typeof blk.modelId !== 'string' || !blk.params) continue
+        if (blk.path === 1) continue
+        const normId = normalizeRoutingModelAlias(blk.modelId)
+        const bp = blk.params as Record<string, number | boolean | string>
+
+        // Merge (P35_AppDSPJoin) parallel-path summing guard
+        if (blk.type === 'join' || normId === 'P35_AppDSPJoin') {
+          const aLvl = typeof bp['A Level'] === 'number' ? bp['A Level'] : 0
+          const bLvl = typeof bp['B Level'] === 'number' ? bp['B Level'] : 0
+          const mLvl = typeof bp.Level === 'number' && Number.isFinite(bp.Level) ? bp.Level : 0
+          if (mLvl > 0 && aLvl >= -1 && bLvl >= -1) {
+            bp.Level = 0
+            warnings.push(
+              `Clamped P35_AppDSPJoin master Level (+${mLvl} dB -> 0 dB) because parallel summing already increases output level when A/B Levels are near 0 dB.`
+            )
+          } else {
+            netChainDb += mLvl
+            if (mLvl > 0.5) {
+              dbLevelHolders.push({ label: 'P35_AppDSPJoin', params: bp, key: 'Level', db: mLvl })
+            } else if (mLvl === 0 && aLvl >= 0 && bLvl >= 0 && fl.blocks.some((b) => b && b.path === 1 && b.enabled !== false)) {
+              warnings.push(
+                `Note: Path ${flowIdx + 1} merges two active parallel paths at 0/0 dB — overall summed level rises slightly; trim Merge Level (-1.5 to -3 dB) if hot.`
+              )
+            }
+          }
+          continue
+        }
+
+        const mEntry = getModel(blk.modelId)
+        const cat = String(mEntry?.category ?? blk.type ?? '').toLowerCase()
+        if (!headroomCats.has(cat)) continue
+        const lvlDef = mEntry?.params?.Level
+        const lvlMin = lvlDef?.min ?? lvlDef?.observedMin
+        if (typeof bp.Level === 'number' && Number.isFinite(bp.Level) && typeof lvlMin === 'number' && lvlMin < 0) {
+          netChainDb += bp.Level
+          if (bp.Level > 0.5 && cat !== 'amp') {
+            dbLevelHolders.push({ label: blk.modelId, params: bp, key: 'Level', db: bp.Level })
+          }
+        }
+      }
+
+      if (netChainDb > 4.0 && dbLevelHolders.length > 0) {
+        let excess = netChainDb - 2.0
+        for (const h of dbLevelHolders) {
+          if (excess <= 0) break
+          const cut = Math.min(h.db, excess)
+          h.params[h.key] = Number((h.db - cut).toFixed(2))
+          excess -= cut
+        }
+        warnings.push(
+          `Trimmed cumulative signed-dB chain boosts (was +${Number(netChainDb.toFixed(1))} dB) to prevent DAW output clipping.`
+        )
+      } else if (netChainDb < -12.0) {
+        warnings.push(
+          `Notice: Cumulative Path ${flowIdx + 1}A signed-dB trims total ${Number(netChainDb.toFixed(1))} dB (very quiet); consider raising Amp ChVol/Level or Output gain toward 0 dB unity.`
+        )
+      }
+    }
+
+// [hx-v14-fx-and-e2e-v5-7c-s2]
+    // 4D-0: Legacy Reverse Delay Time=0 safety guard (0.0 ms can mute audio on pre-1.3.1 builds)
+    for (const blk of fl.blocks) {
+      if (!blk || blk.enabled === false || typeof blk.modelId !== 'string' || !blk.params) continue
+      if (/DL4Reverse|Legacy.*Reverse/i.test(blk.modelId)) {
+        const dp = blk.params as Record<string, number | boolean | string>
+        if (typeof dp.Time === 'number' && dp.Time <= 0) {
+          dp.Time = 0.35
+          warnings.push(`Raised "${blk.modelId}" Time from 0.0 ms to 350 ms to avoid silent reverse-buffer mute.`)
         }
       }
     }

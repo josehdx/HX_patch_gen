@@ -1,5 +1,6 @@
 import type { HspDocument } from './server/helix-schema'
 import type { PresetTopologySummary } from './preset-topology'
+import type { SonicLintReport } from './sonic-lint-types'
 
 export type AiProvider = 'gemini' | 'anthropic' | 'openai' | 'local'
 
@@ -57,6 +58,7 @@ export interface HspPresetResult {
   hspString: string
   summary: DecodedPresetSummary
   document?: HspDocument
+  sonicLint?: SonicLintReport
 }
 
 export interface ChatMessage extends Message {

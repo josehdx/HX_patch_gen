@@ -416,10 +416,12 @@ export default function SignalChainCard({
   lockStructure = false,
   previousHspString,
 }: SignalChainCardProps) {
-  const { summary, filename, hspString } = preset
+// [hx-sonic-linter-ui-golden-v5-7e-s2]
+  const { summary, filename, hspString, sonicLint } = preset
   const topology = summary.topology ?? analyzePresetTopology(summary.flows)
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [selectedUid, setSelectedUid] = useState<string | null>(null)
+  const [lintOpen, setLintOpen] = useState(false)
   const [gpPanelOpen, setGpPanelOpen] = useState(false)
   const [gpSettings, setGpSettings] = useState<GpOscSettings>(() => getGpOscSettings())
   const [gpStatus, setGpStatus] = useState<GpOscStatus>({ state: 'idle' })
@@ -648,6 +650,26 @@ export default function SignalChainCard({
                 </span>
               </>
             )}
+            {sonicLint && (
+              <>
+                <span>•</span>
+                <button
+                  type="button"
+                  onClick={() => setLintOpen((v) => !v)}
+                  title="Click to inspect deterministic Sonic Linter breakdown"
+                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                    sonicLint.score >= 90
+                      ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : sonicLint.score >= 75
+                        ? 'border-amber-500/45 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                        : 'border-red-500/45 bg-red-500/15 text-red-300 hover:bg-red-500/25'
+                  }`}
+                >
+                  Tone {sonicLint.score}/100 ({sonicLint.grade})
+                  {sonicLint.findings.length > 0 ? ` · ${sonicLint.findings.length}` : ''}
+                </button>
+              </>
+            )}
           </div>
         </div>
 
@@ -814,6 +836,68 @@ export default function SignalChainCard({
           onPing={(h) => void handlePingGp(h)}
           onPush={(dry, mode) => void handlePushToGp(dry, mode)}
         />
+      )}
+
+      {sonicLint && lintOpen && (
+        <div className="rounded-xl border border-white/10 bg-black/30 px-3 py-2.5 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-fg">
+              Sonic Linter Scorecard — {sonicLint.score}/100 (Grade {sonicLint.grade})
+            </span>
+            <button
+              type="button"
+              onClick={() => setLintOpen(false)}
+              className="text-[11px] text-fg-4 hover:text-fg"
+            >
+              Hide
+            </button>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+            <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-fg-3">Amp &amp; Feel</span>
+              <span className="font-mono font-semibold text-fg">{sonicLint.categoryScores.amp_feel}/25</span>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-fg-3">Cab &amp; Stereo</span>
+              <span className="font-mono font-semibold text-fg">{sonicLint.categoryScores.cab_stereo}/25</span>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-fg-3">Gain &amp; Headroom</span>
+              <span className="font-mono font-semibold text-fg">{sonicLint.categoryScores.gain_headroom}/25</span>
+            </div>
+            <div className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 flex items-center justify-between">
+              <span className="text-fg-3">Playability</span>
+              <span className="font-mono font-semibold text-fg">{sonicLint.categoryScores.playability}/25</span>
+            </div>
+          </div>
+          {sonicLint.findings.length === 0 ? (
+            <div className="text-[11px] text-emerald-300">
+              All deterministic Native-plugin tone checks passed with zero findings.
+            </div>
+          ) : (
+            <ul className="space-y-1 text-[11px]">
+              {sonicLint.findings.map((f, idx) => (
+                <li key={`${f.id}-${idx}`} className="flex items-start gap-2 text-fg-2">
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-mono uppercase ${
+                      f.severity === 'error'
+                        ? 'bg-red-500/20 text-red-300'
+                        : f.severity === 'warn'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-sky-500/20 text-sky-300'
+                    }`}
+                  >
+                    {f.severity}
+                  </span>
+                  <span>
+                    {f.blockRef ? <code className="text-fg-3 mr-1">[{f.blockRef}]</code> : null}
+                    {f.message}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
 
       {/* Snapshots Bar */}
