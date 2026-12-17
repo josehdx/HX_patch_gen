@@ -7175,7 +7175,8 @@ export function enforceStage4ToneSafetyOnFlows(
           }
         }
 
-        // 4B-7b: Grammatico GSG100 Circuit-Aware Guards (PAB tone-stack bypass & Bright@Max-Drive advisory)
+// [hx-golden-audit-fixes-v5-7f]
+        // 4B-7b: Grammatico GSG100 Circuit-Aware Guards (PAB tone-stack bypass, explicit ODSwitch, & Bright@Max-Drive advisory)
         if (ampGainClass === 'cascaded_boutique') {
           const userWantsPab = /\b(?:pab|preamp\s+boost)\b/i.test(userIntentText)
           const hasExplicitTonestack = ap.Bass !== undefined || ap.Mid !== undefined
@@ -7184,6 +7185,19 @@ export function enforceStage4ToneSafetyOnFlows(
             mutatedAmp = true
             warnings.push(
               `Disabled unrequested PAB on "${blk.modelId}" because PAB bypasses the Bass/Mid/Treble tone stack (specify "PAB" or "Preamp Boost" to engage it intentionally).`
+            )
+          }
+          const userWantsOdSwitch =
+            /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:enabled|on|active|true|engaged)\b|\b(?:enable|turn\s+on|engage)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+              userIntentText
+            )
+          if (userWantsOdSwitch && ap.ODSwitch !== true && ap.ODSwitch !== 1) {
+            ap.ODSwitch = true
+            if (ap.ODDrive === undefined || Number(ap.ODDrive) === 0) ap.ODDrive = 0.45
+            if (ap.ODLevel === undefined || Number(ap.ODLevel) === 0) ap.ODLevel = 0.55
+            mutatedAmp = true
+            warnings.push(
+              `Enabled ODSwitch on "${blk.modelId}" (ODDrive=${ap.ODDrive}, ODLevel=${ap.ODLevel}) to match explicit overdrive request.`
             )
           }
           const gsgDrive = ap.Drive !== undefined ? toNormKnob(ap.Drive) : undefined
@@ -7669,6 +7683,183 @@ export function enforceStage4ToneSafetyOnFlows(
     }
 
 // [hx-v14-fx-and-e2e-v5-7c-s2]
+// [hx-golden-audit-fixes-v5-7f]
+    // 4C-XOver: Auto-merge unmerged P35_AppDSPSplitXOver when Path B has no cab (prevents un-cabbed Path B amp buzz)
+    const allowUnmergedSplitGen =
+      /\b(?:1[-\s]*into[-\s]*2|separate\s+(?:stereo\s+)?outputs?|dual\s+outputs?|unmerged|24[-\s]*block|48[-\s]*block)\b/i.test(
+        userIntentText
+      )
+    const xoverSplitIdx = fl.blocks.findIndex(
+      (b) => b && b.enabled !== false && normalizeRoutingModelAlias(b.modelId) === 'P35_AppDSPSplitXOver'
+    )
+    const flowHasAnyJoinGen = fl.blocks.some(
+      (b) => b && (b.type === 'join' || normalizeRoutingModelAlias(b.modelId) === 'P35_AppDSPJoin')
+    )
+    const path1BridgesOut =
+      typeof fl.path1OutputModelId === 'string' &&
+      /^P35_OutputPath2/i.test(normalizeRoutingModelAlias(fl.path1OutputModelId))
+
+    if (
+      xoverSplitIdx >= 0 &&
+      !flowHasAnyJoinGen &&
+      spec.topology !== 'wdw' &&
+      !allowUnmergedSplitGen &&
+      !path1BridgesOut
+    ) {
+      const p1HasCab = fl.blocks.some(
+        (b) => b && b.path === 1 && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+      )
+      const p0CabIdxAfterSplit = fl.blocks.findIndex(
+        (b, idx) =>
+          idx > xoverSplitIdx &&
+          b &&
+          (b.path ?? 0) === 0 &&
+          (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')
+      )
+      if (!p1HasCab && p0CabIdxAfterSplit > xoverSplitIdx && fl.blocks.length < 12) {
+        const beforeSplit = fl.blocks.slice(0, xoverSplitIdx)
+        const splitBlk = fl.blocks[xoverSplitIdx]
+        const p0PreJoin: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        const p1Span: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        const p0AfterCab: HighLevelPresetSpec['flows'][number]['blocks'] = []
+        for (let i = xoverSplitIdx + 1; i < fl.blocks.length; i++) {
+          const b = fl.blocks[i]
+          if (!b) continue
+          if (b.path === 1) {
+            p1Span.push(b)
+          } else if (i < p0CabIdxAfterSplit) {
+            p0PreJoin.push(b)
+          } else {
+            p0AfterCab.push(b)
+          }
+        }
+
+        const wantsPathBDriveGen =
+          /\b(?:path\s*(?:1)?b|highs?|high[-\s]*freq(?:uenc(?:y|ies))?|top\s*end)\b[^.\n]{0,45}\b(?:overdrive|drive|distortion|fuzz|grit|dirty)\b|\b(?:overdrive|drive|distortion|fuzz)\b[^.\n]{0,35}\bon\s+path\s*(?:1)?b\b/i.test(
+            userIntentText
+          )
+        const p1HasDrive = p1Span.some(
+          (b) => b && b.enabled !== false && getModel(b.modelId)?.category === 'distortion'
+        )
+        if (wantsPathBDriveGen && !p1HasDrive && fl.blocks.length < 11) {
+          const candidateDrives = flowHasBassGear
+            ? ['HD2_DistObsidian7000Mono', 'HD2_DistObsidian7000', 'HD2_DistZeroAmpBassDIMono', 'HD2_DistScream808Mono']
+            : ['HD2_DistScream808Mono', 'HD2_DistMinotaurMono']
+          const odId = candidateDrives.find((id) => Boolean(getModel(id)))
+          if (odId) {
+            const odSchema = getModel(odId)?.params ?? {}
+            const odParams: Record<string, number | boolean | string> = {}
+            if ('Blend' in odSchema) {
+              odParams.Blend = 0.75
+              if ('Drive' in odSchema) odParams.Drive = 0.55
+              if ('Distortion' in odSchema) odParams.Distortion = true
+            } else {
+              if ('Gain' in odSchema) odParams.Gain = 0.55
+              if ('Drive' in odSchema) odParams.Drive = 0.55
+              if ('Tone' in odSchema) odParams.Tone = 0.55
+            }
+            if ('Level' in odSchema) odParams.Level = 0.68
+            p1Span.unshift({
+              modelId: odId,
+              type: 'fx',
+              enabled: true,
+              path: 1,
+              params: odParams,
+            })
+            warnings.push(`Added "${odId}" to crossover Path ${flowIdx + 1}B to fulfill requested high-band overdrive.`)
+          }
+        }
+
+        const joinBlk: HighLevelPresetSpec['flows'][number]['blocks'][number] = {
+          modelId: 'P35_AppDSPJoin',
+          type: 'join',
+          enabled: true,
+          path: 0,
+          params: { 'A Level': 0, 'B Level': 0, 'A Pan': 0.5, 'B Pan': 0.5, 'B Polarity': false, Level: 0 },
+        }
+        fl.blocks = [...beforeSplit, splitBlk, ...p0PreJoin, ...p1Span, joinBlk, ...p0AfterCab]
+        for (const b of fl.blocks) {
+          if (b) delete b.position
+        }
+        if (fl.path1OutputModelId === 'C63_OutputHost') {
+          delete fl.path1OutputModelId
+          delete fl.path1OutputParams
+        }
+        warnings.push(
+          `Inserted P35_AppDSPJoin (Merge) after unmerged P35_AppDSPSplitXOver so Path ${flowIdx + 1}B rejoins Path ${flowIdx + 1}A ahead of the shared speaker Cab.`
+        )
+      }
+    }
+
+    // 4C-ReverbFidelity: Honor explicit "Dynamic Hall" or missing "plate reverb" requests
+    const negatesReverbGen =
+      /\b(?:no|without|zero|skip|omit|remove)\s+(?:a\s+|any\s+|plate\s+|hall\s+|spring\s+|dynamic\s+hall\s+)?reverb\b|\bdry\s+only\b/i.test(
+        userIntentText
+      )
+    if (!negatesReverbGen && flowIdx === spec.flows.length - 1) {
+      const wantsDynHallGen = /\bdynamic\s+hall\b/i.test(userIntentText) && !/\bganymede\b/i.test(userIntentText)
+      const dynHallModel = getModel('VIC_ReverbRotatingStereo')
+      if (wantsDynHallGen && dynHallModel) {
+        const hasDynHall = fl.blocks.some((b) => b && /VIC_ReverbRotating/i.test(b.modelId))
+        if (!hasDynHall) {
+          const wrongHall = fl.blocks.find(
+            (b) => b && b.enabled !== false && /Reverb(?:Ganymede|Hall)/i.test(b.modelId)
+          )
+          if (wrongHall) {
+            const prevRev = wrongHall.modelId
+            wrongHall.modelId = 'VIC_ReverbRotatingStereo'
+            wrongHall.type = 'fx'
+            const dp: Record<string, number | boolean | string> = {}
+            if ('Decay' in dynHallModel.params) dp.Decay = 2.6
+            if ('Predelay' in dynHallModel.params) dp.Predelay = 0.03
+            if ('LowCut' in dynHallModel.params) dp.LowCut = 160
+            if ('Mix' in dynHallModel.params) dp.Mix = 0.28
+            if ('Level' in dynHallModel.params) dp.Level = 0
+            wrongHall.params = dp
+            warnings.push(`Swapped "${prevRev}" -> "VIC_ReverbRotatingStereo" (Dynamic Hall) to match explicit request.`)
+          }
+        }
+      }
+
+      const presetHasAnyReverb = spec.flows.some((f) =>
+        f.blocks.some((b) => b && b.enabled !== false && getModel(b.modelId)?.category === 'reverb')
+      )
+      const plateModel = getModel('VIC_DynPlateStereo')
+      if (
+        /\bplate\s+reverb\b/i.test(userIntentText) &&
+        !presetHasAnyReverb &&
+        plateModel &&
+        fl.blocks.length < 12 &&
+        !fl.blocks.some((b) => b && (b.type === 'split' || b.path === 1))
+      ) {
+        const isSubtlePlate = /\b(?:subtle|light|touch\s+of|hint\s+of)\s+plate\b/i.test(userIntentText)
+        const pp: Record<string, number | boolean | string> = {}
+        if ('Decay' in plateModel.params) pp.Decay = isSubtlePlate ? 1.5 : 1.9
+        if ('Predelay' in plateModel.params) pp.Predelay = 0.02
+        if ('LowCut' in plateModel.params) pp.LowCut = 160
+        if ('Mix' in plateModel.params) pp.Mix = isSubtlePlate ? 0.18 : 0.25
+        if ('Level' in plateModel.params) pp.Level = 0
+        let lastCabIdx = -1
+        fl.blocks.forEach((b, idx) => {
+          if (b && (b.type === 'cab' || getModel(b.modelId)?.category === 'cab')) lastCabIdx = idx
+        })
+        const insertAt = lastCabIdx >= 0 ? lastCabIdx + 1 : fl.blocks.length
+        fl.blocks.splice(insertAt, 0, {
+          modelId: 'VIC_DynPlateStereo',
+          type: 'fx',
+          enabled: true,
+          path: 0,
+          params: pp,
+        })
+        for (const b of fl.blocks) {
+          if (b) delete b.position
+        }
+        warnings.push(
+          `Added post-cab "VIC_DynPlateStereo" (${isSubtlePlate ? 'subtle ' : ''}Mix=${pp.Mix}, Decay=${pp.Decay}s) to fulfill requested plate reverb.`
+        )
+      }
+    }
+
     // 4D-0: Legacy Reverse Delay Time=0 safety guard (0.0 ms can mute audio on pre-1.3.1 builds)
     for (const blk of fl.blocks) {
       if (!blk || blk.enabled === false || typeof blk.modelId !== 'string' || !blk.params) continue

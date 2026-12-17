@@ -194,15 +194,91 @@ export function lintDecodedPresetSummary(
       (b) => b.enabled && b.slots.some((s) => /(?:gate|horizondrive)/i.test(s.modelId))
     )
 
-    // 1. Missing Cab on active Amp flow
-    if (activeAmps.length > 0 && !presetHasAnyCab && !presetHasAcousticSim && !allowNoCab) {
+// [hx-golden-audit-fixes-v5-7f]
+    // 1. Missing Cab per active Amp bus (catches un-cabbed Path B amps even when Path A has a Cab)
+    const flowHasAnyJoin = procBlocks.some(
+      (b) => b.enabled && (b.type === 'join' || normalizeRoutingModelAlias(b.slots[0]?.modelId ?? '') === 'P35_AppDSPJoin')
+    )
+    const flow0BridgesToNext =
+      fIdx === 0 &&
+      flows.length > 1 &&
+      blocks.some(
+        (b) =>
+          b.type === 'output' &&
+          /^P35_OutputPath2/i.test(normalizeRoutingModelAlias(b.slots[0]?.modelId ?? ''))
+      )
+    const nextFlowHasCab =
+      flow0BridgesToNext &&
+      flows[1].blocks.some((b) => b.enabled && (b.type === 'cab' || b.slots.some((s) => s.category === 'cab')))
+
+    if (activeAmps.length > 0 && !presetHasAcousticSim && !allowNoCab) {
+      if (!presetHasAnyCab) {
+        addFinding(
+          'amp-missing-cab',
+          'error',
+          'amp_feel',
+          15,
+          `Active amp "${activeAmps[0].slots[0]?.modelId}" has no speaker Cab or IR block in the preset.`,
+          `${fIdx}:${activeAmps[0].blockKey}`
+        )
+      } else {
+        for (const ampBlk of activeAmps) {
+          const ampId = ampBlk.slots[0]?.modelId ?? ''
+          const samePathCabDownstream = activeCabs.some(
+            (cb) => cb.path === ampBlk.path && cb.position >= ampBlk.position
+          )
+          const postJoinCabDownstream =
+            ampBlk.path === 1 &&
+            procBlocks.some(
+              (jb) =>
+                jb.enabled &&
+                jb.path === 0 &&
+                jb.position > ampBlk.position &&
+                (jb.type === 'join' || normalizeRoutingModelAlias(jb.slots[0]?.modelId ?? '') === 'P35_AppDSPJoin') &&
+                activeCabs.some((cb) => cb.path === 0 && cb.position > jb.position)
+            )
+          const path1OutBridgedToCab =
+            ampBlk.path === 1 &&
+            fIdx === 0 &&
+            flows.length > 1 &&
+            blocks.some(
+              (ob) =>
+                ob.type === 'output' &&
+                ob.path === 1 &&
+                /^P35_OutputPath2/i.test(normalizeRoutingModelAlias(ob.slots[0]?.modelId ?? ''))
+            ) &&
+            nextFlowHasCab
+          const path0OutBridgedToCab = ampBlk.path === 0 && nextFlowHasCab
+          if (!samePathCabDownstream && !postJoinCabDownstream && !path1OutBridgedToCab && !path0OutBridgedToCab) {
+            addFinding(
+              'amp-uncabbed-bus',
+              'error',
+              'amp_feel',
+              15,
+              `Active amp "${ampId}" on Path ${fIdx + 1}${ampBlk.path === 0 ? 'A' : 'B'} exits without a speaker Cab or IR block.`,
+              `${fIdx}:${ampBlk.blockKey}`
+            )
+          }
+        }
+      }
+    }
+
+    // 1b. Unmerged Crossover Split check (e.g., bass bi-amp missing Merge / P35_AppDSPJoin)
+    const allowUnmergedSplit =
+      /\b(?:1[-\s]*into[-\s]*2|separate\s+(?:stereo\s+)?outputs?|dual\s+outputs?|unmerged|24[-\s]*block|48[-\s]*block)\b/i.test(
+        userText
+      )
+    const xoverSplitBlk = procBlocks.find(
+      (b) => b.enabled && normalizeRoutingModelAlias(b.slots[0]?.modelId ?? '') === 'P35_AppDSPSplitXOver'
+    )
+    if (xoverSplitBlk && !flowHasAnyJoin && !isWdwFamily && !allowUnmergedSplit && !flow0BridgesToNext) {
       addFinding(
-        'amp-missing-cab',
+        'xover-unmerged-split',
         'error',
-        'amp_feel',
-        15,
-        `Active amp "${activeAmps[0].slots[0]?.modelId}" has no speaker Cab or IR block in the preset.`,
-        `${fIdx}:${activeAmps[0].blockKey}`
+        'cab_stereo',
+        12,
+        `P35_AppDSPSplitXOver has no P35_AppDSPJoin (Merge) block to recombine the low and high crossover bands.`,
+        `${fIdx}:${xoverSplitBlk.blockKey}`
       )
     }
 
@@ -289,7 +365,13 @@ export function lintDecodedPresetSummary(
         /\b(?:tight\s+(?:modern|metal|rhythm|high[-\s]*gain)|djent|chug|palm[-\s]*mut(?:e|ed|ing))\b/i.test(
           userText
         )
-      const isCleanLowGain = activeModernHgAmps.length === 0 && activeDrives.length === 0
+// [hx-golden-audit-fixes-v5-7f]
+      const hasInternalOdOn = p.ODSwitch === true || p.ODSwitch === 1
+      const isCleanLowGain =
+        activeModernHgAmps.length === 0 &&
+        activeDrives.length === 0 &&
+        !hasInternalOdOn &&
+        ampClass === 'clean_headroom_master'
 
       if (isAgouraAmpModel(s0.modelId)) {
         const hype = toNormKnob(p.Hype)
@@ -380,6 +462,20 @@ export function lintDecodedPresetSummary(
           'amp_feel',
           4,
           `GSG100 PAB is ON while Bass/Mid tone-stack knobs are configured (PAB bypasses Bass/Mid/Treble).`,
+          ref
+        )
+      }
+      const userWantsOdSwitchOn =
+        /\b(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\s*(?:enabled|on|active|true|engaged)\b|\b(?:enable|turn\s+on|engage)\s+(?:the\s+)?(?:od\s*switch|overdrive\s+(?:switch|circuit|channel))\b/i.test(
+          userText
+        )
+      if (ampClass === 'cascaded_boutique' && userWantsOdSwitchOn && !(p.ODSwitch === true || p.ODSwitch === 1)) {
+        addFinding(
+          'prompt-gsg-odswitch-off',
+          'warn',
+          'amp_feel',
+          6,
+          `Prompt requested ODSwitch enabled on "${s0.modelId}", but ODSwitch is OFF.`,
           ref
         )
       }
@@ -771,6 +867,61 @@ export function lintDecodedPresetSummary(
           ref
         )
       }
+    }
+  }
+
+// [hx-golden-audit-fixes-v5-7f]
+  // 9. Prompt-to-Preset Fidelity Checks (explicitly requested Reverb models & Path B overdrive)
+  if (userText) {
+    const allActiveBlocks = flows.flatMap((f) => f.blocks.filter((b) => b.enabled))
+    const allActiveReverbs = allActiveBlocks.filter((b) => b.slots.some((s) => s.category === 'reverb'))
+    const negatesReverb =
+      /\b(?:no|without|zero|skip|omit|remove)\s+(?:a\s+|any\s+|plate\s+|hall\s+|spring\s+|dynamic\s+hall\s+)?reverb\b|\bdry\s+only\b/i.test(
+        userText
+      )
+    if (!negatesReverb) {
+      if (/\bplate\s+reverb\b/i.test(userText) && allActiveReverbs.length === 0) {
+        addFinding(
+          'prompt-missing-reverb',
+          'warn',
+          'playability',
+          8,
+          'Prompt requested a plate reverb, but no active reverb block is present in the preset.'
+        )
+      } else if (
+        /\bdynamic\s+hall\b/i.test(userText) &&
+        !/\bganymede\b/i.test(userText) &&
+        !allActiveReverbs.some((b) => b.slots.some((s) => /VIC_ReverbRotating/i.test(s.modelId)))
+      ) {
+        addFinding(
+          'prompt-wrong-reverb-model',
+          'warn',
+          'playability',
+          5,
+          'Prompt requested Dynamic Hall reverb (VIC_ReverbRotatingStereo), which is missing from the preset.'
+        )
+      }
+    }
+    const wantsPathBDrive =
+      /\b(?:path\s*(?:1)?b|highs?|high[-\s]*freq(?:uenc(?:y|ies))?|top\s*end)\b[^.\n]{0,45}\b(?:overdrive|drive|distortion|fuzz|grit|dirty)\b|\b(?:overdrive|drive|distortion|fuzz)\b[^.\n]{0,35}\bon\s+path\s*(?:1)?b\b/i.test(
+        userText
+      )
+    if (
+      wantsPathBDrive &&
+      flows.some((f) =>
+        f.blocks.some(
+          (b) => b.enabled && normalizeRoutingModelAlias(b.slots[0]?.modelId ?? '') === 'P35_AppDSPSplitXOver'
+        )
+      ) &&
+      !allActiveBlocks.some((b) => b.path === 1 && b.slots.some((s) => s.category === 'distortion'))
+    ) {
+      addFinding(
+        'prompt-pathb-missing-drive',
+        'warn',
+        'gain_headroom',
+        6,
+        'Prompt requested overdrive/distortion on Path B in a crossover split, but Path B has no active distortion block.'
+      )
     }
   }
 

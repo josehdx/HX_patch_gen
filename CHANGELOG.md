@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.55] — 2026-12-17
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/sonic-linter.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.54] — 2026-12-17
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/api/decode/route.ts`, `app/components/HspImportControl.tsx`, `app/components/SignalChainCard.tsx`, `docs/preset_effect_couplings_and_recipes.md`, `lib/api.ts` (+9 more).

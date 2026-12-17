@@ -9124,6 +9124,172 @@ async function main() {
     execFileSync(process.execPath, ['--check', path.join(process.cwd(), 'scripts', 'run-rock-suite.mjs')])
     console.log('[PASS] SignalChainCard Tone Health UI, Import Linting & 16-Case Golden Tone Suite (V5.7e Stage 2) verified')
   }
+
+  // [hx-golden-audit-fixes-v5-7f]
+  // Verify Golden Tone Audit Fixes: Case 12 missing plate reverb, Case 14 GSG100 ODSwitch/Dynamic Hall/Hum, & Case 16 XOver auto-merge + Path B OD
+  {
+    let c12Hsp: HspResult | undefined
+    const c12Res = applyGenerateHelixPreset(
+      {
+        name: '70s Rock Crunch — Brit SL100 Jumped',
+        tempo: 120,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpBritSL100', type: 'amp', enabled: true, params: { Era: 3, Channel: 2 } },
+              {
+                modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                type: 'cab',
+                enabled: true,
+                params: { Mic: 0, Pan: 0, Delay: 0 },
+                dualCabSlot: { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', params: { Mic: 5, Pan: 1, Delay: 0 } },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage:
+          "Build a classic 70s rock crunch preset using Agoura_AmpBritSL100 (1971 Jumped channel), a Dual 4x12 Greenback25 cab with complementary dynamic and ribbon mics, and subtle plate reverb.",
+      },
+      (hsp) => {
+        c12Hsp = hsp
+      }
+    )
+    const c12HasPlate = c12Hsp?.summary.flows[0]?.blocks.some((b) => b.slots[0]?.modelId === 'VIC_DynPlateStereo')
+    assert(
+      c12Res.ok && Boolean(c12HasPlate),
+      `Expected Case 12 missing subtle plate reverb to be auto-inserted as VIC_DynPlateStereo`
+    )
+
+    let c14Hsp: HspResult | undefined
+    const c14Res = applyGenerateHelixPreset(
+      {
+        name: 'Singing D-Style Blues Lead — HD2_AmpGSG100',
+        tempo: 108,
+        topology: 'standard',
+        flows: [
+          {
+            blocks: [
+              { modelId: 'HD2_AmpGSG100', type: 'amp', enabled: true, params: { Drive: 0.6, Master: 0.45, JazzRock: true, ODSwitch: false, PAB: false, Hum: 0.5, Ripple: 0.5 } },
+              { modelId: 'HD2_CabMicIr_1x12GrammaticoWithPan', type: 'cab', enabled: true },
+              { modelId: 'HD2_DelayCrissCrossStereo', type: 'fx', enabled: true },
+              { modelId: 'HD2_ReverbGanymedeStereo', type: 'fx', enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage:
+          'Build a singing D-style blues-rock lead using HD2_AmpGSG100 (Rock voicing, ODSwitch enabled, controlled Master, PAB off), 1x12 Grammatico cab, stereo delay, and dynamic hall reverb.',
+      },
+      (hsp) => {
+        c14Hsp = hsp
+      }
+    )
+    const c14Amp = c14Hsp?.summary.flows[0]?.blocks.find((b) => b.type === 'amp')?.slots[0]?.params
+    const c14HasDynHall = c14Hsp?.summary.flows[0]?.blocks.some((b) => b.slots[0]?.modelId === 'VIC_ReverbRotatingStereo')
+    const c14Lint = c14Hsp?.hspString
+      ? lintHspString(c14Hsp.hspString, {
+          userPrompt:
+            'Build a singing D-style blues-rock lead using HD2_AmpGSG100 (Rock voicing, ODSwitch enabled, controlled Master, PAB off), 1x12 Grammatico cab, stereo delay, and dynamic hall reverb.',
+        })
+      : null
+    assert(
+      c14Res.ok && c14Amp?.ODSwitch === true && Boolean(c14HasDynHall) && c14Lint?.score === 100,
+      `Expected Case 14 ODSwitch=true, VIC_ReverbRotatingStereo & score=100; got od=${c14Amp?.ODSwitch} hall=${c14HasDynHall} lint=${JSON.stringify(c14Lint)}`
+    )
+
+    let c16Hsp: HspResult | undefined
+    const c16Res = applyGenerateHelixPreset(
+      {
+        name: 'Rock Bass Split XOver SVT4Pro',
+        tempo: 112,
+        topology: 'standard',
+        flows: [
+          {
+            path1OutputModelId: 'C63_OutputHost',
+            blocks: [
+              { modelId: 'P35_AppDSPSplitXOver', type: 'split', path: 0, position: 1, enabled: true, params: { Frequency: 200, Reverse: true } },
+              { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 0, position: 2, enabled: true },
+              { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 0, position: 3, enabled: true },
+              { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 1, position: 2, enabled: true },
+            ],
+          },
+        ],
+      },
+      {
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage:
+          'Build a rock bass guitar preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.',
+      },
+      (hsp) => {
+        c16Hsp = hsp
+      }
+    )
+    const c16Blocks = c16Hsp?.summary.flows[0]?.blocks ?? []
+    const c16Join = c16Blocks.find((b) => b.type === 'join')
+    const c16Cab = c16Blocks.find((b) => b.type === 'cab')
+    const c16PathBOd = c16Blocks.find((b) => b.path === 1 && b.slots[0]?.category === 'distortion')
+    const c16Lint = c16Hsp?.hspString
+      ? lintHspString(c16Hsp.hspString, {
+          userPrompt:
+            'Build a rock bass guitar preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.',
+        })
+      : null
+    assert(
+      c16Res.ok &&
+        Boolean(c16Join) &&
+        Boolean(c16Cab && c16Join && c16Cab.position > c16Join.position) &&
+        Boolean(c16PathBOd) &&
+        c16Lint?.score === 100,
+      `Expected Case 16 P35_AppDSPJoin before shared 8x10 cab, Path B OD, & score=100; got join=${c16Join?.position} cab=${c16Cab?.position} od=${c16PathBOd?.slots[0]?.modelId} lint=${JSON.stringify(c16Lint)}`
+    )
+
+    const brokenC16Lint = lintDecodedPresetSummary(
+      {
+        name: 'Broken Case 16',
+        deviceId: 2162697,
+        tempo: 112,
+        activeSnapshot: 0,
+        snapshots: Array.from({ length: 8 }, (_, index) => ({ index, name: `Snap ${index + 1}`, valid: true })),
+        flows: [
+          {
+            flowIndex: 0,
+            blocks: [
+              { blockKey: 'b00', type: 'input', path: 0, position: 0, enabled: true, slots: [{ modelId: 'C63_InputHost', category: 'routing', params: { Trim: 0, noiseGate: false } }] },
+              { blockKey: 'b02', type: 'split', path: 0, position: 1, enabled: true, slots: [{ modelId: 'P35_AppDSPSplitXOver', category: 'routing', params: { Frequency: 200, Reverse: true } }] },
+              { blockKey: 'b03', type: 'amp', path: 0, position: 2, enabled: true, slots: [{ modelId: 'HD2_AmpSVT4Pro', category: 'amp', params: { Drive: 0.5 } }] },
+              { blockKey: 'b04', type: 'cab', path: 0, position: 3, enabled: true, slots: [{ modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', category: 'cab', params: { LowCut: 35 } }] },
+              { blockKey: 'b01', type: 'output', path: 0, position: 13, enabled: true, slots: [{ modelId: 'C63_OutputHost', category: 'routing', params: { gain: 0, pan: 0.5 } }] },
+              { blockKey: 'b05', type: 'amp', path: 1, position: 2, enabled: true, slots: [{ modelId: 'HD2_AmpSVT4Pro', category: 'amp', params: { Drive: 0.5 } }] },
+              { blockKey: 'b06', type: 'output', path: 1, position: 13, enabled: true, slots: [{ modelId: 'C63_OutputHost', category: 'routing', params: { gain: 0, pan: 0.5 } }] },
+            ],
+          },
+        ],
+      },
+      {
+        userPrompt:
+          'Build a rock bass guitar preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.',
+      }
+    )
+    const brokenIds = new Set(brokenC16Lint.findings.map((f) => f.id))
+    assert(
+      brokenC16Lint.score < 70 &&
+        brokenIds.has('amp-uncabbed-bus') &&
+        brokenIds.has('xover-unmerged-split') &&
+        brokenIds.has('prompt-pathb-missing-drive'),
+      `Expected broken Case 16 lint <70 with uncabbed/unmerged/pathb-drive flags, got ${JSON.stringify(brokenC16Lint)}`
+    )
+
+    console.log('[PASS] Golden Tone Audit Fixes (V5.7f): Case 12 plate reverb, Case 14 GSG100 ODSwitch/Dynamic Hall/Hum, & Case 16 XOver auto-merge + linter verified')
+  }
 }
 
 main().catch((err) => {
