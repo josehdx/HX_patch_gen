@@ -22,7 +22,10 @@ import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffe
 import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson } from '../lib/gp-osc-types'
 import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
 // [hx-gp-osc-e2e-v5-1]
-import { encodeHspPreset } from '../lib/server/hsp-encoder'
+import { encodeHspPreset,
+  detectStereoRoutingIntent,
+  buildPresetInfoMetadata,
+} from '../lib/server/hsp-encoder'
 import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
 import {
   areChannelSiblingModels,
@@ -59,6 +62,7 @@ import {
   getSafeDelayFeedbackCeiling,
   userRequestsPhaseInvertedRecipe,
   userRequestsWdwTopology,
+  resolveChannelSiblingModel,
 } from '../lib/server/helix-catalog'
 import {
   analyzeDuplicateTargetIntent,
@@ -100,10 +104,43 @@ import {
   extractPromptVerifiedCatalogIds,
   isLocalDenseGridRequest,
   runChat,
+  isToneLookupOnlyRequest,
+  buildToneLookupSystemDirective,
+  getActiveToolDeclarations,
+  buildRunChatEffectiveSystemInstruction,
+  enforceStereoIntegrityOnPresetDocument,
+  compressRigSearchForLocalModel,
+  extractRigEraSongFocus,
 } from '../lib/server/ai-tools'
 import { extractRigEraSongFocus, refineRigSearchQueryForEraAndSong } from '../lib/server/ai-tools'
 import { buildArtistRigSeedPromptDirective, loadArtistRigSeeds, matchArtistRigSeed } from '../lib/server/ai-tools'
 import { compressRigSearchForLocalModel } from '../lib/server/ai-tools'
+// [hx-decompose-v5-7q-s1]
+import {
+  isToneLookupOnlyRequest as directIsToneLookupOnlyRequest,
+  buildToneLookupSystemDirective as directBuildToneLookupSystemDirective,
+} from '../lib/server/tone-lookup'
+import { enforceStereoIntegrityOnPresetDocument as directEnforceStereoIntegrityOnPresetDocument } from '../lib/server/stereo-doc-guard'
+// [hx-decompose-v5-7q-s2]
+import {
+  compressRigSearchForLocalModel as directCompressRigSearchForLocalModel,
+  extractRigEraSongFocus as directExtractRigEraSongFocus,
+  anchorRigSearchQueryToUserPrompt as directAnchorRigSearchQueryToUserPrompt,
+} from '../lib/server/rig-search-compress'
+import {
+  REGISTERED_TOOL_NAMES as directRegisteredToolNames,
+  extractFallbackLocalToolCalls as directExtractFallbackLocalToolCalls,
+  filterLocalStageToolCalls as directFilterLocalStageToolCalls,
+  hasLocalRepetitionLoop as directHasLocalRepetitionLoop,
+  extractPromptVerifiedCatalogIds as directExtractPromptVerifiedCatalogIds,
+} from '../lib/server/local-llm-helpers'
+// [hx-live-eval-9b-v5-7q-s3]
+import {
+  LOCAL_9B_EVAL_CASES,
+  buildDualCabEvalTemplateDocument,
+  evaluateLocalCaseResult,
+  formatEvalMarkdownReport,
+} from './eval-local-9b'
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -6500,7 +6537,7 @@ async function main() {
   )
   const aiToolsDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
   const gemSlice = aiToolsDisk.match(/async function runGeminiChat[\s\S]*?(?=async function runAnthropicChat)/)?.[0] ?? ''
-  const antSlice = aiToolsDisk.match(/async function runAnthropicChat[\s\S]*?(?=const REGISTERED_TOOL_NAMES)/)?.[0] ?? ''
+  const antSlice = aiToolsDisk.match(/async function runAnthropicChat[\s\S]*?(?=const REGISTERED_TOOL_NAMES|async function runOpenAIChat)/)?.[0] ?? ''
   assert(
     cloudSeenIds.has('hd2_ampessexa30') &&
       cloudSeenIds.has('hd2_ampa30fawnbrt') &&
@@ -10088,6 +10125,751 @@ async function main() {
       '[PASS] Multi-Era & Mixed-Song Web Results Disambiguator (V5.7l Stage 2): studio vs. live/tour locking, decade anachronism demotion, & sibling-song filtering verified'
     )
   }
+
+  // [hx-tone-lookup-qa-v5-7m]
+  // Verify Tone-Lookup / Effect & Parameter Q&A Mode: intent classification, save-tool stripping (even when locked), & nearest-Helix approximation directive
+  {
+    const positiveLookups = [
+      'What effect and parameters did Tom Morello use on Like a Stone?',
+      'Which distortion pedal did Jonny Greenwood use on Creep and what settings?',
+      'Does Helix have the Marshall ShredMaster? What is the closest effect and approximate values for Creep?',
+      "Don't build a preset, just tell me what delay parameters Eddie Van Halen used on Ain't Talkin' 'Bout Love",
+      'Give me a good metal distortion pedal and its parameters',
+      'What parameters does Grammatico GSG100 have?',
+    ]
+    const negativeBuildsOrEdits = [
+      'Build a David Gilmour Comfortably Numb solo lead preset',
+      'Create a preset for Tom Morello Like a Stone',
+      "Give me a Slash Sweet Child O' Mine tone",
+      'Tweak the delay on this preset to match The Edge',
+      'Swap the amp to JCM800 and enable the wah',
+      'Option A',
+      'What amp is currently in this preset on b08?',
+    ]
+
+    for (const q of positiveLookups) {
+      assert(isToneLookupOnlyRequest(q), `Expected tone-lookup mode TRUE for: ${q}`)
+    }
+    for (const q of negativeBuildsOrEdits) {
+      assert(!isToneLookupOnlyRequest(q), `Expected tone-lookup mode FALSE for: ${q}`)
+    }
+
+    const lookupToolsLocked = getActiveToolDeclarations({
+      lockStructure: true,
+      currentPresetDocument: decodedSample.document!,
+      messages: [
+        { role: 'user', content: 'What distortion pedal and parameters did Jonny Greenwood use on Creep?' },
+      ],
+    }).map((fn) => fn.name)
+
+    assert(
+      !lookupToolsLocked.includes('generate_helix_preset') &&
+        !lookupToolsLocked.includes('modify_helix_template') &&
+        lookupToolsLocked.includes('search_rig_tone') &&
+        lookupToolsLocked.includes('search_helix_models') &&
+        lookupToolsLocked.includes('get_helix_model_params'),
+      `Expected lookup tools to exclude save tools while keeping search/discovery even under lockStructure=true; got ${JSON.stringify(lookupToolsLocked)}`
+    )
+
+    const normalLockedTools = getActiveToolDeclarations({
+      lockStructure: true,
+      currentPresetDocument: decodedSample.document!,
+      messages: [{ role: 'user', content: 'Tweak this preset for Killing in the Name' }],
+    }).map((fn) => fn.name)
+
+    assert(
+      normalLockedTools.includes('modify_helix_template') &&
+        !normalLockedTools.includes('generate_helix_preset') &&
+        !normalLockedTools.includes('search_helix_models'),
+      `Expected normal locked edit tools unchanged; got ${JSON.stringify(normalLockedTools)}`
+    )
+
+    const lookupDir = buildToneLookupSystemDirective(
+      'What distortion pedal did Jonny Greenwood use on Creep?',
+      '1.4.0'
+    )
+    assert(
+      lookupDir.includes('[TONE LOOKUP / EFFECT & PARAMETER Q&A MODE') &&
+        lookupDir.includes('Nearest effect in Helix:') &&
+        lookupDir.includes('not modeled') &&
+        lookupDir.includes('approximate parameter values'),
+      `Expected nearest-Helix approximation guidance in buildToneLookupSystemDirective, got: ${lookupDir}`
+    )
+
+    console.log(
+      `[PASS] Tone-Lookup / Effect & Parameter Q&A Mode (V5.7m): ${positiveLookups.length} positive / ${negativeBuildsOrEdits.length} negative intents, save-tool stripping, & nearest-Helix approximation directive verified`
+    )
+  }
+
+  // [hx-true-stereo-guard-v5-7n]
+  // Verify all 4 true-stereo encoder guards:
+  //   (1) Stereo-intent post-cab *Mono -> *Stereo auto-upgrade behind Single Cab
+  //   (2) Active mono-only collapse FX relocated ahead of Dual Cab / stereo FX
+  //   (3) Single Cab relocated ahead of serial stereo FX & upgraded to Dual Cab after stereo Join
+  //   (4) Parallel dual-amp/cab Join auto-spreads centered A/B Pan to 0.0 / 1.0 on stereo intent
+  {
+    assert(
+      detectStereoRoutingIntent('Build a wide stereo Gilmour preset with delay and reverb') === 'stereo' &&
+        detectStereoRoutingIntent('Build a mono PA / FOH live rig for clubs') === 'mono' &&
+        detectStereoRoutingIntent('Build a classic Plexi rock preset') === 'auto',
+      'Unexpected detectStereoRoutingIntent classification'
+    )
+
+    const monoDelayId =
+      resolveChannelSiblingModel('HD2_DelaySimpleDelayStereo', 'mono', '1.4.0')?.model ??
+      'HD2_DelaySimpleDelayMono'
+    const monoChorusId =
+      resolveChannelSiblingModel('HD2_ChorusTrinityChorusStereo', 'mono', '1.4.0')?.model ??
+      'HD2_ChorusTrinityChorusMono'
+
+    // Gap 1 + Gap 2: stereoIntent='stereo' + Single Cab + Mono Delay + PolyWham + Mono Chorus
+    const gap12Enc = encodeHspPreset({
+      name: 'V57n Gap12 Stereo Guard',
+      tempo: 120,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: monoDelayId, type: 'fx', path: 0, position: 3 },
+            { modelId: 'L6SPB_PolyWham', type: 'fx', path: 0, position: 4, enabled: true },
+            { modelId: monoChorusId, type: 'fx', path: 0, position: 5 },
+          ],
+        },
+      ],
+    })
+    assert(gap12Enc.ok && !!gap12Enc.hspString, `Gap 1+2 encode failed: ${gap12Enc.errors.join('; ')}`)
+    const gap12Dec = decodeHspString(gap12Enc.hspString!)
+    assert(gap12Dec.ok && !!gap12Dec.summary, 'Gap 1+2 decode failed')
+    const g12Blocks = [...gap12Dec.summary!.flows[0].blocks].sort((a, b) => a.position - b.position)
+    const g12Ids = g12Blocks.map((b) => b.slots[0]?.modelId)
+    const polyIdx = g12Ids.indexOf('L6SPB_PolyWham')
+    const ampIdx = g12Ids.indexOf('Agoura_AmpWhoWatt103')
+    assert(
+      polyIdx >= 0 &&
+        ampIdx > polyIdx &&
+        g12Ids.includes('HD2_DelaySimpleDelayStereo') &&
+        g12Ids.includes('HD2_ChorusTrinityChorusStereo') &&
+        !g12Ids.includes(monoDelayId) &&
+        !g12Ids.includes(monoChorusId),
+      `Expected PolyWham relocated pre-amp and post-cab delay/chorus upgraded to *Stereo; got ${JSON.stringify(g12Ids)}`
+    )
+
+    // Gap 3a: Single Cab placed downstream of serial post-amp Stereo FX -> relocated ahead of stereo FX
+    const gap3aEnc = encodeHspPreset({
+      name: 'V57n Gap3a SingleCab Reorder',
+      tempo: 118,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 0, position: 2 },
+            { modelId: 'HD2_DelayAdriaticDelayStereo', type: 'fx', path: 0, position: 3 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 4 },
+          ],
+        },
+      ],
+    })
+    assert(gap3aEnc.ok && !!gap3aEnc.hspString, `Gap 3a encode failed: ${gap3aEnc.errors.join('; ')}`)
+    const gap3aBlocks = [...decodeHspString(gap3aEnc.hspString!).summary!.flows[0].blocks].sort(
+      (a, b) => a.position - b.position
+    )
+    const g3aIds = gap3aBlocks.map((b) => b.slots[0]?.modelId)
+    assert(
+      g3aIds.indexOf('HD2_CabMicIr_4x12Greenback25WithPan') <
+        g3aIds.indexOf('HD2_ChorusTrinityChorusStereo') &&
+        g3aIds.indexOf('Agoura_AmpBritPlexi') <
+          g3aIds.indexOf('HD2_CabMicIr_4x12Greenback25WithPan'),
+      `Expected Single Cab relocated between Amp and Stereo Chorus; got ${JSON.stringify(g3aIds)}`
+    )
+
+    // Gap 4 + Gap 3b: Parallel dual-amp stereo preset with centered Join + post-join Single Cab + Mono Delay
+    const gap4Enc = encodeHspPreset({
+      name: 'V57n Gap4 Parallel Stereo',
+      tempo: 112,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+            { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 0, position: 2 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 1, position: 2 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 5 },
+            { modelId: monoDelayId, type: 'fx', path: 0, position: 6 },
+          ],
+        },
+      ],
+    })
+    assert(gap4Enc.ok && !!gap4Enc.hspString, `Gap 4 encode failed: ${gap4Enc.errors.join('; ')}`)
+    const gap4Summary = decodeHspString(gap4Enc.hspString!).summary!
+    const g4Join = gap4Summary.flows[0].blocks.find((b) => b.type === 'join')
+    const g4Cab = gap4Summary.flows[0].blocks.find((b) => b.type === 'cab')
+    const g4Del = gap4Summary.flows[0].blocks.find((b) => b.slots[0]?.modelId.includes('SimpleDelay'))
+    const g4Lint = lintDecodedPresetSummary(gap4Summary, {
+      userPrompt: 'Build a stereo parallel dual-amp preset',
+    })
+    assert(
+      g4Join?.slots[0]?.params['A Pan'] === 0 &&
+        g4Join?.slots[0]?.params['B Pan'] === 1 &&
+        (g4Cab?.slots.length ?? 0) === 2 &&
+        g4Del?.slots[0]?.modelId === 'HD2_DelaySimpleDelayStereo' &&
+        !g4Lint.findings.some((f) => f.id === 'cab-dual-identical-mics'),
+      `Expected Join L/R spread (0/1), post-join Single Cab upgraded to complementary Dual Cab, Delay upgraded to *Stereo, & clean linter; got join=${JSON.stringify(g4Join?.slots[0]?.params)} cabSlots=${g4Cab?.slots.length} del=${g4Del?.slots[0]?.modelId} findings=${JSON.stringify(g4Lint.findings.map((f) => f.id))}`
+    )
+
+    console.log(
+      '[PASS] True Stereo Integrity Guard (V5.7n): stereo-intent post-cab *Stereo upgrade, mono-collapse FX relocation, Single Cab reorder/Dual-Cab upgrade, & parallel Join L/R spread verified'
+    )
+  }
+
+  // [hx-parity-polish-v5-7o]
+  // Verify Stereo Enforcement Parity (sonic-linter + modify_helix_template), Cloud Artist-Seed Parity (Gemini/Anthropic/OpenAI/Local), & Tone-Lookup Intent Edge Cases
+  {
+    const monoDelayId =
+      resolveChannelSiblingModel('HD2_DelaySimpleDelayStereo', 'mono', '1.4.0')?.model ??
+      'HD2_DelaySimpleDelayMono'
+    const importedCollapsePreset = encodeHspPreset({
+      name: 'V57o Imported SingleCab Check',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: monoDelayId, type: 'fx', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(importedCollapsePreset.ok && !!importedCollapsePreset.hspString, 'V57o baseline encode failed')
+    const importedSummary = decodeHspString(importedCollapsePreset.hspString!).summary!
+    const lintStereoReq = lintDecodedPresetSummary(importedSummary, {
+      userPrompt: 'Make a wide stereo Plexi lead preset',
+    })
+    assert(
+      lintStereoReq.findings.some((f) => f.id === 'stereo-requested-mono-fx'),
+      `Expected sonic-linter stereo-requested-mono-fx finding; got ${JSON.stringify(lintStereoReq.findings.map((f) => f.id))}`
+    )
+
+    const badImportSummary = structuredClone(importedSummary)
+    const cabB = badImportSummary.flows[0].blocks.find((b) => b.type === 'cab')!
+    const fxB = badImportSummary.flows[0].blocks.find((b) => b.type === 'fx')!
+    fxB.slots[0].modelId = 'HD2_ChorusTrinityChorusStereo'
+    fxB.position = 2
+    cabB.position = 3
+    const lintSingleCabCollapse = lintDecodedPresetSummary(badImportSummary)
+    assert(
+      lintSingleCabCollapse.findings.some((f) => f.id === 'stereo-single-cab-collapse'),
+      `Expected sonic-linter stereo-single-cab-collapse finding; got ${JSON.stringify(lintSingleCabCollapse.findings.map((f) => f.id))}`
+    )
+
+    const dualCabBaseEnc = encodeHspPreset({
+      name: 'V57o DualCab Template',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              params: { Pan: 0.0, Delay: 0, Angle: 0 },
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                params: { Pan: 1.0, Delay: 0, Angle: 45, Distance: 3.5 },
+              },
+            },
+          ],
+        },
+      ],
+    })
+    assert(dualCabBaseEnc.ok && !!dualCabBaseEnc.hspString, 'V57o dualCabBaseEnc failed')
+    const dualCabDoc = decodeHspString(dualCabBaseEnc.hspString!).document!
+    let modifiedHsp: { summary?: ReturnType<typeof decodeHspString>['summary'] } | undefined
+    const modUnlockedRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [
+          { flowIndex: 0, path: 0, position: 3, model: monoDelayId, params: { Mix: 0.3 } },
+        ],
+      },
+      {
+        currentPresetDocument: dualCabDoc,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Add a delay after the dual cab',
+      },
+      (hsp) => {
+        modifiedHsp = hsp
+      }
+    )
+    const modModels = (modifiedHsp?.summary?.flows[0].blocks ?? []).map((b) => b.slots[0]?.modelId)
+    assert(
+      modUnlockedRes.ok === true &&
+        modModels.includes('HD2_DelaySimpleDelayStereo') &&
+        !modModels.includes(monoDelayId),
+      `Expected modify_helix_template to auto-upgrade inserted ${monoDelayId} after Dual Cab to HD2_DelaySimpleDelayStereo; got ${JSON.stringify(modModels)}`
+    )
+
+    const lockedStereoDoc = decodeHspString(importedCollapsePreset.hspString!).document!
+    const lockedCheck = enforceStereoIntegrityOnPresetDocument(lockedStereoDoc, {
+      lockStructure: true,
+      targetVersion: '1.4.0',
+      userText: 'Make this stereo',
+    })
+    assert(!lockedCheck.applied, 'Expected lockStructure=true to block stereo model mutation')
+
+    const geminiSeeded = buildRunChatEffectiveSystemInstruction({
+      provider: 'gemini',
+      targetVersion: '1.4.0',
+      lockStructure: false,
+      systemInstruction: 'BASE_SYSTEM',
+      messages: [{ role: 'user', content: 'Build a David Gilmour Comfortably Numb solo lead preset' }],
+    })
+    const anthropicSeeded = buildRunChatEffectiveSystemInstruction({
+      provider: 'anthropic',
+      targetVersion: '1.4.0',
+      lockStructure: false,
+      systemInstruction: 'BASE_SYSTEM',
+      messages: [{ role: 'user', content: 'Build a James Hetfield Master of Puppets rhythm tone' }],
+    })
+    assert(
+      !geminiSeeded.isToneLookup &&
+        geminiSeeded.matchedArtistSeedId === 'david_gilmour' &&
+        geminiSeeded.systemInstruction.includes('[VERIFIED ICONIC ARTIST RIG SEED — David Gilmour') &&
+        !geminiSeeded.systemInstruction.includes('LOCAL FAST-SEED RULE') &&
+        anthropicSeeded.matchedArtistSeedId === 'james_hetfield' &&
+        anthropicSeeded.systemInstruction.includes('Agoura_AmpCali2CPlus'),
+      `Expected Cloud Gemini/Anthropic parity for offline artist rig seeds; got gemini=${geminiSeeded.matchedArtistSeedId}, anthropic=${anthropicSeeded.matchedArtistSeedId}`
+    )
+
+    const edgeLookups = [
+      'Show me the pedals and settings used on Comfortably Numb',
+      'List out the gear for Creep',
+      "Give me a breakdown of David Gilmour's Time solo effects",
+      "What's the gear John Petrucci used on Pull Me Under",
+      'Walk me through the effects and knob values on Like a Stone',
+    ]
+    for (const q of edgeLookups) {
+      assert(isToneLookupOnlyRequest(q), `Expected imperative lookup TRUE for: ${q}`)
+    }
+    const handoffTurn1 = buildRunChatEffectiveSystemInstruction({
+      provider: 'gemini',
+      targetVersion: '1.4.0',
+      lockStructure: false,
+      systemInstruction: 'BASE_SYSTEM',
+      messages: [
+        { role: 'user', content: 'Show me the pedals and settings Jonny Greenwood used on Creep' },
+      ],
+    })
+    const handoffTurn2 = buildRunChatEffectiveSystemInstruction({
+      provider: 'gemini',
+      targetVersion: '1.4.0',
+      lockStructure: false,
+      systemInstruction: 'BASE_SYSTEM',
+      messages: [
+        { role: 'user', content: 'Show me the pedals and settings Jonny Greenwood used on Creep' },
+        { role: 'assistant', content: 'He used a Marshall ShredMaster (nearest in Helix: ...).' },
+        { role: 'user', content: 'Now build that preset' },
+      ],
+    })
+    const handoffTurn2Tools = getActiveToolDeclarations({
+      lockStructure: false,
+      messages: [
+        { role: 'user', content: 'Show me the pedals and settings Jonny Greenwood used on Creep' },
+        { role: 'assistant', content: 'He used a Marshall ShredMaster.' },
+        { role: 'user', content: 'Now build that preset' },
+      ],
+    }).map((fn) => fn.name)
+    assert(
+      handoffTurn1.isToneLookup &&
+        !handoffTurn2.isToneLookup &&
+        !isToneLookupOnlyRequest('Show me a David Gilmour preset') &&
+        handoffTurn2Tools.includes('generate_helix_preset'),
+      `Expected clean lookup->build multi-turn handoff; t1=${handoffTurn1.isToneLookup}, t2=${handoffTurn2.isToneLookup}`
+    )
+
+    console.log(
+      '[PASS] Parity Polish (V5.7o): sonic-linter & modify_helix_template stereo parity, Gemini/Anthropic artist-seed parity, & imperative/multi-turn tone-lookup edge cases verified'
+    )
+  }
+
+  // [hx-signature-order-stereo-meta-v5-7p]
+  // Verify V5.7p:
+  //   (1) Deterministic Signature FX Ordering (Noise Gate before Reverb/Delay, Whammy before Delay, Vintage Fuzz first pre-amp, EVH Phaser pre-amp) + override tolerance + sonic-linter parity
+  //   (2) Cross-Boundary Stereo Collapse relocation (post-Join PolyWham -> pre-Split, Flow 1 PolyWham -> Flow 0, & modify_helix_template PolyWham relocation)
+  //   (3) Native .hsp Focus Cursor (hero Amp) + meta.app_name/app_version + structured presetInfo metadata
+  {
+    const compId = 'HD2_CompressorDeluxeCompMono'
+    const fuzzId = 'HD2_DistArbitratorFuzzMono'
+    const phaserStereoId = 'HD2_FlangerCourtesanFlangeStereo'
+    const phaserMonoExpected =
+      resolveChannelSiblingModel(phaserStereoId, 'mono', '1.4.0')?.model ?? phaserStereoId
+    const gateId = 'HD2_GateHardGateMono'
+    const monoDelayId =
+      resolveChannelSiblingModel('HD2_DelaySimpleDelayStereo', 'mono', '1.4.0')?.model ??
+      'HD2_DelaySimpleDelayMono'
+
+    const orderEnc = encodeHspPreset({
+      name: 'V57p Signature Order Test',
+      tempo: 120,
+      userPrompt: 'Build an Eddie Van Halen Brown Sound preset in Eb Standard with fuzz, phaser, delay, reverb, and noise gate',
+      flows: [
+        {
+          blocks: [
+            { modelId: compId, type: 'fx', path: 0, position: 1 },
+            { modelId: fuzzId, type: 'fx', path: 0, position: 2 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 3 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 4 },
+            { modelId: phaserStereoId, type: 'fx', path: 0, position: 5 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 6 },
+            { modelId: 'HD2_PitchPitchWhamMono', type: 'fx', path: 0, position: 7 },
+            { modelId: gateId, type: 'fx', path: 0, position: 8 },
+          ],
+        },
+      ],
+    })
+    assert(orderEnc.ok && !!orderEnc.hspString && !!orderEnc.document, `V57p orderEnc failed: ${orderEnc.errors.join('; ')}`)
+    const ordSummary = decodeHspString(orderEnc.hspString!).summary!
+    const ordBlocks = [...ordSummary.flows[0].blocks]
+      .filter((b) => b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+    const ordIds = ordBlocks.map((b) => b.slots[0]?.modelId ?? '')
+    const fuzzPos = ordIds.indexOf(fuzzId)
+    const compPos = ordIds.indexOf(compId)
+    const phaserPos = ordIds.findIndex((id) => id === phaserMonoExpected || id === phaserStereoId)
+    const ampPos = ordIds.indexOf('Agoura_AmpBritPlexi')
+    const whamPos = ordIds.findIndex((id) => id.includes('PitchWham'))
+    const delayPos = ordIds.findIndex((id) => id.includes('SimpleDelay'))
+    const gatePos = ordIds.findIndex((id) => /gate/i.test(id))
+    assert(
+      fuzzPos === 0 &&
+        fuzzPos < compPos &&
+        phaserPos >= 0 &&
+        phaserPos < ampPos &&
+        ordIds[phaserPos] === phaserMonoExpected &&
+        whamPos >= 0 &&
+        whamPos < delayPos &&
+        gatePos >= 0 &&
+        gatePos < delayPos,
+      `Expected Fuzz first, EVH Phaser pre-amp (*Mono), Whammy before Delay, & Gate before Delay; got ${JSON.stringify(ordIds)}`
+    )
+
+    const overrideEnc = encodeHspPreset({
+      name: 'V57p Override Order Test',
+      tempo: 120,
+      userPrompt: 'Build a gated reverb sound with gate after delay and delay before whammy',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: monoDelayId, type: 'fx', path: 0, position: 3 },
+            { modelId: 'HD2_PitchPitchWhamMono', type: 'fx', path: 0, position: 4 },
+            { modelId: gateId, type: 'fx', path: 0, position: 5 },
+          ],
+        },
+      ],
+    })
+    assert(overrideEnc.ok && !!overrideEnc.hspString, 'V57p overrideEnc failed')
+    const ovIds = [...decodeHspString(overrideEnc.hspString!).summary!.flows[0].blocks]
+      .filter((b) => b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+      .map((b) => b.slots[0]?.modelId ?? '')
+    assert(
+      ovIds.indexOf(monoDelayId) < ovIds.indexOf('HD2_PitchPitchWhamMono') &&
+        ovIds.indexOf(monoDelayId) < ovIds.indexOf(gateId),
+      `Expected explicit user overrides to preserve Delay->Whammy->Gate order; got ${JSON.stringify(ovIds)}`
+    )
+
+    const ovSummary = decodeHspString(overrideEnc.hspString!).summary!
+    const lintBadOrder = lintDecodedPresetSummary(ovSummary, {
+      userPrompt: 'Build a standard rock preset',
+    })
+    assert(
+      lintBadOrder.findings.some((f) => f.id === 'fx-gate-after-time-fx') &&
+        lintBadOrder.findings.some((f) => f.id === 'fx-whammy-after-delay'),
+      `Expected sonic-linter fx-gate-after-time-fx & fx-whammy-after-delay findings; got ${JSON.stringify(lintBadOrder.findings.map((f) => f.id))}`
+    )
+
+    const postJoinEnc = encodeHspPreset({
+      name: 'V57p PostJoin PolyWham Guard',
+      tempo: 118,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+            { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 0, position: 2 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 1, position: 2 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4, params: { 'A Pan': 0.0, 'B Pan': 1.0 } },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 5 },
+            { modelId: 'L6SPB_PolyWham', type: 'fx', path: 0, position: 6, enabled: true },
+          ],
+        },
+      ],
+    })
+    assert(postJoinEnc.ok && !!postJoinEnc.hspString, `V57p postJoinEnc failed: ${postJoinEnc.errors.join('; ')}`)
+    const pjBlocks = [...decodeHspString(postJoinEnc.hspString!).summary!.flows[0].blocks]
+      .filter((b) => b.path === 0 && b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+    const pjIds = pjBlocks.map((b) => b.slots[0]?.modelId ?? '')
+    assert(
+      pjIds.indexOf('L6SPB_PolyWham') >= 0 &&
+        pjIds.indexOf('L6SPB_PolyWham') < pjIds.indexOf('P35_AppDSPSplitY'),
+      `Expected post-Join L6SPB_PolyWham relocated ahead of SplitY; got ${JSON.stringify(pjIds)}`
+    )
+
+    const crossFlowEnc = encodeHspPreset({
+      name: 'V57p CrossFlow PolyWham Guard',
+      tempo: 110,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              params: { Pan: 0.0, Delay: 0, Angle: 0 },
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                params: { Pan: 1.0, Delay: 0, Angle: 45, Distance: 3.5 },
+              },
+            },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [
+            { modelId: 'L6SPB_PolyWham', type: 'fx', path: 0, position: 1, enabled: true },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 2 },
+          ],
+        },
+      ],
+    })
+    assert(crossFlowEnc.ok && !!crossFlowEnc.hspString, `V57p crossFlowEnc failed: ${crossFlowEnc.errors.join('; ')}`)
+    const cfSummary = decodeHspString(crossFlowEnc.hspString!).summary!
+    const cf0Ids = [...cfSummary.flows[0].blocks]
+      .filter((b) => b.path === 0 && b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+      .map((b) => b.slots[0]?.modelId ?? '')
+    const cf1Ids = cfSummary.flows[1].blocks.map((b) => b.slots[0]?.modelId ?? '')
+    assert(
+      cf0Ids.indexOf('L6SPB_PolyWham') >= 0 &&
+        cf0Ids.indexOf('L6SPB_PolyWham') < cf0Ids.indexOf('Agoura_AmpWhoWatt103') &&
+        !cf1Ids.includes('L6SPB_PolyWham'),
+      `Expected Flow 1 PolyWham relocated pre-amp on Flow 0; flow0=${JSON.stringify(cf0Ids)} flow1=${JSON.stringify(cf1Ids)}`
+    )
+
+    const modBaseEnc = encodeHspPreset({
+      name: 'V57p Modify PolyWham Base',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              params: { Pan: 0.0, Delay: 0, Angle: 0 },
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                params: { Pan: 1.0, Delay: 0, Angle: 45, Distance: 3.5 },
+              },
+            },
+          ],
+        },
+      ],
+    })
+    let modV57pHsp: { summary?: ReturnType<typeof decodeHspString>['summary'] } | undefined
+    const modV57pRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [{ flowIndex: 0, path: 0, position: 3, model: 'L6SPB_PolyWham', enabled: true }],
+      },
+      {
+        currentPresetDocument: decodeHspString(modBaseEnc.hspString!).document!,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Add PolyWham to this stereo rig',
+      },
+      (hsp) => {
+        modV57pHsp = hsp
+      }
+    )
+    const modOrd = [...(modV57pHsp?.summary?.flows[0].blocks ?? [])]
+      .filter((b) => b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+      .map((b) => b.slots[0]?.modelId ?? '')
+    assert(
+      modV57pRes.ok === true &&
+        modOrd.indexOf('L6SPB_PolyWham') >= 0 &&
+        modOrd.indexOf('L6SPB_PolyWham') < modOrd.indexOf('Agoura_AmpWhoWatt103'),
+      `Expected modify_helix_template to relocate inserted L6SPB_PolyWham pre-amp; got ${JSON.stringify(modOrd)}`
+    )
+
+    const ordDoc = orderEnc.document!
+    const focusAmpBlk = ordSummary.flows[0].blocks.find((b) => b.slots[0]?.modelId === 'Agoura_AmpBritPlexi')!
+    const pInfo = buildPresetInfoMetadata(ordDoc, {
+      userPrompt: 'Build an Eddie Van Halen Brown Sound preset in Eb Standard',
+    })
+    assert(
+      ordDoc.meta.app_name === 'Helix Native' &&
+        ordDoc.meta.app_version === 58851328 &&
+        ordDoc.preset.cursor?.flow === 0 &&
+        ordDoc.preset.cursor?.path === 0 &&
+        ordDoc.preset.cursor?.position === focusAmpBlk.position &&
+        pInfo.tuning === 'Eb Standard' &&
+        pInfo.stereoMode === 'True Stereo' &&
+        pInfo.dawInsert === 'Mono -> Stereo (recommended)' &&
+        pInfo.focusBlock?.modelId === 'Agoura_AmpBritPlexi',
+      `Expected native .hsp meta/cursor/presetInfo parity; meta=${JSON.stringify(ordDoc.meta)} cursor=${JSON.stringify(ordDoc.preset.cursor)} info=${JSON.stringify(pInfo)}`
+    )
+
+    console.log(
+      '[PASS] Signature Ordering, Cross-Boundary Stereo, & Native .hsp Focus/Preset Info (V5.7p) verified'
+    )
+  }
+
+  // [hx-decompose-v5-7q-s1]
+  // Verify extracted pure modules (lib/server/tone-lookup.ts & lib/server/stereo-doc-guard.ts) match ai-tools.ts re-exports identically
+  {
+    assert(
+      directIsToneLookupOnlyRequest === isToneLookupOnlyRequest &&
+        directBuildToneLookupSystemDirective === buildToneLookupSystemDirective &&
+        directEnforceStereoIntegrityOnPresetDocument === enforceStereoIntegrityOnPresetDocument,
+      'Expected direct module exports from tone-lookup.ts and stereo-doc-guard.ts to be referentially identical to ai-tools.ts re-exports'
+    )
+    assert(
+      directIsToneLookupOnlyRequest('Show me what pedals Jonny Greenwood used on Creep') &&
+        !directIsToneLookupOnlyRequest('Build a Creep preset'),
+      'Expected direct tone-lookup module behavior verified'
+    )
+    console.log(
+      '[PASS] ai-tools.ts Decomposition Stage 1 (V5.7q-s1): tone-lookup.ts & stereo-doc-guard.ts extracted with 100% re-export parity'
+    )
+  }
+
+  // [hx-decompose-v5-7q-s2]
+  // Verify extracted pure modules (lib/server/rig-search-compress.ts & lib/server/local-llm-helpers.ts) match ai-tools.ts re-exports identically
+  {
+    assert(
+      directCompressRigSearchForLocalModel === compressRigSearchForLocalModel &&
+        directExtractRigEraSongFocus === extractRigEraSongFocus &&
+        directAnchorRigSearchQueryToUserPrompt === anchorRigSearchQueryToUserPrompt &&
+        directExtractFallbackLocalToolCalls === extractFallbackLocalToolCalls &&
+        directFilterLocalStageToolCalls === filterLocalStageToolCalls &&
+        directHasLocalRepetitionLoop === hasLocalRepetitionLoop &&
+        directExtractPromptVerifiedCatalogIds === extractPromptVerifiedCatalogIds,
+      'Expected direct exports from rig-search-compress.ts and local-llm-helpers.ts to be referentially identical to ai-tools.ts re-exports'
+    )
+    assert(
+      directRegisteredToolNames.has('generate_helix_preset') &&
+        directRegisteredToolNames.has('modify_helix_template') &&
+        directRegisteredToolNames.has('search_helix_models') &&
+        directRegisteredToolNames.has('get_helix_model_params'),
+      `Expected REGISTERED_TOOL_NAMES in local-llm-helpers.ts to contain core Helix tools; got ${JSON.stringify([...directRegisteredToolNames])}`
+    )
+    console.log(
+      '[PASS] ai-tools.ts Decomposition Stage 2 (V5.7q-s2): rig-search-compress.ts & local-llm-helpers.ts extracted with 100% re-export parity'
+    )
+  }
+
+  // [hx-live-eval-9b-v5-7q-s3]
+  // Verify Live Local 9B Eval Harness case suite, Dual-Cab edit fixture, offline scorer, & Markdown report generator
+  {
+    assert(
+      LOCAL_9B_EVAL_CASES.length >= 10 &&
+        LOCAL_9B_EVAL_CASES.some((c) => c.category === 'tone_lookup' && !c.expectPreset) &&
+        LOCAL_9B_EVAL_CASES.some((c) => c.category === 'handoff' && c.expectPreset) &&
+        LOCAL_9B_EVAL_CASES.some((c) => c.category === 'template_edit' && c.usesDualCabTemplate),
+      'Expected LOCAL_9B_EVAL_CASES to cover artist seeds, stereo, ordering, acoustic_sim, tone_lookup, handoff, & template_edit'
+    )
+    const evalDualDoc = buildDualCabEvalTemplateDocument()
+    assert(evalDualDoc.preset.flow.length === 1, 'Expected valid DualCab eval template document')
+
+    const evalPresetEnc = encodeHspPreset({
+      name: 'V57q-s3 Eval Scorer Fixture',
+      tempo: 120,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(evalPresetEnc.ok && !!evalPresetEnc.hspString, 'Eval scorer fixture encode failed')
+    const evalDec = decodeHspString(evalPresetEnc.hspString!)
+    const stereoCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'stereo_ambient_clean')!
+    const lookupCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'lookup_creep_no_preset')!
+
+    const passPresetRep = evaluateLocalCaseResult(stereoCase, {
+      message: 'Built stereo ambient clean preset.',
+      hsp: {
+        hspString: evalPresetEnc.hspString!,
+        filename: evalPresetEnc.filename ?? 'eval.hsp',
+        summary: evalDec.summary!,
+        document: evalDec.document!,
+      },
+      durationMs: 1500,
+    })
+    const failLookupWithPresetRep = evaluateLocalCaseResult(lookupCase, {
+      message: 'Here is a preset.',
+      hsp: {
+        hspString: evalPresetEnc.hspString!,
+        filename: evalPresetEnc.filename ?? 'eval.hsp',
+        summary: evalDec.summary!,
+        document: evalDec.document!,
+      },
+      durationMs: 800,
+    })
+    const passLookupRep = evaluateLocalCaseResult(lookupCase, {
+      message:
+        'Jonny Greenwood used a Marshall ShredMaster (not modeled directly — nearest effect in Helix: Stupor OD / Compulsive Drive) into an AC30 and Fender Eighty-Five.',
+      durationMs: 850,
+    })
+    const evalMd = formatEvalMarkdownReport(
+      {
+        timestamp: 'e2e-test',
+        baseUrl: 'http://localhost:1234/v1',
+        model: 'qwen3.5-9b',
+        targetVersion: '1.4.0',
+        webMode: 'auto',
+      },
+      [passPresetRep, passLookupRep]
+    )
+    assert(
+      passPresetRep.pass &&
+        !failLookupWithPresetRep.pass &&
+        passLookupRep.pass &&
+        evalMd.includes('**2 / 2** (100%)') &&
+        evalMd.includes('`stereo_ambient_clean`') &&
+        evalMd.includes('`lookup_creep_no_preset`'),
+      `Expected eval-local-9b scorer & Markdown reporter parity; presetPass=${passPresetRep.pass}, failLookup=${failLookupWithPresetRep.pass}, passLookup=${passLookupRep.pass}`
+    )
+    console.log(
+      `[PASS] Live Local 9B Eval Harness (V5.7q-s3): ${LOCAL_9B_EVAL_CASES.length}-case suite, offline scorer, Tone-Lookup gate, & Markdown report generator verified`
+    )
+  }
+
+
+
+
+
+
+
 }
 
 main().catch((err) => {

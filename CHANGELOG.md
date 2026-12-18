@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.61] — 2026-12-18
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `docs/test-presets/01_Agoura_Rock_SinglePath.hsp`, `docs/test-presets/02_DualCab_Ambient_Stereo.hsp`, `docs/test-presets/03_Parallel_Split_Rig.hsp`, `lib/server/ai-tools.ts`, `lib/server/hsp-encoder.ts` (+7 more).
+
 ## [1.9.60] — 2026-12-17
 ### Changed
 - Automated pre-commit version bump covering `lib/data/hx-artist-rigs.json`, `lib/server/ai-tools.ts`, `lib/server/artist-rig-seeds.ts`, `scripts/verify-helix-e2e.ts`.

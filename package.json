@@ -1,6 +1,6 @@
 {
   "name": "hx-stadium-patch-gen",
-  "version": "1.9.60",
+  "version": "1.9.61",
   "description": "Local AI preset generator, signal-chain inspector, and .hsp exporter for Line 6 Helix Stadium Native",
   "private": true,
   "scripts": {
@@ -13,6 +13,8 @@
     "verify": "npx tsx scripts/verify-helix-e2e.ts",
     "replay": "npx tsx scripts/replay-chat-log.ts",
     "test:rock": "node scripts/run-rock-suite.mjs",
+    "eval:local9b": "npx tsx scripts/eval-local-9b.ts",
+    "eval:local9b:self": "npx tsx scripts/eval-local-9b.ts --self-test",
     "doctor": "node scripts/doctor.mjs",
     "audit:amps": "bash scripts/audit-amp-coverage.sh",
     "audit:fx": "bash scripts/audit-fx-coverage.sh",

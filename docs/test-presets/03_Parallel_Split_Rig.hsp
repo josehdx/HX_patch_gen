@@ -1,15 +1,17 @@
 rpshnosj{
   "meta": {
+    "app_name": "Helix Native",
+    "app_version": 58851328,
     "device_id": 2490624,
     "device_version": 0,
-    "date": 1797307618,
+    "date": 1797579833,
     "name": "03 Parallel Split Rig"
   },
   "preset": {
     "cursor": {
       "flow": 0,
       "path": 0,
-      "position": 1
+      "position": 2
     },
     "flow": [
       {

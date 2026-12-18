@@ -111,7 +111,281 @@ export interface HighLevelFlowSpec {
   path1OutputParams?: HighLevelOutputParams
 }
 
+
+// [hx-true-stereo-guard-v5-7n]
+export type StereoRoutingIntent = 'stereo' | 'mono' | 'auto'
+
+const EXPLICIT_MONO_TARGET_RE =
+  /\b(?:mono\s+(?:pa|foh|rig|output|cab|monitor|live|only|mix|preset|chain|signal)|single\s+speaker|sum(?:med)?\s+to\s+mono|collapse\s+to\s+mono|keep\s+it\s+mono)\b/i
+
+const EXPLICIT_STEREO_TARGET_RE =
+  /\b(?:true\s+stereo|in\s+stereo|stereo\s+(?:preset|rig|path|chain|tone|fx|effects?|delay|reverb|chorus|mod(?:ulation)?|output|spread|width|wide|image|imaging|dual\s+cab|dual\s+amp|split|merge|setup|patch)|wide\s+stereo|ping[-\s]?pong|wet\/dry\/wet|w\/d\/w)\b/i
+
+/**
+ * Infers explicit stereo vs. mono playback intent from user prompt text.
+ * Returns 'auto' when neither stereo nor mono target is explicitly specified.
+ */
+export function detectStereoRoutingIntent(rawUserText?: string): StereoRoutingIntent {
+  const text = String(rawUserText || '').trim()
+  if (!text) return 'auto'
+  const wantsMono = EXPLICIT_MONO_TARGET_RE.test(text)
+  const wantsStereo = EXPLICIT_STEREO_TARGET_RE.test(text)
+  if (wantsMono && !wantsStereo) return 'mono'
+  if (wantsStereo) return 'stereo'
+  return 'auto'
+}
+
+
+// [hx-signature-order-stereo-meta-v5-7p]
+export interface HspPresetFocusBlock {
+  flow: number
+  path: 0 | 1
+  position: number
+  blockKey: string
+  modelId: string
+}
+
+export interface HspPresetInfoMetadata {
+  presetName: string
+  tempo: number
+  tuning: string
+  recommendedGuitar: string
+  stereoMode: 'True Stereo' | 'Wet/Dry/Wet (3-Bus Stereo)' | 'Mono'
+  dawInsert: 'Mono -> Stereo (recommended)' | 'Mono -> Mono'
+  focusBlock: HspPresetFocusBlock | null
+  performanceControls: string[]
+}
+
+const PRE_AMP_SAFE_MONO_CATS_V57P = new Set(['wah', 'pitch', 'distortion', 'dynamics'])
+
+function isPreAmpSafeMonoCollapseCandidate(modelId: string, targetVersion?: string): boolean {
+  if (!modelId || isStereoEffectModel(modelId)) return false
+  if (!isKnownMonoCollapseFxModel(modelId)) return false
+  if (resolveChannelSiblingModel(modelId, 'stereo', targetVersion)) return false
+  const cat = getModel(modelId)?.category ?? ''
+  return PRE_AMP_SAFE_MONO_CATS_V57P.has(cat) || modelId === 'VIC_FeedbackSim'
+}
+
+function isNoiseGateFxModel(modelId: string): boolean {
+  const cat = getModel(modelId)?.category ?? ''
+  return cat === 'dynamics' && /gate/i.test(modelId)
+}
+
+function isWhammyOrOctavePitchModel(modelId: string): boolean {
+  return (
+    /(?:PitchWham|PolyWham|PolyCapo|PolyPitch|Octave|Boctaver)/i.test(modelId) &&
+    !/Delay/i.test(modelId)
+  )
+}
+
+function isVintageImpedanceFuzzModel(modelId: string): boolean {
+  return /(?:ArbitratorFuzz|FuzzFace|Tycoctavia|PocketFuzz)/i.test(modelId)
+}
+
+function isEvhPreAmpModModel(modelId: string): boolean {
+  return /(?:Phas|Flang)/i.test(modelId)
+}
+
+function isTimeBasedDelayOrReverbModel(modelId: string, delayOnly = false): boolean {
+  if (modelId === 'VIC_DelayPolySustain') return false
+  const cat = getModel(modelId)?.category ?? ''
+  return delayOnly ? cat === 'delay' : cat === 'delay' || cat === 'reverb'
+}
+
+function insertBlockIntoFlowSpecPath0(
+  flowSpec: HighLevelFlowSpec,
+  blk: HighLevelBlockSpec,
+  preferredPos: number
+): boolean {
+  const blocks = flowSpec.blocks ?? []
+  const occupiedP0 = new Set<number>()
+  let maxPos = 0
+  for (let i = 0; i < blocks.length; i++) {
+    const pos =
+      typeof blocks[i].position === 'number' && Number.isFinite(blocks[i].position)
+        ? Math.round(blocks[i].position!)
+        : i + 1
+    blocks[i].position = pos
+    if (pos > maxPos) maxPos = pos
+    if ((blocks[i].path === 1 ? 1 : 0) === 0) occupiedP0.add(pos)
+  }
+  const targetPos = Math.max(1, Math.min(12, Math.round(preferredPos)))
+  if (!occupiedP0.has(targetPos)) {
+    blk.path = 0
+    blk.position = targetPos
+    blocks.push(blk)
+    flowSpec.blocks = blocks
+    return true
+  }
+  if (maxPos >= 12) return false
+  for (const b of blocks) {
+    if ((b.position ?? 1) >= targetPos) {
+      b.position = (b.position ?? 1) + 1
+    }
+  }
+  blk.path = 0
+  blk.position = targetPos
+  blocks.push(blk)
+  flowSpec.blocks = blocks
+  return true
+}
+
+export function computePresetFocusCursor(builtFlows: HspFlow[]): {
+  cursor: { flow: number; path: number; position: number }
+  focusBlock: HspPresetFocusBlock | null
+} {
+  const candidates: Array<HspPresetFocusBlock & { priority: number }> = []
+  builtFlows.forEach((fl, fIdx) => {
+    for (const [bKey, blk] of Object.entries(fl)) {
+      if (!blk || blk.type === 'input' || blk.type === 'output' || blk.type === 'split' || blk.type === 'join') {
+        continue
+      }
+      if (blk['@enabled']?.value === false) continue
+      const modelId = blk.slot?.[0]?.model ?? ''
+      if (!modelId) continue
+      const priority =
+        blk.type === 'amp'
+          ? 0
+          : /AcousGtrSim/i.test(modelId)
+            ? 1
+            : blk.type === 'cab'
+              ? 2
+              : 3
+      candidates.push({
+        flow: fIdx,
+        path: blk.path === 1 ? 1 : 0,
+        position: Math.max(1, Math.min(12, blk.position)),
+        blockKey: bKey,
+        modelId,
+        priority,
+      })
+    }
+  })
+  candidates.sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      a.flow - b.flow ||
+      a.path - b.path ||
+      a.position - b.position
+  )
+  const best = candidates[0]
+  if (!best) {
+    return { cursor: { flow: 0, path: 0, position: 1 }, focusBlock: null }
+  }
+  const focusBlock: HspPresetFocusBlock = {
+    flow: best.flow,
+    path: best.path,
+    position: best.position,
+    blockKey: best.blockKey,
+    modelId: best.modelId,
+  }
+  return {
+    cursor: { flow: best.flow, path: best.path, position: best.position },
+    focusBlock,
+  }
+}
+
+export function buildPresetInfoMetadata(
+  doc: HspDocument,
+  opts?: { userPrompt?: string; topology?: HighLevelPresetSpec['topology'] }
+): HspPresetInfoMetadata {
+  const prompt = String(opts?.userPrompt ?? '')
+  const flows = doc.preset.flow ?? []
+  const { focusBlock } = computePresetFocusCursor(flows)
+
+  let hasDualCab = false
+  let hasStereoFx = false
+  let hasSpreadJoin = false
+  let hasBassGear = false
+  let hasAcousticSim = false
+  let hasHighGainAmp = false
+  const performanceControls: string[] = []
+
+  flows.forEach((fl, fIdx) => {
+    for (const [bKey, blk] of Object.entries(fl)) {
+      if (!blk || blk.type === 'input' || blk.type === 'output') continue
+      const m0 = blk.slot?.[0]?.model ?? ''
+      const enabled = blk['@enabled']?.value !== false
+      if (blk.type === 'cab' && enabled) {
+        if ((blk.slot?.length ?? 0) >= 2 && !isRightSlotNoCabSpecifier(blk.slot?.[1]?.model ?? '')) {
+          hasDualCab = true
+        }
+        if (isBassCabModel(m0)) hasBassGear = true
+      } else if (blk.type === 'join' && enabled) {
+        const aP = typeof blk.slot?.[0]?.params?.['A Pan']?.value === 'number' ? blk.slot[0].params['A Pan'].value : 0.5
+        const bP = typeof blk.slot?.[0]?.params?.['B Pan']?.value === 'number' ? blk.slot[0].params['B Pan'].value : 0.5
+        if (Math.abs(aP - bP) >= 0.05) hasSpreadJoin = true
+      } else if (blk.type === 'amp' && enabled) {
+        if (/bass|svt|ampeg|gk|woody|flip/i.test(m0)) hasBassGear = true
+        if (/rect|515|2203|2cplus|revv|badonk|ubersonic|engl|diesel|archon|placater|solo|granophyre|prosecutor/i.test(m0)) {
+          hasHighGainAmp = true
+        }
+      } else if (blk.type === 'fx') {
+        if (enabled && isStereoEffectModel(m0)) hasStereoFx = true
+        if (/AcousGtrSim/i.test(m0)) hasAcousticSim = true
+        const cat = getModel(m0)?.category ?? ''
+        if (cat === 'wah') {
+          performanceControls.push(
+            `${fIdx}:${bKey} ${m0} (${enabled ? 'active/cocked wah' : 'bypassed — assign EXP pedal'})`
+          )
+        } else if (/(?:PitchWham|PolyWham)/i.test(m0)) {
+          performanceControls.push(
+            `${fIdx}:${bKey} ${m0} (${enabled ? 'active pitch sweep — assign EXP pedal' : 'bypassed pitch sweep'})`
+          )
+        } else if (m0 === 'VIC_DelayPolySustain') {
+          performanceControls.push(`${fIdx}:${bKey} VIC_DelayPolySustain (momentary freeze pad — starts OFF)`)
+        } else if (m0 === 'VIC_FeedbackSim') {
+          performanceControls.push(`${fIdx}:${bKey} VIC_FeedbackSim (on-demand feedbacker)`)
+        }
+      }
+    }
+  })
+
+  const tuningMatch = prompt.match(
+    /\b(drop\s+[a-g][#b]?|eb\s+standard|e\s*flat|d\s+standard|c#\s+standard|c\s+standard|b\s+standard|open\s+[a-g]|dadgad)\b/i
+  )
+  const tuning = tuningMatch
+    ? tuningMatch[1].replace(/\s+/g, ' ').trim()
+    : hasBassGear
+      ? 'E Standard (Bass)'
+      : 'E Standard'
+
+  const recommendedGuitar = hasBassGear
+    ? 'Electric bass'
+    : hasAcousticSim
+      ? 'Electric guitar (neck pickup -> Acoustic Sim)'
+      : /\b(?:strat|tele|single[-\s]*coil|gilmour|srv|hendrix|mayer|edge)\b/i.test(prompt)
+        ? 'Single-coil guitar (Strat / Tele)'
+        : hasHighGainAmp || /\b(?:les\s+paul|humbucker|metal|hetfield|petrucci|slash|evh|van\s+halen)\b/i.test(prompt)
+          ? 'Humbucker guitar (bridge pickup)'
+          : 'Electric guitar (any pickups)'
+
+  const isStereo =
+    opts?.topology === 'wdw' || hasDualCab || hasStereoFx || hasSpreadJoin
+  const stereoMode: HspPresetInfoMetadata['stereoMode'] =
+    opts?.topology === 'wdw'
+      ? 'Wet/Dry/Wet (3-Bus Stereo)'
+      : isStereo
+        ? 'True Stereo'
+        : 'Mono'
+
+  return {
+    presetName: doc.meta.name,
+    tempo: doc.preset.params.tempo,
+    tuning,
+    recommendedGuitar,
+    stereoMode,
+    dawInsert: isStereo ? 'Mono -> Stereo (recommended)' : 'Mono -> Mono',
+    focusBlock,
+    performanceControls,
+  }
+}
+
 export interface HighLevelPresetSpec {
+  /** Optional raw user prompt text for override-aware ordering & preset info metadata */
+  userPrompt?: string
+  /** Optional stereo routing intent ('stereo' | 'mono' | 'auto') */
+  stereoIntent?: StereoRoutingIntent
   name: string
   topology?: 'standard' | 'parallel_join' | 'wet_dry' | 'wdw'
   flow0SplitModelId?: string
@@ -134,6 +408,7 @@ export interface HighLevelPresetSpec {
 }
 
 export interface EncodeHspResult {
+  presetInfo?: HspPresetInfoMetadata
   ok: boolean
   hspString?: string
   document?: HspDocument
@@ -1239,10 +1514,139 @@ export function encodeHspPreset(
     }
   }
 
+// [hx-signature-order-stereo-meta-v5-7p]
+  // Cross-Boundary Stereo Collapse Guard (V5.7p):
+  //   (A) Move active pre-amp-safe mono-only collapse FX placed AFTER a stereo Join ahead of the Split/Amp
+  //   (B) Move active pre-amp-safe mono-only collapse FX stranded on Flow 1 (Path 2A) after a stereo Flow 0 bridge
+  {
+    const isFlowStereoCapable = (fl: HighLevelFlowSpec): boolean => {
+      const blks = fl.blocks ?? []
+      const hasCab = blks.some((b) => inferBlockType(b.modelId, b.type) === 'cab' && b.enabled !== false)
+      if (spec.stereoIntent === 'stereo' && hasCab) return true
+      if (blks.some((b) => b.enabled !== false && Boolean(b.dualCabSlot))) return true
+      if (
+        blks.some(
+          (b) =>
+            b.enabled !== false &&
+            inferBlockType(b.modelId, b.type) === 'fx' &&
+            isStereoEffectModel(b.modelId)
+        )
+      ) {
+        return true
+      }
+      return blks.some((b) => {
+        if (b.enabled === false || inferBlockType(b.modelId, b.type) !== 'join') return false
+        const aP = typeof b.params?.['A Pan'] === 'number' ? b.params['A Pan'] : 0.5
+        const bP = typeof b.params?.['B Pan'] === 'number' ? b.params['B Pan'] : 0.5
+        return Math.abs(aP - bP) >= 0.05
+      })
+    }
+
+    for (let fIdx = 0; fIdx < flowsSpec.length; fIdx++) {
+      const fl = flowsSpec[fIdx]
+      const blks = fl.blocks ?? []
+      const splits = blks
+        .filter((b) => inferBlockType(b.modelId, b.type) === 'split')
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      const joins = blks
+        .filter((b) => inferBlockType(b.modelId, b.type) === 'join')
+        .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      if (splits.length === 0 || joins.length === 0) continue
+
+      const firstSplitPos = splits[0].position ?? 1
+      const lastJoinPos = joins[joins.length - 1].position ?? 0
+      if (!isFlowStereoCapable(fl)) continue
+
+      const postJoinCandidates = blks.filter(
+        (b) =>
+          (b.path === 1 ? 1 : 0) === 0 &&
+          (b.position ?? 0) > lastJoinPos &&
+          b.enabled !== false &&
+          inferBlockType(b.modelId, b.type) === 'fx' &&
+          isPreAmpSafeMonoCollapseCandidate(b.modelId, targetVersion)
+      )
+      for (const cand of postJoinCandidates) {
+        const hasAmpAfterCand = blks.some(
+          (b) =>
+            (b.path === 1 ? 1 : 0) === 0 &&
+            inferBlockType(b.modelId, b.type) === 'amp' &&
+            (b.position ?? 0) > (cand.position ?? 0)
+        )
+        if (hasAmpAfterCand) continue
+        const idxInFlow = fl.blocks.indexOf(cand)
+        if (idxInFlow < 0) continue
+        const firstPreSplitAmp = blks
+          .filter(
+            (b) =>
+              (b.path === 1 ? 1 : 0) === 0 &&
+              inferBlockType(b.modelId, b.type) === 'amp' &&
+              (b.position ?? 0) < firstSplitPos
+          )
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0]
+        const targetPos = firstPreSplitAmp?.position ?? firstSplitPos
+        fl.blocks.splice(idxInFlow, 1)
+        if (insertBlockIntoFlowSpecPath0(fl, cand, targetPos)) {
+          warnings.push(
+            `Relocated post-Join mono-only "${cand.modelId}" ahead of Split/Amp at flow ${fIdx} to prevent stereo-to-mono collapse.`
+          )
+        } else {
+          fl.blocks.splice(idxInFlow, 0, cand)
+        }
+      }
+    }
+
+    if (flowsSpec.length === 2 && spec.topology !== 'wdw') {
+      const f0 = flowsSpec[0]
+      const f1 = flowsSpec[1]
+      const normOut0 = f0.outputModelId ? normalizeRoutingModelAlias(f0.outputModelId) : ''
+      const normIn1 = f1.inputModelId ? normalizeRoutingModelAlias(f1.inputModelId) : ''
+      const bridgesToPath2A =
+        normOut0 === 'P35_OutputPath2A' ||
+        normOut0 === 'P35_OutputPath2A_B' ||
+        normIn1 === 'C63_InputNone'
+      if (bridgesToPath2A && isFlowStereoCapable(f0)) {
+        const f1HasPath0Amp = (f1.blocks ?? []).some(
+          (b) => (b.path === 1 ? 1 : 0) === 0 && inferBlockType(b.modelId, b.type) === 'amp'
+        )
+        if (!f1HasPath0Amp) {
+          const f1MonoCands = (f1.blocks ?? []).filter(
+            (b) =>
+              (b.path === 1 ? 1 : 0) === 0 &&
+              b.enabled !== false &&
+              inferBlockType(b.modelId, b.type) === 'fx' &&
+              isPreAmpSafeMonoCollapseCandidate(b.modelId, targetVersion)
+          )
+          for (const cand of f1MonoCands) {
+            const f0Path0 = (f0.blocks ?? [])
+              .filter((b) => (b.path === 1 ? 1 : 0) === 0)
+              .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+            const firstAnchor = f0Path0.find((b) => {
+              const t = inferBlockType(b.modelId, b.type)
+              return t === 'amp' || t === 'split' || t === 'cab' || isStereoEffectModel(b.modelId)
+            })
+            const targetPos = firstAnchor?.position ?? 1
+            const idxInF1 = f1.blocks.indexOf(cand)
+            if (idxInF1 < 0) continue
+            f1.blocks.splice(idxInF1, 1)
+            if (insertBlockIntoFlowSpecPath0(f0, cand, targetPos)) {
+              warnings.push(
+                `Relocated Flow 1 mono-only "${cand.modelId}" upstream to Flow 0 pre-amp/pre-stereo path to prevent cross-flow stereo-to-mono collapse.`
+              )
+            } else {
+              f1.blocks.splice(idxInF1, 0, cand)
+            }
+          }
+        }
+      }
+    }
+  }
+
   let resolvedFlow0OutModel = ''
   let resolvedFlow0Path1OutModel = ''
   let flow0EndStereoPath0 = false
   let flow0EndStereoPath1 = false
+  let flow0PassedCabPath0 = false
+  let flow0PassedCabPath1 = false
 
   const builtFlows: HspFlow[] = flowsSpec.map((flowSpec, flowIdx) => {
     const flow: HspFlow = {}
@@ -1626,9 +2030,265 @@ export function encodeHspPreset(
       effectiveModelId: it.blk.modelId,
     }))
 
+    // [hx-true-stereo-guard-v5-7n]
+    // Pass 1.5: Prevent serial stereo-to-mono collapse within contiguous non-split/join spans:
+    //   - Gap 3a: Relocate Single Cab ahead of upstream post-amp *Stereo FX
+    //   - Gap 2:  Relocate active mono-only collapse FX (no *Stereo sibling) ahead of Dual Cab / stereo stage
+    const wantsTrueStereo = spec.stereoIntent === 'stereo'
+    const PRE_AMP_SAFE_MONO_CATEGORIES = new Set(['wah', 'pitch', 'distortion', 'dynamics'])
+    for (const activePath of [0, 1] as const) {
+      const pathBlocks = stagedBlocks
+        .filter((sb) => sb.path === activePath)
+        .sort((a, b) => a.position - b.position)
+      if (pathBlocks.length < 2) continue
+
+      const spans: Array<typeof pathBlocks> = []
+      let curSpan: typeof pathBlocks = []
+      for (const sb of pathBlocks) {
+        if (sb.type === 'split' || sb.type === 'join') {
+          if (curSpan.length >= 2) spans.push(curSpan)
+          curSpan = []
+        } else {
+          curSpan.push(sb)
+        }
+      }
+      if (curSpan.length >= 2) spans.push(curSpan)
+
+      for (const span of spans) {
+        const slotPositions = span.map((b) => b.position)
+        const working = [...span]
+        let changed = false
+
+        // [hx-signature-order-stereo-meta-v5-7p]
+        // Deterministic Signature FX Ordering Guards (V5.7p — honors explicit user overrides):
+        const orderPrompt = String(spec.userPrompt ?? '')
+        const allowGateAfterTimeFx =
+          /\b(?:gated\s+reverb|gate\s+after\s+(?:reverb|delay)|(?:reverb|delay)\s+(?:before|into)\s+(?:noise\s+)?gate)\b/i.test(
+            orderPrompt
+          )
+        const allowDelayBeforeWhammy =
+          /\b(?:delay\s+(?:before|into)\s+(?:whammy|pitch)|(?:whammy|pitch)\s+after\s+delay)\b/i.test(
+            orderPrompt
+          )
+        const allowFuzzAfterBuffers =
+          /\b(?:(?:wah|comp(?:ressor)?|drive|overdrive|od|eq|buffer|phaser|flanger)\s+(?:before|into)\s+fuzz|fuzz\s+after\s+(?:wah|comp(?:ressor)?|drive|overdrive|reverb|delay))\b/i.test(
+            orderPrompt
+          )
+        const wantsEvhPreAmpMod =
+          /\b(?:evh|van\s+halen|eddie\s+van\s+halen|brown\s+sound|eruption|unchained|ain'?t\s+talkin)\b/i.test(
+            orderPrompt
+          ) &&
+          !/\b(?:post[-\s]*amp|after\s+(?:the\s+)?(?:amp|cab)|in\s+the\s+(?:fx\s+)?loop)\s+(?:phaser|flanger|mod)/i.test(
+            orderPrompt
+          )
+
+        // S1: Active Noise Gate after Delay/Reverb -> move directly ahead of earliest Delay/Reverb
+        if (!allowGateAfterTimeFx) {
+          let firstTimeIdx = working.findIndex(
+            (b) =>
+              b.type === 'fx' &&
+              b.blk.enabled !== false &&
+              isTimeBasedDelayOrReverbModel(b.effectiveModelId, false)
+          )
+          if (firstTimeIdx >= 0) {
+            let idx = firstTimeIdx + 1
+            while (idx < working.length) {
+              const cand = working[idx]
+              if (cand.type === 'fx' && cand.blk.enabled !== false && isNoiseGateFxModel(cand.effectiveModelId)) {
+                const [gateItem] = working.splice(idx, 1)
+                working.splice(firstTimeIdx, 0, gateItem)
+                firstTimeIdx += 1
+                changed = true
+                warnings.push(
+                  `Relocated Noise Gate "${gateItem.effectiveModelId}" ahead of Delay/Reverb at flow ${flowIdx} path ${activePath} so trails are not chopped.`
+                )
+              }
+              idx += 1
+            }
+          }
+        }
+
+        // S2: Active Whammy/Octave Pitch after Delay -> move ahead of Amp (or earliest Delay) for clean pitch tracking
+        if (!allowDelayBeforeWhammy) {
+          let firstDelayIdx = working.findIndex(
+            (b) =>
+              b.type === 'fx' &&
+              b.blk.enabled !== false &&
+              isTimeBasedDelayOrReverbModel(b.effectiveModelId, true)
+          )
+          if (firstDelayIdx >= 0) {
+            let idx = firstDelayIdx + 1
+            while (idx < working.length) {
+              const cand = working[idx]
+              if (
+                cand.type === 'fx' &&
+                cand.blk.enabled !== false &&
+                isWhammyOrOctavePitchModel(cand.effectiveModelId)
+              ) {
+                const ampBeforeDelay = working
+                  .slice(0, firstDelayIdx)
+                  .reduce((acc, b, j) => (b.type === 'amp' ? j : acc), -1)
+                const targetIdx = ampBeforeDelay >= 0 ? ampBeforeDelay : firstDelayIdx
+                const [pitchItem] = working.splice(idx, 1)
+                working.splice(targetIdx, 0, pitchItem)
+                firstDelayIdx += 1
+                changed = true
+                warnings.push(
+                  `Relocated Whammy/Pitch "${pitchItem.effectiveModelId}" ahead of Delay at flow ${flowIdx} path ${activePath} for clean pitch tracking.`
+                )
+              }
+              idx += 1
+            }
+          }
+        }
+
+        // S3: Vintage impedance-sensitive Fuzz behind pre-amp buffers/OD/Comp/EQ -> move to front of pre-amp chain
+        if (!allowFuzzAfterBuffers) {
+          const firstAmpIdx = working.findIndex((b) => b.type === 'amp')
+          const preLimit = firstAmpIdx >= 0 ? firstAmpIdx : working.length
+          for (let idx = 1; idx < preLimit; idx++) {
+            const cand = working[idx]
+            if (
+              cand.type === 'fx' &&
+              cand.blk.enabled !== false &&
+              isVintageImpedanceFuzzModel(cand.effectiveModelId)
+            ) {
+              const hasEarlierPreFx = working
+                .slice(0, idx)
+                .some((b) => b.type === 'fx' && b.blk.enabled !== false && !isVintageImpedanceFuzzModel(b.effectiveModelId))
+              if (hasEarlierPreFx) {
+                const [fuzzItem] = working.splice(idx, 1)
+                working.splice(0, 0, fuzzItem)
+                changed = true
+                warnings.push(
+                  `Relocated vintage fuzz "${fuzzItem.effectiveModelId}" to front of pre-amp chain at flow ${flowIdx} path ${activePath} for authentic guitar-impedance response.`
+                )
+              }
+            }
+          }
+        }
+
+        // S4: EVH / Van Halen Phaser & Flanger placed post-amp -> move directly pre-amp
+        if (wantsEvhPreAmpMod) {
+          let firstAmpIdx = working.findIndex((b) => b.type === 'amp')
+          if (firstAmpIdx >= 0) {
+            let idx = firstAmpIdx + 1
+            while (idx < working.length) {
+              const cand = working[idx]
+              if (cand.type === 'fx' && cand.blk.enabled !== false && isEvhPreAmpModModel(cand.effectiveModelId)) {
+                const [modItem] = working.splice(idx, 1)
+                working.splice(firstAmpIdx, 0, modItem)
+                firstAmpIdx += 1
+                changed = true
+                warnings.push(
+                  `Relocated EVH modulation "${modItem.effectiveModelId}" pre-amp at flow ${flowIdx} path ${activePath} for authentic Brown Sound sweep.`
+                )
+              }
+              idx += 1
+            }
+          }
+        }
+
+        // Gap 3a: Single Cab placed downstream of post-amp *Stereo FX -> move Single Cab ahead of those stereo FX
+        for (let idx = 0; idx < working.length; idx++) {
+          const cand = working[idx]
+          if (cand.type !== 'cab' || cand.blk.dualCabSlot) continue
+          const lastAmpBefore = working
+            .slice(0, idx)
+            .reduce((acc, b, i) => (b.type === 'amp' ? i : acc), -1)
+          const firstStereoAfterAmp = working.findIndex(
+            (b, i) =>
+              i > lastAmpBefore &&
+              i < idx &&
+              b.type === 'fx' &&
+              b.blk.enabled !== false &&
+              isStereoEffectModel(b.effectiveModelId)
+          )
+          if (firstStereoAfterAmp >= 0) {
+            const [cabItem] = working.splice(idx, 1)
+            working.splice(firstStereoAfterAmp, 0, cabItem)
+            changed = true
+            warnings.push(
+              `Relocated Single Cab "${cabItem.effectiveModelId}" ahead of upstream stereo FX at flow ${flowIdx} path ${activePath} to prevent mono collapse.`
+            )
+          }
+        }
+
+        // Gap 2: Active mono-only collapse FX (without a *Stereo sibling) downstream of Dual Cab or stereo FX
+        const isStereoStageBlock = (b: (typeof working)[number], idxInSpan: number): boolean => {
+          if (b.type === 'cab' && Boolean(b.blk.dualCabSlot)) return true
+          if (b.type !== 'fx' || b.blk.enabled === false) return false
+          if (isStereoEffectModel(b.effectiveModelId)) return true
+          if (!wantsTrueStereo) return false
+          const hasAmpAfter = working.slice(idxInSpan + 1).some((x) => x.type === 'amp')
+          if (hasAmpAfter) return false
+          const hasCabBefore = working.slice(0, idxInSpan).some((x) => x.type === 'cab')
+          const spanHasAmpOrCab = working.some((x) => x.type === 'amp' || x.type === 'cab')
+          return (
+            (hasCabBefore || !spanHasAmpOrCab) &&
+            Boolean(resolveChannelSiblingModel(b.effectiveModelId, 'stereo', targetVersion))
+          )
+        }
+
+        let stereoStartIdx = working.findIndex((b, idxInSpan) => isStereoStageBlock(b, idxInSpan))
+        if (stereoStartIdx >= 0) {
+          let i = stereoStartIdx + 1
+          while (i < working.length) {
+            const cand = working[i]
+            if (cand.type === 'amp') {
+              const nextStereo = working.findIndex(
+                (b, j) => j > i && isStereoStageBlock(b, j)
+              )
+              if (nextStereo < 0) break
+              stereoStartIdx = nextStereo
+              i = nextStereo + 1
+              continue
+            }
+            if (
+              cand.type === 'fx' &&
+              cand.blk.enabled !== false &&
+              !isStereoEffectModel(cand.effectiveModelId) &&
+              isKnownMonoCollapseFxModel(cand.effectiveModelId) &&
+              !resolveChannelSiblingModel(cand.effectiveModelId, 'stereo', targetVersion)
+            ) {
+              const cat = getModel(cand.effectiveModelId)?.category ?? ''
+              const isPreAmpSafe =
+                PRE_AMP_SAFE_MONO_CATEGORIES.has(cat) || cand.effectiveModelId === 'VIC_FeedbackSim'
+              const ampBeforeStereo = working
+                .slice(0, stereoStartIdx)
+                .reduce((acc, b, j) => (b.type === 'amp' ? j : acc), -1)
+              const targetIdx =
+                isPreAmpSafe && ampBeforeStereo >= 0 ? ampBeforeStereo : stereoStartIdx
+              const [monoItem] = working.splice(i, 1)
+              working.splice(targetIdx, 0, monoItem)
+              stereoStartIdx += 1
+              changed = true
+              warnings.push(
+                `Relocated mono-only "${monoItem.effectiveModelId}" ahead of stereo stage at flow ${flowIdx} path ${activePath} to prevent stereo-to-mono collapse.`
+              )
+              i += 1
+              continue
+            }
+            i += 1
+          }
+        }
+
+        if (changed) {
+          for (let k = 0; k < working.length; k++) {
+            working[k].position = slotPositions[k]
+          }
+        }
+      }
+    }
+
     // Pass 2: Enforce Line 6 Mono/Stereo signal-chain routing per path (in signal order),
-    //         propagating upstream Path A stereo state across each Split into Path B spans.
-    const splitStereoStates: Array<{ position: number; stereo: boolean }> = []
+    //         propagating upstream Path A stereo & post-cab state across each Split into Path B spans.
+    const splitStereoStates: Array<{
+      position: number
+      stereo: boolean
+      passedCab: boolean
+      splitModelId: string
+    }> = []
     const joinPositions = stagedBlocks
       .filter((sb) => sb.type === 'join')
       .map((sb) => sb.position)
@@ -1645,6 +2305,7 @@ export function encodeHspPreset(
           (cand) => cand.type === 'amp' && cand.position > pos && cand.position < nextJoinPos
         )
       }
+      const pathHasAnyAmpOrCab = pathBlocks.some((b) => b.type === 'amp' || b.type === 'cab')
 
       let stereoActive =
         flowIdx === 1 &&
@@ -1661,6 +2322,21 @@ export function encodeHspPreset(
             ((resolvedFlow0Path1OutModel === 'P35_OutputPath2B' ||
               resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B') &&
               flow0EndStereoPath1))
+      let passedCabOnPath =
+        flowIdx === 1 &&
+        (activePath === 0
+          ? ((resolvedFlow0OutModel === 'P35_OutputPath2A' ||
+              resolvedFlow0OutModel === 'P35_OutputPath2A_B') &&
+              flow0PassedCabPath0) ||
+            ((resolvedFlow0Path1OutModel === 'P35_OutputPath2A' ||
+              resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B') &&
+              flow0PassedCabPath1)
+          : ((resolvedFlow0OutModel === 'P35_OutputPath2B' ||
+              resolvedFlow0OutModel === 'P35_OutputPath2A_B') &&
+              flow0PassedCabPath0) ||
+            ((resolvedFlow0Path1OutModel === 'P35_OutputPath2B' ||
+              resolvedFlow0Path1OutModel === 'P35_OutputPath2A_B') &&
+              flow0PassedCabPath1))
       let lastInheritedSplitIdx = -1
       for (const sb of pathBlocks) {
         if (activePath === 1 && splitStereoStates.length > 0) {
@@ -1672,13 +2348,19 @@ export function encodeHspPreset(
           }
           if (matchedSplitIdx > lastInheritedSplitIdx) {
             stereoActive = splitStereoStates[matchedSplitIdx].stereo
+            passedCabOnPath = splitStereoStates[matchedSplitIdx].passedCab
             lastInheritedSplitIdx = matchedSplitIdx
           }
         }
 
         if (sb.type === 'split') {
           if (activePath === 0) {
-            splitStereoStates.push({ position: sb.position, stereo: stereoActive })
+            splitStereoStates.push({
+              position: sb.position,
+              stereo: stereoActive,
+              passedCab: passedCabOnPath,
+              splitModelId: sb.effectiveModelId,
+            })
           }
           continue
         }
@@ -1686,24 +2368,69 @@ export function encodeHspPreset(
         if (sb.type === 'amp') {
           // All Helix amp/preamp heads are mono
           stereoActive = false
+          passedCabOnPath = false
           continue
         }
 
         if (sb.type === 'join') {
           const jp = (sb.blk.params ?? {}) as Record<string, unknown>
-          const aPan = typeof jp['A Pan'] === 'number' ? jp['A Pan'] : 0.5
-          const bPan = typeof jp['B Pan'] === 'number' ? jp['B Pan'] : 0.5
-          const prevSplitPos =
+          let aPan = typeof jp['A Pan'] === 'number' ? jp['A Pan'] : 0.5
+          let bPan = typeof jp['B Pan'] === 'number' ? jp['B Pan'] : 0.5
+          const prevSplitState =
             splitStereoStates.length > 0
-              ? splitStereoStates[splitStereoStates.length - 1].position
-              : 0
-          const branchHasStereo = stagedBlocks.some(
-            (cand) =>
-              cand.path === 1 &&
-              cand.position >= prevSplitPos &&
-              cand.position <= sb.position &&
-              (Boolean(cand.blk.dualCabSlot) || isStereoEffectModel(cand.effectiveModelId))
+              ? splitStereoStates[splitStereoStates.length - 1]
+              : undefined
+          const prevSplitPos = prevSplitState ? prevSplitState.position : 0
+          const prevSplitIsXOver = prevSplitState?.splitModelId === 'P35_AppDSPSplitXOver'
+          const prevSplitPassedCab = Boolean(prevSplitState?.passedCab)
+
+          const path0SpanBlocks = stagedBlocks.filter(
+            (cand) => cand.path === 0 && cand.position > prevSplitPos && cand.position < sb.position
           )
+          const path1SpanBlocks = stagedBlocks.filter(
+            (cand) => cand.path === 1 && cand.position >= prevSplitPos && cand.position <= sb.position
+          )
+          const branchHasCab = path1SpanBlocks.some((cand) => cand.type === 'cab')
+          const branchHasStereo = path1SpanBlocks.some(
+            (cand) =>
+              Boolean(cand.blk.dualCabSlot) ||
+              isStereoEffectModel(cand.effectiveModelId) ||
+              (wantsTrueStereo &&
+                (prevSplitPassedCab || branchHasCab) &&
+                cand.type === 'fx' &&
+                Boolean(resolveChannelSiblingModel(cand.effectiveModelId, 'stereo', targetVersion)))
+          )
+          const path0HasAmpOrCab = path0SpanBlocks.some(
+            (cand) => cand.type === 'amp' || cand.type === 'cab'
+          )
+          const path1HasAmpOrCab = path1SpanBlocks.some(
+            (cand) => cand.type === 'amp' || cand.type === 'cab'
+          )
+
+          // Gap 4: Spread default centered Join panning on stereo parallel dual-amp/cab merges (excluding XOver & W/D/W)
+          if (
+            wantsTrueStereo &&
+            spec.topology !== 'wdw' &&
+            !prevSplitIsXOver &&
+            path0HasAmpOrCab &&
+            path1HasAmpOrCab &&
+            !stereoActive &&
+            !branchHasStereo &&
+            Math.abs(aPan - bPan) < 0.05
+          ) {
+            aPan = 0.0
+            bPan = 1.0
+            sb.blk.params = {
+              ...(sb.blk.params ?? {}),
+              'A Pan': 0.0,
+              'B Pan': 1.0,
+            }
+            warnings.push(
+              `Auto-spread parallel Join at flow ${flowIdx} pos ${sb.position} to A Pan=0.0 / B Pan=1.0 to preserve requested stereo width.`
+            )
+          }
+
+          passedCabOnPath = passedCabOnPath || branchHasCab
           stereoActive = stereoActive || branchHasStereo || Math.abs(aPan - bPan) >= 0.05
           continue
         }
@@ -1711,6 +2438,38 @@ export function encodeHspPreset(
         if (sb.type === 'cab') {
           if (sb.blk.dualCabSlot) {
             stereoActive = true
+          } else if (
+            stereoActive &&
+            wantsTrueStereo &&
+            sb.effectiveModelId.startsWith('HD2_CabMicIr_')
+          ) {
+            // Gap 3b: Single Cab downstream of a stereo bus/Join on explicit stereo preset -> upgrade to stereo Dual Cab
+            const p0 = { ...(sb.blk.params ?? {}) }
+            const d0 =
+              typeof p0.Distance === 'number' && Number.isFinite(p0.Distance) ? p0.Distance : 2.0
+            const a0 = typeof p0.Angle === 'number' && Number.isFinite(p0.Angle) ? p0.Angle : 0
+            const pos0 =
+              typeof p0.Position === 'number' && Number.isFinite(p0.Position) ? p0.Position : 0.25
+            p0.Pan = 0.0
+            p0.Delay = 0
+            sb.blk.params = p0
+            sb.blk.dualCabSlot = {
+              modelId: sb.effectiveModelId,
+              params: {
+                ...p0,
+                Pan: 1.0,
+                Delay: 0,
+                Angle: a0 === 45 ? 0 : 45,
+                Distance: Number((d0 >= 3.5 ? Math.max(1.0, d0 - 1.5) : d0 + 1.5).toFixed(2)),
+                Position: Number(
+                  (pos0 >= 0.45 ? Math.max(0.1, pos0 - 0.2) : Math.min(0.85, pos0 + 0.2)).toFixed(2)
+                ),
+              },
+            }
+            stereoActive = true
+            warnings.push(
+              `Upgraded Single Cab "${sb.effectiveModelId}" after stereo bus to stereo Dual Cab at flow ${flowIdx} pos ${sb.position} to prevent mono collapse.`
+            )
           } else {
             if (stereoActive) {
               warnings.push(
@@ -1728,6 +2487,7 @@ export function encodeHspPreset(
                 : 0.5
             stereoActive = Math.abs(singleCabPan - 0.5) >= 0.05
           }
+          passedCabOnPath = true
           continue
         }
 
@@ -1751,8 +2511,11 @@ export function encodeHspPreset(
             continue
           }
 
-          // 2) Post-dual-cab / post-stereo zone: upgrade *Mono FX to *Stereo to prevent mono/Haas collapse
-          if (stereoActive) {
+          // 2) Post-dual-cab / post-stereo / Gap-1 stereo-intent post-cab zone: upgrade *Mono FX to *Stereo
+          const shouldPromoteForStereoIntent =
+            wantsTrueStereo && (passedCabOnPath || !pathHasAnyAmpOrCab)
+
+          if (stereoActive || shouldPromoteForStereoIntent) {
             if (!isStereoEffectModel(sb.effectiveModelId)) {
               const stereoSibling = resolveChannelSiblingModel(
                 sb.effectiveModelId,
@@ -1761,15 +2524,20 @@ export function encodeHspPreset(
               )
               if (stereoSibling) {
                 warnings.push(
-                  `Auto-upgraded "${sb.effectiveModelId}" to "${stereoSibling.model}" after dual-cab/stereo block to preserve stereo width.`
+                  stereoActive
+                    ? `Auto-upgraded "${sb.effectiveModelId}" to "${stereoSibling.model}" after dual-cab/stereo block to preserve stereo width.`
+                    : `Auto-upgraded post-cab "${sb.effectiveModelId}" to "${stereoSibling.model}" to satisfy requested stereo signal path.`
                 )
                 sb.effectiveModelId = stereoSibling.model
-              } else if (isKnownMonoCollapseFxModel(sb.effectiveModelId)) {
+                stereoActive = true
+              } else if (stereoActive && isKnownMonoCollapseFxModel(sb.effectiveModelId)) {
                 warnings.push(
                   `Warning: mono-only model "${sb.effectiveModelId}" at flow ${flowIdx} pos ${sb.position} will collapse upstream dual-cab/stereo image to mono.`
                 )
                 stereoActive = false
               }
+            } else {
+              stereoActive = true
             }
           } else if (isStereoEffectModel(sb.effectiveModelId)) {
             stereoActive = true
@@ -1777,8 +2545,13 @@ export function encodeHspPreset(
         }
       }
       if (flowIdx === 0) {
-        if (activePath === 0) flow0EndStereoPath0 = stereoActive
-        else flow0EndStereoPath1 = stereoActive
+        if (activePath === 0) {
+          flow0EndStereoPath0 = stereoActive
+          flow0PassedCabPath0 = passedCabOnPath
+        } else {
+          flow0EndStereoPath1 = stereoActive
+          flow0PassedCabPath1 = passedCabOnPath
+        }
       }
     }
 
@@ -2063,8 +2836,12 @@ export function encodeHspPreset(
     }
   })
 
+  // [hx-signature-order-stereo-meta-v5-7p]
+  const { cursor: focusCursor } = computePresetFocusCursor(builtFlows)
   const doc: HspDocument = {
     meta: {
+      app_name: 'Helix Native',
+      app_version: 58851328,
       device_id: 2490624,
       device_version: 0,
       date: Math.floor(Date.now() / 1000),
@@ -2072,7 +2849,7 @@ export function encodeHspPreset(
       name: String(spec.name ?? '').trim() || 'Untitled Preset',
     },
     preset: {
-      cursor: { flow: 0, path: 0, position: 1 },
+      cursor: focusCursor,
       flow: builtFlows,
       params: {
         activesnapshot: spec.activeSnapshot ?? 0,
@@ -2096,11 +2873,16 @@ export function encodeHspPreset(
     }
   }
 
+  const presetInfo = buildPresetInfoMetadata(doc, {
+    userPrompt: spec.userPrompt,
+    topology: spec.topology,
+  })
   return {
     ok: true,
     hspString: serializeHspDocument(doc),
     document: doc,
     filename: sanitizeHspFilename(doc.meta.name),
+    presetInfo,
     errors: [],
     ...(warnings.length > 0 ? { warnings } : {}),
   }

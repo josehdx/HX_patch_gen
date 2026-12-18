@@ -83,6 +83,7 @@ import {
   encodeHspPreset as rawEncodeHspPreset,
   HighLevelPresetSpec,
   sanitizeHspFilename,
+  detectStereoRoutingIntent,
 } from './hsp-encoder'
 import { DecodedPresetSummary, decodeHspString } from './hsp-decoder'
 import { searchRigTone as rawSearchRigTone } from './tavily'
@@ -95,6 +96,58 @@ import {
   getActiveAcousticAuditContext,
   setActiveAcousticAuditContext,
 } from './acoustic-sim-guard'
+// [hx-decompose-v5-7q-s1]
+import {
+  TONE_LOOKUP_EXCLUDED_TOOL_NAMES,
+  isToneLookupOnlyRequest,
+  buildToneLookupSystemDirective,
+} from './tone-lookup'
+import { enforceStereoIntegrityOnPresetDocument } from './stereo-doc-guard'
+export { isToneLookupOnlyRequest, buildToneLookupSystemDirective } from './tone-lookup'
+export { enforceStereoIntegrityOnPresetDocument } from './stereo-doc-guard'
+// [hx-decompose-v5-7q-s2]
+import {
+  stripPresetContext,
+  extractUserToneSubject,
+  anchorRigSearchQueryToUserPrompt,
+  extractRigEraSongFocus,
+  refineRigSearchQueryForEraAndSong,
+  scoreSentenceEraAndSongAlignment,
+  buildEraSongDisambiguationHeader,
+  compressRigSearchForLocalModel,
+} from './rig-search-compress'
+import type { RigEraSongFocus, CompressLocalRigSearchOptions } from './rig-search-compress'
+export {
+  stripPresetContext,
+  extractUserToneSubject,
+  anchorRigSearchQueryToUserPrompt,
+  extractRigEraSongFocus,
+  refineRigSearchQueryForEraAndSong,
+  scoreSentenceEraAndSongAlignment,
+  buildEraSongDisambiguationHeader,
+  compressRigSearchForLocalModel,
+} from './rig-search-compress'
+export type { RigEraSongFocus, CompressLocalRigSearchOptions } from './rig-search-compress'
+import {
+  stripLocalReasoningTags,
+  extractFallbackLocalToolCalls,
+  filterLocalStageToolCalls,
+  shouldSkipLocalRigWebSearch,
+  extractPromptVerifiedCatalogIds,
+  isLocalDenseGridRequest,
+  hasLocalRepetitionLoop,
+} from './local-llm-helpers'
+import type { ExtractedLocalToolCall } from './local-llm-helpers'
+export {
+  stripLocalReasoningTags,
+  extractFallbackLocalToolCalls,
+  filterLocalStageToolCalls,
+  shouldSkipLocalRigWebSearch,
+  extractPromptVerifiedCatalogIds,
+  isLocalDenseGridRequest,
+  hasLocalRepetitionLoop,
+} from './local-llm-helpers'
+export type { ExtractedLocalToolCall } from './local-llm-helpers'
 
 export {
   buildArtistRigSeedPromptDirective,
@@ -114,7 +167,16 @@ function encodeHspPreset(spec: HighLevelPresetSpec, targetVersion?: string) {
     userText: ctx.userText,
     researchText: ctx.researchText,
   })
-  return rawEncodeHspPreset(guardedSpec, targetVersion)
+  // [hx-true-stereo-guard-v5-7n]
+  // [hx-signature-order-stereo-meta-v5-7p]
+  const resolvedStereoIntent = guardedSpec.stereoIntent ?? detectStereoRoutingIntent(ctx.userText)
+  const resolvedUserPrompt = guardedSpec.userPrompt ?? (ctx.userText || undefined)
+  const stereoAwareSpec: HighLevelPresetSpec = {
+    ...guardedSpec,
+    ...(resolvedStereoIntent !== 'auto' ? { stereoIntent: resolvedStereoIntent } : {}),
+    ...(resolvedUserPrompt ? { userPrompt: resolvedUserPrompt } : {}),
+  }
+  return rawEncodeHspPreset(stereoAwareSpec, targetVersion)
 }
 
 async function searchRigTone(
@@ -532,9 +594,26 @@ const LOCKED_EXCLUDED_TOOL_NAMES = new Set([
  * tools (`search_helix_models`, `list_helix_models`) AND full-preset replacement
  * (`generate_helix_preset`) so locked presets can only be edited in place via `modify_helix_template`.
  */
+// [hx-decompose-v5-7q-s1] Tone-Lookup helpers extracted to ./tone-lookup
 export function getActiveToolDeclarations(
-  opts: Pick<RunChatOptions, 'lockStructure' | 'currentPresetDocument'>
+  opts: Pick<RunChatOptions, 'lockStructure' | 'currentPresetDocument'> & {
+    messages?: RunChatOptions['messages']
+    toneLookupOnly?: boolean
+  }
 ): FunctionDeclaration[] {
+  const latestUserContent = [...(opts.messages ?? [])]
+    .reverse()
+    .find((m) => m.role === 'user')?.content
+  const isLookup =
+    opts.toneLookupOnly === true ||
+    (opts.toneLookupOnly !== false &&
+      typeof latestUserContent === 'string' &&
+      isToneLookupOnlyRequest(latestUserContent))
+  if (isLookup) {
+    return HELIX_FUNCTION_DECLARATIONS.filter(
+      (fn) => !fn.name || !TONE_LOOKUP_EXCLUDED_TOOL_NAMES.has(fn.name)
+    )
+  }
   if (opts.lockStructure && opts.currentPresetDocument) {
     return HELIX_FUNCTION_DECLARATIONS.filter(
       (fn) => !fn.name || !LOCKED_EXCLUDED_TOOL_NAMES.has(fn.name)
@@ -2166,10 +2245,7 @@ export function findDuplicateCategoryGroups(
  * Strips appended `[Active Helix Stadium Native Preset Context]` metadata from a user message
  * so intent analysis inspects only what the user actually typed.
  */
-export function stripPresetContext(text: string): string {
-  return text.split('[Active Helix Stadium Native Preset Context]')[0].trim()
-}
-
+// [hx-decompose-v5-7q-s2] stripPresetContext extracted to ./rig-search-compress
 function getLatestUserMessage(messages: Array<{ role: string; content: string }>): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (messages[i].role === 'user') {
@@ -2806,6 +2882,8 @@ function sanitizeUnrequestedJoinHardPan(
   return clone
 }
 
+
+// [hx-decompose-v5-7q-s1] enforceStereoIntegrityOnPresetDocument extracted to ./stereo-doc-guard
 export function applyModifyHelixTemplate(
   input: Record<string, unknown>,
   opts: ModifyHelixTemplateOptions,
@@ -2834,7 +2912,27 @@ export function applyModifyHelixTemplate(
       userText: effectiveUserText,
       researchText: ctx.researchText,
     })
-    if (enforced.applied) {
+    // [hx-parity-polish-v5-7o]
+    const touchedBlockKeys = new Set<string>()
+    const prevFlows = opts.currentPresetDocument?.preset?.flow ?? []
+    for (let fIdx = 0; fIdx < (doc.preset.flow ?? []).length; fIdx++) {
+      const afterFl = doc.preset.flow[fIdx] ?? {}
+      const beforeFl = prevFlows[fIdx] ?? {}
+      for (const [bKey, blk] of Object.entries(afterFl)) {
+        const prevBlk = beforeFl[bKey]
+        if (!prevBlk || prevBlk.slot?.[0]?.model !== blk.slot?.[0]?.model) {
+          touchedBlockKeys.add(`${fIdx}:${bKey}`)
+        }
+      }
+    }
+    const stereoEnforced = enforceStereoIntegrityOnPresetDocument(doc, {
+      lockStructure: Boolean(opts.lockStructure),
+      targetVersion: opts.targetVersion,
+      userText: effectiveUserText,
+      touchedBlockKeys,
+    })
+    const combinedExtraWarnings = [...enforced.warnings, ...stereoEnforced.warnings]
+    if (enforced.applied || stereoEnforced.applied) {
       const nextHspString = serializeHspDocument(doc)
       const redecoded = decodeHspString(nextHspString)
       if (redecoded.ok && redecoded.summary && redecoded.document) {
@@ -2845,7 +2943,7 @@ export function applyModifyHelixTemplate(
           document: redecoded.document,
         }
         const prevWarnings = Array.isArray(res.warnings) ? (res.warnings as string[]) : []
-        res.warnings = [...prevWarnings, ...enforced.warnings]
+        res.warnings = [...prevWarnings, ...combinedExtraWarnings]
         res.finalBlocks = redecoded.summary.flows.flatMap((f) =>
           f.blocks.map((b) => ({
             flowIndex: f.flowIndex,
@@ -2858,6 +2956,9 @@ export function applyModifyHelixTemplate(
           }))
         )
       }
+    } else if (combinedExtraWarnings.length > 0) {
+      const prevWarnings = Array.isArray(res.warnings) ? (res.warnings as string[]) : []
+      res.warnings = [...prevWarnings, ...combinedExtraWarnings]
     }
     onHspGenerated?.(capturedHsp)
   }
@@ -11863,67 +11964,7 @@ async function executeHelixTool(
 
 
 // [hx-patch-stage2-search-grounding]
-const RIG_QUERY_STOPWORDS = new Set([
-  'create', 'make', 'build', 'tone', 'sound', 'preset', 'patch', 'guitar', 'similar',
-  'like', 'style', 'from', 'with', 'that', 'this', 'used', 'using', 'solo', 'song',
-  'track', 'album', 'live', 'version', 'intro', 'outro', 'riff', 'lead', 'rhythm',
-  'clean', 'crunch', 'high', 'gain', 'heavy', 'metal', 'rock', 'blues', 'jazz',
-  'first', 'second', 'third', 'effect', 'emulate', 'emulates', 'simulate', 'simulates',
-  'natural', 'feedback', 'rig', 'amp', 'amps', 'pedal', 'pedals', 'settings', 'chain',
-])
-
-export function extractUserToneSubject(userPrompt?: string): string {
-  if (!userPrompt) return ''
-  let s = userPrompt.trim()
-  s = s.replace(/\(\s*\d+:\d+\s*(?:to|-|–)\s*\d+:\d+\s*\)/gi, ' ')
-  const mSim = s.match(/\b(?:similar\s+to|like|based\s+on|inspired\s+by|emulat(?:e|es|ing)|simulat(?:e|es|ing))\s+(?:the\s+)?(.+)/i)
-  if (mSim?.[1]) {
-    s = mSim[1]
-  } else {
-    s = s.replace(/^(?:please\s+)?(?:create|make|build|generate|give\s+me)\s+(?:a\s+|an\s+|the\s+)?(?:guitar\s+)?(?:tone|sound|preset|patch)\s+(?:for|of|in\s+the\s+style\s+of)?\s*/i, '')
-  }
-  s = s.replace(/[.?!]+$/, '').replace(/\s+/g, ' ').trim()
-  return s.slice(0, 120)
-}
-
-export function anchorRigSearchQueryToUserPrompt(
-  rawQuery: string,
-  userPrompt?: string
-): { query: string; corrected: boolean; userSubject: string; missingAnchorTokens: string[] } {
-  const cleanedRaw = rawQuery.replace(/\s+/g, ' ').trim()
-  const userSubject = extractUserToneSubject(userPrompt)
-  if (!userSubject) {
-    return { query: cleanedRaw, corrected: false, userSubject: '', missingAnchorTokens: [] }
-  }
-
-  const byMatch = userSubject.match(/\bby\s+([^,(.\n]{2,60})/i)
-  const artistFragment = byMatch?.[1]?.trim() ?? ''
-  const anchorSource = artistFragment || userSubject
-  const anchorTokens = anchorSource
-    .split(/[^A-Za-z0-9À-ÖØ-öø-ÿ']+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 4 && !RIG_QUERY_STOPWORDS.has(t.toLowerCase()))
-
-  const normRaw = cleanedRaw.toLowerCase()
-  const missingAnchorTokens = anchorTokens.filter((tok) => !normRaw.includes(tok.toLowerCase()))
-
-  // Rewrite query if the model dropped the user's explicit artist ("by Malmsteen") or most subject keywords
-  const droppedExplicitArtist = Boolean(artistFragment) && missingAnchorTokens.length > 0
-  const droppedMajoritySubject =
-    anchorTokens.length >= 2 && missingAnchorTokens.length >= Math.ceil(anchorTokens.length * 0.6)
-
-  if (droppedExplicitArtist || droppedMajoritySubject) {
-    const cleanSubject = userSubject.replace(/\b(?:1st|2nd|3rd)\s+solo\b/gi, 'solo').replace(/\s+/g, ' ').trim()
-    return {
-      query: `${cleanSubject} guitar rig amp pedals tone`,
-      corrected: true,
-      userSubject,
-      missingAnchorTokens,
-    }
-  }
-  return { query: cleanedRaw, corrected: false, userSubject, missingAnchorTokens: [] }
-}
-
+// [hx-decompose-v5-7q-s2] RIG_QUERY_STOPWORDS / extractUserToneSubject / anchorRigSearchQueryToUserPrompt extracted to ./rig-search-compress
 function stripHtmlTagsBasic(html: string): string {
   return html
     .replace(/<[^>]+>/g, ' ')
@@ -12046,323 +12087,7 @@ async function fetchZeroKeyRigFallback(
 
 
 // [hx-local-rig-search-compress-v5-7k]
-const RIG_HIGH_TRUST_DOMAIN_RE =
-  /(?:line6\.com|helixhelp\.com|fluidsolo\.com|premierguitar\.com|equipboard\.com|rigrundown|guitarworld\.com|guitarplayer\.com|soundonsound\.com|sweetwater\.com|reverb\.com|gilmourish\.com|woodytone\.com)/i
-const RIG_LOW_SIGNAL_DOMAIN_RE =
-  /(?:pinterest\.|tiktok\.com|instagram\.com|facebook\.com|amazon\.|ebay\.|walmart\.|lyrics|genius\.com|songmeanings|azlyrics)/i
-const RIG_BOILERPLATE_RE =
-  /\b(?:accept\s+(?:all\s+)?cookies|privacy\s+policy|terms\s+of\s+(?:use|service)|sign\s+in|log\s+in|create\s+an?\s+account|subscribe\s+to\s+our\s+newsletter|skip\s+to\s+(?:main\s+)?content|all\s+rights\s+reserved|affiliate\s+commission|add\s+to\s+cart|free\s+shipping|cookie\s+preferences)\b/i
-const RIG_GEAR_KEYWORD_RE =
-  /\b(?:amp(?:lifier)?s?|preamps?|cabs?|cabinets?|speakers?|celestion|v30|greenback|creamback|jcm\s*800|2203|2204|plexi|super\s*lead|silver\s*jubilee|mark\s*(?:iic\+|ii\s*c\+|iv|v)|rectifier|dual\s*rec|lone\s*star|twin\s*reverb|deluxe\s*reverb|bassman|super\s*reverb|vibro|ac30|hiwatt|dr103|friedman|be-?100|bogner|ecstasy|uberschall|soldano|slo|diezel|vh4|5150|6505|evh|orange|dumble|grammatico|matchless|ampeg|svt|aguilar|pedals?|pedalboard|overdrive|distortion|fuzz|tube\s*screamer|ts-?808|ts-?9|klon|centaur|big\s*muff|ram'?s\s*head|rat|wah|cry\s*baby|whammy|pitch|octave|phaser|phase\s*90|flanger|electric\s*mistress|uni-?vibe|chorus|ce-?[12]|dimension|rotary|leslie|tremolo|delay|echoplex|space\s*echo|memory\s*man|dd-?\d+|sdd-?3000|2290|reverb|plate|spring|hall|shimmer|compressor|dyna\s*comp|la-?2a|1176|eq|graphic\s*eq|parametric|noise\s*gate|signal\s*chain|wet\/dry(?:\/wet)?|w\/d\/w|bi-?amp|gain|drive|treble|mid(?:s|range)?|bass|presence|master|tempo|bpm|hz|khz|ms|tuning|drop\s*[a-g]|eb\s*standard|d\s*standard|humbucker|single-?coil|strat(?:ocaster)?|tele(?:caster)?|les\s*paul)\b/i
-
-function scoreRigSourceDomain(url: string, title = ''): number {
-  if (!url && !title) return 0
-  let score = 0
-  if (RIG_HIGH_TRUST_DOMAIN_RE.test(url)) score += 6
-  if (/rig\s*rundown|equipboard|signal\s*chain|gear|pedalboard|tone|helix|settings/i.test(`${title} ${url}`)) score += 3
-  if (RIG_LOW_SIGNAL_DOMAIN_RE.test(url)) score -= 6
-  return score
-}
-
-function scoreRigGearSentence(sentence: string, subjectTokens: string[]): number {
-  const clean = sentence.trim()
-  if (clean.length < 18) return -5
-  if (RIG_BOILERPLATE_RE.test(clean)) return -10
-  if ((clean.match(/[|»›]/g)?.length ?? 0) >= 3) return -6
-
-  const gearMatches = clean.match(new RegExp(RIG_GEAR_KEYWORD_RE.source, 'gi')) ?? []
-  let score = gearMatches.length * 3
-  if (/\b\d+(?:\.\d+)?\s*(?:bpm|hz|khz|ms|db)\b/i.test(clean)) score += 2
-  const lower = clean.toLowerCase()
-  for (const tok of subjectTokens) {
-    if (tok.length >= 3 && lower.includes(tok)) score += 1
-  }
-  return score
-}
-
-
-// [hx-era-song-disambig-v5-7l-s2]
-export interface RigEraSongFocus {
-  mode: 'studio_default' | 'live_tour'
-  targetYears: number[]
-  targetDecades: number[]
-  songFocus?: string
-  artistSeedId?: string
-  knownCatalogSongs: string[]
-}
-
-const LIVE_TOUR_INTENT_RE =
-  /\b(?:live\s+(?:tone|rig|version|at|in|from|\d{4})|tour(?:ing)?\s+(?:rig|pedalboard|board|tone|setup)|\d{4}\s+tour|rig\s+rundown\s+live|on\s+stage|pulse\s+tour|pompeii|live\s+aid|woodstock|wembley)\b/i
-
-const LIVE_TOUR_SNIPPET_CUE_RE =
-  /\b(?:20\d{2}\s+(?:tour|live|rig\s+rundown)|current\s+tour(?:ing)?\s+(?:rig|board|pedalboard)|for\s+(?:the\s+)?live\s+shows|on\s+the\s+road|recent\s+tour|fly\s+rig|backup\s+tour\s+rig|live\s+pedalboard)\b/i
-
-const STUDIO_RECORDING_SNIPPET_CUE_RE =
-  /\b(?:studio\s+(?:recording|album|track|session|rig|tone|solo)|recorded\s+(?:with|using|on|through)|on\s+the\s+(?:record|album|original\s+recording|track)|in\s+the\s+studio|tracking\s+the\s+album)\b/i
-
-export function extractRigEraSongFocus(rawUserPrompt?: string, fallbackQuery?: string): RigEraSongFocus {
-  const prompt = String(rawUserPrompt || fallbackQuery || '').trim()
-  const lower = prompt.toLowerCase()
-  const mode: 'studio_default' | 'live_tour' = LIVE_TOUR_INTENT_RE.test(prompt) ? 'live_tour' : 'studio_default'
-
-  const targetYears = [...prompt.matchAll(/\b(19[6-9]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]))
-  const targetDecades = [...prompt.matchAll(/\b(?:19)?([6-9]0)s\b|\b(20[0-2]0)s\b/gi)].map((m) => {
-    const raw = m[1] || m[2]
-    const n = Number(raw)
-    return n < 100 ? 1900 + n : n
-  })
-  for (const yr of targetYears) {
-    const dec = Math.floor(yr / 10) * 10
-    if (!targetDecades.includes(dec)) targetDecades.push(dec)
-  }
-
-  let songFocus: string | undefined
-  const quotedM = /["“'‘]([^"”'’]{3,52})["”'’]/.exec(prompt)
-  if (quotedM) {
-    songFocus = quotedM[1].trim().toLowerCase()
-  }
-
-  const matchedSeed = matchArtistRigSeed(prompt)
-  const knownCatalogSongs = (matchedSeed?.artist.signatureSongs ?? []).map((s) => s.toLowerCase())
-  if (!songFocus && matchedSeed?.matchedSignatureSong) {
-    songFocus = matchedSeed.matchedSignatureSong.toLowerCase()
-  }
-
-  if (targetDecades.length === 0 && songFocus) {
-    if (/(?:comfortably numb|shine on|time solo|eruption|ain't talkin|running with the devil)/.test(songFocus)) {
-      targetDecades.push(1970)
-    } else if (/(?:master of puppets|battery|sweet child|welcome to the jungle|pride and joy|texas flood|unchained|panama)/.test(songFocus)) {
-      targetDecades.push(1980)
-    } else if (/(?:enter sandman|pull me under|metropolis|november rain|killing in the name|bulls on parade)/.test(songFocus)) {
-      targetDecades.push(1990)
-    } else if (/(?:like a stone|cochise)/.test(songFocus)) {
-      targetDecades.push(2000)
-    }
-  }
-  if (lower && !songFocus) {
-    const songPrep = /\b(?:for|on|from|song|track)\s+([A-Z][A-Za-z0-9'’]+(?:\s+[A-Z0-9a-z][A-Za-z0-9'’]+){1,4})\b/.exec(prompt)
-    if (songPrep) {
-      const cand = songPrep[1].trim()
-      if (!/\b(?:Helix|Stadium|Native|Preset|Guitar|Amp|Pedal|Tone|Rig|Solo|Rhythm|Clean|Lead)\b/i.test(cand)) {
-        songFocus = cand.toLowerCase()
-      }
-    }
-  }
-
-  return {
-    mode,
-    targetYears,
-    targetDecades,
-    songFocus,
-    artistSeedId: matchedSeed?.artist.id,
-    knownCatalogSongs,
-  }
-}
-
-export function refineRigSearchQueryForEraAndSong(effectiveQuery: string, focus: RigEraSongFocus): string {
-  const q = String(effectiveQuery || '').trim()
-  if (!q) return q
-  if (focus.mode === 'studio_default' && focus.songFocus && !/\b(?:studio|live|tour|recording)\b/i.test(q)) {
-    return `${q} original studio recording rig`
-  }
-  return q
-}
-
-export function scoreSentenceEraAndSongAlignment(sentence: string, focus: RigEraSongFocus): number {
-  const s = sentence.trim()
-  const lower = s.toLowerCase()
-  let delta = 0
-
-  if (focus.songFocus && focus.songFocus.length >= 3) {
-    if (lower.includes(focus.songFocus)) {
-      delta += 8
-    } else {
-      const mentionsOtherKnown = focus.knownCatalogSongs.some(
-        (other) => other !== focus.songFocus && other.length >= 4 && lower.includes(other)
-      )
-      const otherQuoted = [...s.matchAll(/["“]([^"”]{3,44})["”]/g)]
-        .map((m) => m[1].trim().toLowerCase())
-        .some((qTitle) => qTitle !== focus.songFocus && !focus.songFocus!.includes(qTitle))
-      if (mentionsOtherKnown || otherQuoted) {
-        delta -= 12
-      }
-    }
-  }
-
-  if (focus.mode === 'studio_default') {
-    if (STUDIO_RECORDING_SNIPPET_CUE_RE.test(s)) delta += 5
-    if (LIVE_TOUR_SNIPPET_CUE_RE.test(s) && (!focus.songFocus || !lower.includes(focus.songFocus))) {
-      delta -= 7
-    }
-  } else {
-    if (LIVE_TOUR_SNIPPET_CUE_RE.test(s) || /\b(?:live|tour|stage|pedalboard)\b/i.test(s)) delta += 6
-  }
-
-  if (focus.targetDecades.length > 0) {
-    const mentionedYears = [...s.matchAll(/\b(19[6-9]\d|20[0-2]\d)\b/g)].map((m) => Number(m[1]))
-    if (mentionedYears.length > 0) {
-      const matchesTargetEra = mentionedYears.some((yr) =>
-        focus.targetDecades.some((dec) => Math.abs(yr - (dec + 5)) <= 10)
-      )
-      const farAnachronism = mentionedYears.every((yr) =>
-        focus.targetDecades.every((dec) => Math.abs(yr - (dec + 5)) >= 18)
-      )
-      if (matchesTargetEra) delta += 5
-      else if (farAnachronism) delta -= 8
-    }
-  }
-
-  return delta
-}
-
-export function buildEraSongDisambiguationHeader(focus: RigEraSongFocus): string {
-  const parts: string[] = []
-  if (focus.songFocus) {
-    parts.push(`Target song="${focus.songFocus}"`)
-  }
-  if (focus.targetYears.length > 0) {
-    parts.push(`Era=${focus.targetYears.join('/')}`)
-  } else if (focus.targetDecades.length > 0) {
-    parts.push(`Era=${focus.targetDecades.map((d) => `${d}s`).join('/')}`)
-  }
-  parts.push(
-    focus.mode === 'live_tour'
-      ? 'Mode=LIVE/TOUR rig requested (prefer stage/touring signal chain over studio-only overdubs).'
-      : 'Mode=STUDIO/ERA-AUTHENTIC rig (prefer original recording era amp/cab/pedals; ignore later-decade touring substitutes or unrelated songs).'
-  )
-  return `ERA/SONG LOCK: ${parts.join(' | ')}`
-}
-
-export interface CompressLocalRigSearchOptions {
-  query?: string
-  userSubject?: string
-  rawUserPrompt?: string
-  maxSnippets?: number
-  maxChars?: number
-}
-
-/**
- * Compresses verbose search_rig_tone output specifically for Local 9B models:
- * - Preserves NOTE:/anchor guard prefixes verbatim
- * - Deduplicates & ranks sources toward trusted rig/Helix domains (max 4 sources)
- * - Strips navigation/cookie/storefront boilerplate
- * - Extracts only gear-dense sentences (amps, cabs, pedals, settings, chain, BPM, tuning)
- * - Caps output cleanly on sentence boundaries within maxChars (default 1250)
- */
-export function compressRigSearchForLocalModel(
-  res: { text: string; sources: { title: string; url: string }[] },
-  options: CompressLocalRigSearchOptions = {}
-): { text: string; sources: { title: string; url: string }[] } {
-  const maxSnippets = Math.max(1, options.maxSnippets ?? 4)
-  const maxChars = Math.max(400, options.maxChars ?? 1250)
-  const rawText = String(res?.text ?? '').trim()
-  const rawSources = Array.isArray(res?.sources) ? res.sources : []
-
-  const seenUrls = new Set<string>()
-  const rankedSources = rawSources
-    .filter((s) => {
-      const key = String(s?.url || s?.title || '').trim().toLowerCase()
-      if (!key || seenUrls.has(key)) return false
-      seenUrls.add(key)
-      return true
-    })
-    .map((s, idx) => ({ s, idx, score: scoreRigSourceDomain(s.url || '', s.title || '') }))
-    .sort((a, b) => b.score - a.score || a.idx - b.idx)
-    .slice(0, maxSnippets)
-    .map((x) => x.s)
-
-  if (!rawText) {
-    return { text: '', sources: rankedSources }
-  }
-
-  const eraFocus = extractRigEraSongFocus(options.rawUserPrompt || options.userSubject, options.query)
-  const eraHeader =
-    eraFocus.songFocus || eraFocus.targetDecades.length > 0 || eraFocus.mode === 'live_tour'
-      ? buildEraSongDisambiguationHeader(eraFocus)
-      : ''
-  const subjectTokens = `${options.userSubject ?? ''} ${options.query ?? ''}`
-    .toLowerCase()
-    .split(/[^a-z0-9+]+/)
-    .filter((t) => t.length >= 3 && !/^(?:the|and|for|with|from|guitar|rig|tone|preset|build|make)$/.test(t))
-
-  const lines = rawText.split(/\r?\n/)
-  const preservedNotes: string[] = []
-  const bodyLines: string[] = []
-  for (const ln of lines) {
-    const t = ln.trim()
-    if (!t) continue
-    if (/^(?:NOTE:|Stay strictly faithful to the user's requested artist)/i.test(t)) {
-      preservedNotes.push(t)
-    } else {
-      bodyLines.push(
-        t
-          .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1')
-          .replace(/https?:\/\/\S+/g, '')
-          .replace(/\s+/g, ' ')
-          .trim()
-      )
-    }
-  }
-
-  const candidates: { text: string; score: number; order: number }[] = []
-  const seenSent = new Set<string>()
-  let order = 0
-  for (const blk of bodyLines) {
-    if (!blk || RIG_BOILERPLATE_RE.test(blk)) continue
-    const parts = blk
-      .split(/(?<=[.!?])\s+|\s+[•·]\s+|\s+\|\s+/)
-      .map((p) => p.trim())
-      .filter(Boolean)
-    for (const part of parts) {
-      const norm = part.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-      if (norm.length < 15 || seenSent.has(norm)) continue
-      const baseSc = scoreRigGearSentence(part, subjectTokens)
-      if (baseSc < 0) continue
-      const eraDelta = scoreSentenceEraAndSongAlignment(part, eraFocus)
-      const sc = baseSc + eraDelta
-      if (sc < 0) continue
-      seenSent.add(norm)
-      const clipped = part.length > 260 ? `${part.slice(0, 257).trimEnd()}...` : part
-      candidates.push({ text: clipped, score: sc, order: order++ })
-    }
-  }
-
-  const gearPositive = candidates.filter((c) => c.score > 0)
-  const pool = (gearPositive.length > 0 ? gearPositive : candidates).sort(
-    (a, b) => b.score - a.score || a.order - b.order
-  )
-
-  const prefix = [...preservedNotes, eraHeader].filter(Boolean).join('\n')
-  const budgetForBody = Math.max(220, maxChars - (prefix ? prefix.length + 1 : 0))
-
-  const picked: { text: string; order: number }[] = []
-  let used = 0
-  for (const c of pool) {
-    if (picked.length >= maxSnippets * 3) break
-    const lineCost = c.text.length + (picked.length > 0 ? 3 : 2)
-    if (used + lineCost > budgetForBody) {
-      if (picked.length === 0) {
-        picked.push({ text: `${c.text.slice(0, Math.max(80, budgetForBody - 6)).trimEnd()}...`, order: c.order })
-      }
-      break
-    }
-    picked.push({ text: c.text, order: c.order })
-    used += lineCost
-  }
-
-  picked.sort((a, b) => a.order - b.order)
-  const bulletBody =
-    picked.length > 0
-      ? picked.map((p) => (p.text.startsWith('-') ? p.text : `- ${p.text}`)).join('\n')
-      : bodyLines.join(' ').slice(0, budgetForBody).trim()
-
-  const combined = [prefix, bulletBody].filter(Boolean).join('\n').slice(0, maxChars).trim()
-  return {
-    text: combined,
-    sources: rankedSources,
-  }
-}
-
+// [hx-decompose-v5-7q-s2] Rig-search compression & era/song disambiguation extracted to ./rig-search-compress
 async function executeHelixToolCore(
   name: string,
   input: Record<string, unknown>,
@@ -12979,269 +12704,7 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 }
 
-const REGISTERED_TOOL_NAMES = new Set(HELIX_FUNCTION_DECLARATIONS.map((fn) => fn.name))
-
-export interface ExtractedLocalToolCall {
-  name: string
-  arguments: Record<string, unknown>
-}
-
-function normalizeLocalToolCallEntry(raw: unknown): ExtractedLocalToolCall | null {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
-  const obj = raw as Record<string, unknown>
-
-  let name: unknown
-  let rawArgs: unknown
-
-  if (obj.function && typeof obj.function === 'object' && !Array.isArray(obj.function)) {
-    const fn = obj.function as Record<string, unknown>
-    name = fn.name
-    rawArgs = fn.arguments
-  } else if (typeof obj.name === 'string') {
-    name = obj.name
-    rawArgs = obj.arguments ?? obj.parameters
-  } else if (typeof obj.tool === 'string') {
-    name = obj.tool
-    rawArgs = obj.parameters ?? obj.arguments
-  }
-
-  if (typeof name !== 'string' || !REGISTERED_TOOL_NAMES.has(name)) {
-    return null
-  }
-
-  let args: Record<string, unknown> = {}
-  if (typeof rawArgs === 'string') {
-    try {
-      const parsed = JSON.parse(rawArgs)
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        args = parsed as Record<string, unknown>
-      }
-    } catch {
-      args = {}
-    }
-  } else if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
-    args = rawArgs as Record<string, unknown>
-  }
-
-  return { name, arguments: args }
-}
-
-function parseLocalToolCallJson(jsonText: string): ExtractedLocalToolCall[] {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(jsonText.trim())
-  } catch {
-    return []
-  }
-  const items = Array.isArray(parsed) ? parsed : [parsed]
-  const calls: ExtractedLocalToolCall[] = []
-  for (const item of items) {
-    const normalized = normalizeLocalToolCallEntry(item)
-    if (normalized) calls.push(normalized)
-  }
-  return calls
-}
-
-/**
- * Extracts tool calls from local-LLM text output when the model emits JSON
- * inside `<tool_call>` tags, Markdown code fences, or as a standalone JSON payload.
- */
-export function stripLocalReasoningTags(content: string): string {
-  if (!content) return ''
-  return content
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<think>[\s\S]*$/i, '')
-    .trim()
-}
-
-export function extractFallbackLocalToolCalls(content: string): {
-  calls: ExtractedLocalToolCall[]
-  cleanedProse: string
-} {
-  if (!content) return { calls: [], cleanedProse: '' }
-
-  const calls: ExtractedLocalToolCall[] = []
-  let prose = stripLocalReasoningTags(content)
-
-  // a) <tool_call>...</tool_call> blocks
-  prose = prose.replace(/<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi, (match, inner: string) => {
-    const extracted = parseLocalToolCallJson(inner)
-    if (extracted.length > 0) {
-      calls.push(...extracted)
-      return ''
-    }
-    return match
-  })
-
-  // b) ```json ... ``` or ``` ... ``` fenced blocks
-  prose = prose.replace(/```(?:json)?\s*\n?([\s\S]*?)\n?\s*```/gi, (match, inner: string) => {
-    const extracted = parseLocalToolCallJson(inner)
-    if (extracted.length > 0) {
-      calls.push(...extracted)
-      return ''
-    }
-    return match
-  })
-
-  // c) Standalone JSON object/array when the entire trimmed message is JSON
-  const trimmed = prose.trim()
-  if (
-    calls.length === 0 &&
-    ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
-      (trimmed.startsWith('[') && trimmed.endsWith(']')))
-  ) {
-    const extracted = parseLocalToolCallJson(trimmed)
-    if (extracted.length > 0) {
-      calls.push(...extracted)
-      prose = ''
-    }
-  }
-
-  return {
-    calls,
-    cleanedProse: prose.trim(),
-  }
-}
-
-/**
- * Stage-gates local-LLM tool calls so speculative multi-stage dumps in a single
- * turn are executed one stage at a time:
- * 1) search_rig_tone
- * 2) list_helix_models / search_helix_models (deduplicated, max 4)
- * 3) get_helix_model_params
- * 4) generate_helix_preset / modify_helix_template
- */
-export function filterLocalStageToolCalls(calls: ExtractedLocalToolCall[]): {
-  kept: ExtractedLocalToolCall[]
-  skipped: ExtractedLocalToolCall[]
-} {
-  if (calls.length <= 1) return { kept: calls, skipped: [] }
-
-  const hasResearch = calls.some((c) => c.name === 'search_rig_tone')
-  if (hasResearch) {
-    return {
-      kept: calls.filter((c) => c.name === 'search_rig_tone'),
-      skipped: calls.filter((c) => c.name !== 'search_rig_tone'),
-    }
-  }
-
-  const isDiscovery = (c: ExtractedLocalToolCall) =>
-    c.name === 'list_helix_models' || c.name === 'search_helix_models'
-  if (calls.some(isDiscovery)) {
-    const kept: ExtractedLocalToolCall[] = []
-    const skipped: ExtractedLocalToolCall[] = []
-    const seen = new Set<string>()
-    for (const c of calls) {
-      if (!isDiscovery(c)) {
-        skipped.push(c)
-        continue
-      }
-      const key = `${c.name}:${JSON.stringify(c.arguments)}`
-      if (seen.has(key) || kept.length >= 12) {
-        skipped.push(c)
-        continue
-      }
-      seen.add(key)
-      kept.push(c)
-    }
-    return { kept, skipped }
-  }
-
-  const hasParams = calls.some((c) => c.name === 'get_helix_model_params')
-  if (hasParams) {
-    return {
-      kept: calls.filter((c) => c.name === 'get_helix_model_params'),
-      skipped: calls.filter((c) => c.name !== 'get_helix_model_params'),
-    }
-  }
-
-  return { kept: calls, skipped: [] }
-}
-
-export function shouldSkipLocalRigWebSearch(rawText: string): boolean {
-  const text = stripPresetContext(rawText).trim()
-  if (!text) return false
-  if (
-    /\b(?:song|album|artist|band|guitarist|tone\s+of|sound\s+like|style\s+of|inspired\s+by|cover\s+of|live\s+tone|studio\s+tone)\b/i.test(
-      text
-    )
-  ) {
-    return false
-  }
-  if (
-    /\b(?:Agoura_Amp|HD2_(?:Amp|CabMicIr|Delay|Dist|Chorus|Reverb|Pitch)|HX2_|VIC_|P35_AppDSP)\w+/i.test(
-      text
-    )
-  ) {
-    return true
-  }
-  return (
-    /\bpath\s*(?:1|2|1a|1b|2a|2b|a|b)\b/i.test(text) &&
-    /\b(?:split|merge|join)\b/i.test(text) &&
-    /\b\d{2,3}\s*bpm\b/i.test(text)
-  )
-}
-
-// [hx-local-48-fastpath]
-const PROMPT_CATALOG_ID_RE = /\b(?:Agoura|HD2|HX2|VIC|L6SPB|P35|C63)_[A-Za-z0-9_]+\b/g
-
-export function extractPromptVerifiedCatalogIds(rawText: string, targetVersion?: string): string[] {
-  const matches = String(rawText ?? '').match(PROMPT_CATALOG_ID_RE) ?? []
-  const ver = targetVersion || getDefaultVersion()
-  const seen = new Set<string>()
-  const verified: string[] = []
-  for (const rawId of matches) {
-    const resolvedId = normalizeRoutingModelAlias(rawId)
-    if (/^(?:C63|P35)_(?:Input|Output)/i.test(resolvedId)) continue
-    const entry = getModel(resolvedId)
-    if (!entry) continue
-    const isRoutingUtility = /^P35_AppDSP(?:Split|Join)/i.test(entry.model)
-    if (!entry.verifiedParams && !isRoutingUtility) continue
-    if (!isModelAllowedForVersion(entry, ver)) continue
-    const key = entry.model.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    verified.push(entry.model)
-  }
-  return verified
-}
-
-export function isLocalDenseGridRequest(rawText: string, verifiedCount: number): boolean {
-  if (verifiedCount >= 12) return true
-  const text = String(rawText ?? '')
-  return (
-    /\b(?:2[4-9]|[34]\d)\s*(?:\/\s*48\s*)?(?:processing\s+|routing\s+)?blocks?\b/i.test(text) ||
-    /\b48\s*\/\s*48\b/i.test(text) ||
-    /\bfull[-\s]*grid\b/i.test(text) ||
-    /\bsuper[-\s]*serial\b/i.test(text)
-  )
-}
-
-// [hx-local-anti-loop-v5-6e]
-export function hasLocalRepetitionLoop(text: string): boolean {
-  if (!text || text.length < 320) return false
-  const lineCounts = new Map<string, number>()
-  for (const raw of text.split(/\r?\n/)) {
-    const norm = raw.trim().toLowerCase().replace(/\s+/g, ' ')
-    if (norm.length < 24) continue
-    const next = (lineCounts.get(norm) ?? 0) + 1
-    if (next >= 4) return true
-    lineCounts.set(norm, next)
-  }
-  const compact = text.toLowerCase().replace(/\s+/g, ' ')
-  if (compact.length >= 480) {
-    const tail = compact.slice(-1600)
-    const chunkCounts = new Map<string, number>()
-    for (let i = 0; i <= tail.length - 80; i += 20) {
-      const chunk = tail.slice(i, i + 80)
-      const next = (chunkCounts.get(chunk) ?? 0) + 1
-      if (next >= 4) return true
-      chunkCounts.set(chunk, next)
-    }
-  }
-  return false
-}
-
+// [hx-decompose-v5-7q-s2] Local 9B tool-call & loop helpers extracted to ./local-llm-helpers
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const tools = getActiveToolDeclarations(opts).map((fn) => ({
     type: 'function' as const,
@@ -13290,19 +12753,37 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const localPreSeededFastPathNote = hasPreSeededFastPath
     ? `\n\nFAST-PATH OVERRIDE (${preSeededPromptModelIds.length} VERIFIED CATALOG MODEL IDs ALREADY PROVIDED IN USER PROMPT): Every modelId named in the user prompt is ALREADY catalog-verified for Helix Stadium Native v${opts.targetVersion || getDefaultVersion()}. SKIP \`search_rig_tone\`, \`search_helix_models\`, \`list_helix_models\`, and \`get_helix_model_params\` completely—call \`generate_helix_preset\` IMMEDIATELY on Turn 1 using those exact modelIds and concise non-default \`params\` maps so the full JSON fits cleanly without truncation.`
     : ''
+  // [hx-tone-lookup-qa-v5-7m]
+  const isToneLookupOnly = isToneLookupOnlyRequest(latestUserMessageForSetup)
+  const lookupDirectiveForOpenAi =
+    isToneLookupOnly && !opts.systemInstruction.includes('[TONE LOOKUP / EFFECT & PARAMETER Q&A MODE')
+      ? buildToneLookupSystemDirective(latestUserMessageForSetup, opts.targetVersion)
+      : ''
   // [hx-artist-rig-seeds-v5-7l-s1]
   const matchedArtistSeed = !hasPreSeededFastPath
     ? matchArtistRigSeed(latestUserMessageForSetup, opts.targetVersion)
     : null
-  const artistRigSeedNote = matchedArtistSeed
-    ? buildArtistRigSeedPromptDirective(matchedArtistSeed, {
-        isLocal: opts.provider === 'local',
-        lockStructure: Boolean(opts.lockStructure && opts.currentPresetDocument),
-      })
-    : ''
+  const artistRigSeedNote =
+    matchedArtistSeed && !opts.systemInstruction.includes('[VERIFIED ICONIC ARTIST RIG SEED')
+      ? buildArtistRigSeedPromptDirective(matchedArtistSeed, {
+          isLocal: opts.provider === 'local' && !isToneLookupOnly,
+          lockStructure: !isToneLookupOnly && Boolean(opts.lockStructure && opts.currentPresetDocument),
+        })
+      : ''
 
-  const systemContent =
-    opts.provider === 'local'
+  const localToneLookupExecutionRules =
+    '\n\nIMPORTANT FOR LOCAL TONE-LOOKUP EXECUTION:\n' +
+    '1. Do NOT attempt to generate or modify a preset—answer the user\'s gear/effect/parameter question directly.\n' +
+    '2. Call `search_rig_tone` ONCE (combining artist, song, effects, and settings) to verify the real-world hardware and song settings.\n' +
+    '3. Batch `search_helix_models` calls into ONE turn using short 1–2 word gear keywords + `category` to verify whether Helix has an exact match or find the nearest circuit equivalent.\n' +
+    '4. Call `get_helix_model_params` ONCE for the verified Helix model(s) (exact or nearest equivalent) so every parameter name and min/max range you report is exact.\n' +
+    '5. Then write a clear, concise Markdown answer listing: (a) real-world model + real control layout/settings, (b) whether it exists in Helix Stadium Native (or clearly state "Nearest effect in Helix:" if not modeled), and (c) approximate verified Helix parameter values for the song.'
+
+  const systemContent = isToneLookupOnly
+    ? opts.provider === 'local'
+      ? `${opts.systemInstruction}${lookupDirectiveForOpenAi}${localToneLookupExecutionRules}${artistRigSeedNote}`
+      : `${opts.systemInstruction}${lookupDirectiveForOpenAi}${artistRigSeedNote}`
+    : opts.provider === 'local'
       ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}${artistRigSeedNote}`
       : `${opts.systemInstruction}${lockStructureRules}${artistRigSeedNote}`
 
@@ -13358,8 +12839,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     const targetLocalSaveToolName = activePresetDoc
       ? 'modify_helix_template'
       : 'generate_helix_preset'
+    const localLookupAnswerReady =
+      opts.provider === 'local' &&
+      isToneLookupOnly &&
+      (localParamTurns >= 2 || localDiscoveryCalls >= 7 || turn >= 5)
     const localSaveBudgetReached =
       opts.provider === 'local' &&
+      !isToneLookupOnly &&
       !clarificationRequested &&
       !generatedHsp &&
       tools.some((t) => t.function.name === targetLocalSaveToolName) &&
@@ -13395,7 +12881,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       }
       return {
         model: opts.model,
-        ...(clarificationRequested
+        ...(clarificationRequested || localLookupAnswerReady
           ? opts.provider === 'local'
             ? { tools: effectiveTools, stop: ['<tool_call>'] }
             : { tools: effectiveTools, tool_choice: 'none' }
@@ -13629,6 +13115,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
       if (
         opts.provider === 'local' &&
         !generatedHsp &&
+        !isToneLookupOnly &&
         !localTruncationRetried &&
         (isLengthTruncated || isRepetitionLoop || isStalledPlanningProse)
       ) {
@@ -13679,9 +13166,11 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         tc.function.name === 'search_helix_models' || tc.function.name === 'list_helix_models'
 
       if (opts.provider === 'local' && tc.function.name === 'search_rig_tone') {
-        const maxLocalWebSearches = opts.lockStructure && opts.currentPresetDocument ? 1 : 2
+        const maxLocalWebSearches =
+          !isToneLookupOnly && opts.lockStructure && opts.currentPresetDocument ? 1 : 2
         // [hx-artist-rig-seeds-v5-7l-s1]
         if (
+          !isToneLookupOnly &&
           matchedArtistSeed &&
           !matchedArtistSeed.hasExtraSongOrEraDetail &&
           String(opts.webSearchMode ?? 'auto') === 'auto'
@@ -13690,15 +13179,20 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             text: `Verified offline rig seed already loaded for ${matchedArtistSeed.artist.name}: Amp=${matchedArtistSeed.resolvedAmp}, Cab=${matchedArtistSeed.resolvedCab}, PreFX=[${matchedArtistSeed.resolvedPreFx.map((f) => f.model).join(', ')}], PostFX=[${matchedArtistSeed.resolvedPostFx.map((f) => f.model).join(', ')}]. Proceed immediately to get_helix_model_params and preset generation.`,
             sources: [],
           }
-        } else if (!opts.currentPresetDocument && shouldSkipLocalRigWebSearch(latestUserMessage)) {
+        } else if (
+          !isToneLookupOnly &&
+          !opts.currentPresetDocument &&
+          shouldSkipLocalRigWebSearch(latestUserMessage)
+        ) {
           output = {
             text: 'Explicit gear models and multi-path Split/Merge routing are already specified in the user prompt—skip web search and call search_helix_models directly with short 1-2 word gear keywords + category.',
             sources: [],
           }
         } else if (localWebSearchCalls >= maxLocalWebSearches) {
           output = {
-            text:
-              opts.lockStructure && opts.currentPresetDocument
+            text: isToneLookupOnly
+              ? 'Web search limit reached (2 queries). Proceed immediately to search_helix_models / get_helix_model_params and answer the user directly without generating a preset.'
+              : opts.lockStructure && opts.currentPresetDocument
                 ? 'Web search limit reached for locked mode (1 query). Proceed immediately to get_helix_model_params for existing preset blocks and modify_helix_template.'
                 : 'Web search limit reached (2 queries). Proceed immediately to search_helix_models and preset generation using the rig findings already gathered.',
             sources: [],
@@ -14422,8 +13916,61 @@ export async function executeCloudChatWithFallback(
   throw lastError instanceof Error ? lastError : new Error('All configured AI models failed')
 }
 
+// [hx-parity-polish-v5-7o]
+export function buildRunChatEffectiveSystemInstruction(
+  opts: Pick<
+    RunChatOptions,
+    'messages' | 'provider' | 'targetVersion' | 'lockStructure' | 'currentPresetDocument' | 'systemInstruction'
+  >
+): {
+  isToneLookup: boolean
+  systemInstruction: string
+  matchedArtistSeedId?: string
+} {
+  const latestUserTextForMode = getLatestUserMessage(opts.messages)
+  const isToneLookup = isToneLookupOnlyRequest(latestUserTextForMode)
+  let systemInstruction = opts.systemInstruction
+
+  if (isToneLookup && !systemInstruction.includes('[TONE LOOKUP / EFFECT & PARAMETER Q&A MODE')) {
+    systemInstruction = `${systemInstruction}${buildToneLookupSystemDirective(
+      latestUserTextForMode,
+      opts.targetVersion
+    )}`
+  }
+
+  const preSeededCount =
+    opts.provider === 'local' && !opts.currentPresetDocument
+      ? extractPromptVerifiedCatalogIds(latestUserTextForMode, opts.targetVersion).length
+      : 0
+  const matchedArtistSeed =
+    preSeededCount < 8
+      ? matchArtistRigSeed(latestUserTextForMode, opts.targetVersion)
+      : null
+
+  if (matchedArtistSeed && !systemInstruction.includes('[VERIFIED ICONIC ARTIST RIG SEED')) {
+    const seedDirective = buildArtistRigSeedPromptDirective(matchedArtistSeed, {
+      isLocal: opts.provider === 'local' && !isToneLookup,
+      lockStructure: !isToneLookup && Boolean(opts.lockStructure && opts.currentPresetDocument),
+    })
+    systemInstruction = `${systemInstruction}${seedDirective}`
+  }
+
+  return {
+    isToneLookup,
+    systemInstruction,
+    matchedArtistSeedId: matchedArtistSeed?.artist.id,
+  }
+}
+
 export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
-  const res = await executeCloudChatWithFallback(opts)
+  // [hx-tone-lookup-qa-v5-7m]
+  const resolved = buildRunChatEffectiveSystemInstruction(opts)
+  const effectiveOpts: RunChatOptions = {
+    ...opts,
+    lockStructure: resolved.isToneLookup ? false : opts.lockStructure,
+    systemInstruction: resolved.systemInstruction,
+  }
+  const res = await executeCloudChatWithFallback(effectiveOpts)
 
   if (res.hsp?.summary) {
     const latestUserText = stripPresetContext(

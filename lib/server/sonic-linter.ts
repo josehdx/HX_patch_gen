@@ -24,6 +24,10 @@ import {
 } from './helix-catalog'
 import { lintOemAmpSwitches } from './oem-amp-guards'
 import { decodeHspString, type DecodedPresetSummary } from './hsp-decoder'
+import { resolveChannelSiblingModel } from './helix-catalog'
+import { detectStereoRoutingIntent } from './hsp-encoder'
+
+
 
 export type {
   SonicLintCategory,
@@ -114,6 +118,8 @@ export function lintDecodedPresetSummary(
     /\b(?:mono\s+(?:pa|foh|front\s+of\s+house|live|sum|output|rig|monitor|speaker)|sum(?:med|ming)?\s+to\s+mono|mono[-\s]*safe|single\s+speaker)\b/i.test(
       userText
     )
+  const wantsExplicitStereo =
+    detectStereoRoutingIntent(userText) === 'stereo' && !targetsMonoPlayback
   const allowLongHaas = /\b(?:delay|haas)\s*(?:at|to|:|=|of)?\s*(?:2[6-9]|[3-5]\d)\s*ms\b/i.test(userText)
   const allowSingleCabPan =
     /\bpan(?:ned)?\b[^.\n]{0,35}\bcab\b|\bcab\b[^.\n]{0,35}\bpan(?:ned)?\b/i.test(userText)
@@ -766,23 +772,203 @@ export function lintDecodedPresetSummary(
       }
     }
 
-    // 5. Stereo-to-Mono Collapse Check per Path (Path A and Path B separately)
+    // [hx-parity-polish-v5-7o]
+    // 5. Stereo-to-Mono Collapse & Stereo-Intent Parity Check (Split/Join & Cross-Flow Aware)
+    const splitStereoStates: Array<{ position: number; stereo: boolean; passedCab: boolean }> = []
+    const flowJoinPositions = procBlocks
+      .filter((b) => b.type === 'join' && b.enabled)
+      .map((b) => b.position)
+      .sort((a, b) => a - b)
+
+    let flow0EndStereoP0: boolean = false
+    let flow0EndStereoP1: boolean = false
+    let flow0PassedCabP0: boolean = false
+    let flow0PassedCabP1: boolean = false
+    let flow0OutP0 = ''
+    let flow0OutP1 = ''
+    if (fIdx === 1 && summary.flows[0]) {
+      const f0Blocks = summary.flows[0].blocks
+      flow0OutP0 = normalizeRoutingModelAlias(
+        f0Blocks.find((b) => b.type === 'output' && b.path === 0)?.slots[0]?.modelId ?? ''
+      )
+      flow0OutP1 = normalizeRoutingModelAlias(
+        f0Blocks.find((b) => b.type === 'output' && b.path === 1)?.slots[0]?.modelId ?? ''
+      )
+      const f0Splits: Array<{ position: number; stereo: boolean; passedCab: boolean }> = []
+      for (const p01 of [0, 1] as const) {
+        let st: boolean = false
+        let pc: boolean = false
+        let lastSplit = -1
+        const f0Lane = f0Blocks
+          .filter((b) => b.path === p01 && b.enabled && b.type !== 'input' && b.type !== 'output')
+          .sort((a, b) => a.position - b.position)
+        for (const fb of f0Lane) {
+          if (p01 === 1 && f0Splits.length > 0) {
+            let mIdx = -1
+            for (let si = 0; si < f0Splits.length; si++) {
+              if (f0Splits[si].position <= fb.position) mIdx = si
+            }
+            if (mIdx > lastSplit) {
+              st = f0Splits[mIdx].stereo
+              pc = f0Splits[mIdx].passedCab
+              lastSplit = mIdx
+            }
+          }
+          if (fb.type === 'split') {
+            if (p01 === 0) f0Splits.push({ position: fb.position, stereo: st, passedCab: pc })
+            continue
+          }
+          if (fb.type === 'join') {
+            const jp = fb.slots[0]?.params ?? {}
+            const aP = toNum(jp['A Pan']) ?? 0.5
+            const bP = toNum(jp['B Pan']) ?? 0.5
+            const prevS = f0Splits.length > 0 ? f0Splits[f0Splits.length - 1].position : 0
+            const p1Span = f0Blocks.filter(
+              (c) => c.path === 1 && c.enabled && c.position >= prevS && c.position <= fb.position
+            )
+            const brSt = p1Span.some(
+              (c) =>
+                (c.type === 'cab' && c.slots.length >= 2 && !isRightSlotNoCabSpecifier(c.slots[1]?.modelId ?? '')) ||
+                isStereoEffectModel(c.slots[0]?.modelId ?? '')
+            )
+            pc = pc || p1Span.some((c) => c.type === 'cab')
+            st = st || brSt || Math.abs(aP - bP) >= 0.05
+            continue
+          }
+          const fs0 = fb.slots[0]
+          if (!fs0) continue
+          const fDual =
+            fb.type === 'cab' && fb.slots.length >= 2 && !isRightSlotNoCabSpecifier(fb.slots[1]?.modelId ?? '')
+          if (fb.type === 'amp') {
+            st = false
+            pc = false
+          } else if (fb.type === 'cab') {
+            pc = true
+            st = fDual ? true : Math.abs((toNum(fs0.params?.Pan) ?? 0.5) - 0.5) >= 0.05
+          } else if (isStereoEffectModel(fs0.modelId)) {
+            st = true
+          } else if (st && isKnownMonoCollapseFxModel(fs0.modelId)) {
+            st = false
+          }
+        }
+        if (p01 === 0) {
+          flow0EndStereoP0 = st
+          flow0PassedCabP0 = pc
+        } else {
+          flow0EndStereoP1 = st
+          flow0PassedCabP1 = pc
+        }
+      }
+    }
+
     for (const pathNum of [0, 1] as const) {
-      let pathIsStereo = false
+      let pathIsStereo: boolean =
+        fIdx === 1 &&
+        (pathNum === 0
+          ? ((flow0OutP0 === 'P35_OutputPath2A' || flow0OutP0 === 'P35_OutputPath2A_B') && flow0EndStereoP0) ||
+            ((flow0OutP1 === 'P35_OutputPath2A' || flow0OutP1 === 'P35_OutputPath2A_B') && flow0EndStereoP1)
+          : ((flow0OutP0 === 'P35_OutputPath2B' || flow0OutP0 === 'P35_OutputPath2A_B') && flow0EndStereoP0) ||
+            ((flow0OutP1 === 'P35_OutputPath2B' || flow0OutP1 === 'P35_OutputPath2A_B') && flow0EndStereoP1))
+      let passedCab: boolean =
+        fIdx === 1 &&
+        (pathNum === 0
+          ? ((flow0OutP0 === 'P35_OutputPath2A' || flow0OutP0 === 'P35_OutputPath2A_B') && flow0PassedCabP0) ||
+            ((flow0OutP1 === 'P35_OutputPath2A' || flow0OutP1 === 'P35_OutputPath2A_B') && flow0PassedCabP1)
+          : ((flow0OutP0 === 'P35_OutputPath2B' || flow0OutP0 === 'P35_OutputPath2A_B') && flow0PassedCabP0) ||
+            ((flow0OutP1 === 'P35_OutputPath2B' || flow0OutP1 === 'P35_OutputPath2A_B') && flow0PassedCabP1))
+
       const laneBlocks = procBlocks
         .filter((b) => b.path === pathNum && b.enabled)
         .sort((a, b) => a.position - b.position)
+      const laneHasAmpOrCab = laneBlocks.some((b) => b.type === 'amp' || b.type === 'cab')
+      let lastInheritedSplitIdx = -1
+
       for (const blk of laneBlocks) {
-        if (blk.type === 'split' || blk.type === 'join') continue
+        if (pathNum === 1 && splitStereoStates.length > 0) {
+          let matchedIdx = -1
+          for (let si = 0; si < splitStereoStates.length; si++) {
+            if (splitStereoStates[si].position <= blk.position) matchedIdx = si
+          }
+          if (matchedIdx > lastInheritedSplitIdx) {
+            pathIsStereo = splitStereoStates[matchedIdx].stereo
+            passedCab = splitStereoStates[matchedIdx].passedCab
+            lastInheritedSplitIdx = matchedIdx
+          }
+        }
+
+        if (blk.type === 'split') {
+          if (pathNum === 0) {
+            splitStereoStates.push({ position: blk.position, stereo: pathIsStereo, passedCab })
+          }
+          continue
+        }
+
+        if (blk.type === 'join') {
+          const jp = blk.slots[0]?.params ?? {}
+          const aPan = toNum(jp['A Pan']) ?? 0.5
+          const bPan = toNum(jp['B Pan']) ?? 0.5
+          const prevSplitPos =
+            splitStereoStates.length > 0 ? splitStereoStates[splitStereoStates.length - 1].position : 0
+          const p1Span = procBlocks.filter(
+            (c) => c.path === 1 && c.enabled && c.position >= prevSplitPos && c.position <= blk.position
+          )
+          const branchHasStereo = p1Span.some(
+            (c) =>
+              (c.type === 'cab' && c.slots.length >= 2 && !isRightSlotNoCabSpecifier(c.slots[1]?.modelId ?? '')) ||
+              isStereoEffectModel(c.slots[0]?.modelId ?? '')
+          )
+          passedCab = passedCab || p1Span.some((c) => c.type === 'cab')
+          pathIsStereo = pathIsStereo || branchHasStereo || Math.abs(aPan - bPan) >= 0.05
+          continue
+        }
+
         const s0 = blk.slots[0]
         if (!s0) continue
-        const isDualCab = blk.type === 'cab' && blk.slots.length >= 2 && !isRightSlotNoCabSpecifier(blk.slots[1]?.modelId ?? '')
+        const isDualCab =
+          blk.type === 'cab' &&
+          blk.slots.length >= 2 &&
+          !isRightSlotNoCabSpecifier(blk.slots[1]?.modelId ?? '')
+
+        if (blk.type === 'cab') {
+          if (isDualCab) {
+            pathIsStereo = true
+          } else {
+            if (pathIsStereo) {
+              addFinding(
+                'stereo-single-cab-collapse',
+                'error',
+                'cab_stereo',
+                8,
+                `Single cab "${s0.modelId}" at Path ${fIdx + 1}${pathNum === 0 ? 'A' : 'B'} pos ${blk.position} collapses upstream stereo imaging to mono.`,
+                `${fIdx}:${blk.blockKey}`
+              )
+            }
+            const singlePan = toNum(s0.params?.Pan) ?? 0.5
+            pathIsStereo = Math.abs(singlePan - 0.5) >= 0.05
+          }
+          passedCab = true
+          continue
+        }
+
+        if (blk.type === 'amp') {
+          if (pathIsStereo) {
+            addFinding(
+              'stereo-mono-collapse',
+              'error',
+              'cab_stereo',
+              10,
+              `Mono block "${s0.modelId}" at Path ${fIdx + 1}${pathNum === 0 ? 'A' : 'B'} pos ${blk.position} collapses upstream stereo imaging to mono.`,
+              `${fIdx}:${blk.blockKey}`
+            )
+          }
+          pathIsStereo = false
+          passedCab = false
+          continue
+        }
+
         if (isDualCab || isStereoEffectModel(s0.modelId)) {
           pathIsStereo = true
-        } else if (
-          pathIsStereo &&
-          (blk.type === 'amp' || isKnownMonoCollapseFxModel(s0.modelId))
-        ) {
+        } else if (pathIsStereo && isKnownMonoCollapseFxModel(s0.modelId)) {
           addFinding(
             'stereo-mono-collapse',
             'error',
@@ -792,6 +978,25 @@ export function lintDecodedPresetSummary(
             `${fIdx}:${blk.blockKey}`
           )
           pathIsStereo = false
+        } else if (wantsExplicitStereo && !isWdwFamily) {
+          const nextJoinPos = flowJoinPositions.find((jp) => jp > blk.position) ?? 14
+          const hasAmpAfter = laneBlocks.some(
+            (c) => c.type === 'amp' && c.position > blk.position && c.position < nextJoinPos
+          )
+          if (
+            !hasAmpAfter &&
+            (passedCab || !laneHasAmpOrCab) &&
+            resolveChannelSiblingModel(s0.modelId, 'stereo')
+          ) {
+            addFinding(
+              'stereo-requested-mono-fx',
+              'warn',
+              'cab_stereo',
+              6,
+              `Post-cab mono block "${s0.modelId}" at Path ${fIdx + 1}${pathNum === 0 ? 'A' : 'B'} pos ${blk.position} has a *Stereo sibling; upgrade to preserve requested stereo width.`,
+              `${fIdx}:${blk.blockKey}`
+            )
+          }
         }
       }
     }
@@ -817,6 +1022,61 @@ export function lintDecodedPresetSummary(
             `Parallel Path B "${wb.slots[0]?.modelId}" Mix=${Number(mixVal.toFixed(2))} (< 1.0) doubles dry signal against Path A.`,
             `${fIdx}:${wb.blockKey}`
           )
+        }
+      }
+    }
+
+    // [hx-signature-order-stereo-meta-v5-7p]
+    // 6.5. Signature FX Ordering Hygiene (Noise Gate after Delay/Reverb & Whammy after Delay)
+    {
+      const allowGateAfterTimeFx =
+        /\b(?:gated\s+reverb|gate\s+after\s+(?:reverb|delay)|(?:reverb|delay)\s+(?:before|into)\s+(?:noise\s+)?gate)\b/i.test(
+          userText
+        )
+      const allowDelayBeforeWhammy =
+        /\b(?:delay\s+(?:before|into)\s+(?:whammy|pitch)|(?:whammy|pitch)\s+after\s+delay)\b/i.test(
+          userText
+        )
+      for (const pathNum of [0, 1] as const) {
+        const lane = procBlocks
+          .filter((b) => b.path === pathNum && b.enabled && b.type !== 'split' && b.type !== 'join')
+          .sort((a, b) => a.position - b.position)
+        let seenTimeFx = false
+        let seenDelayFx = false
+        for (const blk of lane) {
+          const s0 = blk.slots[0]
+          if (!s0) continue
+          const mId = s0.modelId
+          const cat = s0.category ?? getModel(mId)?.category ?? ''
+          if (mId !== 'VIC_DelayPolySustain' && (cat === 'delay' || cat === 'reverb')) {
+            seenTimeFx = true
+            if (cat === 'delay') seenDelayFx = true
+          }
+          if (!allowGateAfterTimeFx && seenTimeFx && cat === 'dynamics' && /gate/i.test(mId)) {
+            addFinding(
+              'fx-gate-after-time-fx',
+              'warn',
+              'playability',
+              6,
+              `Noise Gate "${mId}" at Path ${fIdx + 1}${pathNum === 0 ? 'A' : 'B'} pos ${blk.position} sits after Delay/Reverb and will chop decaying trails.`,
+              `${fIdx}:${blk.blockKey}`
+            )
+          }
+          if (
+            !allowDelayBeforeWhammy &&
+            seenDelayFx &&
+            /(?:PitchWham|PolyWham|PolyCapo|PolyPitch|Octave|Boctaver)/i.test(mId) &&
+            !/Delay/i.test(mId)
+          ) {
+            addFinding(
+              'fx-whammy-after-delay',
+              'warn',
+              'playability',
+              5,
+              `Pitch/Whammy "${mId}" at Path ${fIdx + 1}${pathNum === 0 ? 'A' : 'B'} pos ${blk.position} sits after Delay (risks glitchy pitch tracking on echoes).`,
+              `${fIdx}:${blk.blockKey}`
+            )
+          }
         }
       }
     }
