@@ -3,6 +3,8 @@ import crypto from 'node:crypto'
 import type { HspDocument } from './helix-schema'
 import { compileGpOscPackets } from './gp-osc'
 import type { GpOscBinding } from '../gp-osc-types'
+import { getDefaultVersion } from './helix-catalog'
+
 
 const JUCE_ALPHABET = '.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+'
 
@@ -258,7 +260,7 @@ export function buildGigPerformerRackspaceXml(
              prop_int_MaxOutputPins="256" prop_bool_nodeGPScriptEnabled="1"
              prop_bool_nodeOSCEnabled="0" cmp="1">
     <PLUGIN name="Helix Stadium Native" format="VST3" category="Fx" manufacturer="Line 6"
-            version="1.3.3.1" file="/Library/Audio/Plug-Ins/VST3/Line 6/Helix Stadium Native.vst3"
+            version="${escapeXmlAttr(getDefaultVersion() || '1.4.0')}" file="/Library/Audio/Plug-Ins/VST3/Line 6/Helix Stadium Native.vst3"
             uid="944b106e" isInstrument="0" fileTime="0" infoUpdateTime="0"
             numInputs="4" numOutputs="2" isShell="0" isEnabled="1" useDelayedLoading="0"
             explicitWidgetRefresh="0" b64UserKeywords=""/>

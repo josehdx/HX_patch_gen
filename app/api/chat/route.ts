@@ -22,6 +22,7 @@ import {
   userMentionsIntroLicense,
   userRequestsSymmetricWhammyBar,
   userRequestsWdwTopology,
+  normalizeStadiumVersion,
 } from '@/lib/server/helix-catalog'
 import { analyzePresetTopology } from '@/lib/preset-topology'
 import { lintDecodedPresetSummary } from '@/lib/server/sonic-linter'
@@ -32,6 +33,8 @@ import {
 } from '@/lib/server/debug-logger'
 import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
 import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
+import { type HspDocument } from '@/lib/server/helix-schema'
+
 
 
 export const maxDuration = 300
@@ -205,24 +208,48 @@ export async function POST(request: NextRequest) {
     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
   }
   // [hx-bugfix-audit-v5-7s]
-  const currentPresetDocument =
-    rawCurrentPresetDocument ??
-    (typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
+  // [hx-bugfix-audit-v5-7w]
+  const MAX_PRESET_PAYLOAD_BYTES = 2 * 1024 * 1024
+  if (
+    typeof body.currentPresetHspString === 'string' &&
+    Buffer.byteLength(body.currentPresetHspString, 'utf8') > MAX_PRESET_PAYLOAD_BYTES
+  ) {
+    return NextResponse.json({ error: 'Preset content exceeds 2048 KB limit' }, { status: 413 })
+  }
+  const isStructurallyValidPresetDoc = (cand: unknown): cand is HspDocument =>
+    Boolean(
+      cand &&
+        typeof cand === 'object' &&
+        !Array.isArray(cand) &&
+        Array.isArray((cand as Record<string, any>).preset?.flow) &&
+        (cand as Record<string, any>).preset.flow.length > 0 &&
+        (cand as Record<string, any>).preset.flow.every(
+          (fl: unknown) => Boolean(fl && typeof fl === 'object' && !Array.isArray(fl))
+        )
+    )
+  const currentPresetDocument: HspDocument | undefined = isStructurallyValidPresetDoc(
+    rawCurrentPresetDocument
+  )
+    ? rawCurrentPresetDocument
+    : typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
       ? (() => {
           try {
-            return JSON.parse(body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{')))
+            const parsed: unknown = JSON.parse(
+              body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{'))
+            )
+            return isStructurallyValidPresetDoc(parsed) ? parsed : undefined
           } catch {
             return undefined
           }
         })()
-      : undefined)
+      : undefined
   const currentPresetSummary =
     rawCurrentPresetSummary ??
     (currentPresetDocument &&
     typeof currentPresetDocument === 'object' &&
     Array.isArray(currentPresetDocument.preset?.flow)
       ? (() => {
-          const flows = (currentPresetDocument.preset.flow as Array<Record<string, Record<string, unknown>>>).map(
+          const flows = (currentPresetDocument.preset.flow as unknown as Array<Record<string, Record<string, unknown>>>).map(
             (fl, flowIndex) => {
               const entries = Object.entries(fl ?? {})
                 .filter(([, blk]) => blk && typeof blk === 'object')
@@ -292,7 +319,7 @@ export async function POST(request: NextRequest) {
           )
           // [hx-bugfix-audit-v5-7v]
           const rawSnaps = Array.isArray(currentPresetDocument.preset?.snapshots)
-            ? (currentPresetDocument.preset.snapshots as Array<Record<string, unknown>>)
+            ? (currentPresetDocument.preset.snapshots as unknown as Array<Record<string, unknown>>)
             : []
           return {
             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
@@ -316,9 +343,11 @@ export async function POST(request: NextRequest) {
 
   const availableVersions = getAvailableVersions()
   const defaultVersion = getDefaultVersion()
+  const normalizedReqVersion =
+    typeof rawTargetVersion === 'string' ? normalizeStadiumVersion(rawTargetVersion) : ''
   const targetVersion =
-    typeof rawTargetVersion === 'string' && availableVersions.includes(rawTargetVersion)
-      ? rawTargetVersion
+    normalizedReqVersion && availableVersions.includes(normalizedReqVersion)
+      ? normalizedReqVersion
       : defaultVersion
 
   if (!Array.isArray(messages) || messages.length === 0) {

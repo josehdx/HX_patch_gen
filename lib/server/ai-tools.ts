@@ -2703,7 +2703,14 @@ export function applyModifyHelixTemplate(
       const beforeFl = prevFlows[fIdx] ?? {}
       for (const [bKey, blk] of Object.entries(afterFl)) {
         const prevBlk = beforeFl[bKey]
-        if (!prevBlk || prevBlk.slot?.[0]?.model !== blk.slot?.[0]?.model) {
+        // [hx-bugfix-audit-v5-7w]
+        const wasEnabled = prevBlk?.['@enabled']?.value !== false
+        const nowEnabled = blk?.['@enabled']?.value !== false
+        if (
+          !prevBlk ||
+          prevBlk.slot?.[0]?.model !== blk.slot?.[0]?.model ||
+          (!wasEnabled && nowEnabled)
+        ) {
           touchedBlockKeys.add(`${fIdx}:${bKey}`)
         }
       }
@@ -3196,6 +3203,64 @@ function applyModifyHelixTemplateCore(
             ...(rawDualSlotParams ?? {}),
           }),
         } as HspBlock['slot'][number])
+        // [hx-bugfix-audit-v5-7w]
+        const s0Params = builtSlots[0].params
+        const s1Params = builtSlots[1].params
+        const pan0 = typeof s0Params.Pan?.value === 'number' ? s0Params.Pan.value : 0.0
+        const pan1 = typeof s1Params.Pan?.value === 'number' ? s1Params.Pan.value : 1.0
+        if (Math.abs(pan0 - pan1) < 0.1) {
+          s0Params.Pan = { ...(s0Params.Pan ?? {}), value: 0.0 }
+          s1Params.Pan = { ...(s1Params.Pan ?? {}), value: 1.0 }
+          warnings.push(
+            `Auto-panned inserted Dual Cab ${fIdx}:${newKey} to Left (0.0) / Right (1.0) to preserve stereo width.`
+          )
+        }
+        const d0 = typeof s0Params.Delay?.value === 'number' ? s0Params.Delay.value : 0
+        const d1 = typeof s1Params.Delay?.value === 'number' ? s1Params.Delay.value : 0
+        if (d0 > 0 && d1 > 0) {
+          if (Math.abs(d0 - d1) < 1e-6) {
+            s0Params.Delay = { ...(s0Params.Delay ?? {}), value: 0 }
+          } else {
+            const minD = Math.min(d0, d1)
+            s0Params.Delay = { ...(s0Params.Delay ?? {}), value: Number((d0 - minD).toFixed(6)) }
+            s1Params.Delay = { ...(s1Params.Delay ?? {}), value: Number((d1 - minD).toFixed(6)) }
+          }
+          warnings.push(
+            `Anchored one Dual-Cab slot to 0 ms on inserted ${fIdx}:${newKey} for zero pick-attack Haas latency.`
+          )
+        }
+        const allowSameMicsIns =
+          /\b(?:same\s+mic\s+on\s+both|identical\s+mics?|both\s+(?:slots?|cabs?)\s+(?:with|using)\s+(?:the\s+)?same\s+mic)\b/i.test(
+            joinUserIntentText
+          )
+        if (
+          !allowSameMicsIns &&
+          normModelId === resolvedDualSlotModelId &&
+          normModelId.startsWith('HD2_CabMicIr_')
+        ) {
+          const m0Val = s0Params.Mic?.value
+          const m1Val = s1Params.Mic?.value
+          const sameMic = m0Val !== undefined && m1Val !== undefined && String(m0Val) === String(m1Val)
+          const a0 = typeof s0Params.Angle?.value === 'number' ? s0Params.Angle.value : 0
+          const a1 = typeof s1Params.Angle?.value === 'number' ? s1Params.Angle.value : 0
+          const dist0 = typeof s0Params.Distance?.value === 'number' ? s0Params.Distance.value : 2.0
+          const dist1 = typeof s1Params.Distance?.value === 'number' ? s1Params.Distance.value : 2.0
+          const pos0 = typeof s0Params.Position?.value === 'number' ? s0Params.Position.value : 0.25
+          const pos1 = typeof s1Params.Position?.value === 'number' ? s1Params.Position.value : 0.25
+          if (sameMic && a0 === a1 && Math.abs(dist0 - dist1) < 0.5 && Math.abs(pos0 - pos1) < 0.15) {
+            const comp = resolveComplementaryCabMicIndex(resolvedDualSlotModelId, m0Val)
+            if (comp) {
+              s1Params.Mic = { ...(s1Params.Mic ?? {}), value: comp.index }
+              const nextDist = Math.min(12, Math.max(1, Math.round((dist0 + 1.0) * 4) / 4))
+              if (rawDualSlotParams?.Distance === undefined || Math.abs(dist0 - dist1) < 0.25) {
+                s1Params.Distance = { ...(s1Params.Distance ?? {}), value: nextDist }
+              }
+              warnings.push(
+                `Paired complementary right-slot mic "${comp.label}" on inserted Dual Cab ${fIdx}:${newKey}.`
+              )
+            }
+          }
+        }
       }
       // [hx-bugfix-audit-v5-7v]
       const insModelEntry = getModel(normModelId)
@@ -12600,6 +12665,41 @@ async function runAnthropicChat(opts: RunChatOptions): Promise<RunChatResult> {
   }
 }
 
+// [hx-bugfix-audit-v5-7w]
+export interface NativeOpenAiToolCallEntry {
+  id: string
+  type: 'function'
+  function: { name: string; arguments: string }
+}
+
+export function filterStageAndDedupNativeToolCalls<T extends NativeOpenAiToolCallEntry>(
+  rawToolCalls: T[]
+): {
+  toolCalls: T[]
+  kept: ExtractedLocalToolCall[]
+  skipped: ExtractedLocalToolCall[]
+} {
+  const parsedNative: ExtractedLocalToolCall[] = rawToolCalls.map((tc) => {
+    let args: Record<string, unknown> = {}
+    try {
+      const parsed = JSON.parse(tc.function.arguments || '{}')
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        args = parsed as Record<string, unknown>
+      }
+    } catch {
+      args = {}
+    }
+    return { name: tc.function.name, arguments: args }
+  })
+  const { kept, skipped } = filterLocalStageToolCalls(parsedNative)
+  if (skipped.length === 0) {
+    return { toolCalls: rawToolCalls, kept, skipped }
+  }
+  const keptRefs = new Set(kept)
+  const filtered = rawToolCalls.filter((_, idx) => keptRefs.has(parsedNative[idx]))
+  return { toolCalls: filtered, kept, skipped }
+}
+
 // [hx-decompose-v5-7q-s2] Local 9B tool-call & loop helpers extracted to ./local-llm-helpers
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   const tools = getActiveToolDeclarations(opts).map((fn) => ({
@@ -12936,7 +13036,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             `[local-tool-stage] kept=${kept.map((c) => c.name).join(',')} skipped=${skipped.map((c) => c.name).join(',')}`
           )
         }
-        if (cleanedProse.trim()) finalText = cleanedProse.trim()
+        // [hx-bugfix-audit-v5-7w]
+        finalText = ''
         toolCalls = kept.map((c, idx) => ({
           id: `call_local_${turn}_${idx}`,
           type: 'function' as const,
@@ -12952,40 +13053,31 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         }
       } else {
         const cleanedNoThink = stripLocalReasoningTags(msg.content)
-        if (cleanedNoThink) finalText = cleanedNoThink
+        finalText = cleanedNoThink
       }
     } else {
+      // [hx-bugfix-audit-v5-7w]
+      const rawNativeContent = typeof msg.content === 'string' ? msg.content : ''
+      const cleanedNativeContent =
+        opts.provider === 'local'
+          ? stripLocalReasoningTags(rawNativeContent)
+          : rawNativeContent.trim()
       if (opts.provider === 'local' && toolCalls.length > 0) {
-        const parsedNative: ExtractedLocalToolCall[] = toolCalls.map((tc) => {
-          let args: Record<string, unknown> = {}
-          try {
-            args = JSON.parse(tc.function.arguments || '{}')
-          } catch {
-            args = {}
-          }
-          return { name: tc.function.name, arguments: args }
-        })
-        const { kept, skipped } = filterLocalStageToolCalls(parsedNative)
-        if (skipped.length > 0) {
+        const stageFiltered = filterStageAndDedupNativeToolCalls(toolCalls)
+        if (stageFiltered.skipped.length > 0) {
           console.log(
-            `[local-tool-stage] kept=${kept.map((c) => c.name).join(',')} skipped=${skipped.map((c) => c.name).join(',')}`
+            `[local-tool-stage] kept=${stageFiltered.kept.map((c) => c.name).join(',')} skipped=${stageFiltered.skipped.map((c) => c.name).join(',')}`
           )
-          const keptNames = new Set(kept.map((c) => c.name))
-          const filteredToolCalls: typeof toolCalls = []
-          for (const tc of toolCalls) {
-            if (keptNames.has(tc.function.name) && filteredToolCalls.length < kept.length) {
-              filteredToolCalls.push(tc)
-            }
-          }
-          toolCalls = filteredToolCalls
-          assistantMsgForHistory = {
-            ...(msg as unknown as Record<string, unknown>),
-            tool_calls: toolCalls,
-          }
+          toolCalls = stageFiltered.toolCalls
         }
-      }
-      if (msg.content && msg.content.trim().length > 0) {
-        finalText = msg.content.trim()
+        assistantMsgForHistory = {
+          ...(msg as unknown as Record<string, unknown>),
+          content: cleanedNativeContent || null,
+          tool_calls: toolCalls,
+        }
+        finalText = ''
+      } else if (toolCalls.length === 0 && cleanedNativeContent) {
+        finalText = cleanedNativeContent
       }
     }
 
@@ -13197,6 +13289,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             alreadySaved: true,
             note: 'Identical preset edit already saved. STOP calling tools and write your final summary now.',
           }
+          finalText = ''
           stopLocalToolLoop = true
         } else {
           let blockedIncompleteSaveError: string | undefined

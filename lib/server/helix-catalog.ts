@@ -96,9 +96,14 @@ interface RawStadiumCatalog {
   >
 }
 
+// [hx-bugfix-audit-v5-7w]
+export function normalizeStadiumVersion(raw: string): string {
+  return String(raw ?? '').trim().replace(/^[vV]+/, '')
+}
+
 export function compareStadiumVersions(a: string, b: string): number {
-  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0)
-  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0)
+  const pa = normalizeStadiumVersion(a).split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = normalizeStadiumVersion(b).split('.').map((n) => parseInt(n, 10) || 0)
   const len = Math.max(pa.length, pb.length)
   for (let i = 0; i < len; i++) {
     const va = pa[i] ?? 0
@@ -175,7 +180,7 @@ function loadCatalog(): {
   let verifiedCount = 0
   let catalogOnlyCount = 0
   let availableVersions: string[] = ['1.3.3.1']
-  let defaultVersion = '1.3.3.1'
+  let baseMinVersion = '1.3.3.1'
 
   // [hx-partb-stage2-catalog]
   const catalogPath = path.join(DATA_DIR, 'stadium-catalog.json')
@@ -187,10 +192,10 @@ function loadCatalog(): {
   if (fs.existsSync(catalogPath)) {
     const raw = JSON.parse(fs.readFileSync(catalogPath, 'utf8')) as RawStadiumCatalog
     if (Array.isArray(raw.availableVersions) && raw.availableVersions.length > 0) {
-      availableVersions = raw.availableVersions
+      availableVersions = raw.availableVersions.map(normalizeStadiumVersion).filter(Boolean)
     }
     if (typeof raw.defaultVersion === 'string' && raw.defaultVersion.trim()) {
-      defaultVersion = raw.defaultVersion.trim()
+      baseMinVersion = normalizeStadiumVersion(raw.defaultVersion)
     }
     for (const [id, entry] of Object.entries(raw.models ?? {})) {
       models.set(id, {
@@ -199,7 +204,7 @@ function loadCatalog(): {
         type: entry.type || 'fx',
         category: inferCategory(id, entry.type || 'fx'),
         verifiedParams: true,
-        minVersion: entry.minVersion || defaultVersion,
+        minVersion: entry.minVersion ? normalizeStadiumVersion(entry.minVersion) : baseMinVersion,
         maxSlotsSeen: entry.maxSlotsSeen,
         occurrences: entry.occurrences,
         harnessParams: entry.harnessParams,
@@ -261,7 +266,7 @@ function loadCatalog(): {
               type: rType,
               category: 'routing',
               verifiedParams: true,
-              minVersion: defaultVersion,
+              minVersion: baseMinVersion,
               params: routingParams,
             })
             verifiedCount++
@@ -552,6 +557,9 @@ function loadCatalog(): {
       }
     }
   } catch {}
+  // [hx-bugfix-audit-v5-7w]
+  const sortedAvailable = [...availableVersions].sort(compareStadiumVersions)
+  const defaultVersion = sortedAvailable[sortedAvailable.length - 1] || baseMinVersion
   return {
     models,
     verifiedCount,

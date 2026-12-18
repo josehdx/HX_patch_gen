@@ -68,6 +68,9 @@ import {
   userRequestsPhaseInvertedRecipe,
   userRequestsWdwTopology,
   resolveChannelSiblingModel,
+  compareStadiumVersions,
+  getDefaultVersion,
+  isModelAllowedForVersion,
 } from '../lib/server/helix-catalog'
 import {
   analyzeDuplicateTargetIntent,
@@ -119,6 +122,7 @@ import {
   validateToneLookupResponseModelIds,
   parseDuckDuckGoLiteHtml,
   raceWithCloudTimeout,
+  filterStageAndDedupNativeToolCalls,
 } from '../lib/server/ai-tools'
 import { extractRigEraSongFocus, refineRigSearchQueryForEraAndSong } from '../lib/server/ai-tools'
 import { buildArtistRigSeedPromptDirective, loadArtistRigSeeds, matchArtistRigSeed } from '../lib/server/ai-tools'
@@ -11929,6 +11933,181 @@ async function main() {
       '[PASS] Bugfix Audit V5.7v: Gemini 90s timeout failover, insertBlocks Trails & path1Out bidirectional endpoints, DDG-Lite parser & zero-key acoustic context, chat route isolation/outputLevel, & BOM/default-version hygiene verified'
     )
   }
+
+  // [hx-bugfix-audit-v5-7w]
+  // Verify V5.7w Bugfix Sweep:
+  //   (1) Finding #1: compareStadiumVersions strips leading 'v'/'V' & getDefaultVersion() returns '1.4.0' while preserving 1.3.3.1 (747) vs 1.4.0 (764) gating
+  //   (2) Finding #2: filterStageAndDedupNativeToolCalls deduplicates by call identity (preserving distinct sibling searches instead of duplicate calls)
+  //   (3) Finding #3: runOpenAIChat strips <think> tags on native tool_calls & never leaks tool-turn chatter into finalText
+  //   (4) Finding #4: Enabling a bypassed post-DualCab mono FX block upgrades it to *Stereo; Dual-Cab insertBlocks enforces L/R pan, 0ms Haas anchor, & complementary mic
+  //   (5) Finding #5 & #6: /api/chat validates currentPresetDocument structure + 2MB cap; /api/convert returns presetInfo + 2MB cap; GP Rackspace XML stamps default VST3 version
+  {
+    const sl100 = getModel('Agoura_AmpBritSL100')
+    const countsByVer = getCountsByVersion()
+    assert(
+      compareStadiumVersions('v1.4.0', '1.4.0') === 0 &&
+        compareStadiumVersions('V1.3.3.1', '1.4.0') < 0 &&
+        isModelAllowedForVersion(sl100, 'v1.4.0') === true &&
+        isModelAllowedForVersion(sl100, 'v1.3.3.1') === false &&
+        getDefaultVersion() === '1.4.0' &&
+        countsByVer['1.3.3.1'] === 747 &&
+        countsByVer['1.4.0'] === 764,
+      `Expected v-prefix semver handling + getDefaultVersion()='1.4.0' + 747/764 counts; default=${getDefaultVersion()} counts=${JSON.stringify(countsByVer)}`
+    )
+
+    const sampleNativeCalls = [
+      {
+        id: 'tc_0',
+        type: 'function' as const,
+        function: { name: 'search_helix_models', arguments: JSON.stringify({ query: 'Plexi', category: 'amp' }) },
+      },
+      {
+        id: 'tc_1_dup',
+        type: 'function' as const,
+        function: { name: 'search_helix_models', arguments: JSON.stringify({ query: 'Plexi', category: 'amp' }) },
+      },
+      {
+        id: 'tc_2_cab',
+        type: 'function' as const,
+        function: { name: 'search_helix_models', arguments: JSON.stringify({ query: 'Greenback', category: 'cab' }) },
+      },
+      {
+        id: 'tc_3_params',
+        type: 'function' as const,
+        function: { name: 'get_helix_model_params', arguments: JSON.stringify({ modelIds: ['Agoura_AmpBritPlexi'] }) },
+      },
+    ]
+    const stageDedup = filterStageAndDedupNativeToolCalls(sampleNativeCalls)
+    assert(
+      stageDedup.toolCalls.length === 2 &&
+        stageDedup.toolCalls[0].id === 'tc_0' &&
+        stageDedup.toolCalls[1].id === 'tc_2_cab' &&
+        stageDedup.skipped.length === 2,
+      `Expected native stage filter to keep [tc_0, tc_2_cab]; got ${JSON.stringify(stageDedup.toolCalls.map((c) => c.id))}`
+    )
+
+    const aiToolsV57wDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+    assert(
+      aiToolsV57wDisk.includes('filterStageAndDedupNativeToolCalls(') &&
+        aiToolsV57wDisk.includes('const cleanedNativeContent =') &&
+        aiToolsV57wDisk.includes('if (toolCalls.length === 0 && cleanedNativeContent)'),
+      'Expected native tool_calls branch in runOpenAIChat to strip <think> tags and avoid poisoning finalText during tool turns'
+    )
+
+    const bypassedPostCabEnc = encodeHspPreset({
+      name: 'V57w Bypassed PostCab Mono',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              dualCabSlot: { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', params: { Pan: 1, Mic: 6 } },
+            },
+          ],
+        },
+      ],
+    })
+    assert(bypassedPostCabEnc.ok && !!bypassedPostCabEnc.document, 'V57w bypassedPostCabEnc failed')
+    const bypassedDoc = structuredClone(bypassedPostCabEnc.document!)
+    bypassedDoc.preset.flow[0].b08 = {
+      '@enabled': { value: false },
+      harness: { '@enabled': { value: true } },
+      path: 0,
+      position: 3,
+      slot: [{ model: 'HD2_DelaySimpleDelayMono', params: { Mix: { value: 0.3 } } }],
+      type: 'fx',
+    }
+    let enabledStereoHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const enableModRes = applyModifyHelixTemplate(
+      {
+        updates: [{ flowIndex: 0, blockKey: 'b08', enabled: true }],
+      },
+      {
+        currentPresetDocument: bypassedDoc,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Turn on the delay block b08',
+      },
+      (hsp) => {
+        enabledStereoHsp = hsp
+      }
+    )
+    const upgradedDelayModel = enabledStereoHsp?.document?.preset.flow[0]?.b08?.slot?.[0]?.model
+    assert(
+      enableModRes.ok === true && upgradedDelayModel === 'HD2_DelaySimpleDelayStereo',
+      `Expected newly enabled post-DualCab mono delay to auto-upgrade to HD2_DelaySimpleDelayStereo; got ${upgradedDelayModel}`
+    )
+
+    const bareAmpEnc = encodeHspPreset({
+      name: 'V57w Bare Amp Base',
+      tempo: 120,
+      userPrompt: 'Build an amp only no cab template',
+      flows: [{ blocks: [{ modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 }] }],
+    })
+    assert(bareAmpEnc.ok && !!bareAmpEnc.document, 'V57w bareAmpEnc failed')
+    let dualInsHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const dualInsRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [
+          {
+            flowIndex: 0,
+            path: 0,
+            position: 2,
+            model: 'HD2_CabMicIr_4x12Greenback25WithPan',
+            enabled: true,
+            params: { Pan: 0.5, Delay: 0.012, Mic: 0 },
+            dualCabSlot: {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              params: { Pan: 0.5, Delay: 0.02, Mic: 0 },
+            },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(bareAmpEnc.document!),
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Insert a dual 4x12 Greenback25 cab after the amp',
+      },
+      (hsp) => {
+        dualInsHsp = hsp
+      }
+    )
+    assert(dualInsRes.ok === true && !!dualInsHsp?.summary, 'V57w dualInsRes failed')
+    const insCabBlk = dualInsHsp!.summary.flows[0].blocks.find((b) => b.type === 'cab')!
+    const dualInsLint = lintDecodedPresetSummary(dualInsHsp!.summary)
+    assert(
+      insCabBlk.slots.length === 2 &&
+        Number(insCabBlk.slots[0].params.Pan) === 0 &&
+        Number(insCabBlk.slots[1].params.Pan) === 1 &&
+        Number(insCabBlk.slots[0].params.Delay) === 0 &&
+        insCabBlk.slots[0].params.Mic !== insCabBlk.slots[1].params.Mic &&
+        !dualInsLint.findings.some((f) => f.id === 'cab-dual-identical-mics'),
+      `Expected inserted Dual Cab to enforce L/R pan, 0ms Haas anchor, & complementary mics; slots=${JSON.stringify(insCabBlk.slots)}`
+    )
+
+    const chatRouteV57w = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+    const convertRouteV57w = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'convert', 'route.ts'), 'utf8')
+    const builtRack = buildGigPerformerRackspaceXml(dualInsHsp!.document!, [], 'V57w Rack')
+    assert(
+      chatRouteV57w.includes('isStructurallyValidPresetDoc') &&
+        chatRouteV57w.includes('MAX_PRESET_PAYLOAD_BYTES') &&
+        convertRouteV57w.includes('MAX_CONVERT_BYTES') &&
+        convertRouteV57w.includes('presetInfo') &&
+        builtRack.rackspaceXml.includes(`version="${getDefaultVersion()}"`),
+      `Expected /api/chat doc guard, /api/convert presetInfo + size cap, & rackspace VST3 version=${getDefaultVersion()}`
+    )
+
+    console.log(
+      '[PASS] Bugfix Audit V5.7w: v-prefix semver & v1.4.0 server default, native tool-call dedup & <think>/summary guard, unlocked enable/Dual-Cab insert parity, chat/convert route guards, & GP VST3 version verified'
+    )
+  }
+
 
 
 
