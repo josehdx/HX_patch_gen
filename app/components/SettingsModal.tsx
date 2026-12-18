@@ -72,7 +72,7 @@ export default function SettingsModal({
   const [showKey, setShowKey] = useState(false)
   const [showTavily, setShowTavily] = useState(false)
   const [targetVersion, setTargetVersion] = useState<string>(
-    initialSettings.targetVersion || '1.3.3.1'
+    initialSettings.targetVersion || '1.4.0'
   )
   const [catalogMeta, setCatalogMeta] = useState<{
     availableVersions: string[]

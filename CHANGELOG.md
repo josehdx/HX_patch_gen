@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.63] — 2026-12-18
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/api/decode/route.ts`, `app/components/SettingsModal.tsx`, `lib/api.ts`, `lib/server/ai-tools.ts`, `lib/storage.ts` (+2 more).
+
 ## [1.9.62] — 2026-12-18
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/components/SignalChainCard.tsx`, `lib/preset-markdown.ts`, `lib/server/ai-tools.ts`, `lib/server/cloud-fallback-policy.ts`, `lib/server/hsp-decoder.ts` (+7 more).

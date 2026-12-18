@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { decodeHspString } from '@/lib/server/hsp-decoder'
 import { lintDecodedPresetSummary } from '@/lib/server/sonic-linter'
+import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
+
 
 // [hx-tier2-stage1-decode]
 const MAX_HSP_BYTES = 2 * 1024 * 1024 // 2 MB safety cap
@@ -54,11 +56,14 @@ export async function POST(request: NextRequest) {
     }
 
     const sonicLint = decoded.summary ? lintDecodedPresetSummary(decoded.summary) : undefined
+    // [hx-bugfix-audit-v5-7s]
+    const presetInfo = decoded.document ? buildPresetInfoMetadata(decoded.document) : undefined
 
     return NextResponse.json({
       summary: decoded.summary,
       document: decoded.document,
       ...(sonicLint ? { sonicLint } : {}),
+      ...(presetInfo ? { presetInfo } : {}),
     })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to decode .hsp file'

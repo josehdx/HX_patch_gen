@@ -2726,14 +2726,24 @@ export function applyModifyHelixTemplate(
       res.warnings = [...prevWarnings, ...combinedExtraWarnings]
     }
     // [hx-hardening-v5-7r-s4]
+    // [hx-bugfix-audit-v5-7s]
     const finalDocForInfo =
-      capturedHsp.document ?? (JSON.parse(capturedHsp.hspString.slice(8)) as HspDocument)
+      capturedHsp.document ??
+      (() => {
+        try {
+          const braceIdx = capturedHsp.hspString.indexOf('{')
+          return braceIdx >= 0 ? (JSON.parse(capturedHsp.hspString.slice(braceIdx)) as HspDocument) : undefined
+        } catch {
+          return undefined
+        }
+      })()
     if (finalDocForInfo?.preset?.flow) {
       const { cursor: refreshedCursor } = computePresetFocusCursor(finalDocForInfo.preset.flow)
       finalDocForInfo.preset.cursor = refreshedCursor
       capturedHsp = {
         ...capturedHsp,
         document: finalDocForInfo,
+        hspString: serializeHspDocument(finalDocForInfo),
         presetInfo: buildPresetInfoMetadata(finalDocForInfo, {
           userPrompt: effectiveUserText,
         }),
@@ -13630,9 +13640,16 @@ export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
     if (!res.hsp.presetInfo) {
       const docForInfo =
         res.hsp.document ??
-        (typeof res.hsp.hspString === 'string' && res.hsp.hspString.length > 8
-          ? (JSON.parse(res.hsp.hspString.slice(8)) as HspDocument)
-          : undefined)
+        (() => {
+          if (typeof res.hsp?.hspString !== 'string') return undefined
+          const braceIdx = res.hsp.hspString.indexOf('{')
+          if (braceIdx < 0) return undefined
+          try {
+            return JSON.parse(res.hsp.hspString.slice(braceIdx)) as HspDocument
+          } catch {
+            return undefined
+          }
+        })()
       if (docForInfo) {
         res.hsp.presetInfo = buildPresetInfoMetadata(docForInfo, {
           userPrompt: latestUserText,

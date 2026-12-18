@@ -3,6 +3,8 @@ import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult
 // [hx-gp-osc-storage-v5]
 // [hx-gp-osc-storage-v5-1]
 import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_SETTINGS, type GpOscBinding, type GpOscSettings } from './gp-osc-types'
+import { type HspDocument } from './server/helix-schema'
+
 
 const LIBRARY_KEY = 'hx_stadium_library'
 const CONV_KEY = 'hx_stadium_conversations'
@@ -63,6 +65,22 @@ function stripDocumentFromHsp(hsp: HspPresetResult): HspPresetResult {
   return rest
 }
 
+// [hx-bugfix-audit-v5-7s]
+export function rehydrateHspDocument(hsp: HspPresetResult): HspPresetResult {
+  if (!hsp || hsp.document || typeof hsp.hspString !== 'string') return hsp
+  const braceIdx = hsp.hspString.indexOf('{')
+  if (braceIdx < 0) return hsp
+  try {
+    const parsedDoc = JSON.parse(hsp.hspString.slice(braceIdx)) as HspDocument
+    if (parsedDoc && typeof parsedDoc === 'object' && Array.isArray(parsedDoc.preset?.flow)) {
+      return { ...hsp, document: parsedDoc }
+    }
+  } catch {
+    /* ignore malformed hspString */
+  }
+  return hsp
+}
+
 export const DEFAULT_AI_SETTINGS: AiSettings = {
   provider: 'gemini',
   model: 'gemini-4-hydrogen',
@@ -71,7 +89,8 @@ export const DEFAULT_AI_SETTINGS: AiSettings = {
   localBaseUrl: 'http://127.0.0.1:1234/v1',
   webSearchMode: 'auto',
   searxngUrl: 'http://127.0.0.1:8080',
-  targetVersion: '1.3.3.1',
+  // [hx-bugfix-audit-v5-7s]
+  targetVersion: '1.4.0',
 }
 
 export function getAiSettings(): AiSettings {
@@ -200,7 +219,10 @@ export function loadLibrary(): LibraryPresetItem[] {
     const raw = localStorage.getItem(LIBRARY_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    return (parsed as LibraryPresetItem[]).map((item) =>
+      item?.hsp ? { ...item, hsp: rehydrateHspDocument(item.hsp) } : item
+    )
   } catch {
     return []
   }
@@ -248,7 +270,10 @@ export function loadConversations(): Conversation[] {
     const raw = localStorage.getItem(CONV_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
+    if (!Array.isArray(parsed)) return []
+    return (parsed as Conversation[]).map((conv) =>
+      conv?.lastHsp ? { ...conv, lastHsp: rehydrateHspDocument(conv.lastHsp) } : conv
+    )
   } catch {
     return []
   }

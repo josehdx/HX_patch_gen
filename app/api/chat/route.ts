@@ -188,7 +188,7 @@ export async function POST(request: NextRequest) {
   const {
     messages,
     currentPresetSummary: rawCurrentPresetSummary,
-    currentPresetDocument,
+    currentPresetDocument: rawCurrentPresetDocument,
     lockStructure,
     targetVersion: rawTargetVersion,
     aiConfig: rawAiConfig,
@@ -205,6 +205,18 @@ export async function POST(request: NextRequest) {
     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
   }
+  // [hx-bugfix-audit-v5-7s]
+  const currentPresetDocument =
+    rawCurrentPresetDocument ??
+    (typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
+      ? (() => {
+          try {
+            return JSON.parse(body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{')))
+          } catch {
+            return undefined
+          }
+        })()
+      : undefined)
   const currentPresetSummary =
     rawCurrentPresetSummary ??
     (currentPresetDocument &&

@@ -9,6 +9,8 @@ import type {
   GpRackspaceExportMeta,
   GpRackspaceExportRequest,
 } from './gp-osc-types'
+import { type HspPresetInfoMetadata } from './types'
+
 
 // [hx-tier2-stage1-api]
 export interface ChatFallbackEvent {
@@ -51,7 +53,7 @@ export async function sendChat(
       ...(currentPresetSummary ? { currentPresetSummary } : {}),
       ...(currentPresetDocument ? { currentPresetDocument } : {}),
       ...(typeof lockStructure === 'boolean' ? { lockStructure } : {}),
-      targetVersion: aiSettings.targetVersion ?? '1.3.3.1',
+      targetVersion: aiSettings.targetVersion ?? '1.4.0',
       aiConfig: {
         provider: aiSettings.provider,
         model: aiSettings.model,
@@ -95,6 +97,8 @@ export async function decodeHspFile(
   hspString: string
   filename: string
   sonicLint?: SonicLintReport
+  // [hx-bugfix-audit-v5-7s]
+  presetInfo?: HspPresetInfoMetadata
 }> {
   const formData = new FormData()
   formData.append('file', file)
@@ -121,6 +125,7 @@ export async function decodeHspFile(
     hspString,
     filename: file.name.endsWith('.hsp') ? file.name : `${file.name}.hsp`,
     ...(data.sonicLint ? { sonicLint: data.sonicLint as SonicLintReport } : {}),
+    ...(data.presetInfo ? { presetInfo: data.presetInfo as HspPresetInfoMetadata } : {}),
   }
 }
 

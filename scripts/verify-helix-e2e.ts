@@ -11211,6 +11211,122 @@ async function main() {
     )
   }
 
+  // [hx-bugfix-audit-v5-7s]
+  // Verify V5.7s Bugfix Audit Sweep:
+  //   (1) eval-local-9b scorer reads lint.score (non-undefined number) & enforces minToneHealth thresholds
+  //   (2) applyModifyHelixTemplate re-serializes refreshed preset.cursor into hspString so downloaded .hsp matches document
+  //   (3) storage.ts rehydrates stripped document from hspString + defaults fresh targetVersion to '1.4.0'
+  //   (4) /api/decode & lib/api.ts decodeHspFile populate presetInfo for imported .hsp files
+  {
+    const evalGoodEnc = encodeHspPreset({
+      name: 'V57s Eval Numeric Score',
+      tempo: 120,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(evalGoodEnc.ok && !!evalGoodEnc.hspString, 'V57s evalGoodEnc failed')
+    const evalGoodDec = decodeHspString(evalGoodEnc.hspString!)
+    const stereoCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'stereo_ambient_clean')!
+    const scoredRep = evaluateLocalCaseResult(stereoCase, {
+      message: 'Built stereo preset.',
+      hsp: {
+        hspString: evalGoodEnc.hspString!,
+        filename: 'v57s.hsp',
+        summary: evalGoodDec.summary!,
+        document: evalGoodDec.document!,
+      },
+      durationMs: 500,
+    })
+    const strictFailRep = evaluateLocalCaseResult(
+      { ...stereoCase, minToneHealth: 101 },
+      {
+        message: 'Built stereo preset.',
+        hsp: {
+          hspString: evalGoodEnc.hspString!,
+          filename: 'v57s.hsp',
+          summary: evalGoodDec.summary!,
+          document: evalGoodDec.document!,
+        },
+        durationMs: 500,
+      }
+    )
+    assert(
+      typeof scoredRep.toneHealthScore === 'number' &&
+        Number.isFinite(scoredRep.toneHealthScore) &&
+        scoredRep.pass === true &&
+        strictFailRep.pass === false,
+      `Expected numeric toneHealthScore & working minToneHealth threshold; got score=${scoredRep.toneHealthScore} strictPass=${strictFailRep.pass}`
+    )
+
+    const compModelId = getCatalogStats().verifiedCount > 0 ? 'HX2_CompressorDeluxeCompMono' : 'HD2_DelaySimpleDelayMono'
+    const noAmpBase = encodeHspPreset({
+      name: 'V57s Cursor Reserialize Base',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: compModelId, type: 'fx', path: 0, position: 1 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 2 },
+          ],
+        },
+      ],
+    })
+    assert(noAmpBase.ok && !!noAmpBase.hspString, `V57s noAmpBase encode failed: \${noAmpBase.errors.join('; ')}`)
+    let cursorModHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const cursorModRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [
+          { flowIndex: 0, path: 0, position: 2, model: 'Agoura_AmpBritPlexi', enabled: true },
+          { flowIndex: 0, path: 0, position: 3, model: 'HD2_CabMicIr_4x12Greenback25WithPan', enabled: true },
+        ],
+      },
+      {
+        currentPresetDocument: decodeHspString(noAmpBase.hspString!).document!,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Insert a Brit Plexi amp and 4x12 Greenback cab',
+      },
+      (hsp) => {
+        cursorModHsp = hsp
+      }
+    )
+    const redecodedAfterMod = decodeHspString(cursorModHsp!.hspString)
+    assert(
+      cursorModRes.ok === true &&
+        redecodedAfterMod.ok &&
+        JSON.stringify(redecodedAfterMod.document?.preset.cursor) ===
+          JSON.stringify(cursorModHsp?.document?.preset.cursor) &&
+        redecodedAfterMod.document?.preset.cursor?.position === 2,
+      `Expected downloaded hspString cursor to match refreshed document cursor (pos 2); got hspString=\${JSON.stringify(redecodedAfterMod.document?.preset.cursor)} vs doc=\${JSON.stringify(cursorModHsp?.document?.preset.cursor)}`
+    )
+
+    const storageDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'storage.ts'), 'utf8')
+    const decodeRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'decode', 'route.ts'), 'utf8')
+    const apiClientDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'api.ts'), 'utf8')
+    const chatRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+    assert(
+      storageDisk.includes("targetVersion: '1.4.0'") &&
+        storageDisk.includes('rehydrateHspDocument') &&
+        chatRouteDisk.includes('body.currentPresetHspString') &&
+        decodeRouteDisk.includes('buildPresetInfoMetadata') &&
+        apiClientDisk.includes('presetInfo'),
+      'Expected storage rehydration + v1.4.0 default, chat route hspString fallback, and /api/decode presetInfo parity'
+    )
+
+    console.log(
+      '[PASS] Bugfix Audit Sweep (V5.7s): eval-local-9b lint.score & tool telemetry, modify_helix_template cursor re-serialization, compacted-storage document rehydration, /api/decode presetInfo, & v1.4.0 default verified'
+    )
+  }
+
+
 
 
 

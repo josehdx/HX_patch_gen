@@ -12,6 +12,8 @@ import { decodeHspString } from '../lib/server/hsp-decoder'
 import { encodeHspPreset } from '../lib/server/hsp-encoder'
 import type { HspDocument } from '../lib/server/helix-schema'
 import { lintDecodedPresetSummary } from '../lib/server/sonic-linter'
+import { type WebSearchMode } from '../lib/types'
+
 
 export interface LocalEvalMessage {
   role: 'user' | 'assistant'
@@ -352,9 +354,9 @@ export function evaluateLocalCaseResult(
 
   let pass = true
   const minHealth = testCase.minToneHealth ?? 80
-  if (lint.overallScore < minHealth) {
+  if (lint.score < minHealth) {
     pass = false
-    notes.push(`Tone Health ${lint.overallScore}/${lint.grade} < required ${minHealth}`)
+    notes.push(`Tone Health ${lint.score}/${lint.grade} < required ${minHealth}`)
   }
   if (testCase.requireStereoIntegrity && stereoCollapseIds.length > 0) {
     pass = false
@@ -392,7 +394,7 @@ export function evaluateLocalCaseResult(
   }
 
   if (notes.length === 0) {
-    notes.push(`Clean (${lint.overallScore}/100 ${lint.grade}, ${activeBlocks.length} blocks)`)
+    notes.push(`Clean (${lint.score}/100 ${lint.grade}, ${activeBlocks.length} blocks)`)
   }
 
   return {
@@ -403,7 +405,7 @@ export function evaluateLocalCaseResult(
     toolCallCount: outcome.toolCallCount ?? 0,
     generatedPreset: true,
     expectPreset: true,
-    toneHealthScore: lint.overallScore,
+    toneHealthScore: lint.score,
     toneHealthGrade: lint.grade,
     stereoCollapseIds,
     orderingDefectIds,
@@ -536,7 +538,14 @@ async function runSelfTest(): Promise<void> {
     durationMs: 900,
     toolCallCount: 1,
   })
-  if (!dualDoc.preset.flow.length || !presetReport.pass || !lookupReport.pass) {
+  // [hx-bugfix-audit-v5-7s]
+  if (
+    !dualDoc.preset.flow.length ||
+    !presetReport.pass ||
+    typeof presetReport.toneHealthScore !== 'number' ||
+    !Number.isFinite(presetReport.toneHealthScore) ||
+    !lookupReport.pass
+  ) {
     throw new Error(
       `Self-test failed: presetPass=${presetReport.pass} (${presetReport.notes.join('; ')}), lookupPass=${lookupReport.pass} (${lookupReport.notes.join('; ')})`
     )
@@ -578,10 +587,12 @@ async function runLiveEval(): Promise<void> {
   ).trim()
   const targetVersion = String(cli.get('version') || '1.4.0').trim()
   const webModeRaw = String(cli.get('web') || 'auto').trim().toLowerCase()
-  const webMode = (webModeRaw === 'on' || webModeRaw === 'off' ? webModeRaw : 'auto') as
-    | 'auto'
-    | 'on'
-    | 'off'
+  const webMode: WebSearchMode =
+    webModeRaw === 'off'
+      ? 'off'
+      : webModeRaw === 'tavily' || webModeRaw === 'duckduckgo' || webModeRaw === 'searxng'
+        ? webModeRaw
+        : 'auto'
 
   const model =
     typeof cli.get('model') === 'string' && String(cli.get('model')).trim()
@@ -626,25 +637,30 @@ async function runLiveEval(): Promise<void> {
     const messages = testCase.messages.map((m) => ({ ...m }))
     const t0 = Date.now()
     process.stdout.write(`[${idx + 1}/${selectedCases.length}] ${testCase.id} ... `)
+    let toolCallCount = 0
     try {
       const res = await runChat({
-      provider: 'local',
-      model,
-      apiKey: process.env.LOCAL_LLM_API_KEY || 'lm-studio',
-      localBaseUrl: baseUrl,
-      messages,
-      systemInstruction: SYSTEM_PROMPT_FULL,
-      targetVersion,
-      lockStructure: Boolean(testCase.lockStructure),
-      ...(baseDoc ? { currentPresetDocument: baseDoc } : {}),
-      webSearchMode: webMode,
+        provider: 'local',
+        model,
+        apiKey: process.env.LOCAL_LLM_API_KEY || 'lm-studio',
+        tavilyApiKey: (process.env.TAVILY_API_KEY || '').trim() || undefined,
+        localBaseUrl: baseUrl,
+        messages,
+        systemInstruction: SYSTEM_PROMPT_FULL,
+        targetVersion,
+        lockStructure: Boolean(testCase.lockStructure),
+        ...(baseDoc ? { currentPresetDocument: baseDoc } : {}),
+        webSearchMode: webMode,
+        onToolExecuted: () => {
+          toolCallCount += 1
+        },
       })
       const durationMs = Date.now() - t0
       const rep = evaluateLocalCaseResult(testCase, {
         message: res.message ?? '',
         hsp: res.hsp,
         durationMs,
-        toolCallCount: 0,
+        toolCallCount,
       })
       reports.push(rep)
       const healthStr = rep.toneHealthScore !== null ? `${rep.toneHealthScore}/100 ${rep.toneHealthGrade}` : 'Q&A'
