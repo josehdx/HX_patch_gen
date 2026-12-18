@@ -111,6 +111,7 @@ import {
   enforceStereoIntegrityOnPresetDocument,
   compressRigSearchForLocalModel,
   extractRigEraSongFocus,
+  validateToneLookupResponseModelIds,
 } from '../lib/server/ai-tools'
 import { extractRigEraSongFocus, refineRigSearchQueryForEraAndSong } from '../lib/server/ai-tools'
 import { buildArtistRigSeedPromptDirective, loadArtistRigSeeds, matchArtistRigSeed } from '../lib/server/ai-tools'
@@ -141,6 +142,15 @@ import {
   evaluateLocalCaseResult,
   formatEvalMarkdownReport,
 } from './eval-local-9b'
+// [hx-decompose-v5-7r-s2]
+import { selectRelevantPlaybookGuidance as directSelectRelevantPlaybookGuidance } from '../lib/server/playbook-engine'
+import {
+  normalizeCloudModelForProvider as directNormalizeCloudModelForProvider,
+  getCloudModelFallbackChain as directGetCloudModelFallbackChain,
+  classifyCloudFallbackError as directClassifyCloudFallbackError,
+} from '../lib/server/cloud-fallback-policy'
+import { buildPairedPresetMarkdownDoc } from '../lib/preset-markdown'
+
 
 function assert(condition: boolean, message: string): void {
   if (!condition) {
@@ -10863,6 +10873,347 @@ async function main() {
       `[PASS] Live Local 9B Eval Harness (V5.7q-s3): ${LOCAL_9B_EVAL_CASES.length}-case suite, offline scorer, Tone-Lookup gate, & Markdown report generator verified`
     )
   }
+
+  // [hx-hardening-v5-7r-s1]
+  // Verify V5.7r Stage 1:
+  //   (1) Tone-Lookup Q&A Hallucinated Model-ID Validator
+  //   (2) Unlocked modify_helix_template Signature FX Ordering Parity (S1-S4) + override tolerance
+  //   (3) package.json npm run check includes eval:local9b:self
+  {
+    const validLookup = validateToneLookupResponseModelIds(
+      'Use `Agoura_AmpWhoWatt103` into `HD2_DelaySimpleDelayStereo`.',
+      '1.4.0'
+    )
+    assert(
+      !validLookup.modified &&
+        validLookup.correctedIds.length === 0 &&
+        validLookup.unverifiedIds.length === 0 &&
+        validLookup.versionGatedIds.length === 0,
+      `Expected valid lookup IDs untouched; got ${JSON.stringify(validLookup)}`
+    )
+
+    const driftLookup = validateToneLookupResponseModelIds(
+      'For the solo pitch sweep use `L6SPB_PolyWhamMono`, or try the unmodeled `HD2_DistShredMasterFakeMono`.',
+      '1.4.0'
+    )
+    assert(
+      driftLookup.modified &&
+        driftLookup.text.includes('`L6SPB_PolyWham`') &&
+        !driftLookup.text.includes('L6SPB_PolyWhamMono') &&
+        driftLookup.correctedIds.some((c) => c.raw === 'L6SPB_PolyWhamMono' && c.resolved === 'L6SPB_PolyWham') &&
+        driftLookup.unverifiedIds.includes('HD2_DistShredMasterFakeMono') &&
+        driftLookup.text.includes('Catalog Verification Note:'),
+      `Expected suffix auto-correction + unverified footnote; got ${JSON.stringify(driftLookup)}`
+    )
+
+    const gatedLookup = validateToneLookupResponseModelIds(
+      'Try `Agoura_AmpBritSL100` for high-gain Plexi crunch.',
+      '1.3.3.1'
+    )
+    assert(
+      gatedLookup.modified &&
+        gatedLookup.versionGatedIds.includes('Agoura_AmpBritSL100') &&
+        gatedLookup.text.includes('Firmware Compatibility Note:'),
+      `Expected firmware version-gate note on 1.3.3.1; got ${JSON.stringify(gatedLookup)}`
+    )
+
+    const modOrderBase = encodeHspPreset({
+      name: 'V57r-s1 Modify Order Base',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(modOrderBase.ok && !!modOrderBase.hspString, 'V57r-s1 base preset encode failed')
+    const baseDoc = decodeHspString(modOrderBase.hspString!).document!
+
+    let modGateHsp: { summary?: ReturnType<typeof decodeHspString>['summary'] } | undefined
+    const modGateRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [
+          { flowIndex: 0, path: 0, position: 4, model: 'HD2_GateHardGateMono', enabled: true },
+          { flowIndex: 0, path: 0, position: 5, model: 'HD2_FlangerCourtesanFlangeStereo', enabled: true },
+        ],
+      },
+      {
+        currentPresetDocument: baseDoc,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Add a noise gate and EVH Brown Sound phaser to this Plexi preset',
+      },
+      (hsp) => {
+        modGateHsp = hsp
+      }
+    )
+    const modOrderIds = [...(modGateHsp?.summary?.flows[0].blocks ?? [])]
+      .filter((b) => b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+      .map((b) => b.slots[0]?.modelId ?? '')
+    const expectedMonoPhaser =
+      resolveChannelSiblingModel('HD2_FlangerCourtesanFlangeStereo', 'mono', '1.4.0')?.model ?? 'HD2_FlangerCourtesanFlangeStereo'
+    const pIdx = modOrderIds.indexOf(expectedMonoPhaser)
+    const aIdx = modOrderIds.indexOf('Agoura_AmpBritPlexi')
+    const gIdx = modOrderIds.findIndex((id) => /gate/i.test(id))
+    const dIdx = modOrderIds.findIndex((id) => id.includes('SimpleDelay'))
+    assert(
+      modGateRes.ok === true &&
+        pIdx >= 0 &&
+        pIdx < aIdx &&
+        gIdx >= 0 &&
+        gIdx < dIdx,
+      `Expected modify_helix_template to relocate EVH phaser pre-amp (*Mono) and Gate ahead of Delay; got ${JSON.stringify(modOrderIds)}`
+    )
+
+    let modOverrideHsp: { summary?: ReturnType<typeof decodeHspString>['summary'] } | undefined
+    const modOvRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [{ flowIndex: 0, path: 0, position: 4, model: 'HD2_GateHardGateMono', enabled: true }],
+      },
+      {
+        currentPresetDocument: baseDoc,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Add a gated reverb effect with gate after delay',
+      },
+      (hsp) => {
+        modOverrideHsp = hsp
+      }
+    )
+    const ovOrderIds = [...(modOverrideHsp?.summary?.flows[0].blocks ?? [])]
+      .filter((b) => b.type !== 'input' && b.type !== 'output')
+      .sort((a, b) => a.position - b.position)
+      .map((b) => b.slots[0]?.modelId ?? '')
+    assert(
+      modOvRes.ok === true &&
+        ovOrderIds.findIndex((id) => id.includes('SimpleDelay')) < ovOrderIds.findIndex((id) => /gate/i.test(id)),
+      `Expected explicit override to preserve Delay->Gate in modify_helix_template; got ${JSON.stringify(ovOrderIds)}`
+    )
+
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as {
+      scripts?: Record<string, string>
+    }
+    assert(
+      typeof pkgJson.scripts?.check === 'string' && pkgJson.scripts.check.includes('eval:local9b:self'),
+      'Expected package.json scripts.check to run eval:local9b:self'
+    )
+
+    console.log(
+      '[PASS] Hardening V5.7r Stage 1: Tone-Lookup model-ID validator, unlocked modify_helix_template S1-S4 ordering parity, & CI eval:local9b:self check verified'
+    )
+  }
+
+  // [hx-decompose-v5-7r-s2]
+  // Verify extracted pure modules (lib/server/playbook-engine.ts & lib/server/cloud-fallback-policy.ts) match ai-tools.ts re-exports identically
+  {
+    assert(
+      directSelectRelevantPlaybookGuidance === selectRelevantPlaybookGuidance &&
+        directNormalizeCloudModelForProvider === normalizeCloudModelForProvider &&
+        directGetCloudModelFallbackChain === getCloudModelFallbackChain &&
+        directClassifyCloudFallbackError === classifyCloudFallbackError,
+      'Expected direct module exports from playbook-engine.ts and cloud-fallback-policy.ts to be referentially identical to ai-tools.ts re-exports'
+    )
+    const directChain = directGetCloudModelFallbackChain('gemini', 'gemini-2.5-flash')
+    assert(
+      Array.isArray(directChain) && directChain.length > 0 && !directChain.some((m) => /gemini-2\.5/i.test(m)),
+      `Expected direct cloud-fallback-policy module to purge retired Gemini 2.5 models; got ${JSON.stringify(directChain)}`
+    )
+    console.log(
+      '[PASS] ai-tools.ts Decomposition V5.7r Stage 2: playbook-engine.ts & cloud-fallback-policy.ts extracted with 100% re-export parity'
+    )
+  }
+
+  // [hx-hardening-v5-7r-s3]
+  // Verify V5.7r Stage 3:
+  //   (1) Parallel Path B kill-dry normalization for modulation & pitch
+  //   (2) Cross-Flow (Flow 0 -> Flow 1) Noise Gate / Whammy ordering relocation
+  //   (3) sonic-linter parallel-wet-dry-bleed on Path B modulation + DAW headroom advisories
+  {
+    const pathBModEnc = encodeHspPreset({
+      name: 'V57r-s3 PathB Mod KillDry',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 2 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 1, position: 2, params: { Mix: 0.45 } },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4, params: { 'A Level': 0, 'B Level': 0, Level: 0 } },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 5 },
+          ],
+        },
+      ],
+    })
+    assert(pathBModEnc.ok && !!pathBModEnc.hspString, 'V57r-s3 pathBModEnc failed')
+    const pbSummary = decodeHspString(pathBModEnc.hspString!).summary!
+    const pbChorus = pbSummary.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.modelId.includes('Chorus'))
+    assert(
+      pbChorus !== undefined &&
+        Number(pbChorus.slots[0]?.params?.Mix) >= 0.99 &&
+        typeof pbSummary.outputLevel === 'number',
+      `Expected parallel Path B chorus Mix normalized to 1.0 and outputLevel decoded; got Mix=${JSON.stringify(pbChorus?.slots[0]?.params?.Mix)} outputLevel=${pbSummary.outputLevel}`
+    )
+
+    const badPbSummary = structuredClone(pbSummary)
+    const badChorus = badPbSummary.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.modelId.includes('Chorus'))!
+    badChorus.slots[0].params.Mix = 0.4
+    const lintPb = lintDecodedPresetSummary(badPbSummary)
+    assert(
+      lintPb.findings.some((f) => f.id === 'parallel-wet-dry-bleed'),
+      `Expected sonic-linter parallel-wet-dry-bleed for Path B chorus Mix=0.4; got ${JSON.stringify(lintPb.findings.map((f) => f.id))}`
+    )
+
+    const cfOrderEnc = encodeHspPreset({
+      name: 'V57r-s3 CrossFlow Gate Order',
+      tempo: 120,
+      flows: [
+        {
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [
+            { modelId: 'HD2_GateHardGateMono', type: 'fx', path: 0, position: 1, enabled: true },
+          ],
+        },
+      ],
+    })
+    assert(cfOrderEnc.ok && !!cfOrderEnc.hspString, 'V57r-s3 cfOrderEnc failed')
+    const cfSum = decodeHspString(cfOrderEnc.hspString!).summary!
+    const f0Gate = cfSum.flows[0].blocks.find((b) => b.slots[0]?.modelId.includes('Gate'))
+    const f0Delay = cfSum.flows[0].blocks.find((b) => b.slots[0]?.modelId.includes('SimpleDelay'))
+    const f1Gate = cfSum.flows[1]?.blocks.find((b) => b.slots[0]?.modelId.includes('Gate'))
+    assert(
+      f0Gate !== undefined && f0Delay !== undefined && f0Gate.position < f0Delay.position && f1Gate === undefined,
+      `Expected Flow 1 Gate relocated to Flow 0 ahead of Delay; f0Gate=${f0Gate?.position} f0Delay=${f0Delay?.position} f1Gate=${f1Gate?.position}`
+    )
+
+    const hotParallelEnc = encodeHspPreset({
+      name: 'V57r-s3 Hot DualAmp Sum',
+      tempo: 120,
+      outputLevel: 3,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 2 },
+            { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 1, position: 2 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4, params: { 'A Level': 2, 'B Level': 2, Level: 0 } },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 5 },
+          ],
+        },
+      ],
+    })
+    assert(hotParallelEnc.ok && !!hotParallelEnc.hspString, 'V57r-s3 hotParallelEnc failed')
+    const hotSumSummary = decodeHspString(hotParallelEnc.hspString!).summary!
+    const lintHeadroom = lintDecodedPresetSummary(hotSumSummary)
+    assert(
+      lintHeadroom.findings.some((f) => f.id === 'daw-parallel-sum-hot') &&
+        lintHeadroom.findings.some((f) => f.id === 'daw-output-headroom-hot'),
+      `Expected daw-parallel-sum-hot & daw-output-headroom-hot advisories; got ${JSON.stringify(lintHeadroom.findings.map((f) => f.id))}`
+    )
+
+    console.log(
+      '[PASS] Hardening V5.7r Stage 3: Parallel Path B modulation/pitch kill-dry, Cross-Flow ordering, & DAW headroom linting verified'
+    )
+  }
+
+  // [hx-hardening-v5-7r-s4]
+  // Verify V5.7r Stage 4:
+  //   (1) presetInfo attached on HspResult across fresh generation, modify_helix_template edits, & runChat post-processing
+  //   (2) buildPairedPresetMarkdownDoc emits DAW Insert, Tuning, Recommended Guitar, Hero Focus Block, Tone Health, & Signal Chain table
+  //   (3) SignalChainCard UI renders presetInfo badge pills and .md setup sheet export button
+  {
+    let modInfoHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const baseForInfo = encodeHspPreset({
+      name: 'V57r-s4 PresetInfo Base',
+      tempo: 116,
+      stereoIntent: 'stereo',
+      userPrompt: 'Build a David Gilmour Strat stereo delay lead in Eb Standard',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(baseForInfo.ok && !!baseForInfo.hspString && !!baseForInfo.presetInfo, 'Expected encodeHspPreset to return presetInfo')
+
+    const baseDocForInfo = decodeHspString(baseForInfo.hspString!).document!
+    const modInfoRes = applyModifyHelixTemplate(
+      {
+        tempo: 124,
+        insertBlocks: [{ flowIndex: 0, path: 0, position: 4, model: 'L6SPB_PolyWham', enabled: true }],
+      },
+      {
+        currentPresetDocument: baseDocForInfo,
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Adapt to Drop D with active PolyWham at 124 BPM',
+      },
+      (hsp) => {
+        modInfoHsp = hsp
+      }
+    )
+    assert(
+      modInfoRes.ok === true &&
+        !!modInfoHsp?.presetInfo &&
+        modInfoHsp.presetInfo.tempo === 124 &&
+        /drop\s+d/i.test(modInfoHsp.presetInfo.tuning) &&
+        modInfoHsp.presetInfo.dawInsert === 'Mono -> Stereo (recommended)' &&
+        modInfoHsp.presetInfo.performanceControls.some((c) => c.includes('L6SPB_PolyWham')),
+      `Expected applyModifyHelixTemplate to refresh presetInfo on HspResult; got ${JSON.stringify(modInfoHsp?.presetInfo)}`
+    )
+
+    const lintForMd = lintDecodedPresetSummary(modInfoHsp!.summary, {
+      userPrompt: 'Adapt to Drop D with active PolyWham at 124 BPM',
+    })
+    const pairedMd = buildPairedPresetMarkdownDoc({
+      filename: 'V57r_s4_PresetInfo_Base.hsp',
+      hspString: modInfoHsp!.hspString,
+      summary: modInfoHsp!.summary,
+      document: modInfoHsp!.document,
+      sonicLint: lintForMd as unknown as NonNullable<Parameters<typeof buildPairedPresetMarkdownDoc>[0]['sonicLint']>,
+      presetInfo: modInfoHsp!.presetInfo,
+    })
+    assert(
+      pairedMd.includes('**Target Tuning:** Drop D') &&
+        pairedMd.includes('**DAW Track Insert:** Mono -> Stereo (recommended)') &&
+        pairedMd.includes('**Tone Health:**') &&
+        pairedMd.includes('## Performance & Expression Controls') &&
+        pairedMd.includes('L6SPB_PolyWham') &&
+        pairedMd.includes('## Signal Chain'),
+      `Expected buildPairedPresetMarkdownDoc to render full setup metadata + Tone Health; got:\n${pairedMd}`
+    )
+
+    const cardDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'), 'utf8')
+    assert(
+      cardDisk.includes('preset.presetInfo') &&
+        cardDisk.includes('buildPairedPresetMarkdownDoc'),
+      'Expected SignalChainCard.tsx to render preset.presetInfo badges and paired .md export'
+    )
+
+    console.log(
+      '[PASS] Hardening V5.7r Stage 4 (Final): presetInfo wired into HspResult, modify_helix_template, chat route, SignalChainCard UI badges, & paired .md exporter verified'
+    )
+  }
+
+
+
+
 
 
 

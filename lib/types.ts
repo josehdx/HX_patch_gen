@@ -48,9 +48,31 @@ export interface DecodedPresetSummary {
   deviceId: number
   tempo: number
   activeSnapshot: number
+  outputLevel?: number
   snapshots: Array<{ index: number; name: string; valid: boolean }>
   flows: DecodedFlowSummary[]
   topology?: PresetTopologySummary
+}
+
+
+// [hx-hardening-v5-7r-s4]
+export interface HspPresetFocusBlock {
+  flow: number
+  path: 0 | 1
+  position: number
+  blockKey: string
+  modelId: string
+}
+
+export interface HspPresetInfoMetadata {
+  presetName: string
+  tempo: number
+  tuning: string
+  recommendedGuitar: string
+  stereoMode: 'True Stereo' | 'Wet/Dry/Wet (3-Bus Stereo)' | 'Mono'
+  dawInsert: 'Mono -> Stereo (recommended)' | 'Mono -> Mono'
+  focusBlock: HspPresetFocusBlock | null
+  performanceControls: string[]
 }
 
 export interface HspPresetResult {
@@ -59,6 +81,7 @@ export interface HspPresetResult {
   summary: DecodedPresetSummary
   document?: HspDocument
   sonicLint?: SonicLintReport
+  presetInfo?: HspPresetInfoMetadata
 }
 
 export interface ChatMessage extends Message {

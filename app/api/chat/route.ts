@@ -32,6 +32,8 @@ import {
   type RecordedToolCall,
 } from '@/lib/server/debug-logger'
 import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
+import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
+
 
 export const maxDuration = 300
 
@@ -558,6 +560,12 @@ export async function POST(request: NextRequest) {
       result.hsp.sonicLint = lintDecodedPresetSummary(result.hsp.summary, {
         userPrompt: rawUserPrompt,
       })
+      // [hx-hardening-v5-7r-s4]
+      if (!result.hsp.presetInfo && result.hsp.document) {
+        result.hsp.presetInfo = buildPresetInfoMetadata(result.hsp.document, {
+          userPrompt: rawUserPrompt,
+        })
+      }
     }
 
     writeChatDebugLog({

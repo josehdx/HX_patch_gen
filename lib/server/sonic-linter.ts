@@ -1001,17 +1001,21 @@ export function lintDecodedPresetSummary(
       }
     }
 
-    // 6. Parallel Path B Wet Mix=1.0 Check
+    // [hx-hardening-v5-7r-s3]
+    // 6. Parallel Path B Wet Mix=1.0 Check (Delay, Reverb, Modulation, & Pitch)
     const hasPathB = procBlocks.some((b) => b.path === 1 && b.enabled)
     if (hasPathB && !isWdwFamily) {
-      const pathBTimeFx = procBlocks.filter(
+      const pathBWetFx = procBlocks.filter(
         (b) =>
           b.path === 1 &&
           b.enabled &&
-          (b.slots[0]?.category === 'delay' || b.slots[0]?.category === 'reverb') &&
+          (b.slots[0]?.category === 'delay' ||
+            b.slots[0]?.category === 'reverb' ||
+            b.slots[0]?.category === 'modulation' ||
+            b.slots[0]?.category === 'pitch') &&
           b.slots[0]?.modelId !== 'VIC_DelayPolySustain'
       )
-      for (const wb of pathBTimeFx) {
+      for (const wb of pathBWetFx) {
         const mixVal = toNormKnob(wb.slots[0]?.params?.Mix)
         if (mixVal !== undefined && mixVal < 0.99) {
           addFinding(
@@ -1023,6 +1027,45 @@ export function lintDecodedPresetSummary(
             `${fIdx}:${wb.blockKey}`
           )
         }
+      }
+    }
+
+    // 6.2. DAW Headroom & Parallel-Sum Gain Staging Advisory
+    {
+      const activeJoins = procBlocks.filter((b) => b.type === 'join' && b.enabled)
+      for (const jBlk of activeJoins) {
+        const jp = jBlk.slots[0]?.params ?? {}
+        const aLvl = toNum(jp['A Level']) ?? 0
+        const bLvl = toNum(jp['B Level']) ?? 0
+        const mLvl = toNum(jp.Level) ?? 0
+        if (aLvl > 0.5 && bLvl > 0.5 && mLvl >= -0.5) {
+          addFinding(
+            'daw-parallel-sum-hot',
+            'warn',
+            'gain_headroom',
+            4,
+            `Parallel Join "${jBlk.blockKey}" sums A Level=${aLvl} dB and B Level=${bLvl} dB at unity master; consider -3 dB branch trim for DAW headroom.`,
+            `${fIdx}:${jBlk.blockKey}`
+          )
+        }
+      }
+      const outLvl = toNum(summary.outputLevel)
+      const hasHotParallelAmpSum =
+        activeJoins.length > 0 &&
+        procBlocks.some((b) => b.path === 1 && b.enabled && (b.type === 'amp' || b.type === 'cab')) &&
+        activeJoins.some((j) => {
+          const jp = j.slots[0]?.params ?? {}
+          return (toNum(jp['A Level']) ?? 0) >= 0 && (toNum(jp['B Level']) ?? 0) >= 0 && (toNum(jp.Level) ?? 0) >= 0
+        })
+      if (!allowPositiveGain && outLvl !== undefined && outLvl > 0.5 && (hasHotParallelAmpSum || activeModernHgAmps.length > 0)) {
+        addFinding(
+          'daw-output-headroom-hot',
+          'warn',
+          'gain_headroom',
+          3,
+          `Preset outputlevel is +${outLvl.toFixed(1)} dB on a ${activeModernHgAmps.length > 0 ? 'high-gain' : 'dual-amp parallel-sum'} chain; unity or mild attenuation (0 to -6 dB) protects DAW bus headroom.`,
+          `${fIdx}:output`
+        )
       }
     }
 

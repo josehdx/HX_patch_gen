@@ -1270,6 +1270,38 @@ export function encodeHspPreset(
   if (flowsSpec.length === 0) {
     return { ok: false, errors: ['At least 1 flow is required'] }
   }
+  // [hx-hardening-v5-7r-s3]
+  // Parallel Path B Kill-Dry Hygiene (V5.7r-s3): normalize wet modulation/pitch blocks on Path B to Mix=1.0
+  // unless the user explicitly requested dry blend / mix control.
+  {
+    const promptStr = String(spec.userPrompt ?? '')
+    const allowParallelDryBlend =
+      /\b(?:dry\s+blend|parallel\s+dry|blend\s+dry|mix\s*(?:at|to|:|=)?\s*0?\.[0-8]|dry\s+signal\s+on\s+path\s*b)\b/i.test(
+        promptStr
+      )
+    if (!allowParallelDryBlend && spec.topology !== 'wdw') {
+      for (const flSpec of flowsSpec) {
+        for (const blk of flSpec.blocks ?? []) {
+          if ((blk.path === 1 ? 1 : 0) !== 1 || blk.enabled === false) continue
+          if (blk.modelId === 'VIC_DelayPolySustain') continue
+          const mEntry = getModel(blk.modelId)
+          if (!mEntry || !('Mix' in mEntry.params)) continue
+          if (
+            mEntry.category === 'delay' ||
+            mEntry.category === 'reverb' ||
+            mEntry.category === 'modulation' ||
+            mEntry.category === 'pitch'
+          ) {
+            const curMix = typeof blk.params?.Mix === 'number' ? blk.params.Mix : undefined
+            if (curMix === undefined || curMix < 0.99) {
+              blk.params = { ...(blk.params ?? {}), Mix: 1.0 }
+            }
+          }
+        }
+      }
+    }
+  }
+
 
   if (spec.topology !== 'wdw' && flowsSpec.length === 2) {
     const [f0, f1] = flowsSpec
@@ -1641,6 +1673,64 @@ export function encodeHspPreset(
     }
   }
 
+
+  // [hx-hardening-v5-7r-s3]
+  // Cross-Flow (Flow 0 -> Flow 1) Signature FX Ordering Hygiene (V5.7r-s3)
+  if (flowsSpec.length === 2) {
+    const f0 = flowsSpec[0]
+    const f1 = flowsSpec[1]
+    const promptStr = String(spec.userPrompt ?? '')
+    const allowGateAfterTimeFx =
+      /\b(?:gated\s+reverb|gate\s+after\s+(?:reverb|delay)|(?:reverb|delay)\s+(?:before|into)\s+(?:noise\s+)?gate)\b/i.test(
+        promptStr
+      )
+    const allowDelayBeforeWhammy =
+      /\b(?:delay\s+(?:before|into)\s+(?:whammy|pitch)|(?:whammy|pitch)\s+after\s+delay)\b/i.test(
+        promptStr
+      )
+    const f0HasTimeFx = (f0.blocks ?? []).some((b) => {
+      if (b.enabled === false || b.modelId === 'VIC_DelayPolySustain') return false
+      const cat = getModel(b.modelId)?.category ?? ''
+      return cat === 'delay' || cat === 'reverb'
+    })
+    const f0HasDelay = (f0.blocks ?? []).some((b) => {
+      if (b.enabled === false || b.modelId === 'VIC_DelayPolySustain') return false
+      return (getModel(b.modelId)?.category ?? '') === 'delay'
+    })
+    const f1Blocks = f1.blocks ?? []
+    const movedKeys: string[] = []
+    for (let i = f1Blocks.length - 1; i >= 0; i--) {
+      const b = f1Blocks[i]
+      if (b.enabled === false) continue
+      const cat = getModel(b.modelId)?.category ?? ''
+      const isGate = !allowGateAfterTimeFx && f0HasTimeFx && cat === 'dynamics' && /gate/i.test(b.modelId)
+      const isWhammy =
+        !allowDelayBeforeWhammy &&
+        f0HasDelay &&
+        /(?:PitchWham|PolyWham|PolyCapo|PolyPitch|Octave|Boctaver)/i.test(b.modelId) &&
+        !/Delay/i.test(b.modelId)
+      if (isGate || isWhammy) {
+        const [moved] = f1Blocks.splice(i, 1)
+        const f0Path0 = (f0.blocks ?? []).filter((x) => (x.path === 1 ? 1 : 0) === 0)
+        const firstAmpOrSplit = f0Path0.find((x) => {
+          const t = inferBlockType(x.modelId, x.type)
+          return t === 'amp' || t === 'split'
+        })
+        const targetPos = firstAmpOrSplit?.position ?? 1
+        moved.path = 0
+        if (insertBlockIntoFlowSpecPath0(f0, moved, targetPos)) {
+          movedKeys.push(moved.modelId)
+        } else {
+          f1Blocks.splice(i, 0, moved)
+        }
+      }
+    }
+    if (movedKeys.length > 0) {
+      warnings.push(
+        `Relocated Flow 1 ordering-sensitive block(s) [${movedKeys.join(', ')}] upstream to Flow 0 ahead of Delay/Reverb.`
+      )
+    }
+  }
   let resolvedFlow0OutModel = ''
   let resolvedFlow0Path1OutModel = ''
   let flow0EndStereoPath0 = false

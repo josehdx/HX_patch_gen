@@ -42,6 +42,7 @@ export interface DecodedPresetSummary {
   tempo: number
   activeSnapshot: number
   snapshots: Array<{ index: number; name: string; valid: boolean }>
+  outputLevel?: number
   flows: DecodedFlowSummary[]
   topology?: PresetTopologySummary
 }
@@ -126,6 +127,7 @@ export function decodeHspString(rawInput: string | Buffer): DecodeHspResult {
     deviceId: doc.meta.device_id,
     tempo: doc.preset.params.tempo,
     activeSnapshot: doc.preset.params.activesnapshot,
+    outputLevel: typeof doc.preset?.params?.outputlevel === 'number' ? doc.preset.params.outputlevel : 0,
     snapshots: doc.preset.snapshots.map((s, index) => ({
       index,
       name: s.name,

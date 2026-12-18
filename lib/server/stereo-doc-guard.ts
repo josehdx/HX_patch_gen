@@ -63,6 +63,172 @@ export function enforceStereoIntegrityOnPresetDocument(
           const working = [...span]
           let spanChanged = false
 
+          // [hx-hardening-v5-7r-s1]
+          // Unlocked Signature FX Ordering Parity (V5.7r-s1): mirrors hsp-encoder S1-S4 rules
+          const orderPrompt = String(opts.userText ?? '')
+          const allowGateAfterTimeFx =
+            /\b(?:gated\s+reverb|gate\s+after\s+(?:reverb|delay)|(?:reverb|delay)\s+(?:before|into)\s+(?:noise\s+)?gate)\b/i.test(
+              orderPrompt
+            )
+          const allowDelayBeforeWhammy =
+            /\b(?:delay\s+(?:before|into)\s+(?:whammy|pitch)|(?:whammy|pitch)\s+after\s+delay)\b/i.test(
+              orderPrompt
+            )
+          const allowFuzzAfterBuffers =
+            /\b(?:(?:wah|comp(?:ressor)?|drive|overdrive|od|eq|buffer|phaser|flanger)\s+(?:before|into)\s+fuzz|fuzz\s+after\s+(?:wah|comp(?:ressor)?|drive|overdrive|reverb|delay))\b/i.test(
+              orderPrompt
+            )
+          const wantsEvhPreAmpMod =
+            /\b(?:evh|van\s+halen|eddie\s+van\s+halen|brown\s+sound|eruption|unchained|ain'?t\s+talkin)\b/i.test(
+              orderPrompt
+            ) &&
+            !/\b(?:post[-\s]*amp|after\s+(?:the\s+)?(?:amp|cab)|in\s+the\s+(?:fx\s+)?loop)\s+(?:phaser|flanger|mod)/i.test(
+              orderPrompt
+            )
+
+          const isDocTimeFx = (mId: string, delayOnly = false): boolean => {
+            if (!mId || mId === 'VIC_DelayPolySustain') return false
+            const cat = getModel(mId)?.category ?? ''
+            return delayOnly ? cat === 'delay' : cat === 'delay' || cat === 'reverb'
+          }
+          const isDocGateFx = (mId: string): boolean =>
+            (getModel(mId)?.category ?? '') === 'dynamics' && /gate/i.test(mId)
+          const isDocWhammyFx = (mId: string): boolean =>
+            /(?:PitchWham|PolyWham|PolyCapo|PolyPitch|Octave|Boctaver)/i.test(mId) && !/Delay/i.test(mId)
+          const isDocVintageFuzz = (mId: string): boolean =>
+            /(?:ArbitratorFuzz|FuzzFace|Tycoctavia|PocketFuzz)/i.test(mId)
+          const isDocEvhMod = (mId: string): boolean => /(?:Phas|Flang)/i.test(mId)
+
+          // S1: Active Noise Gate after Delay/Reverb -> move directly ahead of earliest Delay/Reverb
+          if (!allowGateAfterTimeFx) {
+            let firstTimeIdx = working.findIndex(
+              ([, b]) =>
+                b.type === 'fx' &&
+                b['@enabled']?.value !== false &&
+                isDocTimeFx(b.slot?.[0]?.model ?? '', false)
+            )
+            if (firstTimeIdx >= 0) {
+              let idx = firstTimeIdx + 1
+              while (idx < working.length) {
+                const [, cand] = working[idx]
+                const mId = cand.slot?.[0]?.model ?? ''
+                if (cand.type === 'fx' && cand['@enabled']?.value !== false && isDocGateFx(mId)) {
+                  const [moved] = working.splice(idx, 1)
+                  working.splice(firstTimeIdx, 0, moved)
+                  firstTimeIdx += 1
+                  spanChanged = true
+                  applied = true
+                  warnings.push(
+                    `Relocated Noise Gate "${mId}" ahead of Delay/Reverb on flow ${fIdx} path ${activePath} so trails are not chopped.`
+                  )
+                }
+                idx += 1
+              }
+            }
+          }
+
+          // S2: Active Whammy/Octave Pitch after Delay -> move ahead of Amp (or earliest Delay)
+          if (!allowDelayBeforeWhammy) {
+            let firstDelayIdx = working.findIndex(
+              ([, b]) =>
+                b.type === 'fx' &&
+                b['@enabled']?.value !== false &&
+                isDocTimeFx(b.slot?.[0]?.model ?? '', true)
+            )
+            if (firstDelayIdx >= 0) {
+              let idx = firstDelayIdx + 1
+              while (idx < working.length) {
+                const [, cand] = working[idx]
+                const mId = cand.slot?.[0]?.model ?? ''
+                if (cand.type === 'fx' && cand['@enabled']?.value !== false && isDocWhammyFx(mId)) {
+                  const ampBeforeDelay = working
+                    .slice(0, firstDelayIdx)
+                    .reduce((acc, [, b], j) => (b.type === 'amp' ? j : acc), -1)
+                  const targetIdx = ampBeforeDelay >= 0 ? ampBeforeDelay : firstDelayIdx
+                  const [moved] = working.splice(idx, 1)
+                  working.splice(targetIdx, 0, moved)
+                  firstDelayIdx += 1
+                  spanChanged = true
+                  applied = true
+                  warnings.push(
+                    `Relocated Whammy/Pitch "${mId}" ahead of Delay on flow ${fIdx} path ${activePath} for clean pitch tracking.`
+                  )
+                }
+                idx += 1
+              }
+            }
+          }
+
+          // S3: Vintage Fuzz behind pre-amp buffers/OD/Comp/EQ -> move to front of pre-amp chain
+          if (!allowFuzzAfterBuffers) {
+            const firstAmpIdx = working.findIndex(([, b]) => b.type === 'amp')
+            const preLimit = firstAmpIdx >= 0 ? firstAmpIdx : working.length
+            for (let idx = 1; idx < preLimit; idx++) {
+              const [, cand] = working[idx]
+              const mId = cand.slot?.[0]?.model ?? ''
+              if (cand.type === 'fx' && cand['@enabled']?.value !== false && isDocVintageFuzz(mId)) {
+                const hasEarlierPreFx = working
+                  .slice(0, idx)
+                  .some(
+                    ([, b]) =>
+                      b.type === 'fx' &&
+                      b['@enabled']?.value !== false &&
+                      !isDocVintageFuzz(b.slot?.[0]?.model ?? '')
+                  )
+                if (hasEarlierPreFx) {
+                  const [moved] = working.splice(idx, 1)
+                  working.splice(0, 0, moved)
+                  spanChanged = true
+                  applied = true
+                  warnings.push(
+                    `Relocated vintage fuzz "${mId}" to front of pre-amp chain on flow ${fIdx} path ${activePath}.`
+                  )
+                }
+              }
+            }
+          }
+
+          // S4: EVH / Van Halen Phaser & Flanger post-amp -> move pre-amp (& normalize *Stereo -> *Mono)
+          if (wantsEvhPreAmpMod) {
+            let firstAmpIdx = working.findIndex(([, b]) => b.type === 'amp')
+            if (firstAmpIdx >= 0) {
+              let idx = firstAmpIdx + 1
+              while (idx < working.length) {
+                const [, cand] = working[idx]
+                const slot0 = cand.slot?.[0]
+                const mId = slot0?.model ?? ''
+                if (cand.type === 'fx' && cand['@enabled']?.value !== false && slot0 && isDocEvhMod(mId)) {
+                  const [moved] = working.splice(idx, 1)
+                  working.splice(firstAmpIdx, 0, moved)
+                  firstAmpIdx += 1
+                  if (isStereoEffectModel(mId)) {
+                    const monoSib = resolveChannelSiblingModel(mId, 'mono', targetVersion)
+                    if (monoSib) {
+                      const rawParams: Record<string, unknown> = {}
+                      for (const [pk, pv] of Object.entries(slot0.params ?? {})) {
+                        if (pv && pv.value !== undefined) rawParams[pk] = pv.value
+                      }
+                      const clamped = validateAndClampParams(monoSib.model, rawParams)
+                      const nextParams: Record<string, HspParamValue> = {}
+                      for (const [pk, pv] of Object.entries(clamped)) {
+                        nextParams[pk] = { ...(slot0.params?.[pk] ?? {}), value: pv }
+                      }
+                      slot0.model = monoSib.model
+                      slot0.params = nextParams
+                    }
+                  }
+                  spanChanged = true
+                  applied = true
+                  warnings.push(
+                    `Relocated EVH modulation "${mId}" pre-amp on flow ${fIdx} path ${activePath} for authentic Brown Sound sweep.`
+                  )
+                }
+                idx += 1
+              }
+            }
+          }
+
+
           for (let idx = 0; idx < working.length; idx++) {
             const [, cabBlk] = working[idx]
             const isSingleCab =
@@ -113,7 +279,9 @@ export function enforceStereoIntegrityOnPresetDocument(
                 (wantsTrueStereo || isTouched) &&
                 !isStereoEffectModel(mId) &&
                 isKnownMonoCollapseFxModel(mId) &&
-                !resolveChannelSiblingModel(mId, 'stereo', targetVersion)
+                !resolveChannelSiblingModel(mId, 'stereo', targetVersion) &&
+                !(allowGateAfterTimeFx && isDocGateFx(mId)) &&
+                !(allowDelayBeforeWhammy && isDocWhammyFx(mId))
               ) {
                 const cat = getModel(mId)?.category ?? ''
                 const preAmpSafe = PRE_AMP_SAFE_CATS.has(cat) || mId === 'VIC_FeedbackSim'

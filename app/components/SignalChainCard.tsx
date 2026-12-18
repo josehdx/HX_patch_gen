@@ -18,6 +18,8 @@ import { getGpOscSettings, getLastGpPushedValues, saveGpOscSettings, saveLastGpP
 // [hx-gp-osc-v5-2]
 import { buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, type GpOscPushMode, type GpOscSettings } from '@/lib/gp-osc-types'
 import GpOscDrawer, { type GpOscStatus } from './GpOscDrawer'
+import { buildPairedPresetMarkdownDoc } from '@/lib/preset-markdown'
+
 
 type RackspaceExportMode = 'keep' | 'autofill' | 'override'
 
@@ -622,8 +624,53 @@ export default function SignalChainCard({
     setSelectedUid((prev) => (prev === uid ? null : uid))
   }
 
-  return (
+    // [hx-hardening-v5-7r-s4]
+  const handleDownloadSetupMarkdown = () => {
+    if (typeof window === 'undefined') return
+    const md = buildPairedPresetMarkdownDoc(preset)
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const baseName = (preset.filename || preset.summary.name || 'preset').replace(/\.hsp$/i, '')
+    a.href = url
+    a.download = `${baseName}.md`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+
+return (
     <div className="rounded-2xl border border-white/10 bg-surface-2 p-4 space-y-4">
+      {/* [hx-hardening-v5-7r-s4] Native DAW Insert, Tuning, Guitar & Paired .md Setup Sheet Bar */}
+      {preset.presetInfo && (
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-white/10 bg-black/25 px-2.5 py-1.5 text-[11px] text-fg-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded border border-emerald-400/35 bg-emerald-950/40 px-1.5 py-0.5 font-medium text-emerald-200">
+              DAW: {preset.presetInfo.dawInsert}
+            </span>
+            <span className="rounded border border-sky-400/30 bg-sky-950/35 px-1.5 py-0.5 text-sky-200">
+              Tuning: {preset.presetInfo.tuning}
+            </span>
+            <span className="rounded border border-amber-400/30 bg-amber-950/30 px-1.5 py-0.5 text-amber-200">
+              {preset.presetInfo.recommendedGuitar}
+            </span>
+            {preset.presetInfo.focusBlock && (
+              <span className="rounded border border-purple-400/30 bg-purple-950/30 px-1.5 py-0.5 text-purple-200">
+                Focus: {preset.presetInfo.focusBlock.flow}:{preset.presetInfo.focusBlock.blockKey}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadSetupMarkdown}
+            title="Download paired Markdown (.md) setup & signal-chain sheet"
+            className="rounded border border-white/15 bg-white/5 px-2 py-0.5 text-[11px] font-medium text-fg-1 transition hover:border-white/30 hover:bg-white/10"
+          >
+            Export .md Guide
+          </button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
