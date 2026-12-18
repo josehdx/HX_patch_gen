@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.68] — 2026-12-18
+### Changed
+- Automated pre-commit version bump covering `AI_SNAPSHOT.md`, `package-lock.json`, `package.json`.
+
 ## [1.9.67] — 2026-12-18
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/api/convert/route.ts`, `lib/server/ai-tools.ts`, `lib/server/gp-rackspace-builder.ts`, `lib/server/helix-catalog.ts`, `scripts/verify-helix-e2e.ts`.

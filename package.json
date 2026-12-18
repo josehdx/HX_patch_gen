@@ -1,6 +1,6 @@
 {
   "name": "hx-stadium-patch-gen",
-  "version": "1.9.67",
+  "version": "1.9.68",
   "description": "Local AI preset generator, signal-chain inspector, and .hsp exporter for Line 6 Helix Stadium Native",
   "private": true,
   "scripts": {
@@ -31,7 +31,7 @@
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
-    "next": "^15.1.0",
+    "next": "^15.5.31",
     "next-pwa": "^5.6.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -47,7 +47,7 @@
     "@types/uuid": "^10",
     "autoprefixer": "^10",
     "eslint": "^9",
-    "eslint-config-next": "^15.1.0",
+    "eslint-config-next": "^15.5.31",
     "postcss": "^8",
     "tailwindcss": "^3.4.1",
     "typescript": "^5"
