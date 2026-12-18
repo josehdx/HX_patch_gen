@@ -229,6 +229,44 @@ export function enforceStereoIntegrityOnPresetDocument(
           }
 
 
+          // [hx-bugfix-audit-v5-7u-s1]
+          // S5: Active Cab placed ahead of active Amp with no downstream Cab -> relocate Cab immediately after Amp
+          const allowCabBeforeAmp = /\b(?:cab(?:inet)?\s+before\s+amp|pre[-\s]*amp\s+cab)\b/i.test(orderPrompt)
+          const flowHasSplitOrJoin = procEntries.some(([, b]) => b.type === 'split' || b.type === 'join')
+          const nextFlowHasCab =
+            fIdx === 0 &&
+            flows.length > 1 &&
+            Object.values(flows[1] ?? {}).some(
+              (nb) => nb && (nb.type === 'cab' || nb.type === 'ir') && nb['@enabled']?.value !== false
+            )
+          if (!allowCabBeforeAmp && !flowHasSplitOrJoin) {
+            const lastAmpInSpan = working.reduce(
+              (acc, [, b], j) => (b.type === 'amp' && b['@enabled']?.value !== false ? j : acc),
+              -1
+            )
+            if (lastAmpInSpan >= 0) {
+              const hasCabAfter =
+                working
+                  .slice(lastAmpInSpan + 1)
+                  .some(([, b]) => (b.type === 'cab' || b.type === 'ir') && b['@enabled']?.value !== false) ||
+                (activePath === 0 && nextFlowHasCab)
+              if (!hasCabAfter) {
+                const preCabIdx = working
+                  .slice(0, lastAmpInSpan)
+                  .findIndex(([, b]) => (b.type === 'cab' || b.type === 'ir') && b['@enabled']?.value !== false)
+                if (preCabIdx >= 0) {
+                  const [movedCab] = working.splice(preCabIdx, 1)
+                  working.splice(lastAmpInSpan, 0, movedCab)
+                  spanChanged = true
+                  applied = true
+                  warnings.push(
+                    `Relocated pre-amp cab "${movedCab[1].slot?.[0]?.model ?? ''}" immediately after amp on flow ${fIdx} path ${activePath}.`
+                  )
+                }
+              }
+            }
+          }
+
           for (let idx = 0; idx < working.length; idx++) {
             const [, cabBlk] = working[idx]
             const isSingleCab =
@@ -307,6 +345,31 @@ export function enforceStereoIntegrityOnPresetDocument(
               working[k][1].position = slotPositions[k]
             }
           }
+        }
+      }
+      // [hx-bugfix-audit-v5-7u-s1]
+      // Refresh split.branch pointers after any Pass 0 Path B block reordering
+      const flowSplits = procEntries
+        .filter(([, b]) => b.type === 'split')
+        .sort(([, a], [, b]) => a.position - b.position)
+      const flowJoins = procEntries
+        .filter(([, b]) => b.type === 'join')
+        .sort(([, a], [, b]) => a.position - b.position)
+      for (const [, sBlk] of flowSplits) {
+        const closingJoinPos = flowJoins.find(([, jb]) => jb.position > sBlk.position)?.[1].position ?? 13
+        const firstP1 = procEntries
+          .filter(
+            ([, b]) =>
+              b.path === 1 &&
+              b.type !== 'split' &&
+              b.type !== 'join' &&
+              b.position >= sBlk.position &&
+              b.position <= closingJoinPos
+          )
+          .sort(([kA, a], [kB, b]) => a.position - b.position || kA.localeCompare(kB))[0]
+        if (firstP1 && sBlk.branch !== firstP1[0]) {
+          sBlk.branch = firstP1[0]
+          applied = true
         }
       }
     }

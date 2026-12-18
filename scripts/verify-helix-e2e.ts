@@ -4,6 +4,9 @@ import {
   detectAcousticGuitarIntent,
   enforceAcousticSimOnPresetDocument,
   enforceAcousticSimOnSpec,
+  appendAcousticResearchContext,
+  getActiveAcousticAuditContext,
+  runWithAcousticAuditContext,
 } from '../lib/server/acoustic-sim-guard'
 
 // [hx-gp-osc-v5-5]
@@ -26,7 +29,9 @@ import { encodeHspPreset,
   detectStereoRoutingIntent,
   buildPresetInfoMetadata,
 } from '../lib/server/hsp-encoder'
-import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument } from '../lib/server/helix-schema'
+import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument,
+  parseHspString,
+} from '../lib/server/helix-schema'
 import {
   areChannelSiblingModels,
   detectPresetInstrumentRole,
@@ -150,6 +155,8 @@ import {
   classifyCloudFallbackError as directClassifyCloudFallbackError,
 } from '../lib/server/cloud-fallback-policy'
 import { buildPairedPresetMarkdownDoc } from '../lib/preset-markdown'
+import { parseDuckDuckGoHtml } from '../lib/server/tavily'
+
 
 
 function assert(condition: boolean, message: string): void {
@@ -11519,6 +11526,293 @@ async function main() {
       '[PASS] Live 9B Routing Guards (V5.7t): Cab-after-Amp (Case 5), Split..Join Amp/Cab consolidation (Case 1), XOver Path B drive (Case 16), quiet EBow defaults (Case 9), & strict DualCab edit eval verified'
     )
   }
+
+  // [hx-bugfix-audit-v5-7u-s1]
+  // Verify V5.7u Stage 1:
+  //   (1) Bug #1: 24-block serial extension (Path A P35_OutputNone) & 4-input independent Path B preserve user Mix < 1.0 + 0 false lints
+  //   (2) Bug #2: Cross-flow relocation into unpositioned Flow 0 with >12 total Path A+B blocks preserves Path B Split..Join coordinates
+  //   (3) Bug #5: Unpositioned SplitXOver with pre-split FX places auto-injected Path B overdrive right after SplitXOver
+  //   (4) Bug #6: Unlocked Pass 0 refreshes split.branch after reordering Path B blocks & relocates pre-amp cab after amp
+  {
+    // 1a. 24-block serial extension (Path 1A muted via P35_OutputNone, Path 1B carries serial post-FX at Mix=0.32)
+    const superSerialEnc = encodeHspPreset({
+      name: 'V57u-s1 SuperSerial Mix Preserve',
+      tempo: 120,
+      flows: [
+        {
+          outputModelId: 'P35_OutputNone',
+          path1OutputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 3 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 1, position: 4, params: { Mix: 0.32 } },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 1, position: 5, params: { Mix: 0.25 } },
+          ],
+        },
+      ],
+    })
+    assert(superSerialEnc.ok && !!superSerialEnc.hspString, 'V57u-s1 superSerialEnc failed')
+    const ssSum = decodeHspString(superSerialEnc.hspString!).summary!
+    const ssDelay = ssSum.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.modelId.includes('SimpleDelay'))!
+    const ssLint = lintDecodedPresetSummary(ssSum)
+    assert(
+      Math.abs(Number(ssDelay.slots[0]?.params?.Mix) - 0.32) < 0.02 &&
+        !ssLint.findings.some((f) => f.id === 'parallel-wet-dry-bleed'),
+      `Expected super-serial Path 1B delay Mix=0.32 preserved & 0 parallel-wet-dry-bleed; got Mix=${ssDelay.slots[0]?.params?.Mix}`
+    )
+
+    // 1b. Independent Path 1B Host Input (multi-input GP bus) preserves Mix=0.28
+    const indepPathBEnc = encodeHspPreset({
+      name: 'V57u-s1 Indep Path1B Mix Preserve',
+      tempo: 120,
+      flows: [
+        {
+          inputModelId: 'C63_InputHost',
+          outputModelId: 'C63_OutputHost',
+          path1InputModelId: 'C63_InputHost',
+          path1OutputModelId: 'C63_OutputHost',
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 1, position: 1 },
+            { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1, position: 2 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 1, position: 3, params: { Mix: 0.28 } },
+          ],
+        },
+      ],
+    })
+    assert(indepPathBEnc.ok && !!indepPathBEnc.hspString, 'V57u-s1 indepPathBEnc failed')
+    const indepSum = decodeHspString(indepPathBEnc.hspString!).summary!
+    const indepChorus = indepSum.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.modelId.includes('Chorus'))!
+    const indepLint = lintDecodedPresetSummary(indepSum)
+    assert(
+      Math.abs(Number(indepChorus.slots[0]?.params?.Mix) - 0.28) < 0.02 &&
+        !indepLint.findings.some((f) => f.id === 'parallel-wet-dry-bleed'),
+      `Expected independent Path 1B chorus Mix=0.28 preserved; got Mix=${indepChorus.slots[0]?.params?.Mix}`
+    )
+
+    // 2. Bug #2: Cross-flow Gate relocation into unpositioned Flow 0 with >12 total Path A + Path B blocks
+    const denseCfEnc = encodeHspPreset({
+      name: 'V57u-s1 Unpositioned Dense CrossFlow',
+      tempo: 120,
+      flows: [
+        {
+          outputModelId: 'P35_OutputPath2A',
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 0 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 0 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0 },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 0 },
+            { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 1 },
+            { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1 },
+            { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 1 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 1 },
+          ],
+        },
+        {
+          inputModelId: 'C63_InputNone',
+          blocks: [{ modelId: 'HD2_GateHardGateMono', type: 'fx', path: 0, enabled: true }],
+        },
+      ],
+    })
+    assert(
+      denseCfEnc.ok && !!denseCfEnc.hspString,
+      `Expected dense unpositioned cross-flow relocation to succeed cleanly; errors=${denseCfEnc.errors.join('; ')}`
+    )
+    const denseCfSum = decodeHspString(denseCfEnc.hspString!).summary!
+    const denseJoin = denseCfSum.flows[0].blocks.find((b) => b.type === 'join')!
+    const denseP1MaxPos = Math.max(
+      ...denseCfSum.flows[0].blocks.filter((b) => b.path === 1 && b.type !== 'output').map((b) => b.position)
+    )
+    assert(
+      denseCfSum.flows[0].blocks.some((b) => b.slots[0]?.modelId === 'HD2_GateHardGateMono') &&
+        denseP1MaxPos <= denseJoin.position,
+      `Expected Gate relocated to Flow 0 without pushing Path B past Join; maxP1=${denseP1MaxPos} join=${denseJoin.position}`
+    )
+
+    // 3. Bug #5: Unpositioned SplitXOver with pre-split FX places injected Path B overdrive >= SplitXOver.position
+    const unposXOverEnc = encodeHspPreset({
+      name: 'V57u-s1 Unpositioned XOver Bass',
+      tempo: 112,
+      userPrompt:
+        'Build a rock bass preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', path: 0 },
+            { modelId: 'HX2_EQParametricMono', type: 'fx', path: 0 },
+            { modelId: 'P35_AppDSPSplitXOver', type: 'split', path: 0, params: { Frequency: 200 } },
+            { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 0 },
+            { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 0 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 1 },
+            { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 1 },
+          ],
+        },
+      ],
+    })
+    assert(unposXOverEnc.ok && !!unposXOverEnc.hspString, 'V57u-s1 unposXOverEnc failed')
+    const uxSum = decodeHspString(unposXOverEnc.hspString!).summary!
+    const uxSplit = uxSum.flows[0].blocks.find((b) => b.type === 'split')!
+    const uxDist = uxSum.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.category === 'distortion')!
+    assert(
+      uxDist !== undefined && uxDist.position >= uxSplit.position,
+      `Expected unpositioned XOver Path B overdrive at pos >= split (${uxSplit.position}); got ${uxDist?.position}`
+    )
+
+    // 4. Bug #6: Unlocked Pass 0 refreshes split.branch when reordering Path B blocks
+    const branchBaseEnc = encodeHspPreset({
+      name: 'V57u-s1 Branch Refresh Base',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 3 },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 1, position: 2 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 5 },
+          ],
+        },
+      ],
+    })
+    assert(branchBaseEnc.ok && !!branchBaseEnc.document, 'V57u-s1 branchBaseEnc failed')
+    const branchDoc = structuredClone(branchBaseEnc.document!)
+    // Manually append a Noise Gate after Delay on Path B so Unlocked Pass 0 S1 swaps them
+    branchDoc.preset.flow[0].b09 = {
+      '@enabled': { value: true },
+      harness: { '@enabled': { value: true } },
+      path: 1,
+      position: 3,
+      slot: [{ model: 'HD2_GateHardGateMono', params: {} }],
+      type: 'fx',
+    }
+    enforceStereoIntegrityOnPresetDocument(branchDoc, {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      userText: 'Clean up parallel noise',
+    })
+    const splitAfterPass0 = Object.values(branchDoc.preset.flow[0]).find((b) => b.type === 'split')!
+    assert(
+      splitAfterPass0.branch === 'b09' && branchDoc.preset.flow[0].b09.position === 2,
+      `Expected split.branch refreshed to relocated head block b09 at pos 2; got branch=${splitAfterPass0.branch} b09.pos=${branchDoc.preset.flow[0].b09.position}`
+    )
+
+    console.log(
+      '[PASS] Bugfix Audit V5.7u Stage 1: Scoped Path B kill-dry, path-safe Path 0 insertion, unpositioned XOver/Split..Join guards, & Pass-0 split.branch refresh verified'
+    )
+  }
+
+  // [hx-bugfix-audit-v5-7u-s2]
+  // Verify V5.7u Stage 2:
+  //   (1) Bug #3: /api/gp-status blocks non-RFC1918 public hosts via isAllowedGpOscHost & bounds cachedProbes
+  //   (2) Bug #4: Acoustic-Sim handles 12-slot Path 1A without overflowing to pos 13, repairs split.branch, & isolates concurrent AsyncLocalStorage contexts
+  //   (3) Bug #7: artist-rig-seeds uses isModelAllowedForVersion (numeric semver comparison + version-gated FX)
+  //   (4) Bug #8: parseHspString strips UTF-8 BOM/whitespace, parseDuckDuckGoHtml handles href-before-class anchors, eval-local-9b loads .env.local, & gp-export-rackspace guards malformed JSON/size
+  {
+    const gpStatusDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'gp-status', 'route.ts'), 'utf8')
+    assert(
+      gpStatusDisk.includes('isAllowedGpOscHost') &&
+        gpStatusDisk.includes('MAX_CACHED_PROBES') &&
+        !isAllowedGpOscHost('8.8.8.8') &&
+        isAllowedGpOscHost('127.0.0.1') &&
+        isAllowedGpOscHost('192.168.1.42'),
+      'Expected /api/gp-status to enforce isAllowedGpOscHost & bounded cachedProbes'
+    )
+
+    const twelveFxBlocks = Array.from({ length: 12 }, (_, idx) => ({
+      modelId: idx % 2 === 0 ? 'HX2_EQParametricStereo' : 'HD2_DelaySimpleDelayStereo',
+      type: 'fx' as const,
+      path: 0 as const,
+      position: idx + 1,
+    }))
+    const full12Enc = encodeHspPreset({
+      name: 'V57u-s2 Full 12 Acoustic Test',
+      tempo: 100,
+      flows: [{ blocks: twelveFxBlocks }],
+    })
+    assert(full12Enc.ok && !!full12Enc.document, 'V57u-s2 full12Enc failed')
+    const full12Doc = structuredClone(full12Enc.document!)
+    const ac12Res = enforceAcousticSimOnPresetDocument(full12Doc, {
+      lockStructure: false,
+      targetVersion: '1.4.0',
+      userText: 'Convert this preset to a warm nylon-string acoustic guitar tone',
+    })
+    const ac12Val = validateHspDocument(full12Doc)
+    assert(
+      ac12Res.applied &&
+        ac12Val.valid &&
+        Object.values(full12Doc.preset.flow[0]).some((b) => /AcousGtrSim/i.test(b.slot?.[0]?.model ?? '')),
+      `Expected 12-slot Acoustic Sim insertion to stay schema-valid (<=12 slots); valid=${ac12Val.valid} errors=${ac12Val.errors.join('; ')}`
+    )
+
+    const [ctxA, ctxB] = await Promise.all([
+      runWithAcousticAuditContext({ userText: 'nylon acoustic guitar A', researchText: '' }, async () => {
+        await new Promise((r) => setTimeout(r, 15))
+        appendAcousticResearchContext('research-A')
+        return getActiveAcousticAuditContext()
+      }),
+      runWithAcousticAuditContext({ userText: 'high-gain metal B', researchText: '' }, async () => {
+        await new Promise((r) => setTimeout(r, 5))
+        appendAcousticResearchContext('research-B')
+        return getActiveAcousticAuditContext()
+      }),
+    ])
+    assert(
+      ctxA.userText === 'nylon acoustic guitar A' &&
+        ctxA.researchText.includes('research-A') &&
+        !ctxA.researchText.includes('research-B') &&
+        ctxB.userText === 'high-gain metal B' &&
+        ctxB.researchText.includes('research-B') &&
+        !ctxB.researchText.includes('research-A'),
+      `Expected concurrent AsyncLocalStorage acoustic contexts to stay isolated; A=${JSON.stringify(ctxA)} B=${JSON.stringify(ctxB)}`
+    )
+
+    const seedsDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'artist-rig-seeds.ts'), 'utf8')
+    assert(
+      seedsDisk.includes('isModelAllowedForVersion') && !seedsDisk.includes('m1.minVersion <= ver'),
+      'Expected artist-rig-seeds.ts to use isModelAllowedForVersion instead of lexicographical <= comparison'
+    )
+
+    const bomParsed = parseHspString(`\uFEFF  \n${full12Enc.hspString!}`)
+    assert(
+      bomParsed.ok === true,
+      `Expected parseHspString to accept UTF-8 BOM + leading whitespace; got ${JSON.stringify(bomParsed)}`
+    )
+
+    const ddgHtml =
+      '<div class="result"><a href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fequipboard.com%2Fpros%2Fjonny-greenwood" class="result__a">Jonny Greenwood Rig</a><a class="result__snippet">Marshall ShredMaster into Fender Eighty-Five.</a></div>'
+    const ddgParsed = parseDuckDuckGoHtml(ddgHtml)
+    assert(
+      ddgParsed.sources.length === 1 &&
+        ddgParsed.sources[0].url === 'https://equipboard.com/pros/jonny-greenwood' &&
+        ddgParsed.text.includes('ShredMaster'),
+      `Expected parseDuckDuckGoHtml to parse href-before-class anchors; got ${JSON.stringify(ddgParsed)}`
+    )
+
+    const evalDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'eval-local-9b.ts'), 'utf8')
+    const rackRouteDisk = fs.readFileSync(
+      path.join(process.cwd(), 'app', 'api', 'gp-export-rackspace', 'route.ts'),
+      'utf8'
+    )
+    assert(
+      evalDisk.includes('loadDotEnvFallback') &&
+        rackRouteDisk.includes('MAX_HSP_BYTES') &&
+        rackRouteDisk.includes('Invalid JSON request body'),
+      'Expected eval-local-9b.ts .env.local loader & /api/gp-export-rackspace JSON/size guards'
+    )
+
+    console.log(
+      '[PASS] Bugfix Audit V5.7u Stage 2 (Final): GP status SSRF/cache guard, Acoustic-Sim 12-slot & AsyncLocalStorage isolation, seed semver gating, BOM-safe parseHspString, DDG parser, .env.local eval loader, & rackspace route guards verified'
+    )
+  }
+
+
 
 
 

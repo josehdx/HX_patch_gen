@@ -41,38 +41,36 @@ function stripHtml(html: string): string {
     .trim()
 }
 
-async function searchDuckDuckGo(query: string): Promise<SearchResult> {
-  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
-  const res = await fetch(url, {
-    method: 'GET',
-    headers: {
-      'User-Agent':
-        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-    },
-    signal: AbortSignal.timeout(8000),
-  })
-
-  if (!res.ok) {
-    return { text: `DuckDuckGo search failed: ${res.status}`, sources: [] }
-  }
-
-  const html = await res.text()
+// [hx-bugfix-audit-v5-7u-s2]
+export function parseDuckDuckGoHtml(html: string): SearchResult {
   const sources: { title: string; url: string }[] = []
   const chunks: string[] = []
 
-  const linkRegex = /<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi
-  const snippetRegex = /<(?:a|div|span)[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>/i
+  const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi
+  const snippetRegex = /<(?:a|div|span)[^>]*class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/(?:a|div|span)>/i
 
-  const links = [...html.matchAll(linkRegex)].slice(0, 5)
+  const matchedLinks: Array<{ rawHref: string; title: string; start: number; end: number }> = []
+  let m: RegExpExecArray | null
+  while ((m = anchorRegex.exec(html)) !== null) {
+    const attrs = m[1]
+    if (!/\bclass\s*=\s*["'][^"']*\bresult__a\b[^"']*["']/i.test(attrs)) continue
+    const hrefMatch = /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
+    const rawHref = hrefMatch?.[1] ?? hrefMatch?.[2] ?? ''
+    if (!rawHref) continue
+    matchedLinks.push({
+      rawHref,
+      title: stripHtml(m[2]),
+      start: m.index,
+      end: m.index + m[0].length,
+    })
+    if (matchedLinks.length >= 5) break
+  }
 
-  for (let i = 0; i < links.length; i++) {
-    const match = links[i]
-    const rawHref = match[1]
-    const title = stripHtml(match[2])
-    const linkEnd = (match.index ?? 0) + match[0].length
+  for (let i = 0; i < matchedLinks.length; i++) {
+    const { rawHref, title, end: linkEnd } = matchedLinks[i]
     const nextStart =
-      i + 1 < links.length && typeof links[i + 1].index === 'number'
-        ? links[i + 1].index!
+      i + 1 < matchedLinks.length
+        ? matchedLinks[i + 1].start
         : Math.min(html.length, linkEnd + 2500)
     const snippetMatch = snippetRegex.exec(html.slice(linkEnd, nextStart))
     const snippet = snippetMatch ? stripHtml(snippetMatch[1]) : ''
@@ -92,6 +90,25 @@ async function searchDuckDuckGo(query: string): Promise<SearchResult> {
     text: chunks.join('\n\n---\n\n').slice(0, 4000) || 'No results found.',
     sources,
   }
+}
+
+async function searchDuckDuckGo(query: string): Promise<SearchResult> {
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: {
+      'User-Agent':
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+    },
+    signal: AbortSignal.timeout(8000),
+  })
+
+  if (!res.ok) {
+    return { text: `DuckDuckGo search failed: ${res.status}`, sources: [] }
+  }
+
+  const html = await res.text()
+  return parseDuckDuckGoHtml(html)
 }
 
 async function searchSearXNG(query: string, searxngUrl: string): Promise<SearchResult> {

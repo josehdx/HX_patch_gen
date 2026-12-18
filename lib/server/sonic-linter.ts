@@ -1002,9 +1002,54 @@ export function lintDecodedPresetSummary(
     }
 
     // [hx-hardening-v5-7r-s3]
+    // [hx-bugfix-audit-v5-7u-s1]
     // 6. Parallel Path B Wet Mix=1.0 Check (Delay, Reverb, Modulation, & Pitch)
+    const allowParallelDryBlend =
+      /\b(?:dry\s+blend|parallel\s+dry|blend\s+dry|mix\s*(?:at|to|:|=)?\s*(?:0?\.[1-8]|[1-8]\d%)|dry\s+signal\s+on\s+path\s*b)\b/i.test(
+        userText
+      )
     const hasPathB = procBlocks.some((b) => b.path === 1 && b.enabled)
-    if (hasPathB && !isWdwFamily) {
+    const hasIndependentPath1In = blocks.some(
+      (b) =>
+        b.type === 'input' &&
+        b.path === 1 &&
+        normalizeRoutingModelAlias(b.slots[0]?.modelId ?? '') === 'C63_InputHost'
+    )
+    const out0Blk = blocks.find((b) => b.type === 'output' && b.path === 0)
+    const out0Model = normalizeRoutingModelAlias(out0Blk?.slots[0]?.modelId ?? '')
+    const out0Gain = toNum(out0Blk?.slots[0]?.params?.gain) ?? 0
+    const path0Muted = out0Model === 'P35_OutputNone' || out0Gain <= -59
+    const activeSplitsForWet = procBlocks.filter((b) => b.type === 'split' && b.enabled)
+    const hasEligibleParallelSplit =
+      activeSplitsForWet.length > 0 &&
+      activeSplitsForWet.every((sp) => {
+        const normSp = normalizeRoutingModelAlias(sp.slots[0]?.modelId ?? '')
+        if (normSp === 'P35_AppDSPSplitXOver') return false
+        const routeTo = toNum(sp.slots[0]?.params?.RouteTo)
+        if (normSp === 'P35_AppDSPSplitAB' && routeTo !== undefined && routeTo >= 0.99) return false
+        return true
+      })
+    const pathBHasOwnCore = procBlocks.some(
+      (b) =>
+        b.path === 1 &&
+        b.enabled &&
+        (b.type === 'amp' ||
+          b.type === 'cab' ||
+          b.type === 'ir' ||
+          b.slots[0]?.category === 'amp' ||
+          b.slots[0]?.category === 'cab' ||
+          b.slots[0]?.category === 'distortion' ||
+          /AcousGtrSim/i.test(b.slots[0]?.modelId ?? ''))
+    )
+    if (
+      hasPathB &&
+      !isWdwFamily &&
+      !allowParallelDryBlend &&
+      !hasIndependentPath1In &&
+      !path0Muted &&
+      hasEligibleParallelSplit &&
+      !pathBHasOwnCore
+    ) {
       const pathBWetFx = procBlocks.filter(
         (b) =>
           b.path === 1 &&

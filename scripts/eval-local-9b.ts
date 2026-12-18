@@ -594,7 +594,38 @@ async function runSelfTest(): Promise<void> {
   )
 }
 
+// [hx-bugfix-audit-v5-7u-s2]
+function loadDotEnvFallback(): void {
+  for (const filename of ['.env.local', '.env']) {
+    const envPath = path.join(process.cwd(), filename)
+    if (!fs.existsSync(envPath)) continue
+    try {
+      const raw = fs.readFileSync(envPath, 'utf8')
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim()
+        if (!trimmed || trimmed.startsWith('#')) continue
+        const eqIdx = trimmed.indexOf('=')
+        if (eqIdx <= 0) continue
+        const key = trimmed.slice(0, eqIdx).replace(/^export\s+/, '').trim()
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue
+        if (process.env[key] && process.env[key]!.trim()) continue
+        let val = trimmed.slice(eqIdx + 1).trim()
+        if (
+          (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+          (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+        ) {
+          val = val.slice(1, -1)
+        }
+        process.env[key] = val
+      }
+    } catch {
+      /* ignore unreadable env file */
+    }
+  }
+}
+
 async function runLiveEval(): Promise<void> {
+  loadDotEnvFallback()
   const cli = parseCliArgs(process.argv.slice(2))
   if (cli.get('self-test') === true) {
     await runSelfTest()

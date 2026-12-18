@@ -341,10 +341,12 @@ export function validateHspDocument(doc: unknown): { valid: boolean; errors: str
 }
 
 export function parseHspString(raw: string): { ok: true; data: HspDocument } | { ok: false; error: string } {
-  if (!raw.startsWith(HSP_FILE_PREFIX)) {
+  // [hx-bugfix-audit-v5-7u-s2]
+  const cleaned = String(raw ?? '').replace(/^\uFEFF/, '').trimStart()
+  if (!cleaned.startsWith(HSP_FILE_PREFIX)) {
     return { ok: false, error: `Invalid .hsp file: must start with "${HSP_FILE_PREFIX}"` }
   }
-  const jsonPart = raw.slice(HSP_FILE_PREFIX.length)
+  const jsonPart = cleaned.slice(HSP_FILE_PREFIX.length)
   let parsed: unknown
   try {
     parsed = JSON.parse(jsonPart)

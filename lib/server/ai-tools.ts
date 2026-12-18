@@ -98,6 +98,7 @@ import {
   enforceAcousticSimOnSpec,
   getActiveAcousticAuditContext,
   setActiveAcousticAuditContext,
+  runWithAcousticAuditContext,
 } from './acoustic-sim-guard'
 // [hx-decompose-v5-7q-s1]
 import {
@@ -13615,6 +13616,11 @@ export function buildRunChatEffectiveSystemInstruction(
 }
 
 export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
+  // [hx-bugfix-audit-v5-7u-s2]
+  const reqUserText = stripPresetContext(
+    [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  )
+  return runWithAcousticAuditContext({ userText: reqUserText, researchText: '' }, async () => {
   // [hx-tone-lookup-qa-v5-7m]
   const resolved = buildRunChatEffectiveSystemInstruction(opts)
   const effectiveOpts: RunChatOptions = {
@@ -13661,4 +13667,5 @@ export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
     })
   }
   return res
+  })
 }

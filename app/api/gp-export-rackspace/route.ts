@@ -20,10 +20,25 @@ function sanitizeBaseFilename(raw: string): string {
   )
 }
 
+// [hx-bugfix-audit-v5-7u-s2]
+const MAX_HSP_BYTES = 2 * 1024 * 1024 // 2 MB safety cap
+
 export async function POST(request: Request): Promise<NextResponse> {
   try {
-    const body = (await request.json()) as Partial<GpRackspaceExportRequest>
-    const hspString = String(body.hspString ?? '').trim()
+    let body: Partial<GpRackspaceExportRequest>
+    try {
+      const parsed = await request.json()
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json({ ok: false, error: 'Request body must be a JSON object' }, { status: 400 })
+      }
+      body = parsed as Partial<GpRackspaceExportRequest>
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Invalid JSON request body' }, { status: 400 })
+    }
+    const hspString = String(body.hspString ?? '').replace(/^\uFEFF/, '').trim()
+    if (Buffer.byteLength(hspString, 'utf8') > MAX_HSP_BYTES) {
+      return NextResponse.json({ ok: false, error: 'Preset payload exceeds 2048 KB limit.' }, { status: 413 })
+    }
     if (!hspString.startsWith('rpshnosj')) {
       return NextResponse.json({ ok: false, error: 'Invalid or missing .hsp preset payload.' }, { status: 400 })
     }
@@ -36,7 +51,11 @@ export async function POST(request: Request): Promise<NextResponse> {
       overrideExisting,
     })
 
-    const doc = JSON.parse(allocated.updatedHspString.slice(8)) as HspDocument
+    const braceIdx = allocated.updatedHspString.indexOf('{')
+    if (braceIdx < 0) {
+      return NextResponse.json({ ok: false, error: 'Failed to parse updated .hsp document.' }, { status: 400 })
+    }
+    const doc = JSON.parse(allocated.updatedHspString.slice(braceIdx)) as HspDocument
     const baseName = sanitizeBaseFilename(body.presetName || doc.meta?.name || 'HX_Stadium_Preset')
     const built = buildGigPerformerRackspaceXml(doc, allocated.bindings, baseName)
 

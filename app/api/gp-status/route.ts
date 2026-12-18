@@ -10,6 +10,8 @@ import {
   DEFAULT_GP_OSC_REPLY_PORT,
   type GpOscStatusResponse,
 } from '@/lib/gp-osc-types'
+import { isAllowedGpOscHost, normalizeGpOscHost } from '@/lib/server/gp-osc'
+
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -18,10 +20,26 @@ const execFileAsync = promisify(execFile)
 const GET_CURRENT_BPM_PACKET = Buffer.from('/GetCurrentBPM\0\0,\0\0\0', 'ascii')
 const PROBE_TIMEOUT_MS = 350
 const CACHE_TTL_MS = 1500
+// [hx-bugfix-audit-v5-7u-s2]
+const MAX_CACHED_PROBES = 64
 const LSOF_BIN = fs.existsSync('/usr/sbin/lsof') ? '/usr/sbin/lsof' : 'lsof'
 
 const inFlightProbes = new Map<string, Promise<GpOscStatusResponse>>()
 const cachedProbes = new Map<string, { expiresAt: number; payload: GpOscStatusResponse }>()
+
+function setBoundedCachedProbe(key: string, entry: { expiresAt: number; payload: GpOscStatusResponse }): void {
+  const now = Date.now()
+  for (const [k, v] of cachedProbes.entries()) {
+    if (v.expiresAt <= now) cachedProbes.delete(k)
+  }
+  if (cachedProbes.has(key)) {
+    cachedProbes.delete(key)
+  } else if (cachedProbes.size >= MAX_CACHED_PROBES) {
+    const oldest = cachedProbes.keys().next().value
+    if (oldest !== undefined) cachedProbes.delete(oldest)
+  }
+  cachedProbes.set(key, entry)
+}
 
 function clampPort(raw: string | null, fallback: number): number {
   if (!raw) return fallback
@@ -270,9 +288,27 @@ async function runGpStatusProbe(
 
 export async function GET(request: Request): Promise<NextResponse<GpOscStatusResponse>> {
   const url = new URL(request.url)
-  const host = sanitizeHost(url.searchParams.get('host'))
+  const rawHostParam = (url.searchParams.get('host') ?? '').trim()
   const port = clampPort(url.searchParams.get('port'), DEFAULT_GP_OSC_PORT)
   const replyPort = clampPort(url.searchParams.get('replyPort'), DEFAULT_GP_OSC_REPLY_PORT)
+  // [hx-bugfix-audit-v5-7u-s2]
+  if (rawHostParam && !isAllowedGpOscHost(rawHostParam)) {
+    return NextResponse.json(
+      {
+        state: 'offline',
+        host: rawHostParam.slice(0, 128),
+        port,
+        replyPort,
+        bpm: null,
+        latencyMs: null,
+        replyAddress: null,
+        detail: 'Blocked OSC host (only localhost/127.0.0.1 or private RFC1918 LAN IPv4 allowed)',
+        checkedAt: new Date().toISOString(),
+      },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } }
+    )
+  }
+  const host = rawHostParam ? normalizeGpOscHost(rawHostParam) : sanitizeHost(rawHostParam)
   const force = url.searchParams.get('force') === '1'
   const key = `${host}:${port}:${replyPort}`
 
@@ -295,7 +331,7 @@ export async function GET(request: Request): Promise<NextResponse<GpOscStatusRes
   }
 
   const payload = await pending
-  cachedProbes.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, payload })
+  setBoundedCachedProbe(key, { expiresAt: Date.now() + CACHE_TTL_MS, payload })
 
   return NextResponse.json(payload, {
     headers: { 'Cache-Control': 'no-store' },

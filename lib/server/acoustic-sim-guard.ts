@@ -21,13 +21,41 @@ export interface AcousticGuitarIntentResult {
   matchedReason: string
 }
 
+// [hx-bugfix-audit-v5-7u-s2]
+import { AsyncLocalStorage } from 'node:async_hooks'
+
+interface AcousticAuditStore {
+  userText: string
+  researchText: string
+}
+
+const acousticAuditStorage = new AsyncLocalStorage<AcousticAuditStore>()
 let activeAuditUserText = ''
 let activeAuditResearchText = ''
+
+export function runWithAcousticAuditContext<T>(
+  ctx: { userText?: string; researchText?: string },
+  fn: () => T
+): T {
+  return acousticAuditStorage.run(
+    {
+      userText: String(ctx.userText ?? ''),
+      researchText: String(ctx.researchText ?? ''),
+    },
+    fn
+  )
+}
 
 export function setActiveAcousticAuditContext(ctx: {
   userText?: string
   researchText?: string
 }): void {
+  const store = acousticAuditStorage.getStore()
+  if (store) {
+    store.userText = String(ctx.userText ?? '')
+    store.researchText = String(ctx.researchText ?? '')
+    return
+  }
   activeAuditUserText = String(ctx.userText ?? '')
   activeAuditResearchText = String(ctx.researchText ?? '')
 }
@@ -35,6 +63,11 @@ export function setActiveAcousticAuditContext(ctx: {
 export function appendAcousticResearchContext(snippet: string): void {
   const s = String(snippet ?? '').trim()
   if (!s) return
+  const store = acousticAuditStorage.getStore()
+  if (store) {
+    store.researchText = `${store.researchText}\n${s}`.slice(-12000)
+    return
+  }
   activeAuditResearchText = `${activeAuditResearchText}\n${s}`.slice(-12000)
 }
 
@@ -42,6 +75,13 @@ export function getActiveAcousticAuditContext(): {
   userText: string
   researchText: string
 } {
+  const store = acousticAuditStorage.getStore()
+  if (store) {
+    return {
+      userText: store.userText,
+      researchText: store.researchText,
+    }
+  }
   return {
     userText: activeAuditUserText,
     researchText: activeAuditResearchText,
@@ -503,7 +543,8 @@ export function enforceAcousticSimOnPresetDocument(
     }
   }
 
-  // If no Acoustic Simulator existed in the template, insert one at Path 1A pos 1
+  // [hx-bugfix-audit-v5-7u-s2]
+  // If no Acoustic Simulator existed in the template, insert one at Path 1A pos 1 without overflowing 12 slots
   if (!foundSim) {
     const effectiveVersion = opts.targetVersion || getDefaultVersion()
     const monoEntry = getModel('L6SPB_AcousGtrSimMono')
@@ -519,11 +560,29 @@ export function enforceAcousticSimOnPresetDocument(
         break
       }
     }
-    for (const blk of Object.values(f0)) {
-      if (blk.path === 0 && blk.position >= 1 && blk.position <= 11) {
-        blk.position += 1
+    const existingP0 = Object.entries(f0)
+      .filter(([, b]) => b.path === 0 && b.position >= 1 && b.position <= 12)
+      .sort(([, a], [, b]) => a.position - b.position)
+    if (existingP0.length >= 12) {
+      let dropIdx = -1
+      for (let i = existingP0.length - 1; i >= 0; i--) {
+        const bt = existingP0[i][1].type
+        if (bt !== 'split' && bt !== 'join') {
+          dropIdx = i
+          break
+        }
+      }
+      if (dropIdx >= 0) {
+        const [droppedKey, droppedBlk] = existingP0.splice(dropIdx, 1)[0]
+        delete f0[droppedKey]
+        warnings.push(
+          `Removed overflow block 0:${droppedKey} (${droppedBlk.slot?.[0]?.model ?? droppedBlk.type}) to fit ${targetSimModel} within Path 1A's 12-slot grid.`
+        )
       }
     }
+    existingP0.forEach(([, blk], idx) => {
+      blk.position = idx + 2
+    })
     f0[newKey] = {
       '@enabled': { value: true },
       harness: { '@enabled': { value: true } },
@@ -542,13 +601,55 @@ export function enforceAcousticSimOnPresetDocument(
     )
   }
 
-  // Compact Path 1A positions sequentially (1..N) while preserving any Split/Join order
-  const path0Proc = Object.values(f0)
-    .filter((b) => b.path === 0 && b.position >= 1 && b.position <= 12)
-    .sort((a, b) => a.position - b.position)
-  path0Proc.forEach((blk, idx) => {
-    blk.position = idx + 1
+  // Compact Path 1A positions sequentially (1..12) while preserving Split..Join spans & split.branch pointers
+  const path0Proc = Object.entries(f0)
+    .filter(([, b]) => b.path === 0 && b.position >= 1 && b.position <= 12)
+    .sort(([, a], [, b]) => a.position - b.position)
+  path0Proc.forEach(([, blk], idx) => {
+    blk.position = Math.min(12, idx + 1)
   })
+
+  const flowSplits = path0Proc.filter(([, b]) => b.type === 'split')
+  const flowJoins = path0Proc.filter(([, b]) => b.type === 'join')
+  const path1Entries = Object.entries(f0)
+    .filter(([, b]) => b.path === 1 && b.position >= 1 && b.position <= 12)
+    .sort(([kA, a], [kB, b]) => a.position - b.position || kA.localeCompare(kB))
+
+  for (const [, sBlk] of flowSplits) {
+    const closingJoin = flowJoins.find(([, jb]) => jb.position > sBlk.position)?.[1]
+    const spanMaxPos = closingJoin ? closingJoin.position : 12
+    const spanP1 = path1Entries.filter(
+      ([, b]) => b.position >= sBlk.position && b.position <= spanMaxPos
+    )
+    if (spanP1.length > 0) {
+      sBlk.branch = spanP1[0][0]
+    } else if (sBlk.branch && !(sBlk.branch in f0)) {
+      delete sBlk.branch
+    }
+  }
+  if (flowSplits.length === 1 && flowJoins.length === 1 && path1Entries.length > 0) {
+    const sPos = flowSplits[0][1].position
+    const jBlk = flowJoins[0][1]
+    const maxP1 = path1Entries.reduce((mx, [, b]) => Math.max(mx, b.position), 0)
+    if (maxP1 > jBlk.position) {
+      const compactStart = Math.min(12, sPos + 1)
+      let c = compactStart
+      for (const [, b] of path1Entries) {
+        b.position = Math.min(12, c++)
+      }
+      const newMaxP1 = path1Entries.reduce((mx, [, b]) => Math.max(mx, b.position), 0)
+      if (newMaxP1 > jBlk.position) {
+        const delta = newMaxP1 - jBlk.position
+        const maxP0After = path0Proc.reduce((mx, [, b]) => Math.max(mx, b.position), 0)
+        if (maxP0After + delta <= 12) {
+          for (const [, b] of path0Proc) {
+            if (b.position >= jBlk.position) b.position += delta
+          }
+        }
+      }
+      flowSplits[0][1].branch = path1Entries[0][0]
+    }
+  }
 
   return { applied: true, warnings, skippedStructuralEdits }
 }

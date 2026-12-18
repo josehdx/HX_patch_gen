@@ -1,7 +1,7 @@
 // [hx-artist-rig-seeds-v5-7l-s1]
 import fs from 'node:fs'
 import path from 'node:path'
-import { getDefaultVersion, getModel } from './helix-catalog'
+import { getDefaultVersion, getModel, isModelAllowedForVersion } from './helix-catalog'
 
 export interface ArtistRigFxSeed {
   role: string
@@ -73,12 +73,14 @@ function containsPhrase(haystackLower: string, phrase: string): boolean {
   return re.test(haystackLower)
 }
 
+// [hx-bugfix-audit-v5-7u-s2]
 function resolveVerifiedModelId(preferred: string, fallback: string | undefined, targetVersion?: string): string {
   const ver = targetVersion || getDefaultVersion()
   const m1 = getModel(preferred)
-  if (m1 && (!m1.minVersion || m1.minVersion <= ver)) return m1.model
+  if (m1 && isModelAllowedForVersion(m1, ver)) return m1.model
   if (fallback) {
     const m2 = getModel(fallback)
+    if (m2 && isModelAllowedForVersion(m2, ver)) return m2.model
     if (m2) return m2.model
   }
   return m1?.model || fallback || preferred
@@ -123,7 +125,10 @@ export function matchArtistRigSeed(rawUserText: string, targetVersion?: string):
   const resolvedAmp = resolveVerifiedModelId(seed.amp, seed.ampFallback, ver)
   const resolvedCab = resolveVerifiedModelId(seed.cab, undefined, ver)
   const filterFx = (items: ArtistRigFxSeed[]) =>
-    (items ?? []).filter((fx) => Boolean(getModel(fx.model)))
+    (items ?? []).filter((fx) => {
+      const m = getModel(fx.model)
+      return Boolean(m && isModelAllowedForVersion(m, ver))
+    })
 
   const strippedKnown = sigSong
     ? lower.replace(new RegExp(escapeRegex(sigSong), 'gi'), ' ')

@@ -192,24 +192,49 @@ function isTimeBasedDelayOrReverbModel(modelId: string, delayOnly = false): bool
   return delayOnly ? cat === 'delay' : cat === 'delay' || cat === 'reverb'
 }
 
+// [hx-bugfix-audit-v5-7u-s1]
 function insertBlockIntoFlowSpecPath0(
   flowSpec: HighLevelFlowSpec,
   blk: HighLevelBlockSpec,
   preferredPos: number
 ): boolean {
   const blocks = flowSpec.blocks ?? []
-  const occupiedP0 = new Set<number>()
-  let maxPos = 0
+  const p0Indices: number[] = []
   for (let i = 0; i < blocks.length; i++) {
-    const pos =
-      typeof blocks[i].position === 'number' && Number.isFinite(blocks[i].position)
-        ? Math.round(blocks[i].position!)
-        : i + 1
-    blocks[i].position = pos
-    if (pos > maxPos) maxPos = pos
-    if ((blocks[i].path === 1 ? 1 : 0) === 0) occupiedP0.add(pos)
+    if ((blocks[i].path === 1 ? 1 : 0) === 0) p0Indices.push(i)
   }
+  if (p0Indices.length >= 12) return false
+
   const targetPos = Math.max(1, Math.min(12, Math.round(preferredPos)))
+  const allP0Explicit =
+    p0Indices.length > 0 &&
+    p0Indices.every((idx) => typeof blocks[idx].position === 'number' && Number.isFinite(blocks[idx].position))
+
+  if (!allP0Explicit) {
+    const targetOrder = Math.max(0, Math.min(p0Indices.length, targetPos - 1))
+    const insertAt = targetOrder < p0Indices.length ? p0Indices[targetOrder] : blocks.length
+    blk.path = 0
+    delete blk.position
+    blocks.splice(insertAt, 0, blk)
+    flowSpec.blocks = blocks
+    return true
+  }
+
+  const occupiedP0 = new Set<number>()
+  let maxPosP0 = 0
+  let maxShiftedExplicitP1 = 0
+  for (const idx of p0Indices) {
+    const pos = Math.round(blocks[idx].position!)
+    occupiedP0.add(pos)
+    if (pos > maxPosP0) maxPosP0 = pos
+  }
+  for (const b of blocks) {
+    if ((b.path === 1 ? 1 : 0) === 1 && typeof b.position === 'number' && Number.isFinite(b.position)) {
+      const p1Pos = Math.round(b.position)
+      if (p1Pos >= targetPos && p1Pos > maxShiftedExplicitP1) maxShiftedExplicitP1 = p1Pos
+    }
+  }
+
   if (!occupiedP0.has(targetPos)) {
     blk.path = 0
     blk.position = targetPos
@@ -217,10 +242,20 @@ function insertBlockIntoFlowSpecPath0(
     flowSpec.blocks = blocks
     return true
   }
-  if (maxPos >= 12) return false
+
+  if (maxPosP0 >= 12) return false
+  const canShiftExplicitP1 = maxShiftedExplicitP1 < 12
   for (const b of blocks) {
-    if ((b.position ?? 1) >= targetPos) {
-      b.position = (b.position ?? 1) + 1
+    const bPath = b.path === 1 ? 1 : 0
+    if (bPath === 0 && typeof b.position === 'number' && Math.round(b.position) >= targetPos) {
+      b.position = Math.round(b.position) + 1
+    } else if (
+      bPath === 1 &&
+      canShiftExplicitP1 &&
+      typeof b.position === 'number' &&
+      Math.round(b.position) >= targetPos
+    ) {
+      b.position = Math.round(b.position) + 1
     }
   }
   blk.path = 0
@@ -1271,17 +1306,51 @@ export function encodeHspPreset(
     return { ok: false, errors: ['At least 1 flow is required'] }
   }
   // [hx-hardening-v5-7r-s3]
-  // Parallel Path B Kill-Dry Hygiene (V5.7r-s3): normalize wet modulation/pitch blocks on Path B to Mix=1.0
-  // unless the user explicitly requested dry blend / mix control.
+  // [hx-bugfix-audit-v5-7u-s1]
+  // Parallel Path B Kill-Dry Hygiene: normalize wet delay/reverb/modulation/pitch blocks on Path B to Mix=1.0
+  // ONLY when Path B is a parallel wet auxiliary branch alongside an audible dry Path A (never on 24/48-block
+  // serial extensions, independent Path B Host inputs, SplitXOver frequency bands, or parallel amp/cab/drive rigs).
   {
     const promptStr = String(spec.userPrompt ?? '')
     const allowParallelDryBlend =
-      /\b(?:dry\s+blend|parallel\s+dry|blend\s+dry|mix\s*(?:at|to|:|=)?\s*0?\.[0-8]|dry\s+signal\s+on\s+path\s*b)\b/i.test(
+      /\b(?:dry\s+blend|parallel\s+dry|blend\s+dry|mix\s*(?:at|to|:|=)?\s*(?:0?\.[1-8]|[1-8]\d%)|dry\s+signal\s+on\s+path\s*b)\b/i.test(
         promptStr
       )
     if (!allowParallelDryBlend && spec.topology !== 'wdw') {
       for (const flSpec of flowsSpec) {
-        for (const blk of flSpec.blocks ?? []) {
+        const flBlks = flSpec.blocks ?? []
+        const hasIndependentPath1In =
+          typeof flSpec.path1InputModelId === 'string' &&
+          normalizeRoutingModelAlias(flSpec.path1InputModelId) === 'C63_InputHost'
+        const normOut0 = flSpec.outputModelId ? normalizeRoutingModelAlias(flSpec.outputModelId) : ''
+        const rawOutGain0 =
+          flSpec.outputParams?.gain ?? flSpec.outputParams?.Level ?? flSpec.outputParams?.level
+        const path0Muted =
+          normOut0 === 'P35_OutputNone' ||
+          (typeof rawOutGain0 === 'number' && Number.isFinite(rawOutGain0) && rawOutGain0 <= -59)
+        const activeSplits = flBlks.filter(
+          (b) => b.enabled !== false && inferBlockType(normalizeRoutingModelAlias(b.modelId), b.type) === 'split'
+        )
+        const hasEligibleParallelSplit =
+          activeSplits.length > 0 &&
+          activeSplits.every((sp) => {
+            const normSp = normalizeRoutingModelAlias(sp.modelId)
+            if (normSp === 'P35_AppDSPSplitXOver') return false
+            const routeTo = typeof sp.params?.RouteTo === 'number' ? sp.params.RouteTo : undefined
+            if (normSp === 'P35_AppDSPSplitAB' && routeTo !== undefined && routeTo >= 0.99) return false
+            return true
+          })
+        const pathBHasOwnCore = flBlks.some((b) => {
+          if ((b.path === 1 ? 1 : 0) !== 1 || b.enabled === false) return false
+          const bt = inferBlockType(b.modelId, b.type)
+          if (bt === 'amp' || bt === 'cab' || bt === 'ir') return true
+          const cat = getModel(b.modelId)?.category ?? ''
+          return cat === 'amp' || cat === 'cab' || cat === 'distortion' || /AcousGtrSim/i.test(b.modelId)
+        })
+        if (hasIndependentPath1In || path0Muted || !hasEligibleParallelSplit || pathBHasOwnCore) {
+          continue
+        }
+        for (const blk of flBlks) {
           if ((blk.path === 1 ? 1 : 0) !== 1 || blk.enabled === false) continue
           if (blk.modelId === 'VIC_DelayPolySustain') continue
           const mEntry = getModel(blk.modelId)
@@ -1850,35 +1919,42 @@ export function encodeHspPreset(
         }
       }
 
-      // (2) Closed Split..Join Mis-Split Amp/Cab Consolidation + Requested Path B Wet Loop Folding
+      // [hx-bugfix-audit-v5-7u-s1]
+      // (2) Closed Split..Join Mis-Split Amp/Cab Consolidation + Requested Path B Wet Loop Folding (positioned & unpositioned safe)
       if (splitIndices.length === 1 && joinIndices.length === 1 && spec.topology !== 'wdw') {
-        const sBlk = blks[splitIndices[0]]
-        const jBlk = blks[joinIndices[0]]
-        const sPos = sBlk.position ?? splitIndices[0] + 1
-        const jPos = jBlk.position ?? joinIndices[0] + 1
+        const sIdx0 = splitIndices[0]
+        const jIdx0 = joinIndices[0]
+        const sBlk = blks[sIdx0]
+        const jBlk = blks[jIdx0]
+        const allP0Explicit = blks
+          .filter((b) => (b.path === 1 ? 1 : 0) === 0)
+          .every((b) => typeof b.position === 'number' && Number.isFinite(b.position))
+        const p0PosOf = (b: HighLevelBlockSpec) =>
+          allP0Explicit ? (b.position as number) : blks.indexOf(b) + 1
+        const sPos = p0PosOf(sBlk)
+        const jPos = p0PosOf(jBlk)
         if (sPos < jPos) {
           const spanA = blks.filter(
             (b) =>
               b !== sBlk &&
               b !== jBlk &&
               (b.path === 1 ? 1 : 0) === 0 &&
-              (b.position ?? blks.indexOf(b) + 1) > sPos &&
-              (b.position ?? blks.indexOf(b) + 1) < jPos
+              p0PosOf(b) > sPos &&
+              p0PosOf(b) < jPos
           )
-          const spanB = blks.filter(
-            (b) =>
-              b !== sBlk &&
-              b !== jBlk &&
-              (b.path === 1 ? 1 : 0) === 1 &&
-              (b.position ?? blks.indexOf(b) + 1) >= sPos &&
-              (b.position ?? blks.indexOf(b) + 1) <= jPos
-          )
+          const spanB = blks.filter((b) => {
+            if (b === sBlk || b === jBlk || (b.path === 1 ? 1 : 0) !== 1) return false
+            if (allP0Explicit && typeof b.position === 'number' && Number.isFinite(b.position)) {
+              return b.position >= sPos && b.position <= jPos
+            }
+            return true
+          })
           const postJoinP0 = blks.filter(
             (b) =>
               b !== sBlk &&
               b !== jBlk &&
               (b.path === 1 ? 1 : 0) === 0 &&
-              (b.position ?? blks.indexOf(b) + 1) > jPos
+              p0PosOf(b) > jPos
           )
           const hasPostJoinCab =
             postJoinP0.some((b) => b.enabled !== false && isCabLike(b)) || (flIdx === 0 && f1HasAnyCab)
@@ -1903,7 +1979,7 @@ export function encodeHspPreset(
                   b !== sBlk &&
                   b !== jBlk &&
                   (b.path === 1 ? 1 : 0) === 0 &&
-                  (b.position ?? blks.indexOf(b) + 1) < sPos
+                  p0PosOf(b) < sPos
               )
               const mergedDryBranch: HighLevelBlockSpec[] = [
                 ...ampBranch.map((b) => ({ ...b, path: 0 as const })),
@@ -1951,7 +2027,7 @@ export function encodeHspPreset(
             }
           }
 
-          // (3) SplitXOver Path B Missing Overdrive Auto-Injection (Case 16)
+          // (3) SplitXOver Path B Missing Overdrive Auto-Injection (Case 16 — positioned & unpositioned safe)
           if (
             wantsXOverPathBDrive &&
             normalizeRoutingModelAlias(sBlk.modelId) === 'P35_AppDSPSplitXOver'
@@ -1979,40 +2055,58 @@ export function encodeHspPreset(
                     odModelId === 'HD2_DistObsidian7000Mono'
                       ? { Drive: 0.45, Level: 0.65, Blend: 1.0 }
                       : { Gain: 0.35, Level: 0.72, Tone: 0.6 }
-                  const spPos = curS.position ?? 1
-                  const jnPos = curJ.position ?? 12
-                  const p1Sorted = [...curP1].sort((a, b) => (a.position ?? spPos + 1) - (b.position ?? spPos + 1))
-                  const firstP1Pos = p1Sorted[0]?.position ?? spPos + 1
-                  const odPos = Math.max(spPos, firstP1Pos)
-                  for (const b of p1Sorted) {
-                    if (typeof b.position === 'number' && b.position >= odPos) {
-                      b.position += 1
+                  const allExplicitXOver =
+                    typeof curS.position === 'number' &&
+                    typeof curJ.position === 'number' &&
+                    curP1.every((b) => typeof b.position === 'number')
+                  if (!allExplicitXOver) {
+                    const injectedOd: HighLevelBlockSpec = {
+                      modelId: odModelId,
+                      type: 'fx',
+                      enabled: true,
+                      path: 1,
+                      params: odParams,
                     }
-                  }
-                  const maxP1After = p1Sorted.reduce((mx, b) => Math.max(mx, b.position ?? odPos), odPos)
-                  if (maxP1After >= jnPos) {
-                    const maxP0Pos = curBlks
-                      .filter((b) => (b.path === 1 ? 1 : 0) === 0)
-                      .reduce((mx, b) => Math.max(mx, b.position ?? 0), 0)
-                    if (maxP0Pos < 12) {
-                      for (const b of curBlks) {
-                        if ((b.path === 1 ? 1 : 0) === 0 && typeof b.position === 'number' && b.position >= jnPos) {
-                          b.position += 1
+                    const firstP1Blk = curP1[0]
+                    const insertAt = firstP1Blk ? curBlks.indexOf(firstP1Blk) : curBlks.indexOf(curJ)
+                    if (insertAt >= 0) curBlks.splice(insertAt, 0, injectedOd)
+                    else curBlks.push(injectedOd)
+                  } else {
+                    const spPos = curS.position as number
+                    const jnPos = curJ.position as number
+                    const p1Sorted = [...curP1].sort((a, b) => (a.position as number) - (b.position as number))
+                    const firstP1Pos = p1Sorted[0]?.position ?? spPos + 1
+                    const odPos = Math.max(spPos, firstP1Pos)
+                    for (const b of p1Sorted) {
+                      if (typeof b.position === 'number' && b.position >= odPos && b.position < 12) {
+                        b.position += 1
+                      }
+                    }
+                    const maxP1After = p1Sorted.reduce((mx, b) => Math.max(mx, b.position ?? odPos), odPos)
+                    if (maxP1After >= jnPos) {
+                      const maxP0Pos = curBlks
+                        .filter((b) => (b.path === 1 ? 1 : 0) === 0)
+                        .reduce((mx, b) => Math.max(mx, b.position ?? 0), 0)
+                      if (maxP0Pos < 12) {
+                        for (const b of curBlks) {
+                          if ((b.path === 1 ? 1 : 0) === 0 && typeof b.position === 'number' && b.position >= jnPos) {
+                            b.position += 1
+                          }
                         }
                       }
                     }
+                    const injectedOd: HighLevelBlockSpec = {
+                      modelId: odModelId,
+                      type: 'fx',
+                      enabled: true,
+                      path: 1,
+                      position: odPos,
+                      params: odParams,
+                    }
+                    const insertAt = curBlks.indexOf(curJ)
+                    if (insertAt >= 0) curBlks.splice(insertAt, 0, injectedOd)
+                    else curBlks.push(injectedOd)
                   }
-                  const injectedOd: HighLevelBlockSpec = {
-                    modelId: odModelId,
-                    type: 'fx',
-                    enabled: true,
-                    path: 1,
-                    position: odPos,
-                    params: odParams,
-                  }
-                  const insertAt = curBlks.indexOf(curJ)
-                  if (insertAt >= 0) curBlks.splice(insertAt, 0, injectedOd)
-                  else curBlks.push(injectedOd)
                   warnings.push(
                     `Injected crossover Path B overdrive "${odModelId}" on flow ${flIdx} to satisfy prompt's high-band drive request.`
                   )
