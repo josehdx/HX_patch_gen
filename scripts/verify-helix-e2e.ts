@@ -11326,6 +11326,201 @@ async function main() {
     )
   }
 
+  // [hx-hardening-v5-7t]
+  // Verify V5.7t Live 9B Routing Guards & Strict DualCab Edit Eval:
+  //   (1) Case 5: Serial Cab-before-Amp relocated immediately after Amp
+  //   (2) Case 1: Closed Split..Join mis-split Amp(Path B)/Cab(Path A) consolidated onto Path A + Path B wet FX folded
+  //   (3) Case 16: SplitXOver Path B missing overdrive auto-injected (HD2_DistObsidian7000Mono on bass)
+  //   (4) Case 9: Unrequested noisy default Hum/Ripple trimmed on EBow/clean chains
+  //   (5) Eval Case 10: modify_dualcab_stereo_edit rejects tempo-only 2-block reply, accepts 3-block reply with stereo delay
+  {
+    const c5Enc = encodeHspPreset({
+      name: 'V57t Case 5 Cab Before Amp',
+      tempo: 100,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DistDerangedMasterMono', type: 'fx', path: 0, position: 3 },
+            { modelId: 'Agoura_AmpBrit2203MV', type: 'amp', path: 0, position: 5 },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 0, position: 6 },
+          ],
+        },
+      ],
+    })
+    assert(c5Enc.ok && !!c5Enc.hspString, 'V57t Case 5 encode failed')
+    const c5Sum = decodeHspString(c5Enc.hspString!).summary!
+    const c5Amp = c5Sum.flows[0].blocks.find((b) => b.type === 'amp')!
+    const c5Cab = c5Sum.flows[0].blocks.find((b) => b.type === 'cab')!
+    const c5Rev = c5Sum.flows[0].blocks.find((b) => b.slots[0]?.modelId === 'VIC_DynPlateStereo')!
+    const c5Lint = lintDecodedPresetSummary(c5Sum)
+    assert(
+      c5Amp.position < c5Cab.position &&
+        c5Cab.position < c5Rev.position &&
+        !c5Lint.findings.some((f) => f.id === 'amp-uncabbed-bus'),
+      `Expected Case 5 cab relocated between Amp and Reverb with 0 amp-uncabbed-bus; amp=${c5Amp.position} cab=${c5Cab.position} rev=${c5Rev.position}`
+    )
+
+    const c1Enc = encodeHspPreset({
+      name: 'V57t Case 1 Split Merge',
+      tempo: 120,
+      userPrompt:
+        'Create a guitar preset with Split Y and Merge: overdrive and amp+cab on Path A, parallel ambient stereo delay and reverb on Path B (100% wet).',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1, position: 2 },
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 1, position: 3 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 4 },
+            { modelId: 'VIC_DynPlateStereo', type: 'fx', path: 0, position: 5, params: { Mix: 0.35 } },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 6, params: { Mix: 0.35 } },
+          ],
+        },
+      ],
+    })
+    assert(c1Enc.ok && !!c1Enc.hspString, 'V57t Case 1 encode failed')
+    const c1Sum = decodeHspString(c1Enc.hspString!).summary!
+    const c1Amp = c1Sum.flows[0].blocks.find((b) => b.type === 'amp')!
+    const c1Cab = c1Sum.flows[0].blocks.find((b) => b.type === 'cab')!
+    const c1PathBWet = c1Sum.flows[0].blocks.filter(
+      (b) => b.path === 1 && (b.slots[0]?.category === 'delay' || b.slots[0]?.category === 'reverb')
+    )
+    const c1Lint = lintDecodedPresetSummary(c1Sum)
+    assert(
+      c1Amp.path === 0 &&
+        c1Cab.path === 0 &&
+        c1Amp.position < c1Cab.position &&
+        c1PathBWet.length === 2 &&
+        c1PathBWet.every((b) => Number(b.slots[0]?.params?.Mix) >= 0.99) &&
+        !c1Lint.findings.some((f) => f.id === 'amp-uncabbed-bus'),
+      `Expected Case 1 consolidated onto Path A with Path B wet Mix=1.0; amp=${c1Amp.path}@${c1Amp.position} cab=${c1Cab.path}@${c1Cab.position} pathBWet=${c1PathBWet.length}`
+    )
+
+    const c16Prompt =
+      'Build a rock bass guitar preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.'
+    const c16Enc = encodeHspPreset({
+      name: 'V57t Case 16 XOver Bass',
+      tempo: 110,
+      userPrompt: c16Prompt,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'P35_AppDSPSplitXOver', type: 'split', path: 0, position: 2, params: { Frequency: 200 } },
+            { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 0, position: 3 },
+            { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 0, position: 4 },
+            { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 1, position: 2 },
+            { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 1, position: 3 },
+            { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 5 },
+          ],
+        },
+      ],
+    })
+    assert(c16Enc.ok && !!c16Enc.hspString, 'V57t Case 16 encode failed')
+    const c16Sum = decodeHspString(c16Enc.hspString!).summary!
+    const c16PathBDist = c16Sum.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.category === 'distortion')
+    const c16Lint = lintDecodedPresetSummary(c16Sum, { userPrompt: c16Prompt })
+    assert(
+      c16PathBDist !== undefined && !c16Lint.findings.some((f) => f.id === 'prompt-pathb-missing-drive'),
+      `Expected Case 16 XOver Path B distortion injected; got ${JSON.stringify(c16PathBDist?.slots[0]?.modelId)} findings=${JSON.stringify(c16Lint.findings.map((f) => f.id))}`
+    )
+
+    const c9Enc = encodeHspPreset({
+      name: 'V57t Case 9 EBow Quiet',
+      tempo: 100,
+      userPrompt: 'Create a tone that emulates an EBow effect.',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'VIC_FeedbackSim', type: 'fx', path: 0, position: 1 },
+            { modelId: 'HD2_AmpCaliRectifire', type: 'amp', path: 0, position: 2 },
+            { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(c9Enc.ok && !!c9Enc.hspString, 'V57t Case 9 encode failed')
+    const c9Sum = decodeHspString(c9Enc.hspString!).summary!
+    const c9Amp = c9Sum.flows[0].blocks.find((b) => b.type === 'amp')!
+    assert(
+      Number(c9Amp.slots[0]?.params?.Hum ?? 0) <= 0.15 && Number(c9Amp.slots[0]?.params?.Ripple ?? 0) <= 0.15,
+      `Expected EBow CaliRectifire default Hum/Ripple trimmed <=0.15; got Hum=${c9Amp.slots[0]?.params?.Hum} Ripple=${c9Amp.slots[0]?.params?.Ripple}`
+    )
+
+    const dualEditCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'modify_dualcab_stereo_edit')!
+    const tempoOnlyEnc = encodeHspPreset({
+      name: 'Tempo Only No Delay',
+      tempo: 128,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              dualCabSlot: { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', params: { Pan: 1, Delay: 0.014 } },
+            },
+          ],
+        },
+      ],
+    })
+    const tempoOnlyDec = decodeHspString(tempoOnlyEnc.hspString!)
+    const tempoOnlyRep = evaluateLocalCaseResult(dualEditCase, {
+      message: 'Updated tempo to 128 BPM.',
+      hsp: {
+        hspString: tempoOnlyEnc.hspString!,
+        filename: 't.hsp',
+        summary: tempoOnlyDec.summary!,
+        document: tempoOnlyDec.document!,
+      },
+      durationMs: 200,
+    })
+    const withDelayEnc = encodeHspPreset({
+      name: 'Tempo + Stereo Delay',
+      tempo: 128,
+      stereoIntent: 'stereo',
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+            {
+              modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              dualCabSlot: { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', params: { Pan: 1, Delay: 0.014 } },
+            },
+            { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    const withDelayDec = decodeHspString(withDelayEnc.hspString!)
+    const withDelayRep = evaluateLocalCaseResult(dualEditCase, {
+      message: 'Added stereo delay and updated tempo to 128 BPM.',
+      hsp: {
+        hspString: withDelayEnc.hspString!,
+        filename: 'd.hsp',
+        summary: withDelayDec.summary!,
+        document: withDelayDec.document!,
+      },
+      durationMs: 200,
+    })
+    assert(
+      tempoOnlyRep.pass === false && withDelayRep.pass === true,
+      `Expected modify_dualcab_stereo_edit to fail without delay (${tempoOnlyRep.pass}) and pass with stereo delay (${withDelayRep.pass})`
+    )
+
+    console.log(
+      '[PASS] Live 9B Routing Guards (V5.7t): Cab-after-Amp (Case 5), Split..Join Amp/Cab consolidation (Case 1), XOver Path B drive (Case 16), quiet EBow defaults (Case 9), & strict DualCab edit eval verified'
+    )
+  }
+
+
 
 
 

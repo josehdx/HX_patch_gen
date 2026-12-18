@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.63, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.64, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -30,6 +30,7 @@
 ```
 
 -- git log -n 8 --oneline --
+33828a1 sync
 ad50930 sync
 bcc08db sync
 493227f sync
@@ -37,10 +38,9 @@ e129f4f sync
 59e70a4 sync
 e47a8eb sync
 bfd037e sync
-b6a4af3 sync
 
 -- VERSION.txt --
-1.9.63
+1.9.64
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -88,7 +88,7 @@ DATABASE_URL=<SET>
   lib/server/helix-catalog.ts                                  148032 bytes
   lib/server/helix-schema.ts                                    11955 bytes
   lib/server/hsp-decoder.ts                                      4532 bytes
-  lib/server/hsp-encoder.ts                                    111448 bytes
+  lib/server/hsp-encoder.ts                                    125163 bytes
   lib/server/local-llm-helpers.ts                                8461 bytes
   lib/server/oem-amp-guards.ts                                  23810 bytes
   lib/server/playbook-engine.ts                                  8688 bytes
@@ -108,14 +108,14 @@ DATABASE_URL=<SET>
   scripts/dev-with-logs.mjs                                     10955 bytes
   scripts/doctor.mjs                                             9736 bytes
   scripts/ensure-deps.mjs                                        3351 bytes
-  scripts/eval-local-9b.ts                                      23611 bytes
+  scripts/eval-local-9b.ts                                      24551 bytes
   scripts/replay-chat-log.ts                                    11625 bytes
   scripts/research-missing-params.mjs                           20564 bytes
   scripts/research-missing-params.sh                             2581 bytes
   scripts/run-rock-suite.mjs                                    17804 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  531269 bytes
+  scripts/verify-helix-e2e.ts                                  540245 bytes
   docs/000_Like a Stone.hsp                                     62083 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10072 bytes
@@ -3994,7 +3994,7 @@ DATABASE_URL=<SET>
 13664: }
 ```
 
-### `lib/server/hsp-encoder.ts` Slices (total 2979 lines)
+### `lib/server/hsp-encoder.ts` Slices (total 3273 lines)
 
 `[lib/server/hsp-encoder.ts lines 1..60]`
 ```ts
@@ -4242,152 +4242,152 @@ DATABASE_URL=<SET>
  1243:       if (!flowsSpec[1].path1OutputModelId || normalizeRoutingModelAlias(flowsSpec[1].path1OutputModelId) === 'P35_OutputNone') {
 ```
 
-`[lib/server/hsp-encoder.ts lines 2839..2979]`
+`[lib/server/hsp-encoder.ts lines 3133..3273]`
 ```ts
- 2839:                 (sb) =>
- 2840:                   sb.path === 1 &&
- 2841:                   sb.position >= openOrigin!.pos &&
- 2842:                   sb.position <= rb.position
- 2843:               )
- 2844:               .sort((a, b) => a.position - b.position)[0]
- 2845:             if (firstSpanPath1Blk?.assignedKey) {
- 2846:               flow[openOrigin.key].branch = firstSpanPath1Blk.assignedKey
- 2847:             }
- 2848:           }
- 2849:         }
- 2850:         openOrigin = undefined
- 2851:       }
- 2852:     }
- 2853:     const hasUnmergedPathB = Boolean(openOrigin)
- 2854: 
- 2855:     if (hasUnmergedPathB) {
- 2856:       const nextFlowUsesBridgeInput =
- 2857:         flowIdx === 0 &&
- 2858:         flowsSpec.length === 2 &&
- 2859:         (!flowsSpec[1].inputModelId ||
- 2860:           flowsSpec[1].inputModelId === 'C63_InputNone' ||
- 2861:           flowsSpec[1].path1InputModelId === 'C63_InputNone')
- 2862:       let resolvedPath1OutModel =
- 2863:         flowSpec.path1OutputModelId ??
- 2864:         (nextFlowUsesBridgeInput && !path1HasBlocks ? 'P35_OutputPath2A' : 'C63_OutputHost')
- 2865:       if (
- 2866:         /^P35_OutputPath2(?:A|B|A_B)$/.test(resolvedPath1OutModel) &&
- 2867:         (flowsSpec.length < 2 || flowIdx !== 0)
- 2868:       ) {
- 2869:         warnings.push(
- 2870:           `Replaced orphan cross-flow path1 output "${resolvedPath1OutModel}" on flow[${flowIdx}] with "C63_OutputHost" (no target flow[1]).`
- 2871:         )
- 2872:         resolvedPath1OutModel = 'C63_OutputHost'
- 2873:       }
- 2874: 
- 2875:       if (flowIdx === 0) {
- 2876:         resolvedFlow0Path1OutModel = resolvedPath1OutModel
- 2877:       }
- 2878: 
- 2879:       const path1OutKey = nextKey()
- 2880:       const endpointKey = openOrigin?.key ?? path1InKey
- 2881: 
- 2882:       flow[path1OutKey] = {
- 2883:         '@enabled': { value: true },
- 2884:         ...(endpointKey ? { endpoint: endpointKey } : {}),
- 2885:         harness: { '@enabled': { value: true } },
- 2886:         path: 1,
- 2887:         position: 13,
- 2888:         slot: [
- 2889:           {
- 2890:             model: resolvedPath1OutModel,
- 2891:             params: toParamMap(
- 2892:               resolvedPath1OutModel,
- 2893:               normalizeHighLevelOutputParams(flowSpec.path1OutputParams)
- 2894:             ),
- 2895:           },
- 2896:         ],
- 2897:         type: 'output',
- 2898:       }
- 2899: 
- 2900:       if (openOrigin && flow[openOrigin.key]) {
- 2901:         flow[openOrigin.key].endpoint = path1OutKey
- 2902:         if (openOrigin.kind === 'split') {
- 2903:           const firstPath1Blk = (stagedBlocks as AssignedStagedBlock[])
- 2904:             .filter((sb) => sb.path === 1 && sb.position >= openOrigin!.pos)
- 2905:             .sort((a, b) => a.position - b.position)[0]
- 2906:           if (firstPath1Blk?.assignedKey) {
- 2907:             flow[openOrigin.key].branch = firstPath1Blk.assignedKey
- 2908:           }
- 2909:         }
- 2910:       } else if (path1InKey && flow[path1InKey] && !flow[path1InKey].endpoint) {
- 2911:         flow[path1InKey].endpoint = path1OutKey
- 2912:       }
- 2913:     }
- 2914: 
- 2915:     return flow
- 2916:   })
- 2917: 
- 2918:   const snapshots: HspSnapshot[] = Array.from({ length: 8 }, (_, idx) => {
- 2919:     const custom = spec.snapshots?.[idx]
- 2920:     return {
- 2921:       name: custom?.name ?? `Snapshot ${idx + 1}`,
- 2922:       color: custom?.color ?? 0,
- 2923:       source: idx,
- 2924:       tempo: custom?.tempo ?? tempo,
- 2925:       valid: custom?.valid ?? true,
- 2926:     }
- 2927:   })
- 2928: 
- 2929:   // [hx-signature-order-stereo-meta-v5-7p]
- 2930:   const { cursor: focusCursor } = computePresetFocusCursor(builtFlows)
- 2931:   const doc: HspDocument = {
- 2932:     meta: {
- 2933:       app_name: 'Helix Native',
- 2934:       app_version: 58851328,
- 2935:       device_id: 2490624,
- 2936:       device_version: 0,
- 2937:       date: Math.floor(Date.now() / 1000),
- 2938:       // [hx-48block-nullsafe-name-v4-5]
- 2939:       name: String(spec.name ?? '').trim() || 'Untitled Preset',
- 2940:     },
- 2941:     preset: {
- 2942:       cursor: focusCursor,
- 2943:       flow: builtFlows,
- 2944:       params: {
- 2945:         activesnapshot: spec.activeSnapshot ?? 0,
- 2946:         inputlevel: spec.inputLevel ?? 0,
- 2947:         outputlevel: spec.outputLevel ?? 0,
- 2948:         inst1Z: spec.inst1Z ?? 'FirstBlock',
- 2949:         inst2Z: spec.inst2Z ?? 'FirstBlock',
- 2950:         tempo,
- 2951:       },
- 2952:       snapshots,
- 2953:     },
- 2954:   }
- 2955: 
- 2956:   const validation = validateHspDocument(doc)
- 2957:   if (!validation.valid) {
- 2958:     return {
- 2959:       ok: false,
- 2960:       document: doc,
- 2961:       errors: validation.errors,
- 2962:       ...(warnings.length > 0 ? { warnings } : {}),
- 2963:     }
- 2964:   }
- 2965: 
- 2966:   const presetInfo = buildPresetInfoMetadata(doc, {
- 2967:     userPrompt: spec.userPrompt,
- 2968:     topology: spec.topology,
- 2969:   })
- 2970:   return {
- 2971:     ok: true,
- 2972:     hspString: serializeHspDocument(doc),
- 2973:     document: doc,
- 2974:     filename: sanitizeHspFilename(doc.meta.name),
- 2975:     presetInfo,
- 2976:     errors: [],
- 2977:     ...(warnings.length > 0 ? { warnings } : {}),
- 2978:   }
- 2979: }
+ 3133:                 (sb) =>
+ 3134:                   sb.path === 1 &&
+ 3135:                   sb.position >= openOrigin!.pos &&
+ 3136:                   sb.position <= rb.position
+ 3137:               )
+ 3138:               .sort((a, b) => a.position - b.position)[0]
+ 3139:             if (firstSpanPath1Blk?.assignedKey) {
+ 3140:               flow[openOrigin.key].branch = firstSpanPath1Blk.assignedKey
+ 3141:             }
+ 3142:           }
+ 3143:         }
+ 3144:         openOrigin = undefined
+ 3145:       }
+ 3146:     }
+ 3147:     const hasUnmergedPathB = Boolean(openOrigin)
+ 3148: 
+ 3149:     if (hasUnmergedPathB) {
+ 3150:       const nextFlowUsesBridgeInput =
+ 3151:         flowIdx === 0 &&
+ 3152:         flowsSpec.length === 2 &&
+ 3153:         (!flowsSpec[1].inputModelId ||
+ 3154:           flowsSpec[1].inputModelId === 'C63_InputNone' ||
+ 3155:           flowsSpec[1].path1InputModelId === 'C63_InputNone')
+ 3156:       let resolvedPath1OutModel =
+ 3157:         flowSpec.path1OutputModelId ??
+ 3158:         (nextFlowUsesBridgeInput && !path1HasBlocks ? 'P35_OutputPath2A' : 'C63_OutputHost')
+ 3159:       if (
+ 3160:         /^P35_OutputPath2(?:A|B|A_B)$/.test(resolvedPath1OutModel) &&
+ 3161:         (flowsSpec.length < 2 || flowIdx !== 0)
+ 3162:       ) {
+ 3163:         warnings.push(
+ 3164:           `Replaced orphan cross-flow path1 output "${resolvedPath1OutModel}" on flow[${flowIdx}] with "C63_OutputHost" (no target flow[1]).`
+ 3165:         )
+ 3166:         resolvedPath1OutModel = 'C63_OutputHost'
+ 3167:       }
+ 3168: 
+ 3169:       if (flowIdx === 0) {
+ 3170:         resolvedFlow0Path1OutModel = resolvedPath1OutModel
+ 3171:       }
+ 3172: 
+ 3173:       const path1OutKey = nextKey()
+ 3174:       const endpointKey = openOrigin?.key ?? path1InKey
+ 3175: 
+ 3176:       flow[path1OutKey] = {
+ 3177:         '@enabled': { value: true },
+ 3178:         ...(endpointKey ? { endpoint: endpointKey } : {}),
+ 3179:         harness: { '@enabled': { value: true } },
+ 3180:         path: 1,
+ 3181:         position: 13,
+ 3182:         slot: [
+ 3183:           {
+ 3184:             model: resolvedPath1OutModel,
+ 3185:             params: toParamMap(
+ 3186:               resolvedPath1OutModel,
+ 3187:               normalizeHighLevelOutputParams(flowSpec.path1OutputParams)
+ 3188:             ),
+ 3189:           },
+ 3190:         ],
+ 3191:         type: 'output',
+ 3192:       }
+ 3193: 
+ 3194:       if (openOrigin && flow[openOrigin.key]) {
+ 3195:         flow[openOrigin.key].endpoint = path1OutKey
+ 3196:         if (openOrigin.kind === 'split') {
+ 3197:           const firstPath1Blk = (stagedBlocks as AssignedStagedBlock[])
+ 3198:             .filter((sb) => sb.path === 1 && sb.position >= openOrigin!.pos)
+ 3199:             .sort((a, b) => a.position - b.position)[0]
+ 3200:           if (firstPath1Blk?.assignedKey) {
+ 3201:             flow[openOrigin.key].branch = firstPath1Blk.assignedKey
+ 3202:           }
+ 3203:         }
+ 3204:       } else if (path1InKey && flow[path1InKey] && !flow[path1InKey].endpoint) {
+ 3205:         flow[path1InKey].endpoint = path1OutKey
+ 3206:       }
+ 3207:     }
+ 3208: 
+ 3209:     return flow
+ 3210:   })
+ 3211: 
+ 3212:   const snapshots: HspSnapshot[] = Array.from({ length: 8 }, (_, idx) => {
+ 3213:     const custom = spec.snapshots?.[idx]
+ 3214:     return {
+ 3215:       name: custom?.name ?? `Snapshot ${idx + 1}`,
+ 3216:       color: custom?.color ?? 0,
+ 3217:       source: idx,
+ 3218:       tempo: custom?.tempo ?? tempo,
+ 3219:       valid: custom?.valid ?? true,
+ 3220:     }
+ 3221:   })
+ 3222: 
+ 3223:   // [hx-signature-order-stereo-meta-v5-7p]
+ 3224:   const { cursor: focusCursor } = computePresetFocusCursor(builtFlows)
+ 3225:   const doc: HspDocument = {
+ 3226:     meta: {
+ 3227:       app_name: 'Helix Native',
+ 3228:       app_version: 58851328,
+ 3229:       device_id: 2490624,
+ 3230:       device_version: 0,
+ 3231:       date: Math.floor(Date.now() / 1000),
+ 3232:       // [hx-48block-nullsafe-name-v4-5]
+ 3233:       name: String(spec.name ?? '').trim() || 'Untitled Preset',
+ 3234:     },
+ 3235:     preset: {
+ 3236:       cursor: focusCursor,
+ 3237:       flow: builtFlows,
+ 3238:       params: {
+ 3239:         activesnapshot: spec.activeSnapshot ?? 0,
+ 3240:         inputlevel: spec.inputLevel ?? 0,
+ 3241:         outputlevel: spec.outputLevel ?? 0,
+ 3242:         inst1Z: spec.inst1Z ?? 'FirstBlock',
+ 3243:         inst2Z: spec.inst2Z ?? 'FirstBlock',
+ 3244:         tempo,
+ 3245:       },
+ 3246:       snapshots,
+ 3247:     },
+ 3248:   }
+ 3249: 
+ 3250:   const validation = validateHspDocument(doc)
+ 3251:   if (!validation.valid) {
+ 3252:     return {
+ 3253:       ok: false,
+ 3254:       document: doc,
+ 3255:       errors: validation.errors,
+ 3256:       ...(warnings.length > 0 ? { warnings } : {}),
+ 3257:     }
+ 3258:   }
+ 3259: 
+ 3260:   const presetInfo = buildPresetInfoMetadata(doc, {
+ 3261:     userPrompt: spec.userPrompt,
+ 3262:     topology: spec.topology,
+ 3263:   })
+ 3264:   return {
+ 3265:     ok: true,
+ 3266:     hspString: serializeHspDocument(doc),
+ 3267:     document: doc,
+ 3268:     filename: sanitizeHspFilename(doc.meta.name),
+ 3269:     presetInfo,
+ 3270:     errors: [],
+ 3271:     ...(warnings.length > 0 ? { warnings } : {}),
+ 3272:   }
+ 3273: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 11345 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 11540 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4751,168 +4751,168 @@ DATABASE_URL=<SET>
  5686:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 11185..11345]`
+`[scripts/verify-helix-e2e.ts lines 11380..11540]`
 ```ts
-11185:       filename: 'V57r_s4_PresetInfo_Base.hsp',
-11186:       hspString: modInfoHsp!.hspString,
-11187:       summary: modInfoHsp!.summary,
-11188:       document: modInfoHsp!.document,
-11189:       sonicLint: lintForMd as unknown as NonNullable<Parameters<typeof buildPairedPresetMarkdownDoc>[0]['sonicLint']>,
-11190:       presetInfo: modInfoHsp!.presetInfo,
-11191:     })
-11192:     assert(
-11193:       pairedMd.includes('**Target Tuning:** Drop D') &&
-11194:         pairedMd.includes('**DAW Track Insert:** Mono -> Stereo (recommended)') &&
-11195:         pairedMd.includes('**Tone Health:**') &&
-11196:         pairedMd.includes('## Performance & Expression Controls') &&
-11197:         pairedMd.includes('L6SPB_PolyWham') &&
-11198:         pairedMd.includes('## Signal Chain'),
-11199:       `Expected buildPairedPresetMarkdownDoc to render full setup metadata + Tone Health; got:\n${pairedMd}`
-11200:     )
-11201: 
-11202:     const cardDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'), 'utf8')
-11203:     assert(
-11204:       cardDisk.includes('preset.presetInfo') &&
-11205:         cardDisk.includes('buildPairedPresetMarkdownDoc'),
-11206:       'Expected SignalChainCard.tsx to render preset.presetInfo badges and paired .md export'
-11207:     )
-11208: 
-11209:     console.log(
-11210:       '[PASS] Hardening V5.7r Stage 4 (Final): presetInfo wired into HspResult, modify_helix_template, chat route, SignalChainCard UI badges, & paired .md exporter verified'
-11211:     )
-11212:   }
-11213: 
-11214:   // [hx-bugfix-audit-v5-7s]
-11215:   // Verify V5.7s Bugfix Audit Sweep:
-11216:   //   (1) eval-local-9b scorer reads lint.score (non-undefined number) & enforces minToneHealth thresholds
-11217:   //   (2) applyModifyHelixTemplate re-serializes refreshed preset.cursor into hspString so downloaded .hsp matches document
-11218:   //   (3) storage.ts rehydrates stripped document from hspString + defaults fresh targetVersion to '1.4.0'
-11219:   //   (4) /api/decode & lib/api.ts decodeHspFile populate presetInfo for imported .hsp files
-11220:   {
-11221:     const evalGoodEnc = encodeHspPreset({
-11222:       name: 'V57s Eval Numeric Score',
-11223:       tempo: 120,
-11224:       stereoIntent: 'stereo',
-11225:       flows: [
-11226:         {
-11227:           blocks: [
-11228:             { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
-11229:             { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
-11230:             { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
-11231:           ],
-11232:         },
-11233:       ],
-11234:     })
-11235:     assert(evalGoodEnc.ok && !!evalGoodEnc.hspString, 'V57s evalGoodEnc failed')
-11236:     const evalGoodDec = decodeHspString(evalGoodEnc.hspString!)
-11237:     const stereoCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'stereo_ambient_clean')!
-11238:     const scoredRep = evaluateLocalCaseResult(stereoCase, {
-11239:       message: 'Built stereo preset.',
-11240:       hsp: {
-11241:         hspString: evalGoodEnc.hspString!,
-11242:         filename: 'v57s.hsp',
-11243:         summary: evalGoodDec.summary!,
-11244:         document: evalGoodDec.document!,
-11245:       },
-11246:       durationMs: 500,
-11247:     })
-11248:     const strictFailRep = evaluateLocalCaseResult(
-11249:       { ...stereoCase, minToneHealth: 101 },
-11250:       {
-11251:         message: 'Built stereo preset.',
-11252:         hsp: {
-11253:           hspString: evalGoodEnc.hspString!,
-11254:           filename: 'v57s.hsp',
-11255:           summary: evalGoodDec.summary!,
-11256:           document: evalGoodDec.document!,
-11257:         },
-11258:         durationMs: 500,
-11259:       }
-11260:     )
-11261:     assert(
-11262:       typeof scoredRep.toneHealthScore === 'number' &&
-11263:         Number.isFinite(scoredRep.toneHealthScore) &&
-11264:         scoredRep.pass === true &&
-11265:         strictFailRep.pass === false,
-11266:       `Expected numeric toneHealthScore & working minToneHealth threshold; got score=${scoredRep.toneHealthScore} strictPass=${strictFailRep.pass}`
-11267:     )
-11268: 
-11269:     const compModelId = getCatalogStats().verifiedCount > 0 ? 'HX2_CompressorDeluxeCompMono' : 'HD2_DelaySimpleDelayMono'
-11270:     const noAmpBase = encodeHspPreset({
-11271:       name: 'V57s Cursor Reserialize Base',
-11272:       tempo: 120,
-11273:       flows: [
-11274:         {
-11275:           blocks: [
-11276:             { modelId: compModelId, type: 'fx', path: 0, position: 1 },
-11277:             { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 2 },
-11278:           ],
-11279:         },
-11280:       ],
-11281:     })
-11282:     assert(noAmpBase.ok && !!noAmpBase.hspString, `V57s noAmpBase encode failed: \${noAmpBase.errors.join('; ')}`)
-11283:     let cursorModHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
-11284:     const cursorModRes = applyModifyHelixTemplate(
-11285:       {
-11286:         insertBlocks: [
-11287:           { flowIndex: 0, path: 0, position: 2, model: 'Agoura_AmpBritPlexi', enabled: true },
-11288:           { flowIndex: 0, path: 0, position: 3, model: 'HD2_CabMicIr_4x12Greenback25WithPan', enabled: true },
-11289:         ],
-11290:       },
-11291:       {
-11292:         currentPresetDocument: decodeHspString(noAmpBase.hspString!).document!,
-11293:         lockStructure: false,
-11294:         targetVersion: '1.4.0',
-11295:         latestUserMessage: 'Insert a Brit Plexi amp and 4x12 Greenback cab',
-11296:       },
-11297:       (hsp) => {
-11298:         cursorModHsp = hsp
-11299:       }
-11300:     )
-11301:     const redecodedAfterMod = decodeHspString(cursorModHsp!.hspString)
-11302:     assert(
-11303:       cursorModRes.ok === true &&
-11304:         redecodedAfterMod.ok &&
-11305:         JSON.stringify(redecodedAfterMod.document?.preset.cursor) ===
-11306:           JSON.stringify(cursorModHsp?.document?.preset.cursor) &&
-11307:         redecodedAfterMod.document?.preset.cursor?.position === 2,
-11308:       `Expected downloaded hspString cursor to match refreshed document cursor (pos 2); got hspString=\${JSON.stringify(redecodedAfterMod.document?.preset.cursor)} vs doc=\${JSON.stringify(cursorModHsp?.document?.preset.cursor)}`
-11309:     )
-11310: 
-11311:     const storageDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'storage.ts'), 'utf8')
-11312:     const decodeRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'decode', 'route.ts'), 'utf8')
-11313:     const apiClientDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'api.ts'), 'utf8')
-11314:     const chatRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
-11315:     assert(
-11316:       storageDisk.includes("targetVersion: '1.4.0'") &&
-11317:         storageDisk.includes('rehydrateHspDocument') &&
-11318:         chatRouteDisk.includes('body.currentPresetHspString') &&
-11319:         decodeRouteDisk.includes('buildPresetInfoMetadata') &&
-11320:         apiClientDisk.includes('presetInfo'),
-11321:       'Expected storage rehydration + v1.4.0 default, chat route hspString fallback, and /api/decode presetInfo parity'
-11322:     )
-11323: 
-11324:     console.log(
-11325:       '[PASS] Bugfix Audit Sweep (V5.7s): eval-local-9b lint.score & tool telemetry, modify_helix_template cursor re-serialization, compacted-storage document rehydration, /api/decode presetInfo, & v1.4.0 default verified'
-11326:     )
-11327:   }
-11328: 
-11329: 
-11330: 
-11331: 
-11332: 
-11333: 
-11334: 
-11335: 
-11336: 
-11337: 
-11338: 
-11339: 
-11340: }
-11341: 
-11342: main().catch((err) => {
-11343:   console.error(err)
-11344:   process.exit(1)
-11345: })
+11380:         },
+11381:       ],
+11382:     })
+11383:     assert(c1Enc.ok && !!c1Enc.hspString, 'V57t Case 1 encode failed')
+11384:     const c1Sum = decodeHspString(c1Enc.hspString!).summary!
+11385:     const c1Amp = c1Sum.flows[0].blocks.find((b) => b.type === 'amp')!
+11386:     const c1Cab = c1Sum.flows[0].blocks.find((b) => b.type === 'cab')!
+11387:     const c1PathBWet = c1Sum.flows[0].blocks.filter(
+11388:       (b) => b.path === 1 && (b.slots[0]?.category === 'delay' || b.slots[0]?.category === 'reverb')
+11389:     )
+11390:     const c1Lint = lintDecodedPresetSummary(c1Sum)
+11391:     assert(
+11392:       c1Amp.path === 0 &&
+11393:         c1Cab.path === 0 &&
+11394:         c1Amp.position < c1Cab.position &&
+11395:         c1PathBWet.length === 2 &&
+11396:         c1PathBWet.every((b) => Number(b.slots[0]?.params?.Mix) >= 0.99) &&
+11397:         !c1Lint.findings.some((f) => f.id === 'amp-uncabbed-bus'),
+11398:       `Expected Case 1 consolidated onto Path A with Path B wet Mix=1.0; amp=${c1Amp.path}@${c1Amp.position} cab=${c1Cab.path}@${c1Cab.position} pathBWet=${c1PathBWet.length}`
+11399:     )
+11400: 
+11401:     const c16Prompt =
+11402:       'Build a rock bass guitar preset using P35_AppDSPSplitXOver at 200 Hz (lows clean on Path A, highs with overdrive on Path B) into HD2_AmpSVT4Pro and 8x10 SVT AV bass cab.'
+11403:     const c16Enc = encodeHspPreset({
+11404:       name: 'V57t Case 16 XOver Bass',
+11405:       tempo: 110,
+11406:       userPrompt: c16Prompt,
+11407:       flows: [
+11408:         {
+11409:           blocks: [
+11410:             { modelId: 'P35_AppDSPSplitXOver', type: 'split', path: 0, position: 2, params: { Frequency: 200 } },
+11411:             { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 0, position: 3 },
+11412:             { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 0, position: 4 },
+11413:             { modelId: 'HD2_AmpSVT4Pro', type: 'amp', path: 1, position: 2 },
+11414:             { modelId: 'HD2_CabMicIr_8x10SVTAVWithPan', type: 'cab', path: 1, position: 3 },
+11415:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0, position: 5 },
+11416:           ],
+11417:         },
+11418:       ],
+11419:     })
+11420:     assert(c16Enc.ok && !!c16Enc.hspString, 'V57t Case 16 encode failed')
+11421:     const c16Sum = decodeHspString(c16Enc.hspString!).summary!
+11422:     const c16PathBDist = c16Sum.flows[0].blocks.find((b) => b.path === 1 && b.slots[0]?.category === 'distortion')
+11423:     const c16Lint = lintDecodedPresetSummary(c16Sum, { userPrompt: c16Prompt })
+11424:     assert(
+11425:       c16PathBDist !== undefined && !c16Lint.findings.some((f) => f.id === 'prompt-pathb-missing-drive'),
+11426:       `Expected Case 16 XOver Path B distortion injected; got ${JSON.stringify(c16PathBDist?.slots[0]?.modelId)} findings=${JSON.stringify(c16Lint.findings.map((f) => f.id))}`
+11427:     )
+11428: 
+11429:     const c9Enc = encodeHspPreset({
+11430:       name: 'V57t Case 9 EBow Quiet',
+11431:       tempo: 100,
+11432:       userPrompt: 'Create a tone that emulates an EBow effect.',
+11433:       flows: [
+11434:         {
+11435:           blocks: [
+11436:             { modelId: 'VIC_FeedbackSim', type: 'fx', path: 0, position: 1 },
+11437:             { modelId: 'HD2_AmpCaliRectifire', type: 'amp', path: 0, position: 2 },
+11438:             { modelId: 'HD2_CabMicIr_4x12BritV30WithPan', type: 'cab', path: 0, position: 3 },
+11439:           ],
+11440:         },
+11441:       ],
+11442:     })
+11443:     assert(c9Enc.ok && !!c9Enc.hspString, 'V57t Case 9 encode failed')
+11444:     const c9Sum = decodeHspString(c9Enc.hspString!).summary!
+11445:     const c9Amp = c9Sum.flows[0].blocks.find((b) => b.type === 'amp')!
+11446:     assert(
+11447:       Number(c9Amp.slots[0]?.params?.Hum ?? 0) <= 0.15 && Number(c9Amp.slots[0]?.params?.Ripple ?? 0) <= 0.15,
+11448:       `Expected EBow CaliRectifire default Hum/Ripple trimmed <=0.15; got Hum=${c9Amp.slots[0]?.params?.Hum} Ripple=${c9Amp.slots[0]?.params?.Ripple}`
+11449:     )
+11450: 
+11451:     const dualEditCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'modify_dualcab_stereo_edit')!
+11452:     const tempoOnlyEnc = encodeHspPreset({
+11453:       name: 'Tempo Only No Delay',
+11454:       tempo: 128,
+11455:       stereoIntent: 'stereo',
+11456:       flows: [
+11457:         {
+11458:           blocks: [
+11459:             { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+11460:             {
+11461:               modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+11462:               type: 'cab',
+11463:               path: 0,
+11464:               position: 2,
+11465:               dualCabSlot: { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', params: { Pan: 1, Delay: 0.014 } },
+11466:             },
+11467:           ],
+11468:         },
+11469:       ],
+11470:     })
+11471:     const tempoOnlyDec = decodeHspString(tempoOnlyEnc.hspString!)
+11472:     const tempoOnlyRep = evaluateLocalCaseResult(dualEditCase, {
+11473:       message: 'Updated tempo to 128 BPM.',
+11474:       hsp: {
+11475:         hspString: tempoOnlyEnc.hspString!,
+11476:         filename: 't.hsp',
+11477:         summary: tempoOnlyDec.summary!,
+11478:         document: tempoOnlyDec.document!,
+11479:       },
+11480:       durationMs: 200,
+11481:     })
+11482:     const withDelayEnc = encodeHspPreset({
+11483:       name: 'Tempo + Stereo Delay',
+11484:       tempo: 128,
+11485:       stereoIntent: 'stereo',
+11486:       flows: [
+11487:         {
+11488:           blocks: [
+11489:             { modelId: 'Agoura_AmpWhoWatt103', type: 'amp', path: 0, position: 1 },
+11490:             {
+11491:               modelId: 'HD2_CabMicIr_4x12Greenback25WithPan',
+11492:               type: 'cab',
+11493:               path: 0,
+11494:               position: 2,
+11495:               dualCabSlot: { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', params: { Pan: 1, Delay: 0.014 } },
+11496:             },
+11497:             { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 0, position: 3 },
+11498:           ],
+11499:         },
+11500:       ],
+11501:     })
+11502:     const withDelayDec = decodeHspString(withDelayEnc.hspString!)
+11503:     const withDelayRep = evaluateLocalCaseResult(dualEditCase, {
+11504:       message: 'Added stereo delay and updated tempo to 128 BPM.',
+11505:       hsp: {
+11506:         hspString: withDelayEnc.hspString!,
+11507:         filename: 'd.hsp',
+11508:         summary: withDelayDec.summary!,
+11509:         document: withDelayDec.document!,
+11510:       },
+11511:       durationMs: 200,
+11512:     })
+11513:     assert(
+11514:       tempoOnlyRep.pass === false && withDelayRep.pass === true,
+11515:       `Expected modify_dualcab_stereo_edit to fail without delay (${tempoOnlyRep.pass}) and pass with stereo delay (${withDelayRep.pass})`
+11516:     )
+11517: 
+11518:     console.log(
+11519:       '[PASS] Live 9B Routing Guards (V5.7t): Cab-after-Amp (Case 5), Split..Join Amp/Cab consolidation (Case 1), XOver Path B drive (Case 16), quiet EBow defaults (Case 9), & strict DualCab edit eval verified'
+11520:     )
+11521:   }
+11522: 
+11523: 
+11524: 
+11525: 
+11526: 
+11527: 
+11528: 
+11529: 
+11530: 
+11531: 
+11532: 
+11533: 
+11534: 
+11535: }
+11536: 
+11537: main().catch((err) => {
+11538:   console.error(err)
+11539:   process.exit(1)
+11540: })
 ```
 

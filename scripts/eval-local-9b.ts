@@ -34,6 +34,9 @@ export interface LocalEvalCase {
   lockStructure?: boolean
   usesDualCabTemplate?: boolean
   requireAnyModelSubstring?: string[]
+  // [hx-hardening-v5-7t]
+  requireMinBlockCount?: number
+  requireStrictModelSubstring?: string[]
 }
 
 export interface LocalEvalCaseReport {
@@ -224,6 +227,9 @@ export const LOCAL_9B_EVAL_CASES: LocalEvalCase[] = [
     expectedTempo: 128,
     lockStructure: false,
     usesDualCabTemplate: true,
+    // [hx-hardening-v5-7t]
+    requireMinBlockCount: 3,
+    requireStrictModelSubstring: ['Delay', 'Echo'],
   },
 ]
 
@@ -381,6 +387,22 @@ export function evaluateLocalCaseResult(
   if (typeof testCase.expectedTempo === 'number' && Math.round(summary.tempo) !== testCase.expectedTempo) {
     pass = false
     notes.push(`Expected tempo ${testCase.expectedTempo} BPM, got ${summary.tempo} BPM`)
+  }
+  // [hx-hardening-v5-7t]
+  if (typeof testCase.requireMinBlockCount === 'number' && activeBlocks.length < testCase.requireMinBlockCount) {
+    pass = false
+    notes.push(`Expected >= ${testCase.requireMinBlockCount} active blocks, got ${activeBlocks.length}`)
+  }
+  if (testCase.requireStrictModelSubstring && testCase.requireStrictModelSubstring.length > 0) {
+    const matchedStrict = testCase.requireStrictModelSubstring.some((sub) =>
+      allModelIds.some((id) => id.toLowerCase().includes(sub.toLowerCase()))
+    )
+    if (!matchedStrict) {
+      pass = false
+      notes.push(
+        `Missing required model matching [${testCase.requireStrictModelSubstring.join(', ')}]; got [${allModelIds.join(', ')}]`
+      )
+    }
   }
   if (testCase.requireAnyModelSubstring && testCase.requireAnyModelSubstring.length > 0) {
     const matched = testCase.requireAnyModelSubstring.some((sub) =>

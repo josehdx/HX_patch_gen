@@ -1731,6 +1731,300 @@ export function encodeHspPreset(
       )
     }
   }
+
+  // [hx-hardening-v5-7t]
+  // Live 9B Routing Guards (V5.7t):
+  //   (1) Serial Cab-Before-Amp Relocation (Case 5: Steve Vai)
+  //   (2) Closed Split..Join Mis-Split Amp/Cab Consolidation + Requested Path B Wet Loop Folding (Case 1)
+  //   (3) SplitXOver Path B Missing Overdrive Auto-Injection (Case 16)
+  //   (4) Unrequested Noisy Catalog-Default Hum/Ripple Trim on Clean/EBow/Tight Modern Chains (Case 9)
+  {
+    const promptStr = String(spec.userPrompt ?? '')
+    const allowCabBeforeAmp = /\b(?:cab(?:inet)?\s+before\s+amp|pre[-\s]*amp\s+cab)\b/i.test(promptStr)
+    const wantsPathBWetLoop =
+      /\b(?:parallel\s+(?:ambient\s+|stereo\s+)?(?:delay|reverb|wet)|(?:delay|reverb|wet)[^.\n]{0,40}\bon\s+path\s*(?:1?b|b))\b/i.test(
+        promptStr
+      )
+    const wantsXOverPathBDrive =
+      /(?:P35_AppDSPSplitXOver|\b(?:crossover|x-?over|split\s*x-?over)\b)/i.test(promptStr) &&
+      /\b(?:overdrive|distortion|drive|fuzz|grit|dirt)\b[^.\n]{0,45}\b(?:path\s*(?:1?b|b)|highs?)\b|\b(?:highs?|path\s*(?:1?b|b))\b[^.\n]{0,45}\b(?:overdrive|distortion|drive|fuzz|grit|dirt)\b/i.test(
+        promptStr
+      )
+    const wantsQuietHumRipple =
+      /\b(?:e-?bow|clean|ambient|swell|modern\s+metal|tight\s+modern|djent|palm[-\s]*mute)\b/i.test(promptStr) &&
+      !/\b(?:hum|ripple|60\s*hz|120\s*hz|vintage\s+noise|tube\s+hum)\b/i.test(promptStr)
+
+    const isCabLike = (b: HighLevelBlockSpec) => {
+      const t = inferBlockType(b.modelId, b.type)
+      return t === 'cab' || t === 'ir'
+    }
+    const isAmpLike = (b: HighLevelBlockSpec) => inferBlockType(b.modelId, b.type) === 'amp'
+    const isSplitLike = (b: HighLevelBlockSpec) => inferBlockType(b.modelId, b.type) === 'split'
+    const isJoinLike = (b: HighLevelBlockSpec) => inferBlockType(b.modelId, b.type) === 'join'
+    const isWetTimeFx = (b: HighLevelBlockSpec) => {
+      if (b.enabled === false || b.modelId === 'VIC_DelayPolySustain') return false
+      const cat = getModel(b.modelId)?.category ?? ''
+      return cat === 'delay' || cat === 'reverb'
+    }
+    const isDistFx = (b: HighLevelBlockSpec) =>
+      b.enabled !== false && (getModel(b.modelId)?.category ?? '') === 'distortion'
+
+    const f1HasAnyCab =
+      flowsSpec.length === 2 &&
+      (flowsSpec[1].blocks ?? []).some((b) => b.enabled !== false && isCabLike(b))
+
+    for (let flIdx = 0; flIdx < flowsSpec.length; flIdx++) {
+      const fl = flowsSpec[flIdx]
+      const blks = fl.blocks ?? []
+      if (blks.length === 0) continue
+
+      // (4) Quiet default Hum/Ripple on clean/EBow/tight-modern presets ONLY when omitted from caller params
+      if (wantsQuietHumRipple) {
+        for (const b of blks) {
+          if (b.enabled === false || !isAmpLike(b)) continue
+          const m = getModel(b.modelId)
+          if (!m) continue
+          const nextParams: Record<string, number | boolean | string> = { ...(b.params ?? {}) }
+          let touched = false
+          if (nextParams.Hum === undefined && m.params?.Hum) {
+            nextParams.Hum = typeof m.params.Hum.min === 'number' ? Math.max(0, m.params.Hum.min) : 0
+            touched = true
+          }
+          if (nextParams.Ripple === undefined && m.params?.Ripple) {
+            nextParams.Ripple = typeof m.params.Ripple.min === 'number' ? Math.max(0, m.params.Ripple.min) : 0
+            touched = true
+          }
+          if (touched) b.params = nextParams
+        }
+      }
+
+      const splitIndices = blks
+        .map((b, i) => (isSplitLike(b) ? i : -1))
+        .filter((i) => i >= 0)
+      const joinIndices = blks
+        .map((b, i) => (isJoinLike(b) ? i : -1))
+        .filter((i) => i >= 0)
+
+      // (1) Serial Cab-Before-Amp Relocation (when no Split/Join on the flow)
+      if (!allowCabBeforeAmp && splitIndices.length === 0 && joinIndices.length === 0) {
+        for (const pNum of [0, 1] as const) {
+          const laneEntries = blks
+            .map((b, origIdx) => ({ b, origIdx }))
+            .filter(({ b }) => (b.path === 1 ? 1 : 0) === pNum)
+            .sort((a, b) => (a.b.position ?? a.origIdx + 1) - (b.b.position ?? b.origIdx + 1))
+
+          const lastAmpIdx = laneEntries.reduce(
+            (acc, item, i) => (item.b.enabled !== false && isAmpLike(item.b) ? i : acc),
+            -1
+          )
+          if (lastAmpIdx < 0) continue
+
+          const hasCabAfterAmp =
+            laneEntries.slice(lastAmpIdx + 1).some(({ b }) => b.enabled !== false && isCabLike(b)) ||
+            (flIdx === 0 && pNum === 0 && f1HasAnyCab)
+          if (hasCabAfterAmp) continue
+
+          const preAmpCabIdx = laneEntries
+            .slice(0, lastAmpIdx)
+            .findIndex(({ b }) => b.enabled !== false && isCabLike(b))
+          if (preAmpCabIdx < 0) continue
+
+          const origSlots = laneEntries.map(({ b }) => b.position)
+          const allHavePos = origSlots.every((p) => typeof p === 'number')
+          const working = [...laneEntries]
+          const [movedCab] = working.splice(preAmpCabIdx, 1)
+          working.splice(lastAmpIdx, 0, movedCab)
+
+          if (allHavePos) {
+            for (let k = 0; k < working.length; k++) {
+              working[k].b.position = origSlots[k]
+            }
+          }
+          const targetOrigPositions = laneEntries.map((e) => e.origIdx).sort((a, b) => a - b)
+          for (let k = 0; k < working.length; k++) {
+            blks[targetOrigPositions[k]] = working[k].b
+          }
+          warnings.push(
+            `Relocated pre-amp cab "${movedCab.b.modelId}" immediately after amp on flow ${flIdx} path ${pNum} so the amp exits through a speaker cabinet.`
+          )
+        }
+      }
+
+      // (2) Closed Split..Join Mis-Split Amp/Cab Consolidation + Requested Path B Wet Loop Folding
+      if (splitIndices.length === 1 && joinIndices.length === 1 && spec.topology !== 'wdw') {
+        const sBlk = blks[splitIndices[0]]
+        const jBlk = blks[joinIndices[0]]
+        const sPos = sBlk.position ?? splitIndices[0] + 1
+        const jPos = jBlk.position ?? joinIndices[0] + 1
+        if (sPos < jPos) {
+          const spanA = blks.filter(
+            (b) =>
+              b !== sBlk &&
+              b !== jBlk &&
+              (b.path === 1 ? 1 : 0) === 0 &&
+              (b.position ?? blks.indexOf(b) + 1) > sPos &&
+              (b.position ?? blks.indexOf(b) + 1) < jPos
+          )
+          const spanB = blks.filter(
+            (b) =>
+              b !== sBlk &&
+              b !== jBlk &&
+              (b.path === 1 ? 1 : 0) === 1 &&
+              (b.position ?? blks.indexOf(b) + 1) >= sPos &&
+              (b.position ?? blks.indexOf(b) + 1) <= jPos
+          )
+          const postJoinP0 = blks.filter(
+            (b) =>
+              b !== sBlk &&
+              b !== jBlk &&
+              (b.path === 1 ? 1 : 0) === 0 &&
+              (b.position ?? blks.indexOf(b) + 1) > jPos
+          )
+          const hasPostJoinCab =
+            postJoinP0.some((b) => b.enabled !== false && isCabLike(b)) || (flIdx === 0 && f1HasAnyCab)
+
+          const aHasAmp = spanA.some((b) => b.enabled !== false && isAmpLike(b))
+          const aHasCab = spanA.some((b) => b.enabled !== false && isCabLike(b))
+          const bHasAmp = spanB.some((b) => b.enabled !== false && isAmpLike(b))
+          const bHasCab = spanB.some((b) => b.enabled !== false && isCabLike(b))
+
+          if (
+            !hasPostJoinCab &&
+            ((bHasAmp && !bHasCab && !aHasAmp && aHasCab) || (aHasAmp && !aHasCab && !bHasAmp && bHasCab))
+          ) {
+            const ampBranch = bHasAmp ? spanB : spanA
+            const cabBranch = bHasAmp ? spanA : spanB
+            const cabOnlyOnOther = cabBranch.every((b) => isCabLike(b))
+            const postJoinWet = postJoinP0.filter(isWetTimeFx)
+
+            if (cabOnlyOnOther) {
+              const preSplitP0 = blks.filter(
+                (b) =>
+                  b !== sBlk &&
+                  b !== jBlk &&
+                  (b.path === 1 ? 1 : 0) === 0 &&
+                  (b.position ?? blks.indexOf(b) + 1) < sPos
+              )
+              const mergedDryBranch: HighLevelBlockSpec[] = [
+                ...ampBranch.map((b) => ({ ...b, path: 0 as const })),
+                ...cabBranch.map((b) => ({ ...b, path: 0 as const })),
+              ]
+              let nextPathB: HighLevelBlockSpec[] = []
+              let remainingPostJoin = postJoinP0
+              if (postJoinWet.length > 0 && (wantsPathBWetLoop || postJoinWet.length === postJoinP0.length)) {
+                nextPathB = postJoinWet.map((b) => {
+                  const m = getModel(b.modelId)
+                  const wetParams =
+                    m && 'Mix' in m.params ? { ...(b.params ?? {}), Mix: 1.0 } : { ...(b.params ?? {}) }
+                  return { ...b, path: 1 as const, params: wetParams }
+                })
+                remainingPostJoin = postJoinP0.filter((b) => !postJoinWet.includes(b))
+              }
+
+              const rebuilt: HighLevelBlockSpec[] = []
+              let col = 1
+              for (const b of preSplitP0) {
+                rebuilt.push({ ...b, path: 0, position: col++ })
+              }
+              const newSplitPos = col++
+              rebuilt.push({ ...sBlk, path: 0, position: newSplitPos })
+              const branchStart = col
+              for (let i = 0; i < mergedDryBranch.length; i++) {
+                rebuilt.push({ ...mergedDryBranch[i], path: 0, position: branchStart + i })
+              }
+              for (let i = 0; i < nextPathB.length; i++) {
+                rebuilt.push({ ...nextPathB[i], path: 1, position: branchStart + i })
+              }
+              const spanLen = Math.max(mergedDryBranch.length, nextPathB.length, 1)
+              const newJoinPos = branchStart + spanLen
+              if (newJoinPos + remainingPostJoin.length <= 12) {
+                rebuilt.push({ ...jBlk, path: 0, position: newJoinPos })
+                let pCol = newJoinPos + 1
+                for (const b of remainingPostJoin) {
+                  rebuilt.push({ ...b, path: 0, position: pCol++ })
+                }
+                fl.blocks = rebuilt
+                warnings.push(
+                  `Consolidated mis-split Amp & Cab onto Path A inside Split..Join on flow ${flIdx}${nextPathB.length > 0 ? ' and folded parallel wet FX onto Path B (Mix=1.0)' : ''}.`
+                )
+              }
+            }
+          }
+
+          // (3) SplitXOver Path B Missing Overdrive Auto-Injection (Case 16)
+          if (
+            wantsXOverPathBDrive &&
+            normalizeRoutingModelAlias(sBlk.modelId) === 'P35_AppDSPSplitXOver'
+          ) {
+            const curBlks = fl.blocks ?? []
+            const curS = curBlks.find(isSplitLike)
+            const curJ = curBlks.find(isJoinLike)
+            if (curS && curJ) {
+              const curP1 = curBlks.filter((b) => (b.path === 1 ? 1 : 0) === 1)
+              const hasPathBDist = curP1.some(isDistFx)
+              if (!hasPathBDist && curP1.length < 10) {
+                const isBassRig =
+                  /\bbass\b/i.test(promptStr) ||
+                  curBlks.some(
+                    (b) => isBassCabModel(b.modelId) || /SVT|Ampeg|Agua|CaliBass|WoodyBlue/i.test(b.modelId)
+                  )
+                const odModelId =
+                  isBassRig && getModel('HD2_DistObsidian7000Mono')
+                    ? 'HD2_DistObsidian7000Mono'
+                    : getModel('HD2_DistScream808Mono')
+                      ? 'HD2_DistScream808Mono'
+                      : ''
+                if (odModelId) {
+                  const odParams: Record<string, number | boolean | string> =
+                    odModelId === 'HD2_DistObsidian7000Mono'
+                      ? { Drive: 0.45, Level: 0.65, Blend: 1.0 }
+                      : { Gain: 0.35, Level: 0.72, Tone: 0.6 }
+                  const spPos = curS.position ?? 1
+                  const jnPos = curJ.position ?? 12
+                  const p1Sorted = [...curP1].sort((a, b) => (a.position ?? spPos + 1) - (b.position ?? spPos + 1))
+                  const firstP1Pos = p1Sorted[0]?.position ?? spPos + 1
+                  const odPos = Math.max(spPos, firstP1Pos)
+                  for (const b of p1Sorted) {
+                    if (typeof b.position === 'number' && b.position >= odPos) {
+                      b.position += 1
+                    }
+                  }
+                  const maxP1After = p1Sorted.reduce((mx, b) => Math.max(mx, b.position ?? odPos), odPos)
+                  if (maxP1After >= jnPos) {
+                    const maxP0Pos = curBlks
+                      .filter((b) => (b.path === 1 ? 1 : 0) === 0)
+                      .reduce((mx, b) => Math.max(mx, b.position ?? 0), 0)
+                    if (maxP0Pos < 12) {
+                      for (const b of curBlks) {
+                        if ((b.path === 1 ? 1 : 0) === 0 && typeof b.position === 'number' && b.position >= jnPos) {
+                          b.position += 1
+                        }
+                      }
+                    }
+                  }
+                  const injectedOd: HighLevelBlockSpec = {
+                    modelId: odModelId,
+                    type: 'fx',
+                    enabled: true,
+                    path: 1,
+                    position: odPos,
+                    params: odParams,
+                  }
+                  const insertAt = curBlks.indexOf(curJ)
+                  if (insertAt >= 0) curBlks.splice(insertAt, 0, injectedOd)
+                  else curBlks.push(injectedOd)
+                  warnings.push(
+                    `Injected crossover Path B overdrive "${odModelId}" on flow ${flIdx} to satisfy prompt's high-band drive request.`
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   let resolvedFlow0OutModel = ''
   let resolvedFlow0Path1OutModel = ''
   let flow0EndStereoPath0 = false
