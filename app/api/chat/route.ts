@@ -11,7 +11,6 @@ import {
   // [hx-acoustic-sim-v5-6a]
   buildAcousticSimSystemPromptDirective,
   detectAcousticGuitarIntent,
-  setActiveAcousticAuditContext,
   SYSTEM_PROMPT_FULL,
   isToneLookupOnlyRequest,
 } from '@/lib/server/ai-tools'
@@ -291,9 +290,24 @@ export async function POST(request: NextRequest) {
               return { flowIndex, blocks: entries }
             }
           )
+          // [hx-bugfix-audit-v5-7v]
+          const rawSnaps = Array.isArray(currentPresetDocument.preset?.snapshots)
+            ? (currentPresetDocument.preset.snapshots as Array<Record<string, unknown>>)
+            : []
           return {
             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
+            deviceId: Number(currentPresetDocument.meta?.device_id ?? 2490624),
             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
+            activeSnapshot: Number(currentPresetDocument.preset?.params?.activesnapshot ?? 0),
+            outputLevel:
+              typeof currentPresetDocument.preset?.params?.outputlevel === 'number'
+                ? currentPresetDocument.preset.params.outputlevel
+                : 0,
+            snapshots: rawSnaps.map((s, index) => ({
+              index,
+              name: String(s?.name ?? `Snapshot ${index + 1}`),
+              valid: typeof s?.valid === 'boolean' ? s.valid : true,
+            })),
             flows,
             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
           }
@@ -334,7 +348,6 @@ export async function POST(request: NextRequest) {
   const rawUserPrompt = stripPresetContext(
     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
   )
-  setActiveAcousticAuditContext({ userText: rawUserPrompt, researchText: '' })
   const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
 
   if (currentPresetSummary && cleanMessages.length > 0) {

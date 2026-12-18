@@ -117,6 +117,8 @@ import {
   compressRigSearchForLocalModel,
   extractRigEraSongFocus,
   validateToneLookupResponseModelIds,
+  parseDuckDuckGoLiteHtml,
+  raceWithCloudTimeout,
 } from '../lib/server/ai-tools'
 import { extractRigEraSongFocus, refineRigSearchQueryForEraAndSong } from '../lib/server/ai-tools'
 import { buildArtistRigSeedPromptDirective, loadArtistRigSeeds, matchArtistRigSeed } from '../lib/server/ai-tools'
@@ -11811,6 +11813,123 @@ async function main() {
       '[PASS] Bugfix Audit V5.7u Stage 2 (Final): GP status SSRF/cache guard, Acoustic-Sim 12-slot & AsyncLocalStorage isolation, seed semver gating, BOM-safe parseHspString, DDG parser, .env.local eval loader, & rackspace route guards verified'
     )
   }
+
+  // [hx-bugfix-audit-v5-7v]
+  // Verify V5.7v Bugfix Sweep:
+  //   (1) Bug #1: raceWithCloudTimeout rejects hung Gemini calls with ETIMEDOUT -> classifyCloudFallbackError returns provider_busy failover
+  //   (2) Bug #2: insertBlocks preserves harness.params.Trails on delays/reverbs & Pre-Pass 3 wires bidirectional path1Out.endpoint
+  //   (3) Bug #3: parseDuckDuckGoLiteHtml parses href-before-class anchors & executeHelixToolCore feeds zero-key fallback into acoustic audit context
+  //   (4) Bug #4: app/api/chat/route.ts drops global setActiveAcousticAuditContext mutation & includes outputLevel in inline preset summary
+  //   (5) Bug #5: BOM-prefixed .hsp strings parse cleanly in extractGpBindingsFromHspString & allocateHspControllers; ai-tools.ts uses getDefaultVersion()
+  {
+    let timedOutErr: unknown
+    try {
+      await raceWithCloudTimeout(new Promise(() => {}), 25, 'Gemini')
+    } catch (err) {
+      timedOutErr = err
+    }
+    const clsTimeout = classifyCloudFallbackError(timedOutErr)
+    assert(
+      timedOutErr instanceof Error &&
+        /ETIMEDOUT/i.test(timedOutErr.message) &&
+        clsTimeout.reason === 'provider_busy' &&
+        clsTimeout.shouldFallbackModel === true &&
+        clsTimeout.shouldFallbackProvider === true,
+      `Expected raceWithCloudTimeout ETIMEDOUT to trigger provider_busy fallback; got ${JSON.stringify(clsTimeout)}`
+    )
+
+    const v57vBase = encodeHspPreset({
+      name: 'V57v Trails & Endpoint Base',
+      tempo: 118,
+      flows: [
+        {
+          blocks: [
+            { modelId: 'Agoura_AmpBritPlexi', type: 'amp', path: 0, position: 1 },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+          ],
+        },
+      ],
+    })
+    assert(v57vBase.ok && !!v57vBase.document, 'V57v base encode failed')
+    let v57vModHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const v57vModRes = applyModifyHelixTemplate(
+      {
+        insertBlocks: [
+          { flowIndex: 0, path: 0, position: 3, model: 'P35_AppDSPSplitY', enabled: true },
+          {
+            flowIndex: 0,
+            path: 1,
+            position: 4,
+            model: 'HD2_DelaySimpleDelayStereo',
+            enabled: true,
+            params: { Mix: 1.0, Trails: true },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(v57vBase.document!),
+        lockStructure: false,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Add an unmerged Split Y and Path B stereo delay with Trails on',
+      },
+      (hsp) => {
+        v57vModHsp = hsp
+      }
+    )
+    assert(v57vModRes.ok === true && !!v57vModHsp?.document, 'V57v insertBlocks mod failed')
+    const v57vFlow0 = v57vModHsp!.document!.preset.flow[0]
+    const v57vDelayEntry = Object.entries(v57vFlow0).find(([, b]) =>
+      (b.slot?.[0]?.model ?? '').includes('SimpleDelay')
+    )
+    const v57vSplitEntry = Object.entries(v57vFlow0).find(([, b]) => b.type === 'split')
+    const v57vP1OutEntry = Object.entries(v57vFlow0).find(([, b]) => b.type === 'output' && b.path === 1)
+    const v57vTrailsVal = (
+      v57vDelayEntry?.[1]?.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+    )?.params?.Trails?.value
+    assert(
+      v57vTrailsVal === true &&
+        Boolean(v57vSplitEntry && v57vP1OutEntry) &&
+        v57vSplitEntry![1].endpoint === v57vP1OutEntry![0] &&
+        v57vP1OutEntry![1].endpoint === v57vSplitEntry![0],
+      `Expected inserted delay Trails=true & bidirectional split <-> path1Out endpoints; trails=${String(v57vTrailsVal)} splitEp=${v57vSplitEntry?.[1].endpoint} outEp=${v57vP1OutEntry?.[1].endpoint}`
+    )
+
+    const ddgLiteSample =
+      '<tr><td><a href="https://duckduckgo.com/l/?uddg=https%3A%2F%2Fpremierguitar.com%2Fgear%2Fnylon-rig" class="result-link">Nylon Rig</a></td></tr><tr><td class="result-snippet">Played on a nylon-string acoustic guitar.</td></tr>'
+    const ddgLiteParsed = parseDuckDuckGoLiteHtml(ddgLiteSample)
+    assert(
+      ddgLiteParsed.sources.length === 1 &&
+        ddgLiteParsed.sources[0].url === 'https://premierguitar.com/gear/nylon-rig' &&
+        ddgLiteParsed.snippets[0].includes('nylon-string'),
+      `Expected parseDuckDuckGoLiteHtml to parse href-before-class anchors; got ${JSON.stringify(ddgLiteParsed)}`
+    )
+
+    const chatRouteDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+    assert(
+      !chatRouteDisk.includes('setActiveAcousticAuditContext(') &&
+        chatRouteDisk.includes('currentPresetDocument.preset?.params?.outputlevel'),
+      'Expected app/api/chat/route.ts to remove global setActiveAcousticAuditContext call & populate outputLevel in inline summary'
+    )
+
+    const bomHsp = `\uFEFF  ${v57vBase.hspString!}`
+    const bomExtract = extractGpBindingsFromHspString(bomHsp)
+    const bomAlloc = allocateHspControllers(bomHsp, { autofill: true, overrideExisting: false })
+    const aiToolsDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+    assert(
+      bomExtract.ok === true &&
+        bomAlloc.bindings.length > 0 &&
+        !aiToolsDisk.includes("opts?.targetVersion ?? '1.3.3.1'") &&
+        !aiToolsDisk.includes("opts.targetVersion ?? '1.3.3.1'") &&
+        aiToolsDisk.includes('raceWithCloudTimeout(') &&
+        aiToolsDisk.includes('appendAcousticResearchContext(JSON.stringify(fb))'),
+      'Expected BOM-safe GP helpers, getDefaultVersion() fallbacks, Gemini timeout, & zero-key acoustic context forwarding'
+    )
+
+    console.log(
+      '[PASS] Bugfix Audit V5.7v: Gemini 90s timeout failover, insertBlocks Trails & path1Out bidirectional endpoints, DDG-Lite parser & zero-key acoustic context, chat route isolation/outputLevel, & BOM/default-version hygiene verified'
+    )
+  }
+
 
 
 

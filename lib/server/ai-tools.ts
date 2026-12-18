@@ -2671,7 +2671,24 @@ export function applyModifyHelixTemplate(
   })
 
   if (res && res.ok === true && capturedHsp) {
-    const doc = JSON.parse(capturedHsp.hspString.slice(8)) as HspDocument
+    // [hx-bugfix-audit-v5-7v]
+    const modBraceIdx = capturedHsp.hspString.indexOf('{')
+    const doc: HspDocument | undefined =
+      modBraceIdx >= 0
+        ? (() => {
+            try {
+              return JSON.parse(capturedHsp.hspString.slice(modBraceIdx)) as HspDocument
+            } catch {
+              return capturedHsp.document ? structuredClone(capturedHsp.document) : undefined
+            }
+          })()
+        : capturedHsp.document
+          ? structuredClone(capturedHsp.document)
+          : undefined
+    if (!doc) {
+      onHspGenerated?.(capturedHsp)
+      return res
+    }
     const enforced = enforceAcousticSimOnPresetDocument(doc, {
       lockStructure: Boolean(opts.lockStructure),
       targetVersion: opts.targetVersion,
@@ -3180,6 +3197,21 @@ function applyModifyHelixTemplateCore(
           }),
         } as HspBlock['slot'][number])
       }
+      // [hx-bugfix-audit-v5-7v]
+      const insModelEntry = getModel(normModelId)
+      const rawInsTrailsKey =
+        !isInsertedDualCab && rawParamsObj
+          ? Object.keys(rawParamsObj).find((k) => k.toLowerCase() === 'trails')
+          : undefined
+      const wantsInsertedHarnessTrails =
+        Boolean(rawInsTrailsKey) &&
+        !(insModelEntry && rawInsTrailsKey! in insModelEntry.params) &&
+        Boolean(
+          insModelEntry?.harnessParams?.includes('Trails') ||
+            insModelEntry?.category === 'delay' ||
+            insModelEntry?.category === 'reverb' ||
+            normModelId === 'VIC_DelayPolySustain'
+        )
       fl[newKey] = {
         '@enabled': { value: ins.enabled !== false },
         harness: isInsertedDualCab
@@ -3193,7 +3225,14 @@ function applyModifyHelixTemplateCore(
                 upper: { value: true },
               },
             }
-          : { '@enabled': { value: true } },
+          : wantsInsertedHarnessTrails
+            ? {
+                '@enabled': { value: true },
+                params: {
+                  Trails: { value: Boolean(rawParamsObj![rawInsTrailsKey!]) },
+                },
+              }
+            : { '@enabled': { value: true } },
         path: targetPath,
         position: insertPos,
         slot: builtSlots,
@@ -3276,7 +3315,12 @@ function applyModifyHelixTemplateCore(
     }
 
     for (const [, b] of Object.entries(fl)) {
-      if (b.type === 'split' || b.type === 'join' || (b.type === 'input' && b.path === 1)) {
+      if (
+        b.type === 'split' ||
+        b.type === 'join' ||
+        (b.type === 'input' && b.path === 1) ||
+        (b.type === 'output' && b.path === 1)
+      ) {
         delete b.endpoint
         delete b.branch
       }
@@ -3396,14 +3440,18 @@ function applyModifyHelixTemplateCore(
       }
       if (openNode && fl[openNode.key] && path1OutEntry) {
         fl[openNode.key].endpoint = path1OutEntry[0]
+        path1OutEntry[1].endpoint = openNode.key
         if (openNode.kind === 'split') {
           const firstPostSplitB = path1Proc.find(([, pb]) => pb.position >= openNode!.pos)
           if (firstPostSplitB) {
             fl[openNode.key].branch = firstPostSplitB[0]
           }
         }
-      } else if (path1InEntry && path1OutEntry && !fl[path1InEntry[0]].endpoint) {
-        fl[path1InEntry[0]].endpoint = path1OutEntry[0]
+      } else if (path1InEntry && path1OutEntry) {
+        if (!fl[path1InEntry[0]].endpoint) {
+          fl[path1InEntry[0]].endpoint = path1OutEntry[0]
+        }
+        path1OutEntry[1].endpoint = path1InEntry[0]
       }
     } else if (
       path1OutEntry &&
@@ -8964,7 +9012,7 @@ export function compileDeterministicAdvancedSplits(
   const clean = stripPresetContext(userText || '').trim()
   if (!clean) return warnings
 
-  const targetVer = opts?.targetVersion ?? '1.3.3.1'
+  const targetVer = opts?.targetVersion ?? getDefaultVersion()
   // [hx-audit-d3-1-to-5-v4-6]
   const inspectedList = (Array.isArray(opts?.inspectedModelIds) ? opts!.inspectedModelIds! : []).map(
     (id) => resolveCatalogModelId(id) ?? id
@@ -10349,19 +10397,19 @@ export function applyGenerateHelixPreset(
             const unusedInspectedAmp = inspectedList.find((mid) => {
               if (usedIds.has(mid)) return false
               const m = getModel(mid)
-              return Boolean(m && m.category === 'amp' && isModelAllowedForVersion(m, opts.targetVersion ?? '1.3.3.1'))
+              return Boolean(m && m.category === 'amp' && isModelAllowedForVersion(m, opts.targetVersion ?? getDefaultVersion()))
             })
             let unusedInspectedDist = inspectedList.find((mid) => {
               if (usedIds.has(mid)) return false
               const m = getModel(mid)
               return Boolean(
-                m && m.category === 'distortion' && isModelAllowedForVersion(m, opts.targetVersion ?? '1.3.3.1')
+                m && m.category === 'distortion' && isModelAllowedForVersion(m, opts.targetVersion ?? getDefaultVersion())
               )
             })
             if (unusedInspectedDist && unusedInspectedDist.endsWith('Stereo')) {
               const monoDist = `${unusedInspectedDist.slice(0, -6)}Mono`
               const mm = getModel(monoDist)
-              if (mm && isModelAllowedForVersion(mm, opts.targetVersion ?? '1.3.3.1')) {
+              if (mm && isModelAllowedForVersion(mm, opts.targetVersion ?? getDefaultVersion())) {
                 unusedInspectedDist = monoDist
               }
             }
@@ -10445,7 +10493,7 @@ export function applyGenerateHelixPreset(
               if (kCat !== 'modulation' && kCat !== 'delay' && kCat !== 'reverb') continue
               const stId = `${kb.modelId.slice(0, -4)}Stereo`
               const stModel = getModel(stId)
-              if (stModel && isModelAllowedForVersion(stModel, opts.targetVersion ?? '1.3.3.1')) {
+              if (stModel && isModelAllowedForVersion(stModel, opts.targetVersion ?? getDefaultVersion())) {
                 kb.modelId = stId
                 mutatedCanonical = true
               }
@@ -10945,7 +10993,7 @@ export function applyGenerateHelixPreset(
 
         const existingF1Split = f1.blocks.find(isWdwSplit)
         const rawWetFx = f1.blocks.filter((b) => Boolean(b) && !isWdwSplit(b) && !isWdwJoin(b))
-        const targetVer = opts.targetVersion ?? '1.3.3.1'
+        const targetVer = opts.targetVersion ?? getDefaultVersion()
         const promoteWetStereo = (
           blk: HighLevelPresetSpec['flows'][number]['blocks'][number]
         ): HighLevelPresetSpec['flows'][number]['blocks'][number] => {
@@ -11768,6 +11816,76 @@ function stripHtmlTagsBasic(html: string): string {
     .trim()
 }
 
+// [hx-bugfix-audit-v5-7v]
+export function parseDuckDuckGoLiteHtml(html: string): {
+  sources: { title: string; url: string }[]
+  snippets: string[]
+} {
+  const sources: { title: string; url: string }[] = []
+  const snippets: string[] = []
+  const seenUrls = new Set<string>()
+  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi
+  const snipRe = /<td[^>]+class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/i
+  const matches: Array<{ url: string; title: string; start: number; end: number }> = []
+  let m: RegExpExecArray | null
+  while ((m = anchorRe.exec(html)) !== null && matches.length < 5) {
+    const attrs = m[1]
+    if (!/\bclass\s*=\s*['"][^'"]*\bresult-link\b[^'"]*['"]/i.test(attrs)) continue
+    const hrefMatch = /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
+    let u = hrefMatch?.[1] ?? hrefMatch?.[2] ?? ''
+    if (!u) continue
+    const uddg = u.match(/[?&]uddg=([^&]+)/)
+    if (uddg?.[1]) {
+      try {
+        u = decodeURIComponent(uddg[1])
+      } catch {
+        // keep raw url
+      }
+    }
+    const title = stripHtmlTagsBasic(m[2])
+    if (/^https?:\/\//i.test(u) && title) {
+      matches.push({ url: u, title, start: m.index, end: m.index + m[0].length })
+    }
+  }
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i]
+    if (seenUrls.has(cur.url)) continue
+    const nextStart = i + 1 < matches.length ? matches[i + 1].start : Math.min(html.length, cur.end + 2500)
+    const slice = html.slice(cur.end, nextStart)
+    const sm = snipRe.exec(slice)
+    const sn = sm ? stripHtmlTagsBasic(sm[1]) : ''
+    seenUrls.add(cur.url)
+    sources.push({ url: cur.url, title: cur.title })
+    snippets.push(sn ? `- ${cur.title}: ${sn}` : `- ${cur.title}`)
+  }
+  return { sources, snippets }
+}
+
+export function raceWithCloudTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      reject(new Error(`${label} API request timed out (ETIMEDOUT after ${timeoutMs}ms)`))
+    }, timeoutMs)
+    promise.then(
+      (val) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(val)
+      },
+      (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      }
+    )
+  })
+}
+
 async function fetchZeroKeyRigFallback(
   query: string,
   userSubject: string
@@ -11792,35 +11910,13 @@ async function fetchZeroKeyRigFallback(
     }).finally(() => clearTimeout(timer))
     if (ddgRes.ok) {
       const html = await ddgRes.text()
-      const linkRe = /<a[^>]+class=['"][^'"]*result-link[^'"]*['"][^>]+href=['"]([^'"]+)['"][^>]*>([\s\S]*?)<\/a>/gi
-      const snipRe = /<td[^>]+class=['"][^'"]*result-snippet[^'"]*['"][^>]*>([\s\S]*?)<\/td>/i
-      const matches: Array<{ url: string; title: string; start: number; end: number }> = []
-      let m: RegExpExecArray | null
-      while ((m = linkRe.exec(html)) !== null && matches.length < 5) {
-        let u = m[1]
-        const uddg = u.match(/[?&]uddg=([^&]+)/)
-        if (uddg?.[1]) {
-          try {
-            u = decodeURIComponent(uddg[1])
-          } catch {
-            // keep raw url
-          }
-        }
-        const title = stripHtmlTagsBasic(m[2])
-        if (/^https?:\/\//i.test(u) && title) {
-          matches.push({ url: u, title, start: m.index, end: m.index + m[0].length })
-        }
-      }
-      for (let i = 0; i < matches.length; i++) {
-        const cur = matches[i]
-        if (seenUrls.has(cur.url)) continue
-        const nextStart = i + 1 < matches.length ? matches[i + 1].start : Math.min(html.length, cur.end + 2500)
-        const slice = html.slice(cur.end, nextStart)
-        const sm = snipRe.exec(slice)
-        const sn = sm ? stripHtmlTagsBasic(sm[1]) : ''
-        seenUrls.add(cur.url)
-        sources.push({ url: cur.url, title: cur.title })
-        snippets.push(sn ? `- ${cur.title}: ${sn}` : `- ${cur.title}`)
+      const parsedLite = parseDuckDuckGoLiteHtml(html)
+      for (let i = 0; i < parsedLite.sources.length; i++) {
+        const src = parsedLite.sources[i]
+        if (seenUrls.has(src.url)) continue
+        seenUrls.add(src.url)
+        sources.push(src)
+        if (parsedLite.snippets[i]) snippets.push(parsedLite.snippets[i])
       }
     }
   } catch {
@@ -11911,6 +12007,11 @@ async function executeHelixToolCore(
     if (res.sources.length === 0 && opts.webSearchMode !== 'off') {
       const fb = await fetchZeroKeyRigFallback(effectiveQuery, anchored.userSubject)
       if (fb.sources.length > 0) {
+        try {
+          appendAcousticResearchContext(JSON.stringify(fb))
+        } catch {
+          /* ignore serialization errors */
+        }
         res = {
           text: fb.text,
           sources: fb.sources,
@@ -12271,21 +12372,26 @@ async function runGeminiChat(opts: RunChatOptions): Promise<RunChatResult> {
   let finalText = ''
 
   for (let turn = 0; turn < 8; turn++) {
-    const response = await ai.models.generateContent({
-      model: opts.model,
-      contents,
-      config: {
-        systemInstruction: opts.systemInstruction,
-        tools: [{ functionDeclarations: getActiveToolDeclarations(opts) }],
-        ...(clarificationRequested
-          ? {
-              toolConfig: {
-                functionCallingConfig: { mode: FunctionCallingConfigMode.NONE },
-              },
-            }
-          : {}),
-      },
-    })
+    // [hx-bugfix-audit-v5-7v]
+    const response = await raceWithCloudTimeout(
+      ai.models.generateContent({
+        model: opts.model,
+        contents,
+        config: {
+          systemInstruction: opts.systemInstruction,
+          tools: [{ functionDeclarations: getActiveToolDeclarations(opts) }],
+          ...(clarificationRequested
+            ? {
+                toolConfig: {
+                  functionCallingConfig: { mode: FunctionCallingConfigMode.NONE },
+                },
+              }
+            : {}),
+        },
+      }),
+      90_000,
+      'Gemini'
+    )
 
     if (response.text) finalText = response.text
     if (clarificationRequested) break

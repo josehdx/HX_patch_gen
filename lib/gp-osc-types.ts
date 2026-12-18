@@ -301,13 +301,18 @@ export function extractGpBindingsFromHspString(
   prefixes?: ExtractHspHandlePrefixes
 ): ExtractHspControllerResult {
   const emptyStats = { knobs: 0, switches: 0, midiCcs: 0, uniqueMidiCcs: 0, sharedHandles: [] as string[], skippedEmpty: 0 }
-  const raw = String(hspString ?? '').trim()
+  // [hx-bugfix-audit-v5-7v]
+  const raw = String(hspString ?? '').replace(/^\uFEFF/, '').trim()
   if (!raw.startsWith('rpshnosj')) {
     return { ok: false, bindings: [], stats: emptyStats, error: 'Preset string missing rpshnosj header.' }
   }
+  const braceIdx = raw.indexOf('{')
+  if (braceIdx < 0) {
+    return { ok: false, bindings: [], stats: emptyStats, error: 'Failed to parse .hsp JSON payload.' }
+  }
   let doc: Record<string, unknown>
   try {
-    doc = JSON.parse(raw.slice(8)) as Record<string, unknown>
+    doc = JSON.parse(raw.slice(braceIdx)) as Record<string, unknown>
   } catch {
     return { ok: false, bindings: [], stats: emptyStats, error: 'Failed to parse .hsp JSON payload.' }
   }

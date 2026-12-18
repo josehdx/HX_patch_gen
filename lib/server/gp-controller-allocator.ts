@@ -111,11 +111,21 @@ export function allocateHspControllers(
   hspString: string,
   opts: AllocateHspControllersOptions
 ): AllocateHspControllersResult {
-  const raw = String(hspString ?? '').trim()
+  // [hx-bugfix-audit-v5-7v]
+  const raw = String(hspString ?? '').replace(/^\uFEFF/, '').trim()
   if (!raw.startsWith('rpshnosj')) {
     throw new Error('Invalid .hsp preset: missing rpshnosj header.')
   }
-  const doc = JSON.parse(raw.slice(8)) as Record<string, any>
+  const braceIdx = raw.indexOf('{')
+  if (braceIdx < 0) {
+    throw new Error('Invalid .hsp preset: missing JSON payload.')
+  }
+  let doc: Record<string, any>
+  try {
+    doc = JSON.parse(raw.slice(braceIdx)) as Record<string, any>
+  } catch {
+    throw new Error('Invalid .hsp preset: malformed JSON payload.')
+  }
   const flows = doc?.preset?.flow
   if (!Array.isArray(flows) || flows.length === 0) {
     throw new Error('Preset contains no signal flows.')
