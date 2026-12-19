@@ -162,8 +162,35 @@ export async function pushPresetToGigPerformer(payload: GpOscSyncRequest): Promi
   return data
 }
 
-export async function pingGigPerformerWidget(host: string, port: number, oscHandle: string, testValue = 0.75): Promise<GpOscSyncResponse> {
-  return pushPresetToGigPerformer({ host, port, bindings: [], testHandle: oscHandle, testValue })
+// [hx-gp-osc-verify-v5-8a-s2]
+export async function pingGigPerformerWidget(
+  host: string,
+  port: number,
+  oscHandle: string,
+  testValue = 0.75,
+  opts?: { replyPort?: number; verifyDelivery?: boolean }
+): Promise<GpOscSyncResponse> {
+  return pushPresetToGigPerformer({
+    host,
+    port,
+    ...(typeof opts?.replyPort === 'number' ? { replyPort: opts.replyPort } : {}),
+    verifyDelivery: opts?.verifyDelivery !== false,
+    bindings: [],
+    testHandle: oscHandle,
+    testValue,
+  })
+}
+
+export async function comparePresetWithGigPerformer(
+  payload: Omit<GpOscSyncRequest, 'compareOnly' | 'dryRun' | 'mode'>
+): Promise<GpOscSyncResponse> {
+  return pushPresetToGigPerformer({
+    ...payload,
+    mode: 'full',
+    compareOnly: true,
+    verifyDelivery: true,
+    dryRun: false,
+  })
 }
 
 // [hx-gp-osc-v5-5b]

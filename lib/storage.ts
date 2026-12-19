@@ -2,7 +2,9 @@ import { v4 as uuidv4 } from 'uuid'
 import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
 // [hx-gp-osc-storage-v5]
 // [hx-gp-osc-storage-v5-1]
-import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_SETTINGS, type GpOscBinding, type GpOscSettings } from './gp-osc-types'
+import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_SETTINGS, type GpOscBinding, type GpOscSettings,
+  DEFAULT_GP_OSC_REPLY_PORT,
+} from './gp-osc-types'
 import { type HspDocument } from './server/helix-schema'
 
 
@@ -151,10 +153,17 @@ export function getGpOscSettings(): GpOscSettings {
     const raw = localStorage.getItem(GP_OSC_SETTINGS_KEY)
     if (!raw) return DEFAULT_GP_OSC_SETTINGS
     const parsed = JSON.parse(raw)
+    // [hx-gp-osc-verify-v5-8a-s2]
     const rawPort = Number(parsed?.port)
+    const rawReplyPort = Number(parsed?.replyPort)
     return {
       host: typeof parsed?.host === 'string' && parsed.host.trim() ? parsed.host.trim() : DEFAULT_GP_OSC_SETTINGS.host,
       port: Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : DEFAULT_GP_OSC_SETTINGS.port,
+      replyPort:
+        Number.isInteger(rawReplyPort) && rawReplyPort >= 1024 && rawReplyPort <= 65535
+          ? rawReplyPort
+          : (DEFAULT_GP_OSC_SETTINGS.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT),
+      verifyDelivery: parsed?.verifyDelivery !== false,
       sendTempo: parsed?.sendTempo === true,
       variationIndex:
         typeof parsed?.variationIndex === 'number' && Number.isInteger(parsed.variationIndex) && parsed.variationIndex >= 0

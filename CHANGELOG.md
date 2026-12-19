@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.69] — 2026-12-19
+### Changed
+- Automated pre-commit version bump covering `app/api/gp-sync/route.ts`, `app/components/GpOscDrawer.tsx`, `app/components/SignalChainCard.tsx`, `lib/api.ts`, `lib/gp-osc-types.ts`, `lib/server/debug-logger.ts` (+3 more).
+
 ## [1.9.68] — 2026-12-18
 ### Changed
 - Automated pre-commit version bump covering `AI_SNAPSHOT.md`, `package-lock.json`, `package.json`.

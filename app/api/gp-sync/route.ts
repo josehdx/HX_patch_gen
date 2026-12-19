@@ -1,12 +1,33 @@
+// [hx-gp-osc-verify-v5-8a-s1]
 // [hx-gp-osc-v5-1]
 import path from 'path'
 import { NextRequest, NextResponse } from 'next/server'
 import { decodeHspString } from '@/lib/server/hsp-decoder'
 import type { HspDocument } from '@/lib/server/helix-schema'
 import { writeGpSyncDebugLog } from '@/lib/server/debug-logger'
-import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, normalizeGpOscHost, sanitizeOscHandle, sendOscBuffersUdp } from '@/lib/server/gp-osc'
+import {
+  compileGpOscPackets,
+  encodeOscMessage,
+  isAllowedGpOscHost,
+  normalizeGpOscHost,
+  sanitizeOscHandle,
+  sendOscBuffersUdp,
+  verifyGpOscTargetsTwoWay,
+  type CompiledGpOscTarget,
+} from '@/lib/server/gp-osc'
 // [hx-gp-osc-v5-3-port54344]
-import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_PORT, GP_OSC_MAX_BINDINGS, sanitizeGpOscBinding, type GpOscBinding, type GpOscPushMode, type GpOscSyncResponse } from '@/lib/gp-osc-types'
+import {
+  clampGpBatchDelayMs,
+  clampGpBatchSize,
+  DEFAULT_GP_OSC_PORT,
+  DEFAULT_GP_OSC_REPLY_PORT,
+  GP_OSC_MAX_BINDINGS,
+  sanitizeGpOscBinding,
+  type GpOscBinding,
+  type GpOscPushMode,
+  type GpOscSyncResponse,
+  type GpOscVerificationReport,
+} from '@/lib/gp-osc-types'
 
 export const runtime = 'nodejs'
 const MAX_BINDINGS = GP_OSC_MAX_BINDINGS
@@ -29,8 +50,18 @@ export async function POST(request: NextRequest) {
     const rawHost = typeof body.host === 'string' && body.host.trim() ? body.host.trim() : '127.0.0.1'
     const rawPort = typeof body.port === 'number' ? body.port : Number(body.port ?? DEFAULT_GP_OSC_PORT)
     const port = Number.isInteger(rawPort) ? rawPort : Math.round(rawPort)
+    const rawReplyPort =
+      typeof body.replyPort === 'number' ? body.replyPort : Number(body.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT)
+    const replyPort =
+      Number.isInteger(rawReplyPort) && rawReplyPort >= 1024 && rawReplyPort <= 65535
+        ? rawReplyPort
+        : DEFAULT_GP_OSC_REPLY_PORT
+
     if (!isAllowedGpOscHost(rawHost)) {
-      return NextResponse.json({ ok: false, error: `Blocked OSC host "${rawHost}". Use 127.0.0.1, localhost, or a private LAN IPv4 address.` }, { status: 400 })
+      return NextResponse.json(
+        { ok: false, error: `Blocked OSC host "${rawHost}". Use 127.0.0.1, localhost, or a private LAN IPv4 address.` },
+        { status: 400 }
+      )
     }
     if (!Number.isInteger(port) || port < 1024 || port > 65535) {
       return NextResponse.json({ ok: false, error: 'OSC UDP port must be 1024..65535.' }, { status: 400 })
@@ -38,7 +69,9 @@ export async function POST(request: NextRequest) {
 
     const host = normalizeGpOscHost(rawHost)
     const dryRun = body.dryRun === true
-    const mode: GpOscPushMode = body.mode === 'diff' ? 'diff' : 'full'
+    const compareOnly = body.compareOnly === true
+    const verifyDelivery = compareOnly || body.verifyDelivery === true
+    const mode: GpOscPushMode = compareOnly ? 'full' : body.mode === 'diff' ? 'diff' : 'full'
     const batchSize = clampGpBatchSize(body.batchSize)
     const batchDelayMs = clampGpBatchDelayMs(body.batchDelayMs)
 
@@ -48,11 +81,65 @@ export async function POST(request: NextRequest) {
       const rawTestVal = typeof body.testValue === 'number' ? body.testValue : 0.75
       const clampedVal = Math.min(1, Math.max(0, Number.isFinite(rawTestVal) ? rawTestVal : 0.75))
       const addr = cleanHandle.includes('/') ? `/${cleanHandle}` : `/${cleanHandle}/SetValue`
-      if (!dryRun) await sendOscBuffersUdp(host, port, [encodeOscMessage(addr, [{ type: 'f', value: clampedVal }])])
+      if (!dryRun && !compareOnly) {
+        await sendOscBuffersUdp(host, port, [encodeOscMessage(addr, [{ type: 'f', value: clampedVal }])])
+      }
+      let verification: GpOscVerificationReport | undefined
+      if (!dryRun && verifyDelivery) {
+        verification = await verifyGpOscTargetsTwoWay({
+          host,
+          port,
+          replyPort,
+          compareOnly,
+          targets: [
+            {
+              oscHandle: cleanHandle,
+              addr,
+              unitValue: clampedVal,
+              rawValue: clampedVal,
+              source: 'Widget Ping Test',
+            },
+          ],
+          skippedBindings: [],
+        })
+      }
       const packets = [{ address: addr, argType: 'f' as const, value: clampedVal, rawValue: clampedVal, source: 'Widget Ping Test' }]
       const durationMs = Date.now() - startMs
-      const logged = writeGpSyncDebugLog({ host, port, dryRun, mode: 'ping', presetName: null, batchSize: 1, batchDelayMs: 0, totalBindings: 1, sentCount: 1, unchangedCount: 0, skippedCount: 0, durationMs, ok: true, packets })
-      return NextResponse.json({ ok: true, dryRun, mode: 'full', host, port, sentCount: 1, unchangedCount: 0, skippedCount: 0, durationMs, logFile: toRelLog(logged?.runFile ?? null), packets } as GpOscSyncResponse)
+      const logged = writeGpSyncDebugLog({
+        host,
+        port,
+        replyPort,
+        dryRun,
+        compareOnly,
+        verifyDelivery,
+        mode: 'ping',
+        presetName: null,
+        batchSize: 1,
+        batchDelayMs: 0,
+        totalBindings: 1,
+        sentCount: compareOnly ? 0 : 1,
+        unchangedCount: 0,
+        skippedCount: 0,
+        verification: (verification as unknown as Record<string, unknown>) ?? null,
+        durationMs,
+        ok: true,
+        packets,
+      })
+      return NextResponse.json({
+        ok: true,
+        dryRun,
+        compareOnly,
+        mode: 'full',
+        host,
+        port,
+        sentCount: compareOnly ? 0 : 1,
+        unchangedCount: 0,
+        skippedCount: 0,
+        ...(verification ? { verification } : {}),
+        durationMs,
+        logFile: toRelLog(logged?.runFile ?? null),
+        packets,
+      } as GpOscSyncResponse)
     }
 
     let doc: HspDocument | undefined
@@ -88,22 +175,183 @@ export async function POST(request: NextRequest) {
       variationIndex: typeof body.variationIndex === 'number' && Number.isInteger(body.variationIndex) && body.variationIndex >= 0 ? body.variationIndex : null,
     })
 
-    if (compiled.buffers.length === 0) {
-      const durationMs = Date.now() - startMs
+    const presetTempoNum = Number(doc.preset?.params?.tempo)
+    const presetBpm = Number.isFinite(presetTempoNum) && presetTempoNum >= 20 && presetTempoNum <= 300 ? presetTempoNum : null
+
+    if (compiled.buffers.length === 0 && !compareOnly) {
       if (mode === 'diff' && compiled.unchangedCount > 0) {
-        const logged = writeGpSyncDebugLog({ host, port, dryRun, mode, presetName: doc.meta?.name ?? null, batchSize, batchDelayMs, totalBindings: bindings.length, sentCount: 0, unchangedCount: compiled.unchangedCount, skippedCount: compiled.skippedCount, durationMs, ok: true, warnings: compiled.warnings, packets: [] })
-        return NextResponse.json({ ok: true, dryRun, mode, host, port, sentCount: 0, unchangedCount: compiled.unchangedCount, skippedCount: compiled.skippedCount, durationMs, logFile: toRelLog(logged?.runFile ?? null), packets: [], ...(compiled.warnings.length > 0 ? { warnings: compiled.warnings } : {}) } as GpOscSyncResponse)
+        let verification: GpOscVerificationReport | undefined
+        if (!dryRun && verifyDelivery && compiled.resolvedTargets.length > 0) {
+          verification = await verifyGpOscTargetsTwoWay({
+            host,
+            port,
+            replyPort,
+            compareOnly: true,
+            presetBpm,
+            targets: compiled.resolvedTargets,
+            skippedBindings: compiled.skippedBindings,
+          })
+        }
+        const durationMs = Date.now() - startMs
+        const logged = writeGpSyncDebugLog({
+          host,
+          port,
+          replyPort,
+          dryRun,
+          compareOnly: false,
+          verifyDelivery,
+          mode,
+          presetName: doc.meta?.name ?? null,
+          batchSize,
+          batchDelayMs,
+          totalBindings: bindings.length,
+          sentCount: 0,
+          unchangedCount: compiled.unchangedCount,
+          skippedCount: compiled.skippedCount,
+          skippedBindings: compiled.skippedBindings as unknown as Array<Record<string, unknown>>,
+          verification: (verification as unknown as Record<string, unknown>) ?? null,
+          durationMs,
+          ok: true,
+          warnings: compiled.warnings,
+          packets: [],
+        })
+        return NextResponse.json({
+          ok: true,
+          dryRun,
+          mode,
+          host,
+          port,
+          sentCount: 0,
+          unchangedCount: compiled.unchangedCount,
+          skippedCount: compiled.skippedCount,
+          skippedBindings: compiled.skippedBindings,
+          ...(verification ? { verification } : {}),
+          durationMs,
+          logFile: toRelLog(logged?.runFile ?? null),
+          packets: [],
+          ...(compiled.warnings.length > 0 ? { warnings: compiled.warnings } : {}),
+        } as GpOscSyncResponse)
       }
-      const errMsg = bindings.length === 0 ? 'No GP widget bindings configured. Click "Auto-Map", import JSON, or add a binding.' : 'No bindings matched blocks/parameters in this preset.'
-      writeGpSyncDebugLog({ host, port, dryRun, mode, presetName: doc.meta?.name ?? null, batchSize, batchDelayMs, totalBindings: bindings.length, sentCount: 0, unchangedCount: compiled.unchangedCount, skippedCount: compiled.skippedCount, durationMs, ok: false, warnings: compiled.warnings, error: errMsg, packets: [] })
-      return NextResponse.json({ ok: false, mode, host, port, sentCount: 0, unchangedCount: compiled.unchangedCount, skippedCount: compiled.skippedCount, packets: [], warnings: compiled.warnings, error: errMsg }, { status: 400 })
+      const durationMs = Date.now() - startMs
+      const errMsg = bindings.length === 0 ? 'No GP widget bindings configured. Click "Auto-Map", "Extract .hsp Map", or import JSON.' : 'No bindings matched blocks/parameters in this preset.'
+      writeGpSyncDebugLog({
+        host,
+        port,
+        replyPort,
+        dryRun,
+        compareOnly: false,
+        verifyDelivery,
+        mode,
+        presetName: doc.meta?.name ?? null,
+        batchSize,
+        batchDelayMs,
+        totalBindings: bindings.length,
+        sentCount: 0,
+        unchangedCount: compiled.unchangedCount,
+        skippedCount: compiled.skippedCount,
+        skippedBindings: compiled.skippedBindings as unknown as Array<Record<string, unknown>>,
+        durationMs,
+        ok: false,
+        warnings: compiled.warnings,
+        error: errMsg,
+        packets: [],
+      })
+      return NextResponse.json({
+        ok: false,
+        mode,
+        host,
+        port,
+        sentCount: 0,
+        unchangedCount: compiled.unchangedCount,
+        skippedCount: compiled.skippedCount,
+        skippedBindings: compiled.skippedBindings,
+        packets: [],
+        warnings: compiled.warnings,
+        error: errMsg,
+      }, { status: 400 })
     }
 
-    if (!dryRun) await sendOscBuffersUdp(host, port, compiled.buffers, { batchSize, batchDelayMs })
+    if (compareOnly && compiled.resolvedTargets.length === 0 && bindings.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: 'No GP widget bindings configured to compare. Click "Extract .hsp Map" or "Auto-Map" first.' },
+        { status: 400 }
+      )
+    }
+
+    if (!dryRun && !compareOnly) {
+      await sendOscBuffersUdp(host, port, compiled.buffers, { batchSize, batchDelayMs })
+    }
+
+    let verification: GpOscVerificationReport | undefined
+    if (!dryRun && verifyDelivery) {
+      const sentAddrSet = new Set(compiled.packets.map((p) => p.address))
+      const targetsToVerify: CompiledGpOscTarget[] =
+        compareOnly || mode === 'full'
+          ? compiled.resolvedTargets
+          : compiled.resolvedTargets.filter((t) => sentAddrSet.has(t.addr))
+
+      verification = await verifyGpOscTargetsTwoWay({
+        host,
+        port,
+        replyPort,
+        compareOnly,
+        presetBpm,
+        targets: targetsToVerify,
+        skippedBindings: compiled.skippedBindings,
+      })
+    }
+
+    const sentCount = compareOnly ? 0 : compiled.packets.length
+    const combinedWarnings = [...compiled.warnings]
+    if (verification && verification.state !== 'all_verified') {
+      combinedWarnings.unshift(verification.summaryMessage)
+    }
+
     const durationMs = Date.now() - startMs
-    const logged = writeGpSyncDebugLog({ host, port, dryRun, mode, presetName: doc.meta?.name ?? null, batchSize, batchDelayMs, totalBindings: bindings.length, sentCount: compiled.packets.length, unchangedCount: compiled.unchangedCount, skippedCount: compiled.skippedCount, durationMs, ok: true, warnings: compiled.warnings, packets: compiled.packets })
-    return NextResponse.json({ ok: true, dryRun, mode, host, port, sentCount: compiled.packets.length, unchangedCount: compiled.unchangedCount, skippedCount: compiled.skippedCount, durationMs, logFile: toRelLog(logged?.runFile ?? null), packets: compiled.packets, ...(compiled.warnings.length > 0 ? { warnings: compiled.warnings } : {}) } as GpOscSyncResponse)
+    const logged = writeGpSyncDebugLog({
+      host,
+      port,
+      replyPort,
+      dryRun,
+      compareOnly,
+      verifyDelivery,
+      mode: compareOnly ? 'compare' : mode,
+      presetName: doc.meta?.name ?? null,
+      batchSize,
+      batchDelayMs,
+      totalBindings: bindings.length,
+      sentCount,
+      unchangedCount: compiled.unchangedCount,
+      skippedCount: compiled.skippedCount,
+      skippedBindings: compiled.skippedBindings as unknown as Array<Record<string, unknown>>,
+      verification: (verification as unknown as Record<string, unknown>) ?? null,
+      durationMs,
+      ok: true,
+      warnings: combinedWarnings,
+      packets: compareOnly ? [] : compiled.packets,
+    })
+
+    return NextResponse.json({
+      ok: true,
+      dryRun,
+      compareOnly,
+      mode,
+      host,
+      port,
+      sentCount,
+      unchangedCount: compiled.unchangedCount,
+      skippedCount: compiled.skippedCount,
+      skippedBindings: compiled.skippedBindings,
+      ...(verification ? { verification } : {}),
+      durationMs,
+      logFile: toRelLog(logged?.runFile ?? null),
+      packets: compareOnly ? [] : compiled.packets,
+      ...(combinedWarnings.length > 0 ? { warnings: combinedWarnings } : {}),
+    } as GpOscSyncResponse)
   } catch (err) {
-    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : 'Failed to push OSC parameters to Gig Performer' }, { status: 500 })
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Failed to push OSC parameters to Gig Performer' },
+      { status: 500 }
+    )
   }
 }

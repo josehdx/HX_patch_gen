@@ -23,6 +23,9 @@ export interface GpOscBinding {
 export interface GpOscSettings {
   host: string
   port: number
+  // [hx-gp-osc-verify-v5-8a-s1]
+  replyPort?: number
+  verifyDelivery?: boolean
   sendTempo: boolean
   variationIndex: number | null
   pushMode: GpOscPushMode
@@ -39,12 +42,84 @@ export interface GpOscPacketPreview {
   source: string
 }
 
+// [hx-gp-osc-verify-v5-8a-s1]
+export type GpOscSkippedReason =
+  | 'invalid_handle'
+  | 'missing_block'
+  | 'missing_param'
+
+export interface GpOscSkippedBindingDetail {
+  bindingId: string
+  oscHandle: string
+  flowIndex: number
+  blockKey: string
+  slotIndex: number
+  kind: 'param' | 'bypass'
+  paramName?: string
+  reason: GpOscSkippedReason
+  detail: string
+}
+
+export type GpOscVerifyItemStatus =
+  | 'verified'
+  | 'value_mismatch'
+  | 'rejected_missing_widget'
+  | 'unacknowledged'
+
+export interface GpOscVerifyItem {
+  oscHandle: string
+  source: string
+  expectedValue: number
+  rawValue: number | boolean | string
+  actualGpValue: number | null
+  delta: number | null
+  inActiveRackspace: boolean | null
+  status: GpOscVerifyItemStatus
+  detail: string
+}
+
+export type GpOscVerificationState =
+  | 'all_verified'
+  | 'partial_mismatch'
+  | 'gp_unreachable_or_one_way'
+  | 'reply_port_busy'
+  | 'skipped'
+
+export interface GpOscVerificationReport {
+  enabled: boolean
+  compareOnly: boolean
+  state: GpOscVerificationState
+  replyPort: number
+  tolerance: number
+  gpReachable: boolean
+  rackspaceName: string | null
+  variationName: string | null
+  gpBpm: number | null
+  presetBpm: number | null
+  bpmMatches: boolean | null
+  activeRackspaceWidgetCount: number | null
+  unmappedGpHandles: string[]
+  checkedCount: number
+  verifiedCount: number
+  mismatchCount: number
+  rejectedMissingWidgetCount: number
+  unacknowledgedCount: number
+  presetSkippedCount: number
+  parityExactMatch: boolean
+  summaryMessage: string
+  items: GpOscVerifyItem[]
+  skippedBindings: GpOscSkippedBindingDetail[]
+}
+
 export interface GpOscSyncRequest {
   hspString?: string
   previousHspString?: string
   previousValues?: Record<string, number>
   host: string
   port: number
+  replyPort?: number
+  verifyDelivery?: boolean
+  compareOnly?: boolean
   bindings: GpOscBinding[]
   mode?: GpOscPushMode
   batchSize?: number
@@ -59,12 +134,15 @@ export interface GpOscSyncRequest {
 export interface GpOscSyncResponse {
   ok: boolean
   dryRun?: boolean
+  compareOnly?: boolean
   mode?: GpOscPushMode
   host: string
   port: number
   sentCount: number
   unchangedCount?: number
   skippedCount: number
+  skippedBindings?: GpOscSkippedBindingDetail[]
+  verification?: GpOscVerificationReport
   durationMs?: number
   logFile?: string | null
   packets: GpOscPacketPreview[]
@@ -78,6 +156,9 @@ export interface GpOscBindingProfile {
   presetName?: string
   host?: string
   port?: number
+  // [hx-gp-osc-verify-v5-8a-s2]
+  replyPort?: number
+  verifyDelivery?: boolean
   sendTempo?: boolean
   pushMode?: GpOscPushMode
   batchSize?: number
@@ -91,6 +172,8 @@ export const DEFAULT_GP_OSC_PORT = 54344
 export const DEFAULT_GP_OSC_SETTINGS: GpOscSettings = {
   host: '127.0.0.1',
   port: DEFAULT_GP_OSC_PORT,
+  replyPort: 54341,
+  verifyDelivery: true,
   sendTempo: false,
   variationIndex: null,
   pushMode: 'diff',
@@ -167,6 +250,7 @@ export function parseGpOscBindingProfileJson(rawJson: string): {
   })
   if (bindings.length === 0) return { ok: false, error: 'No valid bindings found in JSON file.' }
   const rawPort = Number(meta.port)
+  const rawReplyPort = Number(meta.replyPort)
   return {
     ok: true,
     droppedCount,
@@ -175,6 +259,8 @@ export function parseGpOscBindingProfileJson(rawJson: string): {
       ...(typeof meta.presetName === 'string' && meta.presetName.trim() ? { presetName: meta.presetName.trim() } : {}),
       ...(typeof meta.host === 'string' && meta.host.trim() ? { host: meta.host.trim() } : {}),
       ...(Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? { port: rawPort } : {}),
+      ...(Number.isInteger(rawReplyPort) && rawReplyPort >= 1024 && rawReplyPort <= 65535 ? { replyPort: rawReplyPort } : {}),
+      ...(typeof meta.verifyDelivery === 'boolean' ? { verifyDelivery: meta.verifyDelivery } : {}),
       ...(typeof meta.sendTempo === 'boolean' ? { sendTempo: meta.sendTempo } : {}),
       ...(meta.pushMode === 'diff' || meta.pushMode === 'full' ? { pushMode: meta.pushMode } : {}),
       ...(meta.batchSize !== undefined ? { batchSize: clampGpBatchSize(meta.batchSize) } : {}),
@@ -191,6 +277,8 @@ export function buildGpOscBindingProfileJson(settings: GpOscSettings, presetName
     ...(presetName ? { presetName } : {}),
     host: settings.host,
     port: settings.port,
+    ...(typeof settings.replyPort === 'number' ? { replyPort: settings.replyPort } : {}),
+    ...(typeof settings.verifyDelivery === 'boolean' ? { verifyDelivery: settings.verifyDelivery } : {}),
     sendTempo: settings.sendTempo,
     pushMode: settings.pushMode,
     batchSize: settings.batchSize,
@@ -526,4 +614,66 @@ export interface GpRackspaceExportMeta {
   updatedHspString: string
   bindings: GpOscBinding[]
   stats: GpRackspaceExportStats
+}
+
+// [hx-gp-osc-verify-v5-8a-s2]
+export interface GpPresetBindingAuditSummary {
+  totalCount: number
+  matchedCount: number
+  mismatchedCount: number
+  mismatchedHandles: string[]
+}
+
+/**
+ * Audits configured GP OSC bindings against the currently loaded `.hsp` DecodedPresetSummary
+ * so the UI can warn immediately when a saved binding profile belongs to a different preset.
+ */
+export function auditGpBindingsAgainstPresetSummary(
+  summary: DecodedPresetSummary,
+  bindings: GpOscBinding[]
+): GpPresetBindingAuditSummary {
+  let matchedCount = 0
+  let mismatchedCount = 0
+  const mismatchedHandles: string[] = []
+
+  for (const binding of bindings) {
+    const handle = String(binding.oscHandle ?? '').trim()
+    const cleanKey = String(binding.blockKey ?? '').trim().replace(/^\d+:/, '')
+    if (!handle || !cleanKey) {
+      mismatchedCount++
+      if (handle) mismatchedHandles.push(handle)
+      continue
+    }
+    const flow = summary.flows?.find((f) => f.flowIndex === binding.flowIndex)
+    const blk = flow?.blocks?.find((b) => b.blockKey === cleanKey)
+    if (!blk) {
+      mismatchedCount++
+      mismatchedHandles.push(handle)
+      continue
+    }
+    if (binding.kind === 'bypass') {
+      matchedCount++
+      continue
+    }
+    const slotIdx = typeof binding.slotIndex === 'number' && binding.slotIndex >= 0 ? binding.slotIndex : 0
+    const slot = blk.slots?.[slotIdx]
+    const pName = String(binding.paramName ?? '').trim()
+    const hasParam =
+      Boolean(slot && pName) &&
+      (Object.prototype.hasOwnProperty.call(slot.params ?? {}, pName) ||
+        (pName.toLowerCase() === 'trails' && typeof blk.trails === 'boolean'))
+    if (hasParam) {
+      matchedCount++
+    } else {
+      mismatchedCount++
+      mismatchedHandles.push(handle)
+    }
+  }
+
+  return {
+    totalCount: bindings.length,
+    matchedCount,
+    mismatchedCount,
+    mismatchedHandles,
+  }
 }

@@ -10,13 +10,16 @@ import {
   exportGigPerformerRackspace,
   pingGigPerformerWidget,
   pushPresetToGigPerformer,
+  comparePresetWithGigPerformer,
 } from '@/lib/api'
 import { analyzePresetTopology } from '@/lib/preset-topology'
 // [hx-gp-osc-card-v5]
 // [hx-gp-osc-card-v5-1]
 import { getGpOscSettings, getLastGpPushedValues, saveGpOscSettings, saveLastGpPushedValues } from '@/lib/storage'
 // [hx-gp-osc-v5-2]
-import { buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, type GpOscPushMode, type GpOscSettings } from '@/lib/gp-osc-types'
+import { buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, type GpOscPushMode, type GpOscSettings,
+  DEFAULT_GP_OSC_REPLY_PORT,
+} from '@/lib/gp-osc-types'
 import GpOscDrawer, { type GpOscStatus } from './GpOscDrawer'
 import { buildPairedPresetMarkdownDoc } from '@/lib/preset-markdown'
 
@@ -538,11 +541,25 @@ export default function SignalChainCard({
     }
   }
 
+  // [hx-gp-osc-verify-v5-8a-s2]
   const handlePingGp = async (oscHandle: string) => {
+    const replyPort = gpSettings.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT
+    const verifyDelivery = gpSettings.verifyDelivery !== false
     setGpStatus({ state: 'sending', message: `Pinging /${oscHandle}/SetValue...` })
     try {
-      const res = await pingGigPerformerWidget(gpSettings.host, gpSettings.port, oscHandle, 0.75)
-      setGpStatus({ state: 'ok', message: `Pinged ${res.packets[0]?.address ?? oscHandle} = 0.75 → ${res.host}:${res.port}`, result: res })
+      const res = await pingGigPerformerWidget(gpSettings.host, gpSettings.port, oscHandle, 0.75, {
+        replyPort,
+        verifyDelivery,
+      })
+      const ver = res.verification
+      const pingWarn = Boolean(ver && (ver.state !== 'all_verified' || ver.verifiedCount === 0))
+      setGpStatus({
+        state: pingWarn ? 'warn' : 'ok',
+        message: ver
+          ? `Ping ${res.packets[0]?.address ?? oscHandle} = 0.75 → ${ver.summaryMessage}`
+          : `Pinged ${res.packets[0]?.address ?? oscHandle} = 0.75 → ${res.host}:${res.port}`,
+        result: res,
+      })
     } catch (err) {
       setGpStatus({ state: 'error', message: err instanceof Error ? err.message : 'GP ping failed' })
     }
@@ -550,20 +567,87 @@ export default function SignalChainCard({
 
   const hasDiffBaseline = Boolean(previousHspString || Object.keys(getLastGpPushedValues(gpSettings.host, gpSettings.port)).length > 0)
 
+  const ensureBindingsForActivePreset = (current: GpOscSettings): { settings: GpOscSettings; autoInitializedMsg?: string } => {
+    if (current.bindings.length > 0) return { settings: current }
+    const extracted = extractGpBindingsFromHspString(activeHspString)
+    if (extracted.ok && extracted.bindings.length > 0) {
+      const next = { ...current, bindings: extracted.bindings }
+      updateGpSettings(next)
+      return {
+        settings: next,
+        autoInitializedMsg: `Extracted ${extracted.bindings.length} embedded .hsp controller bindings.`,
+      }
+    }
+    const suggested = buildSuggestedGpBindingsFromSummary(summary)
+    const next = { ...current, bindings: suggested }
+    updateGpSettings(next)
+    return {
+      settings: next,
+      autoInitializedMsg: `Generated ${suggested.length} starter bindings from "${summary.name}".`,
+    }
+  }
+
+  const handleCompareWithGp = async () => {
+    let active = gpPanelOpen ? gpSettings : getGpOscSettings()
+    const ensured = ensureBindingsForActivePreset(active)
+    active = ensured.settings
+    setGpSettings(active)
+    setGpPanelOpen(true)
+    const replyPort = active.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT
+    setGpStatus({
+      state: 'sending',
+      message: `Reading live widget values & BPM from Gig Performer (${active.host}:${active.port}, reply :${replyPort})...`,
+    })
+    try {
+      const res = await comparePresetWithGigPerformer({
+        hspString: activeHspString,
+        host: active.host,
+        port: active.port,
+        replyPort,
+        bindings: active.bindings,
+        sendTempo: active.sendTempo,
+        variationIndex: active.variationIndex,
+      })
+      const ver = res.verification
+      const isExact = Boolean(ver?.parityExactMatch)
+      setGpStatus({
+        state: isExact ? 'ok' : 'warn',
+        message: ver
+          ? ver.summaryMessage
+          : `Compared ${active.bindings.length} bindings against ${res.host}:${res.port}.`,
+        result: res,
+      })
+    } catch (err) {
+      setGpStatus({
+        state: 'error',
+        message: err instanceof Error ? err.message : 'Failed to verify parity with Gig Performer',
+      })
+    }
+  }
+
   const handlePushToGp = async (dryRun = false, modeOverride?: GpOscPushMode) => {
     let active = gpPanelOpen ? gpSettings : getGpOscSettings()
     if (!gpPanelOpen) setGpSettings(active)
     if (active.bindings.length === 0) {
-      const suggested = buildSuggestedGpBindingsFromSummary(summary)
-      active = { ...active, bindings: suggested }
-      updateGpSettings(active)
+      const ensured = ensureBindingsForActivePreset(active)
+      active = ensured.settings
       setGpPanelOpen(true)
-      setGpStatus({ state: 'ok', message: `Generated ${suggested.length} starter bindings. Import JSON or confirm GP host/port & handles, then click Push Diff / Push All.` })
+      setGpStatus({
+        state: 'ok',
+        message: `${ensured.autoInitializedMsg ?? 'Initialized bindings.'} Confirm GP host/port & handles, then click Push Diff, Push All, or Check GP Parity.`,
+      })
       return
     }
     const effectiveMode: GpOscPushMode = modeOverride ?? active.pushMode ?? 'diff'
+    const replyPort = active.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT
+    const verifyDelivery = active.verifyDelivery !== false
     const lastVals = getLastGpPushedValues(active.host, active.port)
-    setGpStatus({ state: 'sending', message: dryRun ? `Previewing (${effectiveMode}) OSC packets...` : `Sending (${effectiveMode}) OSC to ${active.host}:${active.port}...` })
+    setGpStatus({
+      state: 'sending',
+      message: dryRun
+        ? `Previewing (${effectiveMode}) OSC packets...`
+        : `Sending (${effectiveMode}) OSC to ${active.host}:${active.port}${verifyDelivery ? ` + 2-way verify (:${replyPort})` : ''}...`,
+    })
     try {
       const res = await pushPresetToGigPerformer({
         hspString: activeHspString,
@@ -571,6 +655,8 @@ export default function SignalChainCard({
         ...(effectiveMode === 'diff' && Object.keys(lastVals).length > 0 ? { previousValues: lastVals } : {}),
         host: active.host,
         port: active.port,
+        replyPort,
+        verifyDelivery,
         bindings: active.bindings,
         mode: effectiveMode,
         batchSize: active.batchSize,
@@ -585,15 +671,25 @@ export default function SignalChainCard({
         saveLastGpPushedValues(res.host, res.port, pushedMap)
       }
       const unchNote = res.unchangedCount ? ` · ${res.unchangedCount} unchanged` : ''
-      const skipNote = res.skippedCount > 0 ? ` · ${res.skippedCount} skipped` : ''
+      const skipNote = res.skippedCount > 0 ? ` · ${res.skippedCount} skipped (.hsp mismatch)` : ''
       const durNote = typeof res.durationMs === 'number' ? ` (${res.durationMs}ms)` : ''
+      const ver = res.verification
+      const hasDeliveryAlert = Boolean(
+        !dryRun &&
+          ((ver && (ver.state !== 'all_verified' || ver.presetSkippedCount > 0)) ||
+            res.skippedCount > 0)
+      )
+      if (hasDeliveryAlert && ver && ver.state !== 'all_verified') {
+        setGpPanelOpen(true)
+      }
+      const baseMsg = dryRun
+        ? `Dry-run (${effectiveMode}): ${res.sentCount} OSC packets ready${unchNote}${skipNote}`
+        : res.sentCount === 0 && effectiveMode === 'diff'
+          ? `No parameter changes since last push (${res.unchangedCount ?? 0} unchanged)${ver ? ` · ${ver.summaryMessage}` : '. Click Check GP Parity or Push All to verify GP.'}`
+          : `Pushed ${res.sentCount} (${effectiveMode}) OSC values to ${res.host}:${res.port}${unchNote}${skipNote}${durNote}${ver ? ` · ${ver.summaryMessage}` : ''}`
       setGpStatus({
-        state: 'ok',
-        message: dryRun
-          ? `Dry-run (${effectiveMode}): ${res.sentCount} OSC packets ready${unchNote}${skipNote}`
-          : res.sentCount === 0 && effectiveMode === 'diff'
-            ? `No parameter changes to push (${res.unchangedCount ?? 0} unchanged). Click Push All to force full sync.`
-            : `Pushed ${res.sentCount} (${effectiveMode}) OSC values to ${res.host}:${res.port}${unchNote}${skipNote}${durNote}`,
+        state: hasDeliveryAlert ? 'warn' : 'ok',
+        message: baseMsg,
         result: res,
       })
     } catch (err) {
@@ -764,6 +860,15 @@ return (
           </button>
           <button
             type="button"
+            onClick={() => void handleCompareWithGp()}
+            disabled={gpStatus.state === 'sending'}
+            title="Verify whether mapped parameters & BPM in Gig Performer match this .hsp preset (read-only, 0 changes sent)"
+            className="rounded-xl border border-indigo-400/45 bg-indigo-500/15 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25 disabled:opacity-50 transition-colors"
+          >
+            Check GP Parity
+          </button>
+          <button
+            type="button"
             onClick={() => void handlePushToGp(false)}
             disabled={gpStatus.state === 'sending'}
             className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
@@ -859,12 +964,14 @@ return (
           className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
             gpStatus.state === 'error'
               ? 'border-red-500/40 bg-red-500/10 text-red-200'
-              : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+              : gpStatus.state === 'warn'
+                ? 'border-amber-400/45 bg-amber-500/10 text-amber-100'
+                : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
           }`}
         >
           <span>{gpStatus.message}</span>
           <button type="button" onClick={() => setGpPanelOpen(true)} className="text-[11px] underline shrink-0">
-            Inspect
+            Inspect Report
           </button>
         </div>
       )}
@@ -882,6 +989,7 @@ return (
           onImportNotice={setGpStatus}
           onPing={(h) => void handlePingGp(h)}
           onPush={(dry, mode) => void handlePushToGp(dry, mode)}
+          onCompareParity={() => void handleCompareWithGp()}
         />
       )}
 

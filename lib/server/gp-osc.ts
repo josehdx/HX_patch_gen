@@ -9,6 +9,8 @@ import {
   type GpOscPacketPreview,
   type GpOscPushMode,
 } from '../gp-osc-types'
+import { DEFAULT_GP_OSC_REPLY_PORT, type GpOscSkippedBindingDetail, type GpOscVerificationReport, type GpOscVerificationState, type GpOscVerifyItem } from '../gp-osc-types'
+
 
 export interface OscArg {
   type: 'f' | 'i'
@@ -130,12 +132,23 @@ function normalizeParamValueToUnit(
   return { unitValue: unit, rawValue: numVal, source, warning }
 }
 
+// [hx-gp-osc-verify-v5-8a-s1]
+export interface CompiledGpOscTarget {
+  oscHandle: string
+  addr: string
+  unitValue: number
+  rawValue: number | boolean | string
+  source: string
+}
+
 export interface CompiledGpOscBatch {
   mode: GpOscPushMode
   packets: GpOscPacketPreview[]
   buffers: Buffer[]
   warnings: string[]
   skippedCount: number
+  skippedBindings: GpOscSkippedBindingDetail[]
+  resolvedTargets: CompiledGpOscTarget[]
   unchangedCount: number
 }
 
@@ -220,28 +233,67 @@ export function compileGpOscPackets(
     }
   }
 
-  const resolvedEntries: Array<{ addr: string; unitValue: number; rawValue: number | boolean | string; source: string }> = []
+  const resolvedEntries: CompiledGpOscTarget[] = []
+  const skippedBindings: GpOscSkippedBindingDetail[] = []
   const packetIndexByAddr = new Map<string, number>()
   const packetEnabledByAddr = new Map<string, boolean>()
 
   for (const binding of opts.bindings) {
     const handle = sanitizeOscHandle(binding.oscHandle)
+    const cleanKey = String(binding.blockKey ?? '').trim().replace(/^\d+:/, '')
+    const slotIdx = typeof binding.slotIndex === 'number' && binding.slotIndex >= 0 ? binding.slotIndex : 0
     if (!handle) {
       skippedCount++
-      warnings.push(`Skipped binding "${binding.id}" with empty/invalid OSC handle.`)
+      const detail = `Skipped binding "${binding.id}" with empty/invalid OSC handle.`
+      warnings.push(detail)
+      skippedBindings.push({
+        bindingId: binding.id,
+        oscHandle: String(binding.oscHandle ?? ''),
+        flowIndex: binding.flowIndex,
+        blockKey: cleanKey,
+        slotIndex: slotIdx,
+        kind: binding.kind,
+        ...(binding.paramName ? { paramName: binding.paramName } : {}),
+        reason: 'invalid_handle',
+        detail,
+      })
       continue
     }
-    const cleanKey = String(binding.blockKey ?? '').trim().replace(/^\d+:/, '')
     const block = doc.preset?.flow?.[binding.flowIndex]?.[cleanKey]
     if (!block) {
       skippedCount++
-      warnings.push(`Skipped ${handle}: block ${binding.flowIndex}:${cleanKey} not found in preset.`)
+      const detail = `Skipped ${handle}: block ${binding.flowIndex}:${cleanKey} not found in preset.`
+      warnings.push(detail)
+      skippedBindings.push({
+        bindingId: binding.id,
+        oscHandle: handle,
+        flowIndex: binding.flowIndex,
+        blockKey: cleanKey,
+        slotIndex: slotIdx,
+        kind: binding.kind,
+        ...(binding.paramName ? { paramName: binding.paramName } : {}),
+        reason: 'missing_block',
+        detail,
+      })
       continue
     }
     const norm = normalizeParamValueToUnit(block, { ...binding, blockKey: cleanKey })
     if (!norm) {
       skippedCount++
-      warnings.push(`Skipped ${handle}: ${binding.kind === 'param' ? `param "${binding.paramName ?? ''}"` : 'bypass'} missing on ${binding.flowIndex}:${cleanKey}.`)
+      const actualModel = block.slot?.[slotIdx]?.model ?? block.slot?.[0]?.model ?? block.type
+      const detail = `Skipped ${handle}: ${binding.kind === 'param' ? `param "${binding.paramName ?? ''}"` : 'bypass'} missing on ${binding.flowIndex}:${cleanKey} (${actualModel}).`
+      warnings.push(detail)
+      skippedBindings.push({
+        bindingId: binding.id,
+        oscHandle: handle,
+        flowIndex: binding.flowIndex,
+        blockKey: cleanKey,
+        slotIndex: slotIdx,
+        kind: binding.kind,
+        ...(binding.paramName ? { paramName: binding.paramName } : {}),
+        reason: 'missing_param',
+        detail,
+      })
       continue
     }
     if (norm.warning) warnings.push(norm.warning)
@@ -251,15 +303,14 @@ export function compileGpOscPackets(
     if (existingIdx !== undefined) {
       const prevWasEnabled = packetEnabledByAddr.get(addr) === true
       if (!prevWasEnabled && blockEnabled) {
-        // Active block overrides bypassed sibling sharing the same MIDI CC / OSC handle
-        resolvedEntries[existingIdx] = { addr, unitValue: norm.unitValue, rawValue: norm.rawValue, source: norm.source }
+        resolvedEntries[existingIdx] = { oscHandle: handle, addr, unitValue: norm.unitValue, rawValue: norm.rawValue, source: norm.source }
         packetEnabledByAddr.set(addr, true)
       }
       continue
     }
     packetIndexByAddr.set(addr, resolvedEntries.length)
     packetEnabledByAddr.set(addr, blockEnabled)
-    resolvedEntries.push({ addr, unitValue: norm.unitValue, rawValue: norm.rawValue, source: norm.source })
+    resolvedEntries.push({ oscHandle: handle, addr, unitValue: norm.unitValue, rawValue: norm.rawValue, source: norm.source })
   }
 
   // [hx-gp-osc-v5-2]
@@ -272,7 +323,7 @@ export function compileGpOscPackets(
     buffers.push(encodeOscMessage(entry.addr, [{ type: 'f', value: entry.unitValue }]))
   }
 
-  return { mode, packets, buffers, warnings, skippedCount, unchangedCount }
+  return { mode, packets, buffers, warnings, skippedCount, skippedBindings, resolvedTargets: resolvedEntries, unchangedCount }
 }
 
 export async function sendOscBuffersUdp(
@@ -305,4 +356,520 @@ export async function sendOscBuffersUdp(
   } finally {
     try { socket.close() } catch { /* ignore */ }
   }
+}
+
+// [hx-gp-osc-verify-v5-8a-s1]
+export interface DecodedOscPacket {
+  address: string
+  args: Array<number | string | boolean>
+}
+
+function readPaddedOscString(buf: Buffer, start: number): { value: string; nextOffset: number } | null {
+  if (start < 0 || start >= buf.length) return null
+  const nul = buf.indexOf(0, start)
+  if (nul === -1) return null
+  const value = buf.toString('utf8', start, nul)
+  const padded = Math.ceil((nul - start + 1) / 4) * 4
+  return { value, nextOffset: start + padded }
+}
+
+export function encodeOscStringMessage(address: string, strArgs: string[]): Buffer {
+  const addrBuf = padOscString(address.startsWith('/') ? address : `/${address}`)
+  const tagBuf = padOscString(`,${'s'.repeat(strArgs.length)}`)
+  const argBufs = strArgs.map((s) => padOscString(s))
+  return Buffer.concat([addrBuf, tagBuf, ...argBufs])
+}
+
+export function decodeOscPacketMessages(rawBuf: Buffer, depth = 0): DecodedOscPacket[] {
+  if (!Buffer.isBuffer(rawBuf) || rawBuf.length < 4 || depth > 4) return []
+  if (rawBuf.length >= 16 && rawBuf.subarray(0, 8).toString('ascii') === '#bundle\0') {
+    const out: DecodedOscPacket[] = []
+    let pos = 16
+    while (pos + 4 <= rawBuf.length) {
+      const elemSize = rawBuf.readInt32BE(pos)
+      pos += 4
+      if (elemSize <= 0 || pos + elemSize > rawBuf.length) break
+      out.push(...decodeOscPacketMessages(rawBuf.subarray(pos, pos + elemSize), depth + 1))
+      pos += elemSize
+    }
+    return out
+  }
+
+  const addrPart = readPaddedOscString(rawBuf, 0)
+  if (!addrPart || !addrPart.value.startsWith('/')) return []
+  const tagsPart = readPaddedOscString(rawBuf, addrPart.nextOffset)
+  if (!tagsPart || !tagsPart.value.startsWith(',')) {
+    return [{ address: addrPart.value, args: [] }]
+  }
+
+  const args: Array<number | string | boolean> = []
+  let offset = tagsPart.nextOffset
+  for (let i = 1; i < tagsPart.value.length; i++) {
+    const tag = tagsPart.value[i]
+    if (tag === 'f') {
+      if (offset + 4 > rawBuf.length) break
+      args.push(Number(rawBuf.readFloatBE(offset).toFixed(6)))
+      offset += 4
+    } else if (tag === 'd') {
+      if (offset + 8 > rawBuf.length) break
+      args.push(Number(rawBuf.readDoubleBE(offset).toFixed(6)))
+      offset += 8
+    } else if (tag === 'i') {
+      if (offset + 4 > rawBuf.length) break
+      args.push(rawBuf.readInt32BE(offset))
+      offset += 4
+    } else if (tag === 's') {
+      const strPart = readPaddedOscString(rawBuf, offset)
+      if (!strPart) break
+      args.push(strPart.value)
+      offset = strPart.nextOffset
+    } else if (tag === 'T') {
+      args.push(true)
+    } else if (tag === 'F') {
+      args.push(false)
+    } else if (tag === 'N' || tag === 'I') {
+      // Nil / Impulse carry 0 bytes
+    } else {
+      break
+    }
+  }
+  return [{ address: addrPart.value, args }]
+}
+
+function firstNumericOscArg(args: Array<number | string | boolean>): number | null {
+  for (const a of args) {
+    if (typeof a === 'number' && Number.isFinite(a)) return a
+    if (typeof a === 'boolean') return a ? 1 : 0
+    if (typeof a === 'string' && a.trim()) {
+      const n = Number(a.trim())
+      if (Number.isFinite(n)) return n
+    }
+  }
+  return null
+}
+
+function firstStringOscArg(args: Array<number | string | boolean>): string | null {
+  for (const a of args) {
+    if (typeof a === 'string' && a.trim()) return a.trim()
+  }
+  return null
+}
+
+export interface VerifyGpOscOptions {
+  host: string
+  port: number
+  replyPort?: number
+  compareOnly?: boolean
+  tolerance?: number
+  timeoutMs?: number
+  settleDelayMs?: number
+  presetBpm?: number | null
+  targets: CompiledGpOscTarget[]
+  skippedBindings: GpOscSkippedBindingDetail[]
+}
+
+export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promise<GpOscVerificationReport> {
+  const replyPort =
+    typeof opts.replyPort === 'number' && Number.isInteger(opts.replyPort) && opts.replyPort >= 1024 && opts.replyPort <= 65535
+      ? opts.replyPort
+      : DEFAULT_GP_OSC_REPLY_PORT
+  const compareOnly = opts.compareOnly === true
+  const tolerance =
+    typeof opts.tolerance === 'number' && Number.isFinite(opts.tolerance) && opts.tolerance > 0
+      ? opts.tolerance
+      : 0.015
+  const timeoutMs =
+    typeof opts.timeoutMs === 'number' && Number.isFinite(opts.timeoutMs)
+      ? Math.max(80, Math.min(2500, Math.round(opts.timeoutMs)))
+      : Math.min(900, Math.max(320, 220 + opts.targets.length * 4))
+  const settleDelayMs =
+    typeof opts.settleDelayMs === 'number' && Number.isFinite(opts.settleDelayMs)
+      ? Math.max(0, Math.min(300, Math.round(opts.settleDelayMs)))
+      : compareOnly
+        ? 0
+        : 35
+  const presetBpm =
+    typeof opts.presetBpm === 'number' && Number.isFinite(opts.presetBpm) ? opts.presetBpm : null
+
+  if (!isAllowedGpOscHost(opts.host)) {
+    throw new Error(`Blocked OSC target host "${opts.host}".`)
+  }
+  const sendHost = normalizeGpOscHost(opts.host)
+
+  if (settleDelayMs > 0) {
+    await new Promise((r) => setTimeout(r, settleDelayMs))
+  }
+
+  return new Promise<GpOscVerificationReport>((resolve) => {
+    const sock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    let settled = false
+    let anyPacketReceived = false
+    let receivingWidgetStream = false
+    let sawWidgetListReply = false
+    let gpBpm: number | null = null
+    let rackspaceName: string | null = null
+    let variationName: string | null = null
+    const listedHandlesLower = new Map<string, string>()
+    const readbackByLower = new Map<string, number>()
+    const expectedLowerSet = new Set(opts.targets.map((t) => t.oscHandle.toLowerCase()))
+
+    let maxTimer: ReturnType<typeof setTimeout> | null = null
+    let earlyTimer: ReturnType<typeof setTimeout> | null = null
+
+    const ingestListedWidgetToken = (rawTok: string) => {
+      const stripped = rawTok
+        .trim()
+        .replace(/^\/+/, '')
+        .replace(/^GlobalRackspace\//i, '')
+        .replace(/\/(?:SetValue|GetValue|Value)$/i, '')
+      const clean = sanitizeOscHandle(stripped)
+      if (clean && !clean.includes('/')) {
+        listedHandlesLower.set(clean.toLowerCase(), clean)
+      }
+    }
+
+    const buildReport = (replyPortBusy: boolean): GpOscVerificationReport => {
+      if (replyPortBusy) {
+        return {
+          enabled: true,
+          compareOnly,
+          state: 'reply_port_busy',
+          replyPort,
+          tolerance,
+          gpReachable: false,
+          rackspaceName: null,
+          variationName: null,
+          gpBpm: null,
+          presetBpm,
+          bpmMatches: null,
+          activeRackspaceWidgetCount: null,
+          unmappedGpHandles: [],
+          checkedCount: opts.targets.length,
+          verifiedCount: 0,
+          mismatchCount: 0,
+          rejectedMissingWidgetCount: 0,
+          unacknowledgedCount: opts.targets.length,
+          presetSkippedCount: opts.skippedBindings.length,
+          parityExactMatch: false,
+          summaryMessage: `OSC reply port UDP :${replyPort} is busy — could not read back widget values from Gig Performer.`,
+          items: opts.targets.map((t) => ({
+            oscHandle: t.oscHandle,
+            source: t.source,
+            expectedValue: t.unitValue,
+            rawValue: t.rawValue,
+            actualGpValue: null,
+            delta: null,
+            inActiveRackspace: null,
+            status: 'unacknowledged',
+            detail: `Reply port UDP :${replyPort} was in use by another process.`,
+          })),
+          skippedBindings: opts.skippedBindings,
+        }
+      }
+
+      if (!anyPacketReceived) {
+        return {
+          enabled: true,
+          compareOnly,
+          state: 'gp_unreachable_or_one_way',
+          replyPort,
+          tolerance,
+          gpReachable: false,
+          rackspaceName: null,
+          variationName: null,
+          gpBpm: null,
+          presetBpm,
+          bpmMatches: null,
+          activeRackspaceWidgetCount: null,
+          unmappedGpHandles: [],
+          checkedCount: opts.targets.length,
+          verifiedCount: 0,
+          mismatchCount: 0,
+          rejectedMissingWidgetCount: 0,
+          unacknowledgedCount: opts.targets.length,
+          presetSkippedCount: opts.skippedBindings.length,
+          parityExactMatch: false,
+          summaryMessage: `No 2-way OSC reply from Gig Performer on UDP :${replyPort} (check GP is open on :${opts.port} and Remote Client IP/Port is ${sendHost}:${replyPort} in GP Options -> OSC).`,
+          items: opts.targets.map((t) => ({
+            oscHandle: t.oscHandle,
+            source: t.source,
+            expectedValue: t.unitValue,
+            rawValue: t.rawValue,
+            actualGpValue: null,
+            delta: null,
+            inActiveRackspace: null,
+            status: 'unacknowledged',
+            detail: `No OSC reply received on UDP :${replyPort}.`,
+          })),
+          skippedBindings: opts.skippedBindings,
+        }
+      }
+
+      const hasAuthoritativeWidgetList = sawWidgetListReply || (receivingWidgetStream && listedHandlesLower.size > 0)
+      let verifiedCount = 0
+      let mismatchCount = 0
+      let rejectedMissingWidgetCount = 0
+      let unacknowledgedCount = 0
+
+      const items: GpOscVerifyItem[] = opts.targets.map((t) => {
+        const low = t.oscHandle.toLowerCase()
+        const inRack = hasAuthoritativeWidgetList ? listedHandlesLower.has(low) : null
+        const actual = readbackByLower.has(low) ? readbackByLower.get(low)! : null
+
+        if (actual !== null) {
+          const delta = Number(Math.abs(actual - t.unitValue).toFixed(6))
+          if (delta <= tolerance) {
+            verifiedCount++
+            return {
+              oscHandle: t.oscHandle,
+              source: t.source,
+              expectedValue: t.unitValue,
+              rawValue: t.rawValue,
+              actualGpValue: actual,
+              delta,
+              inActiveRackspace: inRack ?? true,
+              status: 'verified',
+              detail: `Matched GP widget (${actual.toFixed(3)} vs expected ${t.unitValue.toFixed(3)}).`,
+            }
+          }
+          mismatchCount++
+          return {
+            oscHandle: t.oscHandle,
+            source: t.source,
+            expectedValue: t.unitValue,
+            rawValue: t.rawValue,
+            actualGpValue: actual,
+            delta,
+            inActiveRackspace: inRack ?? true,
+            status: 'value_mismatch',
+            detail: `GP widget is ${actual.toFixed(3)} but .hsp expects ${t.unitValue.toFixed(3)} (delta ${delta.toFixed(3)}).`,
+          }
+        }
+
+        if (hasAuthoritativeWidgetList && !listedHandlesLower.has(low)) {
+          rejectedMissingWidgetCount++
+          return {
+            oscHandle: t.oscHandle,
+            source: t.source,
+            expectedValue: t.unitValue,
+            rawValue: t.rawValue,
+            actualGpValue: null,
+            delta: null,
+            inActiveRackspace: false,
+            status: 'rejected_missing_widget',
+            detail: `Rejected/ignored by GP: active Rackspace${rackspaceName ? ` "${rackspaceName}"` : ''} has no OSC-enabled widget "${t.oscHandle}".`,
+          }
+        }
+
+        unacknowledgedCount++
+        return {
+          oscHandle: t.oscHandle,
+          source: t.source,
+          expectedValue: t.unitValue,
+          rawValue: t.rawValue,
+          actualGpValue: null,
+          delta: null,
+          inActiveRackspace: inRack,
+          status: 'unacknowledged',
+          detail: `GP is online, but widget "${t.oscHandle}" did not answer /${t.oscHandle}/GetValue (widget missing or "Enable OSC" unchecked).`,
+        }
+      })
+
+      const unmappedGpHandles: string[] = []
+      if (hasAuthoritativeWidgetList) {
+        for (const [low, orig] of listedHandlesLower.entries()) {
+          if (!expectedLowerSet.has(low)) unmappedGpHandles.push(orig)
+        }
+        unmappedGpHandles.sort()
+      }
+
+      const bpmMatches =
+        gpBpm !== null && presetBpm !== null ? Math.abs(gpBpm - presetBpm) <= 0.5 : null
+
+      const allTargetsVerified =
+        opts.targets.length > 0 &&
+        verifiedCount === opts.targets.length &&
+        mismatchCount === 0 &&
+        rejectedMissingWidgetCount === 0 &&
+        unacknowledgedCount === 0
+      const parityExactMatch =
+        allTargetsVerified && opts.skippedBindings.length === 0 && bpmMatches !== false
+
+      const state: GpOscVerificationState = allTargetsVerified ? 'all_verified' : 'partial_mismatch'
+      const rackLabel = rackspaceName
+        ? ` in Rackspace "${rackspaceName}"${variationName ? ` (${variationName})` : ''}`
+        : ''
+      const summaryParts = [`${verifiedCount}/${opts.targets.length} verified${rackLabel}`]
+      if (rejectedMissingWidgetCount > 0) summaryParts.push(`${rejectedMissingWidgetCount} missing in GP`)
+      if (mismatchCount > 0) summaryParts.push(`${mismatchCount} value mismatch`)
+      if (unacknowledgedCount > 0) summaryParts.push(`${unacknowledgedCount} unacknowledged`)
+      if (opts.skippedBindings.length > 0) summaryParts.push(`${opts.skippedBindings.length} skipped (.hsp mismatch)`)
+      if (bpmMatches === false && gpBpm !== null && presetBpm !== null) {
+        summaryParts.push(`BPM differs (GP ${gpBpm} vs .hsp ${presetBpm})`)
+      }
+
+      const prefix = compareOnly
+        ? parityExactMatch
+          ? 'Preset Parity MATCH:'
+          : 'Preset Parity DRIFT:'
+        : allTargetsVerified && opts.skippedBindings.length === 0
+          ? '2-Way Delivery VERIFIED:'
+          : '2-Way Delivery ALERT:'
+
+      return {
+        enabled: true,
+        compareOnly,
+        state,
+        replyPort,
+        tolerance,
+        gpReachable: true,
+        rackspaceName,
+        variationName,
+        gpBpm,
+        presetBpm,
+        bpmMatches,
+        activeRackspaceWidgetCount: hasAuthoritativeWidgetList ? listedHandlesLower.size : null,
+        unmappedGpHandles,
+        checkedCount: opts.targets.length,
+        verifiedCount,
+        mismatchCount,
+        rejectedMissingWidgetCount,
+        unacknowledgedCount,
+        presetSkippedCount: opts.skippedBindings.length,
+        parityExactMatch,
+        summaryMessage: `${prefix} ${summaryParts.join(' · ')}.`,
+        items,
+        skippedBindings: opts.skippedBindings,
+      }
+    }
+
+    const finish = (replyPortBusy = false) => {
+      if (settled) return
+      settled = true
+      if (maxTimer) clearTimeout(maxTimer)
+      if (earlyTimer) clearTimeout(earlyTimer)
+      try {
+        sock.close()
+      } catch {
+        /* ignore */
+      }
+      resolve(buildReport(replyPortBusy))
+    }
+
+    const checkEarlyComplete = () => {
+      if (settled || !anyPacketReceived) return
+      if (receivingWidgetStream && !sawWidgetListReply) return
+      const allResolved = opts.targets.every((t) => {
+        const low = t.oscHandle.toLowerCase()
+        return readbackByLower.has(low) || (sawWidgetListReply && !listedHandlesLower.has(low))
+      })
+      if (allResolved && (opts.targets.length > 0 || gpBpm !== null)) {
+        if (!earlyTimer) {
+          earlyTimer = setTimeout(() => finish(false), 25)
+        }
+      }
+    }
+
+    sock.once('error', (err: NodeJS.ErrnoException) => {
+      finish(err.code === 'EADDRINUSE')
+    })
+
+    sock.on('message', (raw) => {
+      const msgs = decodeOscPacketMessages(raw)
+      if (msgs.length === 0) return
+      anyPacketReceived = true
+
+      for (const m of msgs) {
+        const addr = m.address
+        const addrLow = addr.toLowerCase()
+
+        if (addrLow.includes('bpm') || addrLow === '/currentbpm') {
+          const b = firstNumericOscArg(m.args)
+          if (b !== null && b >= 20 && b <= 300) gpBpm = Math.round(b * 10) / 10
+          continue
+        }
+        if (addrLow === '/rackspacename' || addrLow.includes('rackspacename')) {
+          const s = firstStringOscArg(m.args)
+          if (s) rackspaceName = s.replace(/^Rackspace\s*:\s*/i, '').trim() || s
+          continue
+        }
+        if (addrLow === '/variationname' || addrLow.includes('variationname')) {
+          const s = firstStringOscArg(m.args)
+          if (s) variationName = s.replace(/^Variation\s*:\s*/i, '').trim() || s
+          continue
+        }
+        if (addrLow === '/widgetliststart' || addrLow === '/rackspace/widgetliststart') {
+          receivingWidgetStream = true
+          continue
+        }
+        if (addrLow === '/widgetlistend' || addrLow === '/rackspace/widgetlistend') {
+          receivingWidgetStream = false
+          sawWidgetListReply = true
+          continue
+        }
+        if (addrLow === '/widget' || addrLow === '/rackspace/widget' || addrLow === '/oscwidget') {
+          const handleArg = firstStringOscArg(m.args)
+          if (handleArg) ingestListedWidgetToken(handleArg)
+          continue
+        }
+        if (
+          addrLow.includes('oscwidgetlist') ||
+          addrLow === '/rackspace/listoscwidgets'
+        ) {
+          sawWidgetListReply = true
+          for (const a of m.args) {
+            if (typeof a === 'string') {
+              for (const tok of a.split(/[\r\n,]+/)) {
+                ingestListedWidgetToken(tok)
+              }
+            }
+          }
+          continue
+        }
+
+        const valMatch = /^\/(?:GlobalRackspace\/)?([^/]+)(?:\/(?:SetValue|Value|GetValue))?$/i.exec(addr)
+        if (valMatch) {
+          const h = sanitizeOscHandle(valMatch[1])
+          const num = firstNumericOscArg(m.args)
+          if (
+            h &&
+            num !== null &&
+            !/^(?:RackSpace|GigPerformer|Actions|Refresh|ClearAll|Widget|WidgetListStart|WidgetListEnd)$/i.test(h)
+          ) {
+            readbackByLower.set(h.toLowerCase(), Number(num.toFixed(6)))
+          }
+        }
+      }
+
+      checkEarlyComplete()
+    })
+
+    sock.bind(replyPort, '0.0.0.0', () => {
+      maxTimer = setTimeout(() => finish(false), timeoutMs)
+
+      const sendAsync = async () => {
+        const discoveryPackets = [
+          encodeOscMessage('/GetCurrentBPM', []),
+          encodeOscMessage('/Refresh', []),
+          encodeOscMessage('/RackSpace/ListOSCWidgets', []),
+        ]
+        for (const pkt of discoveryPackets) {
+          if (settled) return
+          sock.send(pkt, opts.port, sendHost)
+        }
+
+        for (let i = 0; i < opts.targets.length; i++) {
+          if (settled) return
+          const h = opts.targets[i].oscHandle
+          const getAddr = h.includes('/') ? `/${h}` : `/${h}/GetValue`
+          sock.send(encodeOscMessage(getAddr, []), opts.port, sendHost)
+          if ((i + 1) % 32 === 0 && i + 1 < opts.targets.length) {
+            await new Promise((r) => setTimeout(r, 3))
+          }
+        }
+      }
+
+      void sendAsync()
+    })
+  })
 }

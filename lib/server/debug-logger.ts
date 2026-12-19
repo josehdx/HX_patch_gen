@@ -279,11 +279,15 @@ export function writeReplayDebugLog(
 }
 
 // [hx-gp-sync-debug-logger-v5-1]
+// [hx-gp-osc-verify-v5-8a-s1]
 export interface GpSyncDebugLogPayload {
   host: string
   port: number
+  replyPort?: number
   dryRun: boolean
-  mode: 'diff' | 'full' | 'ping'
+  compareOnly?: boolean
+  verifyDelivery?: boolean
+  mode: 'diff' | 'full' | 'ping' | 'compare'
   presetName?: string | null
   batchSize: number
   batchDelayMs: number
@@ -291,6 +295,8 @@ export interface GpSyncDebugLogPayload {
   sentCount: number
   unchangedCount: number
   skippedCount: number
+  skippedBindings?: Array<Record<string, unknown>>
+  verification?: Record<string, unknown> | null
   durationMs: number
   ok: boolean
   warnings?: string[]

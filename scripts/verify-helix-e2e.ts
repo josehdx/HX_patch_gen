@@ -20,9 +20,15 @@ import dgram from 'dgram'
 import { decodeHspString, type DecodedPresetSummary } from '../lib/server/hsp-decoder'
 import { lintDecodedPresetSummary, lintHspString } from '../lib/server/sonic-linter'
 // [hx-gp-osc-e2e-v5]
-import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffersUdp } from '../lib/server/gp-osc'
+import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffersUdp,
+  decodeOscPacketMessages,
+  encodeOscStringMessage,
+  verifyGpOscTargetsTwoWay,
+} from '../lib/server/gp-osc'
 // [hx-gp-osc-e2e-v5-2]
-import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson } from '../lib/gp-osc-types'
+import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson,
+  auditGpBindingsAgainstPresetSummary,
+} from '../lib/gp-osc-types'
 import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
 // [hx-gp-osc-e2e-v5-1]
 import { encodeHspPreset,
@@ -12107,6 +12113,288 @@ async function main() {
       '[PASS] Bugfix Audit V5.7w: v-prefix semver & v1.4.0 server default, native tool-call dedup & <think>/summary guard, unlocked enable/Dual-Cab insert parity, chat/convert route guards, & GP VST3 version verified'
     )
   }
+
+  // [hx-gp-osc-verify-v5-8a-s1]
+  // Verify V5.8a Stage 1: Two-Way GP OSC Push/Rejection Verifier (/WidgetListStart../Widget../WidgetListEnd + /Refresh + /GetValue), Parity Compare Mode, & gp-sync Audit Logging
+  {
+    const mockGpPort = 56144
+    const mockReplyPort = 56141
+    const mockGpValues = new Map<string, number>([
+      ['HX_K01', 0.65],
+      ['HX_K02', 0.2],
+      ['HX_S01', 1.0],
+      ['HX_EXTRA99', 0.5],
+    ])
+
+    const mockGpSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    await new Promise<void>((resolve, reject) => {
+      mockGpSock.once('error', reject)
+      mockGpSock.bind(mockGpPort, '127.0.0.1', () => resolve())
+    })
+
+    mockGpSock.on('message', (msg) => {
+      const decoded = decodeOscPacketMessages(msg)
+      for (const m of decoded) {
+        if (m.address === '/GetCurrentBPM') {
+          mockGpSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 124 }]), mockReplyPort, '127.0.0.1')
+        } else if (m.address === '/Refresh') {
+          mockGpSock.send(
+            encodeOscStringMessage('/RackspaceName', ['Rackspace : Slash Appetite Rig']),
+            mockReplyPort,
+            '127.0.0.1'
+          )
+          mockGpSock.send(
+            encodeOscStringMessage('/VariationName', ['Lead Boost']),
+            mockReplyPort,
+            '127.0.0.1'
+          )
+        } else if (m.address === '/RackSpace/ListOSCWidgets') {
+          mockGpSock.send(encodeOscMessage('/WidgetListStart', []), mockReplyPort, '127.0.0.1')
+          for (const handle of mockGpValues.keys()) {
+            mockGpSock.send(
+              encodeOscStringMessage('/Widget', [handle, handle.startsWith('HX_S') ? 'Button' : 'Knob']),
+              mockReplyPort,
+              '127.0.0.1'
+            )
+          }
+          mockGpSock.send(encodeOscMessage('/WidgetListEnd', []), mockReplyPort, '127.0.0.1')
+        } else {
+          const setM = /^\/([^/]+)\/SetValue$/i.exec(m.address)
+          if (setM && typeof m.args[0] === 'number' && mockGpValues.has(setM[1])) {
+            if (setM[1] !== 'HX_K02') mockGpValues.set(setM[1], Number(m.args[0]))
+          }
+          const getM = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+          if (getM && mockGpValues.has(getM[1])) {
+            const cur = mockGpValues.get(getM[1])!
+            mockGpSock.send(
+              encodeOscMessage(`/${getM[1]}/SetValue`, [{ type: 'f', value: cur }]),
+              mockReplyPort,
+              '127.0.0.1'
+            )
+          }
+        }
+      }
+    })
+
+    try {
+      const v58Enc = encodeHspPreset({
+        name: 'V58a Parity Check Preset',
+        tempo: 124,
+        flows: [
+          {
+            blocks: [
+              {
+                modelId: 'Agoura_AmpBritPlexi',
+                type: 'amp',
+                path: 0,
+                position: 1,
+                enabled: true,
+                params: { Bass: 0.65, Mid: 0.75 },
+              },
+              { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+            ],
+          },
+        ],
+      })
+      assert(v58Enc.ok && !!v58Enc.document, 'V58a preset encode failed')
+      const ampKey = Object.entries(v58Enc.document!.preset.flow[0]).find(([, b]) => b.type === 'amp')![0]
+
+      const testBindings = [
+        { id: 'b1', oscHandle: 'HX_K01', flowIndex: 0, blockKey: ampKey, kind: 'param' as const, paramName: 'Bass', min: 0, max: 1 },
+        { id: 'b2', oscHandle: 'HX_K02', flowIndex: 0, blockKey: ampKey, kind: 'param' as const, paramName: 'Mid', min: 0, max: 1 },
+        { id: 'b3', oscHandle: 'HX_K99_MISSING', flowIndex: 0, blockKey: ampKey, kind: 'param' as const, paramName: 'Bass', min: 0, max: 1 },
+        { id: 'b4', oscHandle: 'HX_S01', flowIndex: 0, blockKey: ampKey, kind: 'bypass' as const },
+        { id: 'b5_stale', oscHandle: 'HX_K88', flowIndex: 1, blockKey: 'b14', kind: 'param' as const, paramName: 'Decay' },
+      ]
+
+      const compiled = compileGpOscPackets(v58Enc.document!, {
+        bindings: testBindings,
+        mode: 'full',
+        sendTempo: true,
+      })
+      assert(
+        compiled.skippedBindings.length === 1 &&
+          compiled.skippedBindings[0].reason === 'missing_block' &&
+          compiled.resolvedTargets.length === 4,
+        `Expected 1 structured skippedBinding & 4 resolvedTargets; got skipped=${compiled.skippedBindings.length} targets=${compiled.resolvedTargets.length}`
+      )
+
+      const parityReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: mockGpPort,
+        replyPort: mockReplyPort,
+        compareOnly: true,
+        presetBpm: 124,
+        targets: compiled.resolvedTargets,
+        skippedBindings: compiled.skippedBindings,
+      })
+
+      assert(
+        parityReport.gpReachable === true &&
+          parityReport.rackspaceName === 'Slash Appetite Rig' &&
+          parityReport.variationName === 'Lead Boost' &&
+          parityReport.gpBpm === 124 &&
+          parityReport.bpmMatches === true &&
+          parityReport.verifiedCount === 2 &&
+          parityReport.mismatchCount === 1 &&
+          parityReport.rejectedMissingWidgetCount === 1 &&
+          parityReport.presetSkippedCount === 1 &&
+          parityReport.parityExactMatch === false &&
+          parityReport.unmappedGpHandles.includes('HX_EXTRA99'),
+        `Unexpected V5.8a parityReport: ${JSON.stringify(parityReport)}`
+      )
+
+      mockGpValues.set('HX_K02', 0.75)
+      const exactCompiled = compileGpOscPackets(v58Enc.document!, {
+        bindings: testBindings.filter((b) => b.id !== 'b3' && b.id !== 'b5_stale'),
+        mode: 'full',
+      })
+      const exactReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: mockGpPort,
+        replyPort: mockReplyPort,
+        compareOnly: true,
+        presetBpm: 124,
+        targets: exactCompiled.resolvedTargets,
+        skippedBindings: exactCompiled.skippedBindings,
+      })
+      assert(
+        exactReport.state === 'all_verified' &&
+          exactReport.verifiedCount === 3 &&
+          exactReport.parityExactMatch === true,
+        `Expected exact parity match when all 3 widgets align; got ${JSON.stringify(exactReport)}`
+      )
+    } finally {
+      try {
+        mockGpSock.close()
+      } catch {
+        /* ignore */
+      }
+    }
+
+    console.log(
+      '[PASS] Gig Performer OSC Verifier V5.8a Stage 1: 2-way WidgetListStart..End + GetValue readback, rejected/missing widget detection, parity compare mode, & structured skippedBindings verified'
+    )
+  }
+
+  // [hx-gp-osc-verify-v5-8a-s2]
+  // Verify V5.8a Stage 2 (Final): auditGpBindingsAgainstPresetSummary stale-map detector, replyPort/verifyDelivery JSON profile round-trip, & UI report table wiring
+  {
+    const s2Enc = encodeHspPreset({
+      name: 'V58a Stage 2 Slash Preset',
+      tempo: 122,
+      flows: [
+        {
+          blocks: [
+            {
+              modelId: 'HD2_DistMinotaurMono',
+              type: 'fx',
+              path: 0,
+              position: 1,
+              enabled: true,
+              params: { Gain: 0.35, Tone: 0.55, Level: 0.72 },
+            },
+            {
+              modelId: 'Agoura_AmpBritPlexi',
+              type: 'amp',
+              path: 0,
+              position: 2,
+              enabled: true,
+              params: { Bass: 0.6, Mid: 0.7, Treble: 0.65 },
+            },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(s2Enc.ok && !!s2Enc.hspString, 'V58a Stage 2 encode failed')
+    const s2Dec = decodeHspString(s2Enc.hspString!)
+    assert(s2Dec.ok && !!s2Dec.summary, 'V58a Stage 2 decode failed')
+
+    const freshMap = buildSuggestedGpBindingsFromSummary(s2Dec.summary!)
+    const auditFresh = auditGpBindingsAgainstPresetSummary(s2Dec.summary!, freshMap)
+    assert(
+      auditFresh.totalCount === freshMap.length &&
+        auditFresh.matchedCount === freshMap.length &&
+        auditFresh.mismatchedCount === 0,
+      `Expected 0 mismatched bindings on fresh map; got ${JSON.stringify(auditFresh)}`
+    )
+
+    const staleMixedBindings = [
+      ...freshMap.slice(0, 2),
+      {
+        id: 'stale_flow1',
+        oscHandle: 'HX_CC099',
+        flowIndex: 1,
+        blockKey: 'b13',
+        kind: 'param' as const,
+        paramName: 'Decay',
+      },
+      {
+        id: 'stale_param',
+        oscHandle: 'HX_K16',
+        flowIndex: 0,
+        blockKey: freshMap[0].blockKey,
+        kind: 'param' as const,
+        paramName: 'FreezeSwitch',
+      },
+    ]
+    const auditStale = auditGpBindingsAgainstPresetSummary(s2Dec.summary!, staleMixedBindings)
+    assert(
+      auditStale.matchedCount === 2 &&
+        auditStale.mismatchedCount === 2 &&
+        auditStale.mismatchedHandles.includes('HX_CC099') &&
+        auditStale.mismatchedHandles.includes('HX_K16'),
+      `Expected 2 stale bindings flagged; got ${JSON.stringify(auditStale)}`
+    )
+
+    const exportedJson = buildGpOscBindingProfileJson(
+      {
+        host: '127.0.0.1',
+        port: 54344,
+        replyPort: 54349,
+        verifyDelivery: true,
+        sendTempo: true,
+        variationIndex: null,
+        pushMode: 'diff',
+        batchSize: 24,
+        batchDelayMs: 4,
+        bindings: freshMap.slice(0, 3),
+      },
+      'V58a Stage 2 Slash Preset'
+    )
+    const reimported = parseGpOscBindingProfileJson(exportedJson)
+    assert(
+      reimported.ok === true &&
+        reimported.profile?.replyPort === 54349 &&
+        reimported.profile?.verifyDelivery === true &&
+        reimported.profile?.bindings.length === 3,
+      `Expected replyPort & verifyDelivery to round-trip in GP OSC profile JSON; got ${JSON.stringify(reimported)}`
+    )
+
+    const drawerDisk = fs.readFileSync(
+      path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'),
+      'utf8'
+    )
+    const cardDisk = fs.readFileSync(
+      path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'),
+      'utf8'
+    )
+    assert(
+      drawerDisk.includes('Check GP Parity') &&
+        drawerDisk.includes('Binding Map Mismatch') &&
+        drawerDisk.includes('MISSING IN GP') &&
+        cardDisk.includes('comparePresetWithGigPerformer') &&
+        cardDisk.includes('handleCompareWithGp'),
+      'Expected GpOscDrawer & SignalChainCard to wire Check GP Parity, Binding Map Mismatch banner, and 2-way rejection report table'
+    )
+
+    console.log(
+      '[PASS] Gig Performer OSC Verifier V5.8a Stage 2 (Final): stale-map detector, JSON profile replyPort/verifyDelivery round-trip, Check GP Parity button, & full rejection/parity report table verified'
+    )
+  }
+
+
 
 
 
