@@ -15,10 +15,17 @@ import {
 import { analyzePresetTopology } from '@/lib/preset-topology'
 // [hx-gp-osc-card-v5]
 // [hx-gp-osc-card-v5-1]
-import { getGpOscSettings, getLastGpPushedValues, saveGpOscSettings, saveLastGpPushedValues } from '@/lib/storage'
+import { getGpOscSettings, getLastGpPushedValues, saveGpOscSettings, saveLastGpPushedValues,
+  getLockedGpTopologyBaseline,
+  saveLockedGpTopologyBaseline,
+} from '@/lib/storage'
 // [hx-gp-osc-v5-2]
 import { buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, type GpOscPushMode, type GpOscSettings,
   DEFAULT_GP_OSC_REPLY_PORT,
+  auditGpBindingsAgainstPresetSummary,
+  compareGpTopologyFingerprints,
+  computeGpTopologyFingerprintFromSummary,
+  type GpPresetTopologyFingerprint,
 } from '@/lib/gp-osc-types'
 import GpOscDrawer, { type GpOscStatus } from './GpOscDrawer'
 import { buildPairedPresetMarkdownDoc } from '@/lib/preset-markdown'
@@ -430,6 +437,15 @@ export default function SignalChainCard({
   const [gpPanelOpen, setGpPanelOpen] = useState(false)
   const [gpSettings, setGpSettings] = useState<GpOscSettings>(() => getGpOscSettings())
   const [gpStatus, setGpStatus] = useState<GpOscStatus>({ state: 'idle' })
+  // [hx-gp-osc-lock-parity-v5-8c-s2]
+  const [lockedTopologyBaseline, setLockedTopologyBaseline] = useState<GpPresetTopologyFingerprint | null>(() =>
+    getLockedGpTopologyBaseline(getGpOscSettings().host, getGpOscSettings().port)
+  )
+  const currentTopology = computeGpTopologyFingerprintFromSummary(summary)
+  const liveTopologyComparison =
+    lockStructure && lockedTopologyBaseline
+      ? compareGpTopologyFingerprints(lockedTopologyBaseline, currentTopology)
+      : null
   const [activeHspString, setActiveHspString] = useState<string>(hspString)
   const [prevPropHsp, setPrevPropHsp] = useState<string>(hspString)
   const [exportPopoverOpen, setExportPopoverOpen] = useState(false)
@@ -445,7 +461,26 @@ export default function SignalChainCard({
 
   useEffect(() => {
     setExportMode(lockStructure ? 'keep' : 'autofill')
-  }, [lockStructure])
+    if (lockStructure) {
+      const existing = getLockedGpTopologyBaseline(gpSettings.host, gpSettings.port)
+      if (!existing) {
+        saveLockedGpTopologyBaseline(gpSettings.host, gpSettings.port, currentTopology)
+        setLockedTopologyBaseline(currentTopology)
+      } else {
+        setLockedTopologyBaseline(existing)
+      }
+      const audit = auditGpBindingsAgainstPresetSummary(summary, gpSettings.bindings)
+      if (gpSettings.bindings.length === 0 || audit.mismatchedCount > 0) {
+        const extracted = extractGpBindingsFromHspString(activeHspString)
+        if (extracted.ok && extracted.bindings.length > 0) {
+          const next = { ...gpSettings, bindings: extracted.bindings }
+          setGpSettings(next)
+          saveGpOscSettings(next)
+        }
+      }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lockStructure, activeHspString])
 
   useEffect(() => {
     if (!exportPopoverOpen) return
@@ -476,6 +511,15 @@ export default function SignalChainCard({
     setGpStatus({ state: 'ok', message: `Auto-mapped ${suggested.length} bindings from "${summary.name}".` })
   }
 
+  const handleSyncLockedBaseline = () => {
+    saveLockedGpTopologyBaseline(gpSettings.host, gpSettings.port, currentTopology)
+    setLockedTopologyBaseline(currentTopology)
+    setGpStatus({
+      state: 'ok',
+      message: `Locked topology baseline updated to "${summary.name}" (#${currentTopology.hash.slice(0, 6)}, ${currentTopology.blockCount} blocks).`,
+    })
+  }
+
   const handleExtractFromHsp = () => {
     const extracted = extractGpBindingsFromHspString(activeHspString)
     if (!extracted.ok) {
@@ -490,6 +534,10 @@ export default function SignalChainCard({
       return
     }
     updateGpSettings({ ...gpSettings, bindings: extracted.bindings })
+    if (lockStructure) {
+      saveLockedGpTopologyBaseline(gpSettings.host, gpSettings.port, currentTopology)
+      setLockedTopologyBaseline(currentTopology)
+    }
     const st = extracted.stats
     const sharedNote = st.sharedHandles.length > 0 ? ` · ${st.sharedHandles.length} shared CCs auto-resolved by active block` : ''
     setGpStatus({
@@ -516,6 +564,8 @@ export default function SignalChainCard({
       downloadBase64ZipFile(res.zipFilename, res.zipBase64)
       setActiveHspString(res.updatedHspString)
       updateGpSettings({ ...gpSettings, bindings: res.bindings })
+      saveLockedGpTopologyBaseline(gpSettings.host, gpSettings.port, currentTopology)
+      setLockedTopologyBaseline(currentTopology)
       setExportPopoverOpen(false)
       const st = res.stats
       const modeDetails = [
@@ -599,11 +649,16 @@ export default function SignalChainCard({
       message: `Reading live widget values & BPM from Gig Performer (${active.host}:${active.port}, reply :${replyPort})...`,
     })
     try {
+      const activeBaseline = lockStructure
+        ? (lockedTopologyBaseline ?? getLockedGpTopologyBaseline(active.host, active.port))
+        : null
       const res = await comparePresetWithGigPerformer({
         hspString: activeHspString,
         host: active.host,
         port: active.port,
         replyPort,
+        lockStructure,
+        ...(activeBaseline ? { lockedTopologyBaseline: activeBaseline } : {}),
         bindings: active.bindings,
         sendTempo: active.sendTempo,
         variationIndex: active.variationIndex,
@@ -661,6 +716,8 @@ export default function SignalChainCard({
         port: active.port,
         replyPort,
         verifyDelivery,
+        lockStructure,
+        ...(lockStructure && lockedTopologyBaseline ? { lockedTopologyBaseline } : {}),
         bindings: active.bindings,
         mode: effectiveMode,
         batchSize: active.batchSize,
@@ -985,11 +1042,14 @@ return (
           summary={summary}
           lockStructure={lockStructure}
           hasDiffBaseline={hasDiffBaseline}
+          lockedTopologyBaseline={lockedTopologyBaseline}
+          liveTopologyComparison={liveTopologyComparison}
           settings={gpSettings}
           status={gpStatus}
           onUpdateSettings={updateGpSettings}
           onAutoMap={handleAutoMapGp}
           onExtractFromHsp={handleExtractFromHsp}
+          onSyncLockedBaseline={handleSyncLockedBaseline}
           onImportNotice={setGpStatus}
           onPing={(h) => void handlePingGp(h)}
           onPush={(dry, mode) => void handlePushToGp(dry, mode)}

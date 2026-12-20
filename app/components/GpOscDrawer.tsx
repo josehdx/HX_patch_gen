@@ -1,3 +1,4 @@
+// [hx-gp-osc-lock-parity-v5-8c-s2]
 // [hx-gp-osc-bpm-clean-v5-8b]
 // [hx-gp-osc-verify-v5-8a-s2]
 // [hx-gp-osc-v5-5c]
@@ -30,6 +31,8 @@ import {
   type GpOscSkippedBindingDetail,
   type GpOscSyncResponse,
   type GpOscVerifyItem,
+  type GpPresetTopologyFingerprint,
+  type GpTopologyComparisonResult,
 } from '@/lib/gp-osc-types'
 
 export interface GpOscStatus {
@@ -43,6 +46,7 @@ type ReportFilterTab =
   | 'issues'
   | 'verified'
   | 'value_mismatch'
+  | 'caption_mismatch'
   | 'rejected_missing_widget'
   | 'unacknowledged'
   | 'skipped_hsp'
@@ -51,11 +55,14 @@ interface GpOscDrawerProps {
   summary: DecodedPresetSummary
   lockStructure: boolean
   hasDiffBaseline: boolean
+  lockedTopologyBaseline?: GpPresetTopologyFingerprint | null
+  liveTopologyComparison?: GpTopologyComparisonResult | null
   settings: GpOscSettings
   status: GpOscStatus
   onUpdateSettings: (next: GpOscSettings) => void
   onAutoMap: () => void
   onExtractFromHsp: () => void
+  onSyncLockedBaseline?: () => void
   onImportNotice: (status: GpOscStatus) => void
   onPing: (oscHandle: string) => void
   onPush: (dryRun: boolean, modeOverride?: GpOscPushMode) => void
@@ -66,11 +73,14 @@ export default function GpOscDrawer({
   summary,
   lockStructure,
   hasDiffBaseline,
+  lockedTopologyBaseline,
+  liveTopologyComparison,
   settings,
   status,
   onUpdateSettings,
   onAutoMap,
   onExtractFromHsp,
+  onSyncLockedBaseline,
   onImportNotice,
   onPing,
   onPush,
@@ -97,13 +107,14 @@ export default function GpOscDrawer({
     const ver = status.result?.verification
     const skippedLen = status.result?.skippedBindings?.length ?? status.result?.skippedCount ?? 0
     if (ver) {
-      const hasParamOrReachIssue =
+      const hasParamOrPosIssue =
         ver.mismatchCount > 0 ||
+        (ver.captionMismatchCount ?? 0) > 0 ||
         ver.rejectedMissingWidgetCount > 0 ||
         ver.unacknowledgedCount > 0 ||
         ver.presetSkippedCount > 0 ||
         !ver.gpReachable
-      setReportTab(hasParamOrReachIssue ? 'issues' : 'all')
+      setReportTab(hasParamOrPosIssue ? 'issues' : 'all')
     } else if (skippedLen > 0) {
       setReportTab('skipped_hsp')
     }
@@ -269,6 +280,8 @@ export default function GpOscDrawer({
   const verReport = status.result?.verification
   const skippedList: GpOscSkippedBindingDetail[] =
     verReport?.skippedBindings ?? status.result?.skippedBindings ?? []
+  const effectiveTopologyCmp =
+    verReport?.topologyComparison ?? status.result?.topologyComparison ?? liveTopologyComparison ?? null
 
   type UnifiedReportRow =
     | { kind: 'verify'; item: GpOscVerifyItem }
@@ -304,6 +317,9 @@ export default function GpOscDrawer({
     if (st === 'value_mismatch') {
       return <span className="rounded bg-amber-500/25 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200">MISMATCH</span>
     }
+    if (st === 'caption_mismatch') {
+      return <span className="rounded bg-rose-500/25 px-1.5 py-0.5 text-[9px] font-semibold text-rose-200">POS MISMATCH</span>
+    }
     if (st === 'rejected_missing_widget') {
       return <span className="rounded bg-red-500/25 px-1.5 py-0.5 text-[9px] font-semibold text-red-200">MISSING IN GP</span>
     }
@@ -313,9 +329,13 @@ export default function GpOscDrawer({
     return <span className="rounded bg-purple-500/25 px-1.5 py-0.5 text-[9px] font-semibold text-purple-200">SKIPPED (.HSP)</span>
   }
 
+  const captionMismatchCount = verReport?.captionMismatchCount ?? 0
   const issueCount =
     (verReport
-      ? verReport.mismatchCount + verReport.rejectedMissingWidgetCount + verReport.unacknowledgedCount
+      ? verReport.mismatchCount +
+        captionMismatchCount +
+        verReport.rejectedMissingWidgetCount +
+        verReport.unacknowledgedCount
       : 0) + skippedList.length
 
   const bpmMismatchEnforced = Boolean(verReport?.bpmEnforced && verReport?.bpmMatches === false)
@@ -345,6 +365,20 @@ export default function GpOscDrawer({
           >
             {lockStructure ? 'Lock Structure ON · Variation Sync Ready' : 'Tip: Enable Lock Structure to keep blocks aligned with GP'}
           </span>
+          {lockStructure && lockedTopologyBaseline && (
+            <span
+              title={`Locked topology hash #${lockedTopologyBaseline.hash} (${lockedTopologyBaseline.blockCount} blocks from "${lockedTopologyBaseline.presetName}")`}
+              className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
+                effectiveTopologyCmp && !effectiveTopologyCmp.matches
+                  ? 'border-rose-400/50 bg-rose-500/15 text-rose-200'
+                  : 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
+              }`}
+            >
+              {effectiveTopologyCmp && !effectiveTopologyCmp.matches
+                ? `Topology DRIFT (${effectiveTopologyCmp.drifts.length})`
+                : `Topology LOCKED #${lockedTopologyBaseline.hash.slice(0, 6)}`}
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -389,7 +423,7 @@ export default function GpOscDrawer({
               type="button"
               onClick={onCompareParity}
               disabled={status.state === 'sending'}
-              title="Read live FX/amp/cab widget values from Gig Performer without changing anything, and verify mapped parameters match this .hsp preset"
+              title="Read live FX/amp/cab widget values from Gig Performer without changing anything, and verify mapped parameters & block positions match this .hsp preset"
               className="rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/30 disabled:opacity-50"
             >
               Check GP Parity
@@ -426,6 +460,29 @@ export default function GpOscDrawer({
           </button>
         </div>
       </div>
+
+      {/* Locked Topology Drift Banner */}
+      {lockStructure && effectiveTopologyCmp && !effectiveTopologyCmp.matches && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-400/50 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-100">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-rose-200">
+              Locked Block-Position Drift: {effectiveTopologyCmp.drifts.length} structural change(s) vs baseline #{effectiveTopologyCmp.baselineHash.slice(0, 6)}
+            </div>
+            <div className="text-[10px] text-rose-200/85">
+              {effectiveTopologyCmp.drifts.slice(0, 3).map((d) => d.detail).join(' · ')}
+            </div>
+          </div>
+          {onSyncLockedBaseline && (
+            <button
+              type="button"
+              onClick={onSyncLockedBaseline}
+              className="rounded border border-rose-300/50 bg-rose-500/20 px-2 py-1 text-[10px] font-semibold text-rose-100 hover:bg-rose-500/30 shrink-0"
+            >
+              Re-Lock to Current .hsp
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Live Stale-Map Detector Banner */}
       {settings.bindings.length > 0 && mapAudit.mismatchedCount > 0 && (
@@ -586,7 +643,7 @@ export default function GpOscDrawer({
         </label>
         <label
           className="flex items-end pb-1.5 gap-1.5 cursor-pointer select-none"
-          title={`Query /RackSpace/ListOSCWidgets and /<handle>/GetValue on UDP :${effectiveReplyPort} after every push to detect rejected or mismatched widgets`}
+          title={`Query /<handle>/GetValue and /<handle>/GetCaption on UDP :${effectiveReplyPort} after every push to detect rejected, mismatched, or shifted-slot widgets`}
         >
           <input
             type="checkbox"
@@ -797,6 +854,11 @@ export default function GpOscDrawer({
                   GP Active OSC Widgets: {verReport.activeRackspaceWidgetCount}
                 </span>
               )}
+              {verReport.topologyFingerprint && (
+                <span className="rounded border border-white/15 bg-black/30 px-2 py-0.5 font-mono text-fg-3">
+                  Grid #{verReport.topologyFingerprint.hash.slice(0, 6)} ({verReport.topologyFingerprint.blockCount} blk)
+                </span>
+              )}
             </div>
           )}
 
@@ -814,6 +876,7 @@ export default function GpOscDrawer({
                       ? [
                           { id: 'verified' as const, label: `Verified (${verReport.verifiedCount})` },
                           { id: 'value_mismatch' as const, label: `Value Mismatch (${verReport.mismatchCount})` },
+                          { id: 'caption_mismatch' as const, label: `Pos/Caption (${captionMismatchCount})` },
                           {
                             id: 'rejected_missing_widget' as const,
                             label: `Missing in GP (${verReport.rejectedMissingWidgetCount})`,
@@ -841,7 +904,7 @@ export default function GpOscDrawer({
 
               {unifiedRows.length === 0 ? (
                 <div className="rounded border border-white/10 bg-black/25 px-2.5 py-2 text-[10px] text-emerald-200">
-                  No items in this filter — 0 rejected, mismatched, or skipped FX parameters.
+                  No items in this filter — 0 rejected, mismatched, shifted-slot, or skipped FX parameters.
                 </div>
               ) : (
                 <div className="max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-black/40">
@@ -850,9 +913,10 @@ export default function GpOscDrawer({
                       <tr>
                         <th className="px-2 py-1.5">Status</th>
                         <th className="px-2 py-1.5">Handle</th>
+                        <th className="px-2 py-1.5">Slot / GP Display</th>
                         <th className="px-2 py-1.5">.hsp Block / Param</th>
-                        <th className="px-2 py-1.5 text-right">.hsp (0..1)</th>
-                        <th className="px-2 py-1.5 text-right">GP (0..1)</th>
+                        <th className="px-2 py-1.5 text-right">.hsp</th>
+                        <th className="px-2 py-1.5 text-right">GP</th>
                         <th className="px-2 py-1.5">Diagnostic</th>
                       </tr>
                     </thead>
@@ -864,6 +928,12 @@ export default function GpOscDrawer({
                             <tr key={`v_${it.oscHandle}_${rIdx}`} className="hover:bg-white/5">
                               <td className="px-2 py-1 whitespace-nowrap">{renderStatusBadge(it.status)}</td>
                               <td className="px-2 py-1 text-emerald-300 whitespace-nowrap">{it.oscHandle}</td>
+                              <td className="px-2 py-1 text-fg-2 whitespace-nowrap">
+                                {it.expectedCoord ? <span className="text-sky-300">{it.expectedCoord}</span> : '—'}
+                                {it.actualGpCaption ? (
+                                  <span className="text-fg-4"> · {it.actualGpCaption}</span>
+                                ) : null}
+                              </td>
                               <td className="px-2 py-1 text-fg-2">
                                 {it.source}{' '}
                                 <span className="text-fg-4">(raw={String(it.rawValue)})</span>
@@ -881,6 +951,7 @@ export default function GpOscDrawer({
                           <tr key={`s_${sk.bindingId}_${rIdx}`} className="hover:bg-white/5">
                             <td className="px-2 py-1 whitespace-nowrap">{renderStatusBadge('skipped_hsp')}</td>
                             <td className="px-2 py-1 text-purple-200 whitespace-nowrap">{sk.oscHandle || '(empty)'}</td>
+                            <td className="px-2 py-1 text-fg-4 whitespace-nowrap">—</td>
                             <td className="px-2 py-1 text-fg-3">
                               {sk.flowIndex}:{sk.blockKey}
                               {sk.slotIndex > 0 ? `[slot${sk.slotIndex}]` : ''}

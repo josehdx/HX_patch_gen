@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.71, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.72, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -30,6 +30,7 @@
 ```
 
 -- git log -n 8 --oneline --
+20bbe04 sybc
 18ed847 sync
 e84f4b4 sync
 225b730 sync
@@ -37,10 +38,9 @@ e84f4b4 sync
 a390e10 sync
 d1b4bd0 sync
 54755a4 sync
-33828a1 sync
 
 -- VERSION.txt --
-1.9.71
+1.9.72
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -60,17 +60,17 @@ DATABASE_URL=<SET>
   app/api/gp-sync/route.ts                                      14876 bytes
   app/api/local-models/route.ts                                  2817 bytes
   app/components/GpConnectionLed.tsx                             7151 bytes
-  app/components/GpOscDrawer.tsx                                42225 bytes
+  app/components/GpOscDrawer.tsx                                46097 bytes
   app/components/HspImportControl.tsx                            3555 bytes
   app/components/SettingsModal.tsx                              16674 bytes
-  app/components/SignalChainCard.tsx                            53902 bytes
+  app/components/SignalChainCard.tsx                            56678 bytes
   app/globals.css                                               11191 bytes
   app/layout.tsx                                                 1047 bytes
   app/page.tsx                                                  42396 bytes
   lib/api.ts                                                     7145 bytes
   lib/data/hx-artist-rigs.json                                  11417 bytes
   lib/data/hx-param-knowledge.json                              25770 bytes
-  lib/gp-osc-types.ts                                           32272 bytes
+  lib/gp-osc-types.ts                                           32327 bytes
   lib/preset-markdown.ts                                         2585 bytes
   lib/preset-topology.ts                                        17618 bytes
   lib/server/acoustic-sim-guard.ts                              24469 bytes
@@ -82,8 +82,8 @@ DATABASE_URL=<SET>
   lib/server/data/stadium-catalog.json                        1599815 bytes
   lib/server/data/stadium-param-semantics.json                1207598 bytes
   lib/server/debug-logger.ts                                    11052 bytes
-  lib/server/gp-controller-allocator.ts                         13125 bytes
-  lib/server/gp-osc.ts                                          41789 bytes
+  lib/server/gp-controller-allocator.ts                         13160 bytes
+  lib/server/gp-osc.ts                                          42006 bytes
   lib/server/gp-rackspace-builder.ts                            18006 bytes
   lib/server/helix-catalog.ts                                  148515 bytes
   lib/server/helix-schema.ts                                    12066 bytes
@@ -98,7 +98,7 @@ DATABASE_URL=<SET>
   lib/server/tavily.ts                                           7200 bytes
   lib/server/tone-lookup.ts                                     10295 bytes
   lib/sonic-lint-types.ts                                         592 bytes
-  lib/storage.ts                                                12502 bytes
+  lib/storage.ts                                                13613 bytes
   lib/types.ts                                                   2408 bytes
   scripts/audit-amp-coverage.sh                                  2095 bytes
   scripts/audit-amp-coverage.ts                                 23454 bytes
@@ -115,7 +115,7 @@ DATABASE_URL=<SET>
   scripts/run-rock-suite.mjs                                    17804 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  592395 bytes
+  scripts/verify-helix-e2e.ts                                  597846 bytes
   docs/000_Like a Stone.hsp                                     62083 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10072 bytes
@@ -945,7 +945,7 @@ DATABASE_URL=<SET>
   108: }
 ```
 
-### `lib/storage.ts` (12502 bytes)
+### `lib/storage.ts` (13613 bytes)
 ```ts
     1: import { v4 as uuidv4 } from 'uuid'
     2: import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
@@ -953,351 +953,381 @@ DATABASE_URL=<SET>
     4: // [hx-gp-osc-storage-v5-1]
     5: import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_SETTINGS, type GpOscBinding, type GpOscSettings,
     6:   DEFAULT_GP_OSC_REPLY_PORT,
-    7: } from './gp-osc-types'
-    8: import { type HspDocument } from './server/helix-schema'
-    9: 
-   10: 
-   11: const LIBRARY_KEY = 'hx_stadium_library'
-   12: const CONV_KEY = 'hx_stadium_conversations'
-   13: const THEME_KEY = 'hx_stadium_theme'
-   14: const AI_SETTINGS_KEY = 'hx_stadium_ai_settings'
-   15: const GP_OSC_SETTINGS_KEY = 'hx_stadium_gp_osc_settings'
-   16: const GP_OSC_LAST_PUSH_KEY = 'hx_stadium_gp_osc_last_push'
-   17: const MAX_CONVERSATIONS = 50
-   18: const MAX_LIBRARY = 30
-   19: 
-   20: // [hx-tier2-stage1-storage]
-   21: export const DEFAULT_MODEL_BY_PROVIDER: Record<AiProvider, string> = {
-   22:   gemini: 'gemini-4-hydrogen',
-   23:   anthropic: 'claude-sonnet-4-6',
-   24:   openai: 'gpt-5-mini',
-   25:   local: 'qwen3.5',
-   26: }
-   27: 
-   28: export function getDefaultModelForProvider(provider: string): string {
-   29:   if (provider === 'anthropic' || provider === 'openai' || provider === 'local' || provider === 'gemini') {
-   30:     return DEFAULT_MODEL_BY_PROVIDER[provider]
-   31:   }
-   32:   return DEFAULT_MODEL_BY_PROVIDER.gemini
-   33: }
-   34: 
-   35: export function migrateDeprecatedModelId(provider: string, model?: string): string {
-   36:   const cleaned = (model ?? '').trim().replace(/^models\//i, '')
-   37:   if (provider === 'gemini') {
-   38:     if (!cleaned || /^gemini-(?:1\.|2\.[05]|3\.5)/i.test(cleaned)) {
-   39:       return DEFAULT_MODEL_BY_PROVIDER.gemini
-   40:     }
-   41:   }
-   42:   return cleaned || getDefaultModelForProvider(provider)
-   43: }
-   44: 
-   45: function safeLocalStorageSet(key: string, value: string): boolean {
-   46:   if (typeof window === 'undefined') return false
-   47:   try {
-   48:     localStorage.setItem(key, value)
-   49:     return true
-   50:   } catch {
-   51:     return false
-   52:   }
-   53: }
-   54: 
-   55: function safeLocalStorageRemove(key: string): void {
-   56:   if (typeof window === 'undefined') return
-   57:   try {
-   58:     localStorage.removeItem(key)
-   59:   } catch {
-   60:     /* ignore storage access errors */
-   61:   }
-   62: }
-   63: 
-   64: function stripDocumentFromHsp(hsp: HspPresetResult): HspPresetResult {
-   65:   if (!hsp.document) return hsp
-   66:   const { document: _omitted, ...rest } = hsp
-   67:   return rest
-   68: }
-   69: 
-   70: // [hx-bugfix-audit-v5-7s]
-   71: export function rehydrateHspDocument(hsp: HspPresetResult): HspPresetResult {
-   72:   if (!hsp || hsp.document || typeof hsp.hspString !== 'string') return hsp
-   73:   const braceIdx = hsp.hspString.indexOf('{')
-   74:   if (braceIdx < 0) return hsp
-   75:   try {
-   76:     const parsedDoc = JSON.parse(hsp.hspString.slice(braceIdx)) as HspDocument
-   77:     if (parsedDoc && typeof parsedDoc === 'object' && Array.isArray(parsedDoc.preset?.flow)) {
-   78:       return { ...hsp, document: parsedDoc }
-   79:     }
-   80:   } catch {
-   81:     /* ignore malformed hspString */
-   82:   }
-   83:   return hsp
-   84: }
-   85: 
-   86: export const DEFAULT_AI_SETTINGS: AiSettings = {
-   87:   provider: 'gemini',
-   88:   model: 'gemini-4-hydrogen',
-   89:   apiKey: '',
-   90:   tavilyApiKey: '',
-   91:   localBaseUrl: 'http://127.0.0.1:1234/v1',
-   92:   webSearchMode: 'auto',
-   93:   searxngUrl: 'http://127.0.0.1:8080',
-   94:   // [hx-bugfix-audit-v5-7s]
-   95:   targetVersion: '1.4.0',
-   96: }
-   97: 
-   98: export function getAiSettings(): AiSettings {
-   99:   if (typeof window === 'undefined') return DEFAULT_AI_SETTINGS
-  100:   try {
-  101:     const raw = localStorage.getItem(AI_SETTINGS_KEY)
-  102:     if (!raw) return DEFAULT_AI_SETTINGS
-  103:     const parsed = JSON.parse(raw)
-  104:     const provider =
-  105:       parsed?.provider === 'gemini' ||
-  106:       parsed?.provider === 'anthropic' ||
-  107:       parsed?.provider === 'openai' ||
-  108:       parsed?.provider === 'local'
-  109:         ? parsed.provider
-  110:         : 'gemini'
-  111:     const webSearchMode =
-  112:       parsed?.webSearchMode === 'auto' ||
-  113:       parsed?.webSearchMode === 'tavily' ||
-  114:       parsed?.webSearchMode === 'duckduckgo' ||
-  115:       parsed?.webSearchMode === 'searxng' ||
-  116:       parsed?.webSearchMode === 'off'
-  117:         ? parsed.webSearchMode
-  118:         : 'auto'
-  119:     return {
-  120:       provider,
-  121:       model:
-  122:         typeof parsed?.model === 'string' && parsed.model.trim()
-  123:           ? migrateDeprecatedModelId(provider, parsed.model)
-  124:           : getDefaultModelForProvider(provider),
-  125:       apiKey: typeof parsed?.apiKey === 'string' ? parsed.apiKey : '',
-  126:       tavilyApiKey: typeof parsed?.tavilyApiKey === 'string' ? parsed.tavilyApiKey : '',
-  127:       localBaseUrl:
-  128:         typeof parsed?.localBaseUrl === 'string' && parsed.localBaseUrl.trim()
-  129:           ? parsed.localBaseUrl.trim()
-  130:           : DEFAULT_AI_SETTINGS.localBaseUrl,
-  131:       webSearchMode,
-  132:       searxngUrl:
-  133:         typeof parsed?.searxngUrl === 'string' && parsed.searxngUrl.trim()
-  134:           ? parsed.searxngUrl.trim()
-  135:           : DEFAULT_AI_SETTINGS.searxngUrl,
-  136:       targetVersion:
-  137:         typeof parsed?.targetVersion === 'string' && parsed.targetVersion.trim()
-  138:           ? parsed.targetVersion.trim()
-  139:           : DEFAULT_AI_SETTINGS.targetVersion,
-  140:     }
-  141:   } catch {
-  142:     return DEFAULT_AI_SETTINGS
-  143:   }
-  144: }
-  145: 
-  146: export function saveAiSettings(settings: AiSettings): void {
-  147:   safeLocalStorageSet(AI_SETTINGS_KEY, JSON.stringify(settings))
+    7:   sanitizeGpTopologyFingerprint,
+    8:   type GpPresetTopologyFingerprint,
+    9: } from './gp-osc-types'
+   10: import { type HspDocument } from './server/helix-schema'
+   11: 
+   12: 
+   13: const LIBRARY_KEY = 'hx_stadium_library'
+   14: const CONV_KEY = 'hx_stadium_conversations'
+   15: const THEME_KEY = 'hx_stadium_theme'
+   16: const AI_SETTINGS_KEY = 'hx_stadium_ai_settings'
+   17: const GP_OSC_SETTINGS_KEY = 'hx_stadium_gp_osc_settings'
+   18: const GP_OSC_LAST_PUSH_KEY = 'hx_stadium_gp_osc_last_push'
+   19: // [hx-gp-osc-lock-parity-v5-8c-s2]
+   20: const GP_OSC_LOCKED_TOPOLOGY_KEY = 'hx_stadium_gp_osc_locked_topology'
+   21: const MAX_CONVERSATIONS = 50
+   22: const MAX_LIBRARY = 30
+   23: 
+   24: // [hx-tier2-stage1-storage]
+   25: export const DEFAULT_MODEL_BY_PROVIDER: Record<AiProvider, string> = {
+   26:   gemini: 'gemini-4-hydrogen',
+   27:   anthropic: 'claude-sonnet-4-6',
+   28:   openai: 'gpt-5-mini',
+   29:   local: 'qwen3.5',
+   30: }
+   31: 
+   32: export function getDefaultModelForProvider(provider: string): string {
+   33:   if (provider === 'anthropic' || provider === 'openai' || provider === 'local' || provider === 'gemini') {
+   34:     return DEFAULT_MODEL_BY_PROVIDER[provider]
+   35:   }
+   36:   return DEFAULT_MODEL_BY_PROVIDER.gemini
+   37: }
+   38: 
+   39: export function migrateDeprecatedModelId(provider: string, model?: string): string {
+   40:   const cleaned = (model ?? '').trim().replace(/^models\//i, '')
+   41:   if (provider === 'gemini') {
+   42:     if (!cleaned || /^gemini-(?:1\.|2\.[05]|3\.5)/i.test(cleaned)) {
+   43:       return DEFAULT_MODEL_BY_PROVIDER.gemini
+   44:     }
+   45:   }
+   46:   return cleaned || getDefaultModelForProvider(provider)
+   47: }
+   48: 
+   49: function safeLocalStorageSet(key: string, value: string): boolean {
+   50:   if (typeof window === 'undefined') return false
+   51:   try {
+   52:     localStorage.setItem(key, value)
+   53:     return true
+   54:   } catch {
+   55:     return false
+   56:   }
+   57: }
+   58: 
+   59: function safeLocalStorageRemove(key: string): void {
+   60:   if (typeof window === 'undefined') return
+   61:   try {
+   62:     localStorage.removeItem(key)
+   63:   } catch {
+   64:     /* ignore storage access errors */
+   65:   }
+   66: }
+   67: 
+   68: function stripDocumentFromHsp(hsp: HspPresetResult): HspPresetResult {
+   69:   if (!hsp.document) return hsp
+   70:   const { document: _omitted, ...rest } = hsp
+   71:   return rest
+   72: }
+   73: 
+   74: // [hx-bugfix-audit-v5-7s]
+   75: export function rehydrateHspDocument(hsp: HspPresetResult): HspPresetResult {
+   76:   if (!hsp || hsp.document || typeof hsp.hspString !== 'string') return hsp
+   77:   const braceIdx = hsp.hspString.indexOf('{')
+   78:   if (braceIdx < 0) return hsp
+   79:   try {
+   80:     const parsedDoc = JSON.parse(hsp.hspString.slice(braceIdx)) as HspDocument
+   81:     if (parsedDoc && typeof parsedDoc === 'object' && Array.isArray(parsedDoc.preset?.flow)) {
+   82:       return { ...hsp, document: parsedDoc }
+   83:     }
+   84:   } catch {
+   85:     /* ignore malformed hspString */
+   86:   }
+   87:   return hsp
+   88: }
+   89: 
+   90: export const DEFAULT_AI_SETTINGS: AiSettings = {
+   91:   provider: 'gemini',
+   92:   model: 'gemini-4-hydrogen',
+   93:   apiKey: '',
+   94:   tavilyApiKey: '',
+   95:   localBaseUrl: 'http://127.0.0.1:1234/v1',
+   96:   webSearchMode: 'auto',
+   97:   searxngUrl: 'http://127.0.0.1:8080',
+   98:   // [hx-bugfix-audit-v5-7s]
+   99:   targetVersion: '1.4.0',
+  100: }
+  101: 
+  102: export function getAiSettings(): AiSettings {
+  103:   if (typeof window === 'undefined') return DEFAULT_AI_SETTINGS
+  104:   try {
+  105:     const raw = localStorage.getItem(AI_SETTINGS_KEY)
+  106:     if (!raw) return DEFAULT_AI_SETTINGS
+  107:     const parsed = JSON.parse(raw)
+  108:     const provider =
+  109:       parsed?.provider === 'gemini' ||
+  110:       parsed?.provider === 'anthropic' ||
+  111:       parsed?.provider === 'openai' ||
+  112:       parsed?.provider === 'local'
+  113:         ? parsed.provider
+  114:         : 'gemini'
+  115:     const webSearchMode =
+  116:       parsed?.webSearchMode === 'auto' ||
+  117:       parsed?.webSearchMode === 'tavily' ||
+  118:       parsed?.webSearchMode === 'duckduckgo' ||
+  119:       parsed?.webSearchMode === 'searxng' ||
+  120:       parsed?.webSearchMode === 'off'
+  121:         ? parsed.webSearchMode
+  122:         : 'auto'
+  123:     return {
+  124:       provider,
+  125:       model:
+  126:         typeof parsed?.model === 'string' && parsed.model.trim()
+  127:           ? migrateDeprecatedModelId(provider, parsed.model)
+  128:           : getDefaultModelForProvider(provider),
+  129:       apiKey: typeof parsed?.apiKey === 'string' ? parsed.apiKey : '',
+  130:       tavilyApiKey: typeof parsed?.tavilyApiKey === 'string' ? parsed.tavilyApiKey : '',
+  131:       localBaseUrl:
+  132:         typeof parsed?.localBaseUrl === 'string' && parsed.localBaseUrl.trim()
+  133:           ? parsed.localBaseUrl.trim()
+  134:           : DEFAULT_AI_SETTINGS.localBaseUrl,
+  135:       webSearchMode,
+  136:       searxngUrl:
+  137:         typeof parsed?.searxngUrl === 'string' && parsed.searxngUrl.trim()
+  138:           ? parsed.searxngUrl.trim()
+  139:           : DEFAULT_AI_SETTINGS.searxngUrl,
+  140:       targetVersion:
+  141:         typeof parsed?.targetVersion === 'string' && parsed.targetVersion.trim()
+  142:           ? parsed.targetVersion.trim()
+  143:           : DEFAULT_AI_SETTINGS.targetVersion,
+  144:     }
+  145:   } catch {
+  146:     return DEFAULT_AI_SETTINGS
+  147:   }
   148: }
   149: 
-  150: export function getGpOscSettings(): GpOscSettings {
-  151:   if (typeof window === 'undefined') return DEFAULT_GP_OSC_SETTINGS
-  152:   try {
-  153:     const raw = localStorage.getItem(GP_OSC_SETTINGS_KEY)
-  154:     if (!raw) return DEFAULT_GP_OSC_SETTINGS
-  155:     const parsed = JSON.parse(raw)
-  156:     // [hx-gp-osc-verify-v5-8a-s2]
-  157:     const rawPort = Number(parsed?.port)
-  158:     const rawReplyPort = Number(parsed?.replyPort)
-  159:     return {
-  160:       host: typeof parsed?.host === 'string' && parsed.host.trim() ? parsed.host.trim() : DEFAULT_GP_OSC_SETTINGS.host,
-  161:       port: Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : DEFAULT_GP_OSC_SETTINGS.port,
-  162:       replyPort:
-  163:         Number.isInteger(rawReplyPort) && rawReplyPort >= 1024 && rawReplyPort <= 65535
-  164:           ? rawReplyPort
-  165:           : (DEFAULT_GP_OSC_SETTINGS.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT),
-  166:       verifyDelivery: parsed?.verifyDelivery !== false,
-  167:       sendTempo: parsed?.sendTempo === true,
-  168:       variationIndex:
-  169:         typeof parsed?.variationIndex === 'number' && Number.isInteger(parsed.variationIndex) && parsed.variationIndex >= 0
-  170:           ? parsed.variationIndex
-  171:           : null,
-  172:       pushMode: parsed?.pushMode === 'full' ? 'full' : 'diff',
-  173:       batchSize: clampGpBatchSize(parsed?.batchSize),
-  174:       batchDelayMs: clampGpBatchDelayMs(parsed?.batchDelayMs),
-  175:       bindings: Array.isArray(parsed?.bindings)
-  176:         ? (parsed.bindings.filter(
-  177:             (b: unknown): b is GpOscBinding =>
-  178:               Boolean(b) && typeof b === 'object' && typeof (b as GpOscBinding).oscHandle === 'string' && typeof (b as GpOscBinding).blockKey === 'string'
-  179:           ) as GpOscBinding[])
-  180:         : [],
-  181:     }
-  182:   } catch {
-  183:     return DEFAULT_GP_OSC_SETTINGS
-  184:   }
-  185: }
-  186: 
-  187: export function saveGpOscSettings(settings: GpOscSettings): void {
-  188:   safeLocalStorageSet(GP_OSC_SETTINGS_KEY, JSON.stringify(settings))
+  150: export function saveAiSettings(settings: AiSettings): void {
+  151:   safeLocalStorageSet(AI_SETTINGS_KEY, JSON.stringify(settings))
+  152: }
+  153: 
+  154: export function getGpOscSettings(): GpOscSettings {
+  155:   if (typeof window === 'undefined') return DEFAULT_GP_OSC_SETTINGS
+  156:   try {
+  157:     const raw = localStorage.getItem(GP_OSC_SETTINGS_KEY)
+  158:     if (!raw) return DEFAULT_GP_OSC_SETTINGS
+  159:     const parsed = JSON.parse(raw)
+  160:     // [hx-gp-osc-verify-v5-8a-s2]
+  161:     const rawPort = Number(parsed?.port)
+  162:     const rawReplyPort = Number(parsed?.replyPort)
+  163:     return {
+  164:       host: typeof parsed?.host === 'string' && parsed.host.trim() ? parsed.host.trim() : DEFAULT_GP_OSC_SETTINGS.host,
+  165:       port: Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535 ? rawPort : DEFAULT_GP_OSC_SETTINGS.port,
+  166:       replyPort:
+  167:         Number.isInteger(rawReplyPort) && rawReplyPort >= 1024 && rawReplyPort <= 65535
+  168:           ? rawReplyPort
+  169:           : (DEFAULT_GP_OSC_SETTINGS.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT),
+  170:       verifyDelivery: parsed?.verifyDelivery !== false,
+  171:       sendTempo: parsed?.sendTempo === true,
+  172:       variationIndex:
+  173:         typeof parsed?.variationIndex === 'number' && Number.isInteger(parsed.variationIndex) && parsed.variationIndex >= 0
+  174:           ? parsed.variationIndex
+  175:           : null,
+  176:       pushMode: parsed?.pushMode === 'full' ? 'full' : 'diff',
+  177:       batchSize: clampGpBatchSize(parsed?.batchSize),
+  178:       batchDelayMs: clampGpBatchDelayMs(parsed?.batchDelayMs),
+  179:       bindings: Array.isArray(parsed?.bindings)
+  180:         ? (parsed.bindings.filter(
+  181:             (b: unknown): b is GpOscBinding =>
+  182:               Boolean(b) && typeof b === 'object' && typeof (b as GpOscBinding).oscHandle === 'string' && typeof (b as GpOscBinding).blockKey === 'string'
+  183:           ) as GpOscBinding[])
+  184:         : [],
+  185:     }
+  186:   } catch {
+  187:     return DEFAULT_GP_OSC_SETTINGS
+  188:   }
   189: }
   190: 
-  191: export function getLastGpPushedValues(host: string, port: number): Record<string, number> {
-  192:   if (typeof window === 'undefined') return {}
-  193:   try {
-  194:     const raw = localStorage.getItem(GP_OSC_LAST_PUSH_KEY)
-  195:     const entry = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>)?.[`${host}:${port}`] : undefined
-  196:     return entry && typeof entry === 'object' ? entry : {}
-  197:   } catch { return {} }
-  198: }
-  199: 
-  200: export function saveLastGpPushedValues(host: string, port: number, values: Record<string, number>): void {
-  201:   if (typeof window === 'undefined') return
-  202:   try {
-  203:     const raw = localStorage.getItem(GP_OSC_LAST_PUSH_KEY)
-  204:     const all = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>) : {}
-  205:     all[`${host}:${port}`] = { ...(all[`${host}:${port}`] ?? {}), ...values }
-  206:     safeLocalStorageSet(GP_OSC_LAST_PUSH_KEY, JSON.stringify(all))
-  207:   } catch { /* ignore */ }
-  208: }
-  209: 
-  210: export type AppTheme = 'dark' | 'oled' | 'oxblood' | 'tweed'
-  211: 
-  212: export function getTheme(): AppTheme {
-  213:   if (typeof window === 'undefined') return 'dark'
-  214:   const val = localStorage.getItem(THEME_KEY)
-  215:   if (val === 'oled' || val === 'oxblood' || val === 'tweed' || val === 'dark') return val
-  216:   return 'dark'
-  217: }
-  218: 
-  219: export function setTheme(theme: AppTheme): void {
-  220:   if (typeof window === 'undefined') return
-  221:   safeLocalStorageSet(THEME_KEY, theme)
-  222:   document.documentElement.setAttribute('data-theme', theme)
+  191: export function saveGpOscSettings(settings: GpOscSettings): void {
+  192:   safeLocalStorageSet(GP_OSC_SETTINGS_KEY, JSON.stringify(settings))
+  193: }
+  194: 
+  195: export function getLastGpPushedValues(host: string, port: number): Record<string, number> {
+  196:   if (typeof window === 'undefined') return {}
+  197:   try {
+  198:     const raw = localStorage.getItem(GP_OSC_LAST_PUSH_KEY)
+  199:     const entry = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>)?.[`${host}:${port}`] : undefined
+  200:     return entry && typeof entry === 'object' ? entry : {}
+  201:   } catch { return {} }
+  202: }
+  203: 
+  204: export function saveLastGpPushedValues(host: string, port: number, values: Record<string, number>): void {
+  205:   if (typeof window === 'undefined') return
+  206:   try {
+  207:     const raw = localStorage.getItem(GP_OSC_LAST_PUSH_KEY)
+  208:     const all = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>) : {}
+  209:     all[`${host}:${port}`] = { ...(all[`${host}:${port}`] ?? {}), ...values }
+  210:     safeLocalStorageSet(GP_OSC_LAST_PUSH_KEY, JSON.stringify(all))
+  211:   } catch { /* ignore */ }
+  212: }
+  213: 
+  214: export function getLockedGpTopologyBaseline(host: string, port: number): GpPresetTopologyFingerprint | null {
+  215:   if (typeof window === 'undefined') return null
+  216:   try {
+  217:     const raw = localStorage.getItem(GP_OSC_LOCKED_TOPOLOGY_KEY)
+  218:     const entry = raw ? (JSON.parse(raw) as Record<string, unknown>)?.[`${host}:${port}`] : undefined
+  219:     return sanitizeGpTopologyFingerprint(entry)
+  220:   } catch {
+  221:     return null
+  222:   }
   223: }
   224: 
-  225: export function loadLibrary(): LibraryPresetItem[] {
-  226:   if (typeof window === 'undefined') return []
-  227:   try {
-  228:     const raw = localStorage.getItem(LIBRARY_KEY)
-  229:     if (!raw) return []
-  230:     const parsed = JSON.parse(raw)
-  231:     if (!Array.isArray(parsed)) return []
-  232:     return (parsed as LibraryPresetItem[]).map((item) =>
-  233:       item?.hsp ? { ...item, hsp: rehydrateHspDocument(item.hsp) } : item
-  234:     )
-  235:   } catch {
-  236:     return []
-  237:   }
+  225: export function saveLockedGpTopologyBaseline(
+  226:   host: string,
+  227:   port: number,
+  228:   baseline: GpPresetTopologyFingerprint | null
+  229: ): void {
+  230:   if (typeof window === 'undefined') return
+  231:   try {
+  232:     const raw = localStorage.getItem(GP_OSC_LOCKED_TOPOLOGY_KEY)
+  233:     const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+  234:     if (baseline) all[`${host}:${port}`] = baseline
+  235:     else delete all[`${host}:${port}`]
+  236:     safeLocalStorageSet(GP_OSC_LOCKED_TOPOLOGY_KEY, JSON.stringify(all))
+  237:   } catch { /* ignore */ }
   238: }
   239: 
-  240: export function saveToLibrary(hsp: HspPresetResult): LibraryPresetItem {
-  241:   const item: LibraryPresetItem = {
-  242:     id: uuidv4(),
-  243:     presetName: hsp.summary.name || hsp.filename.replace(/\.hsp$/i, ''),
-  244:     filename: hsp.filename,
-  245:     timestamp: Date.now(),
-  246:     hsp,
-  247:   }
-  248:   let next = [item, ...loadLibrary()].slice(0, MAX_LIBRARY)
-  249:   if (!safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
-  250:     // Strip redundant HspDocument copies from older entries first, then trim oldest items
-  251:     next = next.map((entry, idx) =>
-  252:       idx === 0 ? entry : { ...entry, hsp: stripDocumentFromHsp(entry.hsp) }
-  253:     )
-  254:     while (next.length > 1 && !safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
-  255:       next = next.slice(0, -1)
-  256:     }
-  257:     if (next.length === 1) {
-  258:       safeLocalStorageSet(
-  259:         LIBRARY_KEY,
-  260:         JSON.stringify([{ ...next[0], hsp: stripDocumentFromHsp(next[0].hsp) }])
-  261:       )
-  262:     }
-  263:   }
-  264:   return item
-  265: }
-  266: 
-  267: export function deleteLibraryItem(id: string): void {
-  268:   const next = loadLibrary().filter((i) => i.id !== id)
-  269:   safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))
-  270: }
-  271: 
-  272: export function clearLibrary(): void {
-  273:   safeLocalStorageRemove(LIBRARY_KEY)
-  274: }
-  275: 
-  276: export function loadConversations(): Conversation[] {
-  277:   if (typeof window === 'undefined') return []
-  278:   try {
-  279:     const raw = localStorage.getItem(CONV_KEY)
-  280:     if (!raw) return []
-  281:     const parsed = JSON.parse(raw)
-  282:     if (!Array.isArray(parsed)) return []
-  283:     return (parsed as Conversation[]).map((conv) =>
-  284:       conv?.lastHsp ? { ...conv, lastHsp: rehydrateHspDocument(conv.lastHsp) } : conv
-  285:     )
-  286:   } catch {
-  287:     return []
-  288:   }
-  289: }
-  290: 
-  291: function compactConversationForStorage(conv: Conversation, keepLastDocument: boolean): Conversation {
-  292:   return {
-  293:     ...conv,
-  294:     lastHsp: conv.lastHsp
-  295:       ? keepLastDocument
-  296:         ? conv.lastHsp
-  297:         : stripDocumentFromHsp(conv.lastHsp)
-  298:       : null,
-  299:     messages: conv.messages.map((m) =>
-  300:       m.hsp ? { ...m, hsp: stripDocumentFromHsp(m.hsp) } : m
-  301:     ),
-  302:   }
-  303: }
-  304: 
-  305: function saveConversations(convs: Conversation[]): void {
-  306:   let trimmed = convs.slice(0, MAX_CONVERSATIONS)
-  307:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
-  308: 
-  309:   // Pass 1: Deduplicate redundant HspDocument blobs inside message history (keep lastHsp.document on active/recent chats)
-  310:   trimmed = trimmed.map((c, idx) => compactConversationForStorage(c, idx < 5))
-  311:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
-  312: 
-  313:   // Pass 2: Progressively prune oldest conversations until storage fits
-  314:   while (trimmed.length > 1 && !safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) {
-  315:     trimmed = trimmed.slice(0, -1)
-  316:   }
-  317:   if (trimmed.length === 1) {
-  318:     safeLocalStorageSet(CONV_KEY, JSON.stringify([compactConversationForStorage(trimmed[0], false)]))
-  319:   }
-  320: }
-  321: 
-  322: export function upsertConversation(conv: Conversation): void {
-  323:   const all = loadConversations()
-  324:   const idx = all.findIndex((c) => c.id === conv.id)
-  325:   if (idx >= 0) all[idx] = conv
-  326:   else all.unshift(conv)
-  327:   all.sort((a, b) => b.updatedAt - a.updatedAt)
-  328:   saveConversations(all)
-  329: }
-  330: 
-  331: export function deleteConversation(id: string): void {
-  332:   saveConversations(loadConversations().filter((c) => c.id !== id))
+  240: export type AppTheme = 'dark' | 'oled' | 'oxblood' | 'tweed'
+  241: 
+  242: export function getTheme(): AppTheme {
+  243:   if (typeof window === 'undefined') return 'dark'
+  244:   const val = localStorage.getItem(THEME_KEY)
+  245:   if (val === 'oled' || val === 'oxblood' || val === 'tweed' || val === 'dark') return val
+  246:   return 'dark'
+  247: }
+  248: 
+  249: export function setTheme(theme: AppTheme): void {
+  250:   if (typeof window === 'undefined') return
+  251:   safeLocalStorageSet(THEME_KEY, theme)
+  252:   document.documentElement.setAttribute('data-theme', theme)
+  253: }
+  254: 
+  255: export function loadLibrary(): LibraryPresetItem[] {
+  256:   if (typeof window === 'undefined') return []
+  257:   try {
+  258:     const raw = localStorage.getItem(LIBRARY_KEY)
+  259:     if (!raw) return []
+  260:     const parsed = JSON.parse(raw)
+  261:     if (!Array.isArray(parsed)) return []
+  262:     return (parsed as LibraryPresetItem[]).map((item) =>
+  263:       item?.hsp ? { ...item, hsp: rehydrateHspDocument(item.hsp) } : item
+  264:     )
+  265:   } catch {
+  266:     return []
+  267:   }
+  268: }
+  269: 
+  270: export function saveToLibrary(hsp: HspPresetResult): LibraryPresetItem {
+  271:   const item: LibraryPresetItem = {
+  272:     id: uuidv4(),
+  273:     presetName: hsp.summary.name || hsp.filename.replace(/\.hsp$/i, ''),
+  274:     filename: hsp.filename,
+  275:     timestamp: Date.now(),
+  276:     hsp,
+  277:   }
+  278:   let next = [item, ...loadLibrary()].slice(0, MAX_LIBRARY)
+  279:   if (!safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
+  280:     // Strip redundant HspDocument copies from older entries first, then trim oldest items
+  281:     next = next.map((entry, idx) =>
+  282:       idx === 0 ? entry : { ...entry, hsp: stripDocumentFromHsp(entry.hsp) }
+  283:     )
+  284:     while (next.length > 1 && !safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
+  285:       next = next.slice(0, -1)
+  286:     }
+  287:     if (next.length === 1) {
+  288:       safeLocalStorageSet(
+  289:         LIBRARY_KEY,
+  290:         JSON.stringify([{ ...next[0], hsp: stripDocumentFromHsp(next[0].hsp) }])
+  291:       )
+  292:     }
+  293:   }
+  294:   return item
+  295: }
+  296: 
+  297: export function deleteLibraryItem(id: string): void {
+  298:   const next = loadLibrary().filter((i) => i.id !== id)
+  299:   safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))
+  300: }
+  301: 
+  302: export function clearLibrary(): void {
+  303:   safeLocalStorageRemove(LIBRARY_KEY)
+  304: }
+  305: 
+  306: export function loadConversations(): Conversation[] {
+  307:   if (typeof window === 'undefined') return []
+  308:   try {
+  309:     const raw = localStorage.getItem(CONV_KEY)
+  310:     if (!raw) return []
+  311:     const parsed = JSON.parse(raw)
+  312:     if (!Array.isArray(parsed)) return []
+  313:     return (parsed as Conversation[]).map((conv) =>
+  314:       conv?.lastHsp ? { ...conv, lastHsp: rehydrateHspDocument(conv.lastHsp) } : conv
+  315:     )
+  316:   } catch {
+  317:     return []
+  318:   }
+  319: }
+  320: 
+  321: function compactConversationForStorage(conv: Conversation, keepLastDocument: boolean): Conversation {
+  322:   return {
+  323:     ...conv,
+  324:     lastHsp: conv.lastHsp
+  325:       ? keepLastDocument
+  326:         ? conv.lastHsp
+  327:         : stripDocumentFromHsp(conv.lastHsp)
+  328:       : null,
+  329:     messages: conv.messages.map((m) =>
+  330:       m.hsp ? { ...m, hsp: stripDocumentFromHsp(m.hsp) } : m
+  331:     ),
+  332:   }
   333: }
   334: 
-  335: export function clearAllConversations(): void {
-  336:   safeLocalStorageRemove(CONV_KEY)
-  337: }
+  335: function saveConversations(convs: Conversation[]): void {
+  336:   let trimmed = convs.slice(0, MAX_CONVERSATIONS)
+  337:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
   338: 
-  339: export function autoTitle(messages: ChatMessage[]): string {
-  340:   const first = messages.find((m) => m.role === 'user')?.content ?? 'New preset'
-  341:   return first.length > 42 ? first.slice(0, 42).trimEnd() + '…' : first
-  342: }
-  343: 
-  344: export function relativeTime(ts: number): string {
-  345:   const diff = Date.now() - ts
-  346:   if (diff < 60_000) return 'just now'
-  347:   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
-  348:   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
-  349:   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`
-  350:   return new Date(ts).toLocaleDateString()
-  351: }
+  339:   // Pass 1: Deduplicate redundant HspDocument blobs inside message history (keep lastHsp.document on active/recent chats)
+  340:   trimmed = trimmed.map((c, idx) => compactConversationForStorage(c, idx < 5))
+  341:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
+  342: 
+  343:   // Pass 2: Progressively prune oldest conversations until storage fits
+  344:   while (trimmed.length > 1 && !safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) {
+  345:     trimmed = trimmed.slice(0, -1)
+  346:   }
+  347:   if (trimmed.length === 1) {
+  348:     safeLocalStorageSet(CONV_KEY, JSON.stringify([compactConversationForStorage(trimmed[0], false)]))
+  349:   }
+  350: }
+  351: 
+  352: export function upsertConversation(conv: Conversation): void {
+  353:   const all = loadConversations()
+  354:   const idx = all.findIndex((c) => c.id === conv.id)
+  355:   if (idx >= 0) all[idx] = conv
+  356:   else all.unshift(conv)
+  357:   all.sort((a, b) => b.updatedAt - a.updatedAt)
+  358:   saveConversations(all)
+  359: }
+  360: 
+  361: export function deleteConversation(id: string): void {
+  362:   saveConversations(loadConversations().filter((c) => c.id !== id))
+  363: }
+  364: 
+  365: export function clearAllConversations(): void {
+  366:   safeLocalStorageRemove(CONV_KEY)
+  367: }
+  368: 
+  369: export function autoTitle(messages: ChatMessage[]): string {
+  370:   const first = messages.find((m) => m.role === 'user')?.content ?? 'New preset'
+  371:   return first.length > 42 ? first.slice(0, 42).trimEnd() + '…' : first
+  372: }
+  373: 
+  374: export function relativeTime(ts: number): string {
+  375:   const diff = Date.now() - ts
+  376:   if (diff < 60_000) return 'just now'
+  377:   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
+  378:   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
+  379:   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`
+  380:   return new Date(ts).toLocaleDateString()
+  381: }
 ```
 
 ### `lib/api.ts` (7145 bytes)
@@ -4475,7 +4505,7 @@ DATABASE_URL=<SET>
  3367: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 12724 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 12850 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4839,134 +4869,8 @@ DATABASE_URL=<SET>
  5708:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 12564..12724]`
+`[scripts/verify-helix-e2e.ts lines 12690..12850]`
 ```ts
-12564:       'Expected V5.8c Rackspace XML captions to include exact 1A@pos block coordinates'
-12565:     )
-12566: 
-12567:     const fpBase = computeGpTopologyFingerprintFromDocument(baseDoc)
-12568:     const fpFromStr = computeGpTopologyFingerprintFromHspString(baseEnc.hspString!)
-12569:     assert(fpFromStr !== null && fpFromStr.hash === fpBase.hash, 'Expected document & hspString topology hashes to match')
-12570: 
-12571:     const tweakedDoc = structuredClone(baseDoc)
-12572:     tweakedDoc.preset.flow[0][distKey]['@enabled'] = { value: false }
-12573:     if (tweakedDoc.preset.flow[0][distKey].slot?.[0]?.params?.Gain) {
-12574:       tweakedDoc.preset.flow[0][distKey].slot![0].params!.Gain = { value: 0.85 }
-12575:     }
-12576:     const fpTweaked = computeGpTopologyFingerprintFromDocument(tweakedDoc)
-12577:     const cmpTweaked = compareGpTopologyFingerprints(fpBase, fpTweaked)
-12578:     assert(cmpTweaked.matches === true && cmpTweaked.drifts.length === 0, 'Expected locked param/bypass edits to keep identical topology fingerprint')
-12579: 
-12580:     const movedDoc = structuredClone(baseDoc)
-12581:     movedDoc.preset.flow[0][distKey].position = 5
-12582:     movedDoc.preset.flow[0][ampKey].slot![0].model = 'HD2_AmpBrit2203'
-12583:     const fpMoved = computeGpTopologyFingerprintFromDocument(movedDoc)
-12584:     const cmpMoved = compareGpTopologyFingerprints(fpBase, fpMoved)
-12585:     assert(
-12586:       cmpMoved.matches === false &&
-12587:         cmpMoved.drifts.some((d) => d.kind === 'position_changed') &&
-12588:         cmpMoved.drifts.some((d) => d.kind === 'model_changed'),
-12589:       `Expected position_changed & model_changed drifts; got ${JSON.stringify(cmpMoved)}`
-12590:     )
-12591: 
-12592:     const capMockPort = 56164
-12593:     const capMockReplyPort = 56161
-12594:     const compiledV58c = compileGpOscPackets(baseDoc, { bindings: v58cBindings, mode: 'full' })
-12595:     const mockCaptions = new Map<string, string>([
-12596:       ['HX_K01', '1A@1 Minotaur Gain'],
-12597:       ['HX_K02', '1A@5 BritPlexi Bass'],
-12598:       ['HX_S01', 'Minotaur ON'],
-12599:     ])
-12600:     const mockCapSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-12601:     await new Promise<void>((resolve, reject) => {
-12602:       mockCapSock.once('error', reject)
-12603:       mockCapSock.bind(capMockPort, '127.0.0.1', () => resolve())
-12604:     })
-12605:     mockCapSock.on('message', (msg) => {
-12606:       for (const m of decodeOscPacketMessages(msg)) {
-12607:         if (m.address === '/GetCurrentBPM') {
-12608:           mockCapSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), capMockReplyPort, '127.0.0.1')
-12609:         } else if (m.address === '/RackSpace/ListOSCWidgets') {
-12610:           mockCapSock.send(encodeOscMessage('/WidgetListStart', []), capMockReplyPort, '127.0.0.1')
-12611:           for (const h of mockCaptions.keys()) {
-12612:             mockCapSock.send(encodeOscStringMessage('/Widget', [h, 'Knob']), capMockReplyPort, '127.0.0.1')
-12613:           }
-12614:           mockCapSock.send(encodeOscMessage('/WidgetListEnd', []), capMockReplyPort, '127.0.0.1')
-12615:         } else {
-12616:           const getV = /^\/([^/]+)\/GetValue$/i.exec(m.address)
-12617:           if (getV) {
-12618:             const target = compiledV58c.resolvedTargets.find((t) => t.oscHandle === getV[1])
-12619:             if (target) {
-12620:               mockCapSock.send(
-12621:                 encodeOscMessage(`/${target.oscHandle}/SetValue`, [{ type: 'f', value: target.unitValue }]),
-12622:                 capMockReplyPort,
-12623:                 '127.0.0.1'
-12624:               )
-12625:             }
-12626:           }
-12627:           const getC = /^\/([^/]+)\/GetCaption$/i.exec(m.address)
-12628:           if (getC && mockCaptions.has(getC[1])) {
-12629:             mockCapSock.send(
-12630:               encodeOscStringMessage(`/${getC[1]}/Caption`, [mockCaptions.get(getC[1])!]),
-12631:               capMockReplyPort,
-12632:               '127.0.0.1'
-12633:             )
-12634:           }
-12635:         }
-12636:       }
-12637:     })
-12638: 
-12639:     try {
-12640:       const driftCapReport = await verifyGpOscTargetsTwoWay({
-12641:         host: '127.0.0.1',
-12642:         port: capMockPort,
-12643:         replyPort: capMockReplyPort,
-12644:         compareOnly: true,
-12645:         presetBpm: 120,
-12646:         currentTopology: fpBase,
-12647:         lockedTopologyBaseline: fpBase,
-12648:         targets: compiledV58c.resolvedTargets,
-12649:         skippedBindings: [],
-12650:       })
-12651:       const k01Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_K01')
-12652:       const k02Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_K02')
-12653:       const s01Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_S01')
-12654:       assert(
-12655:         driftCapReport.captionMismatchCount === 1 &&
-12656:           driftCapReport.parityExactMatch === false &&
-12657:           k01Item?.captionStatus === 'matched' &&
-12658:           k01Item?.status === 'verified' &&
-12659:           k02Item?.captionStatus === 'coord_mismatch' &&
-12660:           k02Item?.status === 'caption_mismatch' &&
-12661:           s01Item?.captionStatus === 'matched' &&
-12662:           s01Item?.status === 'verified',
-12663:         `Expected HX_K02 coord_mismatch & HX_S01 legacy compat match; got ${JSON.stringify(driftCapReport)}`
-12664:       )
-12665: 
-12666:       mockCaptions.set('HX_K02', '1A@2 BritPlexi Bass')
-12667:       const okCapReport = await verifyGpOscTargetsTwoWay({
-12668:         host: '127.0.0.1',
-12669:         port: capMockPort,
-12670:         replyPort: capMockReplyPort,
-12671:         compareOnly: true,
-12672:         presetBpm: 120,
-12673:         currentTopology: fpBase,
-12674:         lockedTopologyBaseline: fpBase,
-12675:         targets: compiledV58c.resolvedTargets,
-12676:         skippedBindings: [],
-12677:       })
-12678:       assert(
-12679:         okCapReport.captionMismatchCount === 0 &&
-12680:           okCapReport.captionMatchedCount === 3 &&
-12681:           okCapReport.verifiedCount === 3 &&
-12682:           okCapReport.parityExactMatch === true &&
-12683:           okCapReport.topologyComparison?.matches === true,
-12684:         `Expected 3/3 caption + value + topology parity match; got ${JSON.stringify(okCapReport)}`
-12685:       )
-12686:     } finally {
-12687:       try {
-12688:         mockCapSock.close()
-12689:       } catch {
 12690:         /* ignore */
 12691:       }
 12692:     }
@@ -4976,31 +4880,157 @@ DATABASE_URL=<SET>
 12696:     )
 12697:   }
 12698: 
-12699: 
-12700: 
-12701: 
-12702: 
-12703: 
-12704: 
-12705: 
-12706: 
-12707: 
-12708: 
-12709: 
-12710: 
-12711: 
-12712: 
-12713: 
-12714: 
-12715: 
-12716: 
-12717: 
-12718: 
-12719: }
-12720: 
-12721: main().catch((err) => {
-12722:   console.error(err)
-12723:   process.exit(1)
-12724: })
+12699:   // [hx-gp-osc-lock-parity-v5-8c-s2]
+12700:   // Verify V5.8c Stage 2 (Final): C63_InputHost.Trim (-24..+6 dB -> 0dB=0.80), custom-Rackspace captions do not false-positive as caption_mismatch, empty ListOSCWidgets uses readback count, & UI wiring
+12701:   {
+12702:     const trimEnc = encodeHspPreset({
+12703:       name: 'V58c Stage 2 Trim & Custom Caption',
+12704:       tempo: 120,
+12705:       flows: [
+12706:         {
+12707:           inputParams: { Trim: 0, noiseGate: false, threshold: -46, decay: 0.22 },
+12708:           blocks: [
+12709:             {
+12710:               modelId: 'Agoura_AmpBritPlexi',
+12711:               type: 'amp',
+12712:               path: 0,
+12713:               position: 1,
+12714:               enabled: true,
+12715:               params: { Bass: 0.6, Mid: 0.7 },
+12716:             },
+12717:             { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+12718:           ],
+12719:         },
+12720:       ],
+12721:     })
+12722:     assert(trimEnc.ok && !!trimEnc.document, 'V58c S2 trim preset encode failed')
+12723:     const trimDoc = trimEnc.document!
+12724:     const inKey = Object.entries(trimDoc.preset.flow[0]).find(([, b]) => b.type === 'input')![0]
+12725:     const ampKey = Object.entries(trimDoc.preset.flow[0]).find(([, b]) => b.type === 'amp')![0]
+12726: 
+12727:     const trimBindings = [
+12728:       { id: 't1', oscHandle: 'HX_K01', flowIndex: 0, blockKey: inKey, kind: 'param' as const, paramName: 'Trim' },
+12729:       { id: 't2', oscHandle: 'HX_K02', flowIndex: 0, blockKey: ampKey, kind: 'param' as const, paramName: 'Bass', min: 0, max: 1 },
+12730:       { id: 't3', oscHandle: 'HX_S09', flowIndex: 0, blockKey: ampKey, kind: 'bypass' as const },
+12731:     ]
+12732:     const trimCompiled = compileGpOscPackets(trimDoc, { bindings: trimBindings, mode: 'full' })
+12733:     const trimTarget = trimCompiled.resolvedTargets.find((t) => t.oscHandle === 'HX_K01')
+12734:     assert(
+12735:       trimTarget !== undefined && Math.abs(trimTarget.unitValue - 0.8) < 1e-4,
+12736:       `Expected C63_InputHost.Trim=0dB to normalize to 0.80 (-24..+6 dB range); got ${trimTarget?.unitValue}`
+12737:     )
+12738: 
+12739:     const custPort = 56174
+12740:     const custReplyPort = 56171
+12741:     const custCaptions = new Map<string, string>([
+12742:       ['HX_K01', '0.0 dB'],
+12743:       ['HX_K02', '6.0'],
+12744:       ['HX_S09', 'Amp'],
+12745:     ])
+12746:     const custSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+12747:     await new Promise<void>((resolve, reject) => {
+12748:       custSock.once('error', reject)
+12749:       custSock.bind(custPort, '127.0.0.1', () => resolve())
+12750:     })
+12751:     custSock.on('message', (msg) => {
+12752:       for (const m of decodeOscPacketMessages(msg)) {
+12753:         if (m.address === '/GetCurrentBPM') {
+12754:           custSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), custReplyPort, '127.0.0.1')
+12755:         } else if (m.address === '/RackSpace/ListOSCWidgets') {
+12756:           custSock.send(encodeOscMessage('/WidgetListStart', []), custReplyPort, '127.0.0.1')
+12757:           custSock.send(encodeOscMessage('/WidgetListEnd', []), custReplyPort, '127.0.0.1')
+12758:         } else {
+12759:           const getV = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+12760:           if (getV) {
+12761:             const found = trimCompiled.resolvedTargets.find((t) => t.oscHandle === getV[1])
+12762:             if (found) {
+12763:               custSock.send(
+12764:                 encodeOscMessage(`/${found.oscHandle}/SetValue`, [{ type: 'f', value: found.unitValue }]),
+12765:                 custReplyPort,
+12766:                 '127.0.0.1'
+12767:               )
+12768:             }
+12769:           }
+12770:           const getC = /^\/([^/]+)\/GetCaption$/i.exec(m.address)
+12771:           if (getC && custCaptions.has(getC[1])) {
+12772:             custSock.send(
+12773:               encodeOscStringMessage(`/${getC[1]}/Caption`, [custCaptions.get(getC[1])!]),
+12774:               custReplyPort,
+12775:               '127.0.0.1'
+12776:             )
+12777:           }
+12778:         }
+12779:       }
+12780:     })
+12781: 
+12782:     try {
+12783:       const custReport = await verifyGpOscTargetsTwoWay({
+12784:         host: '127.0.0.1',
+12785:         port: custPort,
+12786:         replyPort: custReplyPort,
+12787:         compareOnly: true,
+12788:         presetBpm: 120,
+12789:         targets: trimCompiled.resolvedTargets,
+12790:         skippedBindings: [],
+12791:       })
+12792:       assert(
+12793:         custReport.verifiedCount === 3 &&
+12794:           custReport.captionMismatchCount === 0 &&
+12795:           custReport.parityExactMatch === true &&
+12796:           custReport.activeRackspaceWidgetCount === 3 &&
+12797:           custReport.items.every((i) => i.inActiveRackspace === true && i.captionStatus === 'custom_label'),
+12798:         `Expected custom GP captions to verify cleanly with activeRackspaceWidgetCount=3 & inActiveRackspace=true; got ${JSON.stringify(custReport)}`
+12799:       )
+12800:     } finally {
+12801:       try {
+12802:         custSock.close()
+12803:       } catch {
+12804:         /* ignore */
+12805:       }
+12806:     }
+12807: 
+12808:     const drawerDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'), 'utf8')
+12809:     const cardDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'), 'utf8')
+12810:     const allocDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'gp-controller-allocator.ts'), 'utf8')
+12811:     assert(
+12812:       drawerDisk.includes('POS MISMATCH') &&
+12813:         drawerDisk.includes('Slot / GP Display') &&
+12814:         cardDisk.includes('lockedTopologyBaseline') &&
+12815:         allocDisk.includes('Trim: [-24, 6]'),
+12816:       'Expected V5.8c Stage 2 UI POS MISMATCH badge, lockedTopologyBaseline wiring, and Trim [-24, 6] allocator bounds'
+12817:     )
+12818: 
+12819:     console.log(
+12820:       '[PASS] Gig Performer Lock Parity V5.8c Stage 2 (Final): C63_InputHost.Trim (-24..+6 dB -> 0.80 unity), custom-Rackspace caption compatibility, activeWidgetCount fallback, & Lock-Parity UI verified'
+12821:     )
+12822:   }
+12823: 
+12824: 
+12825: 
+12826: 
+12827: 
+12828: 
+12829: 
+12830: 
+12831: 
+12832: 
+12833: 
+12834: 
+12835: 
+12836: 
+12837: 
+12838: 
+12839: 
+12840: 
+12841: 
+12842: 
+12843: 
+12844: 
+12845: }
+12846: 
+12847: main().catch((err) => {
+12848:   console.error(err)
+12849:   process.exit(1)
+12850: })
 ```
 

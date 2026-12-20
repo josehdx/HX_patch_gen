@@ -40,7 +40,7 @@ const PERFORMANCE_KNOB_PARAMS = new Set([
 ])
 
 const FALLBACK_BOUNDS: Record<string, [number, number]> = {
-  Trim: [-12, 12],
+  Trim: [-24, 6], // [hx-gp-osc-lock-parity-v5-8c-s2]
   threshold: [-96, 0],
   decay: [0.01, 3.0],
 }

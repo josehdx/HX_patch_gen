@@ -696,8 +696,10 @@ export function auditGpBindingsAgainstPresetSummary(
 }
 
 // [hx-gp-osc-lock-parity-v5-8c-s1]
+// [hx-gp-osc-lock-parity-v5-8c-s2]
 export type GpOscCaptionStatus =
   | 'matched'
+  | 'custom_label'
   | 'coord_mismatch'
   | 'label_mismatch'
   | 'unavailable'

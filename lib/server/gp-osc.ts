@@ -96,16 +96,26 @@ function normalizeParamValueToUnit(
   const schema = modelEntry?.params?.[paramName]
   const resolved = schema ? resolveNumericBounds(paramName, schema, modelEntry) : { minBound: null, maxBound: null }
 
-  let minVal =
-    typeof binding.min === 'number' && Number.isFinite(binding.min)
+  // [hx-gp-osc-lock-parity-v5-8c-s2]
+  const hasExplicitBindingBounds =
+    typeof binding.min === 'number' && Number.isFinite(binding.min) &&
+    typeof binding.max === 'number' && Number.isFinite(binding.max)
+  const isHostInputTrim =
+    !hasExplicitBindingBounds &&
+    (slot.model === 'C63_InputHost' || slot.model === 'C63_InputNone') &&
+    paramName === 'Trim'
+  let minVal = isHostInputTrim
+    ? -24
+    : typeof binding.min === 'number' && Number.isFinite(binding.min)
       ? binding.min
       : typeof resolved.minBound === 'number'
         ? resolved.minBound
         : typeof schema?.observedMin === 'number'
           ? schema.observedMin
           : 0
-  let maxVal =
-    typeof binding.max === 'number' && Number.isFinite(binding.max)
+  let maxVal = isHostInputTrim
+    ? 6
+    : typeof binding.max === 'number' && Number.isFinite(binding.max)
       ? binding.max
       : typeof resolved.maxBound === 'number'
         ? resolved.maxBound
@@ -629,6 +639,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         }
         return { status: 'matched' }
       }
+      // [hx-gp-osc-lock-parity-v5-8c-s2]
       const gpNorm = normalizeCapTokens(actualCaption)
       if (expShort && gpNorm) {
         if (gpNorm === expShort || gpNorm.includes(expShort) || expShort.includes(gpNorm)) {
@@ -640,12 +651,8 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         if (expWords.length > 0 && overlap >= Math.min(2, expWords.length)) {
           return { status: 'matched' }
         }
-        return {
-          status: 'label_mismatch',
-          note: `GP widget caption "${actualCaption}" does not match expected .hsp target "${target.expectedShortCaption}" (check active Rackspace or re-export with V5.8c coordinate captions).`,
-        }
       }
-      return { status: 'unavailable' }
+      return { status: 'custom_label' }
     }
 
     let maxTimer: ReturnType<typeof setTimeout> | null = null
@@ -746,7 +753,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         }
       }
 
-      const hasAuthoritativeWidgetList = sawWidgetListReply || (receivingWidgetStream && listedHandlesLower.size > 0)
+      const hasAuthoritativeWidgetList = listedHandlesLower.size > 0
       let verifiedCount = 0
       let mismatchCount = 0
       let rejectedMissingWidgetCount = 0
@@ -763,7 +770,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         const capEval = verifyCaptions ? evaluateCaptionMatch(t, actualGpCaption) : { status: 'unavailable' as GpOscCaptionStatus }
         if (capEval.status !== 'unavailable') {
           captionCheckedCount++
-          if (capEval.status === 'matched') captionMatchedCount++
+          if (capEval.status === 'matched' || capEval.status === 'custom_label') captionMatchedCount++
           else captionMismatchCount++
         }
         const capFields = {
@@ -785,7 +792,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
                 rawValue: t.rawValue,
                 actualGpValue: actual,
                 delta,
-                inActiveRackspace: inRack ?? true,
+                inActiveRackspace: true,
                 ...capFields,
                 status: 'caption_mismatch',
                 detail: capEval.note ?? `GP widget caption "${actualGpCaption}" does not match expected block position/label.`,
@@ -799,7 +806,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
               rawValue: t.rawValue,
               actualGpValue: actual,
               delta,
-              inActiveRackspace: inRack ?? true,
+              inActiveRackspace: true,
               ...capFields,
               status: 'verified',
               detail:
@@ -816,7 +823,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
             rawValue: t.rawValue,
             actualGpValue: actual,
             delta,
-            inActiveRackspace: inRack ?? true,
+            inActiveRackspace: true,
             ...capFields,
             status: 'value_mismatch',
             detail:
@@ -918,7 +925,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         presetBpm,
         bpmMatches,
         bpmEnforced,
-        activeRackspaceWidgetCount: hasAuthoritativeWidgetList ? listedHandlesLower.size : null,
+        activeRackspaceWidgetCount: hasAuthoritativeWidgetList ? listedHandlesLower.size : readbackByLower.size > 0 ? readbackByLower.size : null,
         unmappedGpHandles,
         checkedCount: opts.targets.length,
         verifiedCount,

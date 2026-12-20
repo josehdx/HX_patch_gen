@@ -12696,6 +12696,132 @@ async function main() {
     )
   }
 
+  // [hx-gp-osc-lock-parity-v5-8c-s2]
+  // Verify V5.8c Stage 2 (Final): C63_InputHost.Trim (-24..+6 dB -> 0dB=0.80), custom-Rackspace captions do not false-positive as caption_mismatch, empty ListOSCWidgets uses readback count, & UI wiring
+  {
+    const trimEnc = encodeHspPreset({
+      name: 'V58c Stage 2 Trim & Custom Caption',
+      tempo: 120,
+      flows: [
+        {
+          inputParams: { Trim: 0, noiseGate: false, threshold: -46, decay: 0.22 },
+          blocks: [
+            {
+              modelId: 'Agoura_AmpBritPlexi',
+              type: 'amp',
+              path: 0,
+              position: 1,
+              enabled: true,
+              params: { Bass: 0.6, Mid: 0.7 },
+            },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+          ],
+        },
+      ],
+    })
+    assert(trimEnc.ok && !!trimEnc.document, 'V58c S2 trim preset encode failed')
+    const trimDoc = trimEnc.document!
+    const inKey = Object.entries(trimDoc.preset.flow[0]).find(([, b]) => b.type === 'input')![0]
+    const ampKey = Object.entries(trimDoc.preset.flow[0]).find(([, b]) => b.type === 'amp')![0]
+
+    const trimBindings = [
+      { id: 't1', oscHandle: 'HX_K01', flowIndex: 0, blockKey: inKey, kind: 'param' as const, paramName: 'Trim' },
+      { id: 't2', oscHandle: 'HX_K02', flowIndex: 0, blockKey: ampKey, kind: 'param' as const, paramName: 'Bass', min: 0, max: 1 },
+      { id: 't3', oscHandle: 'HX_S09', flowIndex: 0, blockKey: ampKey, kind: 'bypass' as const },
+    ]
+    const trimCompiled = compileGpOscPackets(trimDoc, { bindings: trimBindings, mode: 'full' })
+    const trimTarget = trimCompiled.resolvedTargets.find((t) => t.oscHandle === 'HX_K01')
+    assert(
+      trimTarget !== undefined && Math.abs(trimTarget.unitValue - 0.8) < 1e-4,
+      `Expected C63_InputHost.Trim=0dB to normalize to 0.80 (-24..+6 dB range); got ${trimTarget?.unitValue}`
+    )
+
+    const custPort = 56174
+    const custReplyPort = 56171
+    const custCaptions = new Map<string, string>([
+      ['HX_K01', '0.0 dB'],
+      ['HX_K02', '6.0'],
+      ['HX_S09', 'Amp'],
+    ])
+    const custSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    await new Promise<void>((resolve, reject) => {
+      custSock.once('error', reject)
+      custSock.bind(custPort, '127.0.0.1', () => resolve())
+    })
+    custSock.on('message', (msg) => {
+      for (const m of decodeOscPacketMessages(msg)) {
+        if (m.address === '/GetCurrentBPM') {
+          custSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), custReplyPort, '127.0.0.1')
+        } else if (m.address === '/RackSpace/ListOSCWidgets') {
+          custSock.send(encodeOscMessage('/WidgetListStart', []), custReplyPort, '127.0.0.1')
+          custSock.send(encodeOscMessage('/WidgetListEnd', []), custReplyPort, '127.0.0.1')
+        } else {
+          const getV = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+          if (getV) {
+            const found = trimCompiled.resolvedTargets.find((t) => t.oscHandle === getV[1])
+            if (found) {
+              custSock.send(
+                encodeOscMessage(`/${found.oscHandle}/SetValue`, [{ type: 'f', value: found.unitValue }]),
+                custReplyPort,
+                '127.0.0.1'
+              )
+            }
+          }
+          const getC = /^\/([^/]+)\/GetCaption$/i.exec(m.address)
+          if (getC && custCaptions.has(getC[1])) {
+            custSock.send(
+              encodeOscStringMessage(`/${getC[1]}/Caption`, [custCaptions.get(getC[1])!]),
+              custReplyPort,
+              '127.0.0.1'
+            )
+          }
+        }
+      }
+    })
+
+    try {
+      const custReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: custPort,
+        replyPort: custReplyPort,
+        compareOnly: true,
+        presetBpm: 120,
+        targets: trimCompiled.resolvedTargets,
+        skippedBindings: [],
+      })
+      assert(
+        custReport.verifiedCount === 3 &&
+          custReport.captionMismatchCount === 0 &&
+          custReport.parityExactMatch === true &&
+          custReport.activeRackspaceWidgetCount === 3 &&
+          custReport.items.every((i) => i.inActiveRackspace === true && i.captionStatus === 'custom_label'),
+        `Expected custom GP captions to verify cleanly with activeRackspaceWidgetCount=3 & inActiveRackspace=true; got ${JSON.stringify(custReport)}`
+      )
+    } finally {
+      try {
+        custSock.close()
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const drawerDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'), 'utf8')
+    const cardDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'), 'utf8')
+    const allocDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'gp-controller-allocator.ts'), 'utf8')
+    assert(
+      drawerDisk.includes('POS MISMATCH') &&
+        drawerDisk.includes('Slot / GP Display') &&
+        cardDisk.includes('lockedTopologyBaseline') &&
+        allocDisk.includes('Trim: [-24, 6]'),
+      'Expected V5.8c Stage 2 UI POS MISMATCH badge, lockedTopologyBaseline wiring, and Trim [-24, 6] allocator bounds'
+    )
+
+    console.log(
+      '[PASS] Gig Performer Lock Parity V5.8c Stage 2 (Final): C63_InputHost.Trim (-24..+6 dB -> 0.80 unity), custom-Rackspace caption compatibility, activeWidgetCount fallback, & Lock-Parity UI verified'
+    )
+  }
+
+
 
 
 

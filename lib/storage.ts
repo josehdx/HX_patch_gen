@@ -4,6 +4,8 @@ import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult
 // [hx-gp-osc-storage-v5-1]
 import { clampGpBatchDelayMs, clampGpBatchSize, DEFAULT_GP_OSC_SETTINGS, type GpOscBinding, type GpOscSettings,
   DEFAULT_GP_OSC_REPLY_PORT,
+  sanitizeGpTopologyFingerprint,
+  type GpPresetTopologyFingerprint,
 } from './gp-osc-types'
 import { type HspDocument } from './server/helix-schema'
 
@@ -14,6 +16,8 @@ const THEME_KEY = 'hx_stadium_theme'
 const AI_SETTINGS_KEY = 'hx_stadium_ai_settings'
 const GP_OSC_SETTINGS_KEY = 'hx_stadium_gp_osc_settings'
 const GP_OSC_LAST_PUSH_KEY = 'hx_stadium_gp_osc_last_push'
+// [hx-gp-osc-lock-parity-v5-8c-s2]
+const GP_OSC_LOCKED_TOPOLOGY_KEY = 'hx_stadium_gp_osc_locked_topology'
 const MAX_CONVERSATIONS = 50
 const MAX_LIBRARY = 30
 
@@ -204,6 +208,32 @@ export function saveLastGpPushedValues(host: string, port: number, values: Recor
     const all = raw ? (JSON.parse(raw) as Record<string, Record<string, number>>) : {}
     all[`${host}:${port}`] = { ...(all[`${host}:${port}`] ?? {}), ...values }
     safeLocalStorageSet(GP_OSC_LAST_PUSH_KEY, JSON.stringify(all))
+  } catch { /* ignore */ }
+}
+
+export function getLockedGpTopologyBaseline(host: string, port: number): GpPresetTopologyFingerprint | null {
+  if (typeof window === 'undefined') return null
+  try {
+    const raw = localStorage.getItem(GP_OSC_LOCKED_TOPOLOGY_KEY)
+    const entry = raw ? (JSON.parse(raw) as Record<string, unknown>)?.[`${host}:${port}`] : undefined
+    return sanitizeGpTopologyFingerprint(entry)
+  } catch {
+    return null
+  }
+}
+
+export function saveLockedGpTopologyBaseline(
+  host: string,
+  port: number,
+  baseline: GpPresetTopologyFingerprint | null
+): void {
+  if (typeof window === 'undefined') return
+  try {
+    const raw = localStorage.getItem(GP_OSC_LOCKED_TOPOLOGY_KEY)
+    const all = raw ? (JSON.parse(raw) as Record<string, unknown>) : {}
+    if (baseline) all[`${host}:${port}`] = baseline
+    else delete all[`${host}:${port}`]
+    safeLocalStorageSet(GP_OSC_LOCKED_TOPOLOGY_KEY, JSON.stringify(all))
   } catch { /* ignore */ }
 }
 
