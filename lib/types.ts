@@ -15,6 +15,8 @@ export interface AiSettings {
   webSearchMode?: WebSearchMode
   searxngUrl?: string
   targetVersion?: string
+  // [hx-custom-cloud-models-v5-9a]
+  customModelsByProvider?: Partial<Record<AiProvider, string[]>>
 }
 
 export interface Message {

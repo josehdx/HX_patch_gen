@@ -171,6 +171,8 @@ import {
 } from '../lib/server/cloud-fallback-policy'
 import { buildPairedPresetMarkdownDoc } from '../lib/preset-markdown'
 import { parseDuckDuckGoHtml } from '../lib/server/tavily'
+import { migrateDeprecatedModelId, sanitizeCustomModelsByProvider } from '../lib/storage'
+
 
 
 
@@ -13000,6 +13002,207 @@ async function main() {
       '[PASS] Locked-Mode Tone Quality V5.8d: lock-aware artist seeds, pre-reconcile compact alias resolution, ODLevel negative-dB guard, GSG100 Master parity cap, & inherited Wah/Tremolo cleanup verified'
     )
   }
+
+  // [hx-lock-quality-polish-v5-8e]
+  // Verify V5.8e: Cab 'Pos'->'Position' alias resolution, Dual-Cab complementary mic parity in modify_helix_template (100/100 score), & heavy inherited Tremolo cleanup even when params were nudged
+  {
+    const dcEnc = encodeHspPreset({
+      name: 'V58e Dual Cab Base',
+      tempo: 108,
+      flows: [
+        {
+          blocks: [
+            {
+              modelId: 'HD2_AmpGSG100',
+              type: 'amp',
+              path: 0,
+              position: 1,
+              enabled: true,
+              params: { Drive: 0.55, Bass: 0.45, Mid: 0.55, Treble: 0.72, Presence: 0.62, ChVol: 0.75, Master: 0.48 },
+            },
+            {
+              modelId: 'HD2_CabMicIr_1x12OpenCastWithPan',
+              type: 'cab',
+              path: 0,
+              position: 2,
+              enabled: true,
+              params: { Mic: 0, Distance: 1.25, Position: 0.35, Angle: 0, Pan: 0.0, Delay: 0, LowCut: 80, HighCut: 7500, Level: 0 },
+              dualCabSlot: {
+                modelId: 'HD2_CabMicIr_1x12OpenCastWithPan',
+                params: { Mic: 10, Distance: 2.25, Position: 0.4, Angle: 0, Pan: 1.0, Delay: 0.018, LowCut: 80, HighCut: 7500, Level: 0 },
+              },
+            },
+            {
+              modelId: 'HD2_TremoloOpticalTremStereo',
+              type: 'fx',
+              path: 0,
+              position: 3,
+              enabled: true,
+              params: { Speed: 0.7, Intensity: 1.0, Spread: 0.76, Level: -2.5 },
+            },
+          ],
+        },
+      ],
+    })
+    assert(dcEnc.ok && !!dcEnc.document, 'V58e dual-cab base encode failed')
+    const baseFl = dcEnc.document!.preset.flow[0]
+    const cabKey = Object.entries(baseFl).find(([, b]) => b.type === 'cab')![0]
+    const tremKey = Object.entries(baseFl).find(([, b]) => b.slot?.[0]?.model === 'HD2_TremoloOpticalTremStereo')![0]
+
+    let v58eOut: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const v58eRes = applyModifyHelixTemplate(
+      {
+        name: 'Pride and Joy - SRV Clean',
+        tempo: 127,
+        updates: [
+          {
+            flowIndex: 0,
+            blockKey: cabKey,
+            params: {
+              slot0: { params: { Mic: 0, Distance: 1.25, Pos: 0.4, Angle: 0, LoCut: 80, HiCut: 7500, Level: 0 } },
+              slot1: { params: { Mic: 0, Distance: 1.25, Pos: 0.4, Angle: 0, LoCut: 80, HiCut: 7500, Level: 0 } },
+            },
+          },
+          {
+            flowIndex: 0,
+            blockKey: tremKey,
+            params: { Speed: 0.75, Intensity: 0.8, Spread: 0.76, Level: -2.5 },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(dcEnc.document!),
+        lockStructure: true,
+        targetVersion: '1.4.0',
+        provider: 'local',
+        latestUserMessage: 'Make it sound like pride and joy by SRV',
+      },
+      (hsp) => {
+        v58eOut = hsp
+      }
+    )
+    assert(v58eRes.ok === true && !!v58eOut?.document && !!v58eOut?.summary, 'V58e modify failed')
+    const outFl = v58eOut!.document!.preset.flow[0]
+    const outCab = outFl[cabKey]
+    const s0 = outCab.slot![0].params!
+    const s1 = outCab.slot![1].params!
+    const dropped = Array.isArray(v58eRes.droppedParams) ? (v58eRes.droppedParams as string[]) : []
+    const lintRes = lintDecodedPresetSummary(v58eOut!.summary!, {
+      userPrompt: 'Make it sound like pride and joy by SRV',
+    })
+    assert(
+      !dropped.some((d) => /unknown param 'Pos'/i.test(d)) &&
+        Math.abs(Number(s0.Position?.value) - 0.4) < 0.01 &&
+        Math.abs(Number(s1.Position?.value) - 0.4) < 0.01 &&
+        s0.Mic?.value !== s1.Mic?.value &&
+        outFl[tremKey]['@enabled']?.value === false &&
+        !lintRes.findings.some((f) => f.id === 'cab-dual-identical-mics'),
+      `V58e checks failed: s0Mic=${s0.Mic?.value} s1Mic=${s1.Mic?.value} s0Pos=${s0.Position?.value} tremEn=${outFl[tremKey]['@enabled']?.value} dropped=${JSON.stringify(dropped)} lint=${JSON.stringify(lintRes.findings)}`
+    )
+
+    let ovOut: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const ovRes = applyModifyHelixTemplate(
+      {
+        updates: [
+          {
+            flowIndex: 0,
+            blockKey: cabKey,
+            params: {
+              slot0: { params: { Mic: 0, Distance: 1.25, Pos: 0.4, Angle: 0 } },
+              slot1: { params: { Mic: 0, Distance: 1.25, Pos: 0.4, Angle: 0 } },
+            },
+          },
+          {
+            flowIndex: 0,
+            blockKey: tremKey,
+            enabled: true,
+            params: { Intensity: 0.85 },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(dcEnc.document!),
+        lockStructure: true,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Make it sound like SRV using the same mic on both cabs',
+      },
+      (hsp) => {
+        ovOut = hsp
+      }
+    )
+    const ovFl = ovOut?.document?.preset.flow[0]
+    assert(
+      ovRes.ok === true &&
+        ovFl &&
+        ovFl[cabKey].slot![0].params!.Mic?.value === ovFl[cabKey].slot![1].params!.Mic?.value &&
+        ovFl[tremKey]['@enabled']?.value === true,
+      'Expected explicit identical-mic request and explicit enabled:true tremolo to be preserved'
+    )
+
+    console.log(
+      '[PASS] Locked-Mode Polish V5.8e: Cab Pos->Position alias, Dual-Cab complementary mic parity in modify_helix_template, & heavy inherited Tremolo cleanup verified'
+    )
+  }
+
+  // [hx-custom-cloud-models-v5-9a]
+  // Verify V5.9a: Custom cloud model passthrough (gemini-helium, gemini-3.6-flash), explicit custom override passthrough, default retired purge preserved, saved custom bookmarks, & /api/cloud-models route
+  {
+    const explicitLegacyLite = ['gemini', '3.5', 'flash-lite'].join('-')
+    assert(
+      normalizeCloudModelForProvider('gemini', 'gemini-helium') === 'gemini-helium' &&
+        normalizeCloudModelForProvider('gemini', 'models/gemini-helium') === 'gemini-helium' &&
+        normalizeCloudModelForProvider('gemini', 'gemini-3.6-flash') === 'gemini-3.6-flash' &&
+        normalizeCloudModelForProvider('gemini', explicitLegacyLite) === 'gemini-4-hydrogen' &&
+        normalizeCloudModelForProvider('gemini', explicitLegacyLite, { allowExplicitCustom: true }) === explicitLegacyLite &&
+        getCloudModelFallbackChain('gemini', 'gemini-helium')[0] === 'gemini-helium' &&
+        getCloudModelFallbackChain('gemini', explicitLegacyLite, { allowExplicitCustom: true })[0] === explicitLegacyLite,
+      'Expected custom Gemini slugs & explicit custom overrides to pass through cleanly while default retired migration stays intact'
+    )
+    assert(
+      migrateDeprecatedModelId('gemini', 'gemini-helium') === 'gemini-helium' &&
+        migrateDeprecatedModelId('gemini', explicitLegacyLite) === 'gemini-4-hydrogen' &&
+        migrateDeprecatedModelId('gemini', explicitLegacyLite, { allowExplicitCustom: true }) === explicitLegacyLite,
+      'Expected lib/storage migrateDeprecatedModelId parity for default migration vs explicit custom bookmarks'
+    )
+    const cleanBookmarks = sanitizeCustomModelsByProvider({
+      gemini: ['models/gemini-helium', 'gemini-helium', '  gemini-3.6-flash  ', ''],
+      openai: ['gpt-5.2'],
+      invalidProvider: ['foo'],
+    })
+    assert(
+      Array.isArray(cleanBookmarks.gemini) &&
+        cleanBookmarks.gemini.length === 2 &&
+        cleanBookmarks.gemini[0] === 'gemini-helium' &&
+        cleanBookmarks.gemini[1] === 'gemini-3.6-flash' &&
+        cleanBookmarks.openai?.[0] === 'gpt-5.2' &&
+        !('invalidProvider' in cleanBookmarks),
+      `Expected clean deduped customModelsByProvider; got ${JSON.stringify(cleanBookmarks)}`
+    )
+
+    const cloudRouteDisk = fs.readFileSync(
+      path.join(process.cwd(), 'app', 'api', 'cloud-models', 'route.ts'),
+      'utf8'
+    )
+    const modalDisk = fs.readFileSync(
+      path.join(process.cwd(), 'app', 'components', 'SettingsModal.tsx'),
+      'utf8'
+    )
+    assert(
+      cloudRouteDisk.includes('generativelanguage.googleapis.com/v1beta/models') &&
+        cloudRouteDisk.includes('api.openai.com/v1/models') &&
+        cloudRouteDisk.includes('api.anthropic.com/v1/models') &&
+        modalDisk.includes('Fetch Live Models') &&
+        modalDisk.includes('/api/cloud-models') &&
+        modalDisk.includes('customModelsByProvider'),
+      'Expected /api/cloud-models route and SettingsModal live fetcher + custom bookmarks UI'
+    )
+
+    console.log(
+      '[PASS] Custom Cloud Models V5.9a: custom slug & explicit override passthrough, saved per-provider custom model bookmarks, & /api/cloud-models live fetcher verified'
+    )
+  }
+
+
 
 
 

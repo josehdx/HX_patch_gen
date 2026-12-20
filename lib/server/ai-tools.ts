@@ -264,6 +264,8 @@ export interface RunChatOptions {
   lockStructure?: boolean
   targetVersion?: string
   inspectedModelIds?: string[]
+  // [hx-custom-cloud-models-v5-9a]
+  allowExplicitCustomModel?: boolean
   enableCloudFallback?: boolean
   secondaryTargets?: CloudFallbackTarget[]
   retryDelayMs?: number
@@ -5339,13 +5341,21 @@ function applyModifyHelixTemplateCore(
           ['locut', ['LowCut']],
           ['hicut', ['HighCut']],
           ['dist', ['Distance']],
+          ['pos', ['Position']],
+          ['lvl', ['Level']],
+          ['int', ['Interval']],
+          ['alvl', ['A Level']],
+          ['blvl', ['B Level']],
+          ['apan', ['A Pan']],
+          ['bpan', ['B Pan']],
+          ['bpol', ['B Polarity']],
           ['pol', ['Polarity']],
           ['thresh', ['Threshold']],
           ['atk', ['Attack']],
           ['dec', ['Decay']],
           ['ch', ['Channel']],
           ['drykill', ['DryCtrl']],
-        ]
+        ] // [hx-lock-quality-polish-v5-8e]
         for (const rawKey of Object.keys(filteredParams)) {
           if (rawKey in modelEntry.params) continue
           const lowKey = rawKey.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -6072,6 +6082,53 @@ function applyModifyHelixTemplateCore(
         )
       }
     }
+
+    // [hx-lock-quality-polish-v5-8e]
+    // Dual-Cab Complementary Mic Parity Guard in modify_helix_template (prevents cab-dual-identical-mics on same-cab dual cabs)
+    const userExplicitIdenticalMicsEdit =
+      /\b(?:same\s+mic\s+on\s+both|identical\s+mics?|both\s+(?:slots?|cabs?)\s+(?:with|using)\s+(?:the\s+)?same\s+mic)\b/i.test(
+        recentUserIntentText
+      )
+    if (
+      !userExplicitIdenticalMicsEdit &&
+      s0.model === s1.model &&
+      s0.model.startsWith('HD2_CabMicIr_')
+    ) {
+      const m0Val = s0.params.Mic?.value
+      const m1Val = s1.params.Mic?.value
+      const sameMic =
+        (m0Val === undefined && m1Val === undefined) ||
+        (m0Val !== undefined && m1Val !== undefined && String(m0Val).toLowerCase() === String(m1Val).toLowerCase())
+      const a0 =
+        typeof s0.params.Angle?.value === 'number'
+          ? s0.params.Angle.value
+          : s0.params.Angle?.value === true
+            ? 45
+            : 0
+      const a1 =
+        typeof s1.params.Angle?.value === 'number'
+          ? s1.params.Angle.value
+          : s1.params.Angle?.value === true
+            ? 45
+            : 0
+      const dist0 = typeof s0.params.Distance?.value === 'number' ? s0.params.Distance.value : 2.0
+      const dist1 = typeof s1.params.Distance?.value === 'number' ? s1.params.Distance.value : 2.0
+      const pos0 = typeof s0.params.Position?.value === 'number' ? s0.params.Position.value : 0.25
+      const pos1 = typeof s1.params.Position?.value === 'number' ? s1.params.Position.value : 0.25
+      if (sameMic && a0 === a1 && Math.abs(dist0 - dist1) < 0.5 && Math.abs(pos0 - pos1) < 0.15) {
+        const comp = resolveComplementaryCabMicIndex(s1.model, m0Val)
+        if (comp) {
+          setSlotNumericParam(s1, 'Mic', comp.index)
+          const nextDist = Math.min(12, Math.max(1, Math.round((dist0 + 1.0) * 4) / 4))
+          if (Math.abs(dist0 - dist1) < 0.25) {
+            setSlotNumericParam(s1, 'Distance', nextDist)
+          }
+          warnings.push(
+            `Paired complementary right-slot mic "${comp.label}" (Distance=${s1.params.Distance?.value ?? nextDist}") on Dual Cab ${flowIdx}:${blockKey} (${s1.model}) so both slots add tonal depth instead of duplicating identical mics.`
+          )
+        }
+      }
+    }
   }
 
   const setSyncedSlotParam = (
@@ -6323,16 +6380,17 @@ function applyModifyHelixTemplateCore(
       /\b(?:tremolo|trem\b|chop(?:py)?|stutter|puls(?:e|ing)|vibrato|surf|swamp|boulevard\s+of\s+broken|how\s+soon\s+is\s+now|bang\s+bang|born\s+on\s+the\s+bayou)\b/i.test(
         recentUserIntentText
       )
+    // [hx-lock-quality-polish-v5-8e]
     doc.preset.flow.forEach((flObj, fIdx) => {
       for (const [bKey, blk] of Object.entries(flObj ?? {})) {
         if (blk.type !== 'fx' || (blk['@enabled']?.value ?? false) !== true) continue
         const compKey = `${fIdx}:${bKey}`
-        if (explicitEnabledInBatch.has(compKey) || touchedFxBlockKeys.has(compKey)) continue
+        if (explicitEnabledInBatch.has(compKey)) continue
         const s0 = blk.slot?.[0]
         const m0 = s0 ? getModel(s0.model) : undefined
         if (!s0 || !m0) continue
 
-        if (m0.category === 'wah' && !wantsActiveWahAdaptation) {
+        if (m0.category === 'wah' && !wantsActiveWahAdaptation && !touchedFxBlockKeys.has(compKey)) {
           const prevEn = blk['@enabled'] ?? { value: false }
           const nextEn: HspBlock['@enabled'] = { ...prevEn, value: false }
           if (Array.isArray(prevEn.snapshots) && activeSnap >= 0 && activeSnap < prevEn.snapshots.length) {
@@ -13856,7 +13914,8 @@ export async function executeCloudChatWithFallback(
   runnerOverride?: (attemptOpts: RunChatOptions) => Promise<RunChatResult>
 ): Promise<RunChatResult> {
   const runner = runnerOverride ?? dispatchSingleProviderChat
-  const primaryModel = normalizeCloudModelForProvider(opts.provider, opts.model)
+  const primaryNormOpts = opts.allowExplicitCustomModel ? { allowExplicitCustom: true } : undefined
+  const primaryModel = normalizeCloudModelForProvider(opts.provider, opts.model, primaryNormOpts)
   const normalizedBaseOpts: RunChatOptions = { ...opts, model: primaryModel }
 
   if (opts.provider === 'local' || opts.enableCloudFallback === false) {
@@ -13871,12 +13930,16 @@ export async function executeCloudChatWithFallback(
 
   const candidates: CloudFallbackTarget[] = []
   const seenKey = new Set<string>()
-  const pushCandidate = (t: CloudFallbackTarget) => {
+  const pushCandidate = (t: CloudFallbackTarget, allowCustom = false) => {
     if (t.provider !== 'local' && !t.apiKey?.trim()) return
     const normM =
       t.provider === 'local'
         ? t.model.trim() || 'qwen3.5'
-        : normalizeCloudModelForProvider(t.provider, t.model)
+        : normalizeCloudModelForProvider(
+            t.provider,
+            t.model,
+            allowCustom ? { allowExplicitCustom: true } : undefined
+          )
     const key = `${t.provider}::${normM}`
     if (!seenKey.has(key)) {
       seenKey.add(key)
@@ -13884,8 +13947,11 @@ export async function executeCloudChatWithFallback(
     }
   }
 
-  for (const m of getCloudModelFallbackChain(opts.provider, primaryModel)) {
-    pushCandidate({ provider: opts.provider, model: m, apiKey: opts.apiKey })
+  for (const m of getCloudModelFallbackChain(opts.provider, primaryModel, primaryNormOpts)) {
+    pushCandidate(
+      { provider: opts.provider, model: m, apiKey: opts.apiKey },
+      Boolean(opts.allowExplicitCustomModel && m === primaryModel)
+    )
   }
   for (const sec of opts.secondaryTargets ?? []) {
     if (sec.provider === 'local') {

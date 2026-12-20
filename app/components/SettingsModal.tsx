@@ -1,13 +1,19 @@
+// [hx-custom-cloud-models-v5-9a]
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { AiProvider, AiSettings, WebSearchMode } from '@/lib/types'
-import { saveAiSettings } from '@/lib/storage'
+import { sanitizeCustomModelsByProvider, saveAiSettings } from '@/lib/storage'
 
 interface SettingsModalProps {
   initialSettings: AiSettings
   onClose: () => void
   onSaved: (settings: AiSettings) => void
+}
+
+interface LiveCloudModelOption {
+  id: string
+  label?: string
 }
 
 export const PROVIDER_MODELS: Record<AiProvider, { label: string; models: string[] }> = {
@@ -38,23 +44,46 @@ const WEB_SEARCH_MODES: { id: WebSearchMode; label: string }[] = [
   { id: 'off', label: 'Off' },
 ]
 
+function cleanModelSlug(raw: string): string {
+  return raw.trim().replace(/^models\//i, '')
+}
+
 export default function SettingsModal({
   initialSettings,
   onClose,
   onSaved,
 }: SettingsModalProps) {
   const [provider, setProvider] = useState<AiProvider>(initialSettings.provider)
-  const [model, setModel] = useState<string>(initialSettings.model)
-  const [customModel, setCustomModel] = useState<string>(() => {
+  const [customModelsByProvider, setCustomModelsByProvider] = useState<Partial<Record<AiProvider, string[]>>>(() => {
+    const base = sanitizeCustomModelsByProvider(initialSettings.customModelsByProvider)
+    const initSlug = cleanModelSlug(initialSettings.model || '')
     const presets = PROVIDER_MODELS[initialSettings.provider].models
-    return presets.includes(initialSettings.model) ? '' : initialSettings.model
+    if (initSlug && !presets.includes(initSlug)) {
+      const existing = base[initialSettings.provider] ?? []
+      if (!existing.some((m: string) => m.toLowerCase() === initSlug.toLowerCase())) {
+        return { ...base, [initialSettings.provider]: [initSlug, ...existing] }
+      }
+    }
+    return base
   })
+  const [model, setModel] = useState<string>(
+    cleanModelSlug(initialSettings.model) || PROVIDER_MODELS[initialSettings.provider].models[0]
+  )
+  const [customModelDraft, setCustomModelDraft] = useState<string>('')
   const [apiKey, setApiKey] = useState<string>(initialSettings.apiKey)
   const [localBaseUrl, setLocalBaseUrl] = useState<string>(
     initialSettings.localBaseUrl || 'http://127.0.0.1:1234/v1'
   )
   const [detectedModels, setDetectedModels] = useState<string[]>([])
   const [detectStatus, setDetectStatus] = useState<{
+    state: 'idle' | 'loading' | 'ok' | 'error'
+    message?: string
+  }>({ state: 'idle' })
+
+  const [cloudModelsByProvider, setCloudModelsByProvider] = useState<
+    Partial<Record<Exclude<AiProvider, 'local'>, LiveCloudModelOption[]>>
+  >({})
+  const [cloudFetchStatus, setCloudFetchStatus] = useState<{
     state: 'idle' | 'loading' | 'ok' | 'error'
     message?: string
   }>({ state: 'idle' })
@@ -105,11 +134,87 @@ export default function SettingsModal({
       .catch(() => {})
   }, [])
 
+  const savedCustomForProvider = useMemo(
+    () => customModelsByProvider[provider] ?? [],
+    [customModelsByProvider, provider]
+  )
+
+  const liveCloudForProvider = useMemo(
+    () => (provider === 'local' ? [] : cloudModelsByProvider[provider] ?? []),
+    [cloudModelsByProvider, provider]
+  )
+
+  const dropdownOptions = useMemo(() => {
+    const out: Array<{ id: string; text: string }> = []
+    const seen = new Set<string>()
+    const addOpt = (id: string, suffix?: string) => {
+      const slug = cleanModelSlug(id)
+      if (!slug) return
+      const low = slug.toLowerCase()
+      if (seen.has(low)) return
+      seen.add(low)
+      out.push({ id: slug, text: suffix ? `${slug} — ${suffix}` : slug })
+    }
+
+    for (const cm of savedCustomForProvider) {
+      const liveMeta = liveCloudForProvider.find((lm) => lm.id.toLowerCase() === cm.toLowerCase())
+      addOpt(cm, liveMeta?.label ? `${liveMeta.label} (saved)` : 'saved')
+    }
+
+    if (provider === 'local' && detectedModels.length > 0) {
+      for (const dm of detectedModels) addOpt(dm)
+    } else if (provider !== 'local' && liveCloudForProvider.length > 0) {
+      for (const lm of liveCloudForProvider) addOpt(lm.id, lm.label)
+    }
+
+    for (const pm of PROVIDER_MODELS[provider].models) {
+      addOpt(pm)
+    }
+
+    if (model && !seen.has(model.toLowerCase())) {
+      addOpt(model, 'active')
+    }
+    return out
+  }, [provider, savedCustomForProvider, liveCloudForProvider, detectedModels, model])
+
   const handleProviderChange = (next: AiProvider) => {
     setProvider(next)
-    setModel(PROVIDER_MODELS[next].models[0])
-    setCustomModel('')
+    const savedNext = customModelsByProvider[next] ?? []
+    const liveNext = next === 'local' ? detectedModels : (cloudModelsByProvider[next] ?? []).map((m) => m.id)
+    setModel(savedNext[0] || liveNext[0] || PROVIDER_MODELS[next].models[0])
+    setCustomModelDraft('')
     setDetectStatus({ state: 'idle' })
+    setCloudFetchStatus({ state: 'idle' })
+  }
+
+  const addCustomModelBookmark = (rawSlug: string, selectIt = true): Partial<Record<AiProvider, string[]>> => {
+    const slug = cleanModelSlug(rawSlug)
+    if (!slug) return customModelsByProvider
+    const cur = customModelsByProvider[provider] ?? []
+    const nextList = [slug, ...cur.filter((m: string) => m.toLowerCase() !== slug.toLowerCase())].slice(0, 25)
+    const nextMap: Partial<Record<AiProvider, string[]>> = {
+      ...customModelsByProvider,
+      [provider]: nextList,
+    }
+    setCustomModelsByProvider(nextMap)
+    if (selectIt) {
+      setModel(slug)
+      setCustomModelDraft('')
+    }
+    return nextMap
+  }
+
+  const removeCustomModelBookmark = (slugToRemove: string) => {
+    const cur = customModelsByProvider[provider] ?? []
+    const nextList = cur.filter((m: string) => m.toLowerCase() !== slugToRemove.toLowerCase())
+    const nextMap: Partial<Record<AiProvider, string[]>> = {
+      ...customModelsByProvider,
+      [provider]: nextList,
+    }
+    setCustomModelsByProvider(nextMap)
+    if (model.toLowerCase() === slugToRemove.toLowerCase()) {
+      setModel(nextList[0] || PROVIDER_MODELS[provider].models[0])
+    }
   }
 
   const handleDetectModels = async () => {
@@ -131,7 +236,7 @@ export default function SettingsModal({
       setDetectedModels(data.models)
       if (data.models.length > 0) {
         setModel(data.models[0])
-        setCustomModel('')
+        setCustomModelDraft('')
       }
       setDetectStatus({
         state: 'ok',
@@ -142,9 +247,51 @@ export default function SettingsModal({
     }
   }
 
+  const handleFetchCloudModels = async () => {
+    if (provider === 'local') return
+    setCloudFetchStatus({ state: 'loading', message: `Fetching ${PROVIDER_MODELS[provider].label} models…` })
+    try {
+      const res = await fetch('/api/cloud-models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider, apiKey: apiKey.trim() }),
+      })
+      const data = (await res.json()) as {
+        ok: boolean
+        models?: LiveCloudModelOption[]
+        error?: string
+      }
+      if (!data.ok || !Array.isArray(data.models)) {
+        setCloudFetchStatus({
+          state: 'error',
+          message: data.error ?? 'Could not fetch live models',
+        })
+        return
+      }
+      setCloudModelsByProvider((prev) => ({ ...prev, [provider]: data.models ?? [] }))
+      setCloudFetchStatus({
+        state: 'ok',
+        message:
+          data.models.length > 0
+            ? `Loaded ${data.models.length} live model${data.models.length === 1 ? '' : 's'} into dropdown`
+            : 'Connected, but no text/tool models were returned',
+      })
+    } catch {
+      setCloudFetchStatus({ state: 'error', message: 'Failed to fetch live models' })
+    }
+  }
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault()
-    const resolvedModel = customModel.trim() || model
+    const draftSlug = cleanModelSlug(customModelDraft)
+    const resolvedModel = draftSlug || cleanModelSlug(model) || PROVIDER_MODELS[provider].models[0]
+    let nextCustomMap = customModelsByProvider
+    const isBuiltIn = PROVIDER_MODELS[provider].models.some(
+      (m) => m.toLowerCase() === resolvedModel.toLowerCase()
+    )
+    if (draftSlug || !isBuiltIn) {
+      nextCustomMap = addCustomModelBookmark(resolvedModel, false)
+    }
     const next: AiSettings = {
       provider,
       model: resolvedModel,
@@ -154,16 +301,19 @@ export default function SettingsModal({
       webSearchMode,
       searxngUrl: searxngUrl.trim() || 'http://127.0.0.1:8080',
       targetVersion,
+      customModelsByProvider: sanitizeCustomModelsByProvider(nextCustomMap),
     }
     saveAiSettings(next)
     onSaved(next)
     onClose()
   }
 
-  const presetModels =
-    provider === 'local' && detectedModels.length > 0
-      ? detectedModels
-      : PROVIDER_MODELS[provider].models
+  const draftTrimmed = cleanModelSlug(customModelDraft)
+  const selectValue = draftTrimmed
+    ? '__custom_draft__'
+    : dropdownOptions.some((o) => o.id === model)
+      ? model
+      : dropdownOptions[0]?.id ?? ''
 
   return (
     <div
@@ -267,41 +417,133 @@ export default function SettingsModal({
           </div>
         )}
 
-        {/* Preset Model */}
+        {/* Model Dropdown + Live Fetch for Cloud */}
         <div className="space-y-1.5">
-          <label className="block text-xs font-medium text-fg-2">Model</label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-fg-2">Model</label>
+            {provider !== 'local' && (
+              <button
+                type="button"
+                onClick={() => void handleFetchCloudModels()}
+                disabled={cloudFetchStatus.state === 'loading'}
+                title="Query the provider's API using your key (or .env.local fallback) to load exact available model IDs"
+                className="rounded-lg border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                {cloudFetchStatus.state === 'loading' ? 'Fetching…' : 'Fetch Live Models'}
+              </button>
+            )}
+          </div>
           <select
-            value={presetModels.includes(model) ? model : presetModels[0]}
+            value={selectValue}
             onChange={(e) => {
+              if (e.target.value === '__custom_draft__') return
               setModel(e.target.value)
-              setCustomModel('')
+              setCustomModelDraft('')
             }}
             className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none"
           >
-            {presetModels.map((m) => (
-              <option key={m} value={m}>
-                {m}
+            {draftTrimmed && (
+              <option value="__custom_draft__">Custom: {draftTrimmed}</option>
+            )}
+            {dropdownOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.text}
               </option>
             ))}
           </select>
+          {provider !== 'local' && cloudFetchStatus.state !== 'idle' && (
+            <div
+              className={`text-[11px] ${
+                cloudFetchStatus.state === 'ok'
+                  ? 'text-emerald-400'
+                  : cloudFetchStatus.state === 'error'
+                    ? 'text-red-400'
+                    : 'text-fg-3'
+              }`}
+            >
+              {cloudFetchStatus.message}
+            </div>
+          )}
         </div>
 
-        {/* Custom Model ID */}
+        {/* Manual Custom Model Entry + Saved Bookmarks */}
         <div className="space-y-1.5">
           <label className="block text-xs font-medium text-fg-2">
-            Custom Model ID <span className="text-fg-4">(optional override)</span>
+            Add / Enter Custom Model ID <span className="text-fg-4">(no code update needed)</span>
           </label>
-          <input
-            type="text"
-            value={customModel}
-            onChange={(e) => setCustomModel(e.target.value)}
-            placeholder={
-              provider === 'local'
-                ? 'e.g. qwen3.5, qwen2.5-coder-14b-instruct-mlx, or llama3.1:8b'
-                : 'e.g. gemini-4-hydrogen or claude-opus-4-6'
-            }
-            className="w-full rounded-xl border border-white/10 bg-surface-2 px-3 py-2 text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={customModelDraft}
+              onChange={(e) => setCustomModelDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && draftTrimmed) {
+                  e.preventDefault()
+                  addCustomModelBookmark(draftTrimmed, true)
+                }
+              }}
+              placeholder={
+                provider === 'local'
+                  ? 'e.g. qwen3.5, qwen2.5-coder-14b-instruct-mlx'
+                  : provider === 'gemini'
+                    ? 'e.g. gemini-helium or gemini-3.6-flash'
+                    : provider === 'anthropic'
+                      ? 'e.g. claude-opus-4-6'
+                      : 'e.g. gpt-5.2 or o4-mini'
+              }
+              className="flex-1 rounded-xl border border-white/10 bg-surface-2 px-3 py-2 font-mono text-xs text-fg placeholder:text-fg-4 focus:border-accent focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => addCustomModelBookmark(customModelDraft, true)}
+              disabled={!draftTrimmed}
+              title="Add this model ID to your saved dropdown list for this provider"
+              className="rounded-xl border border-white/15 bg-surface-2 px-3 py-2 text-[11px] font-semibold text-fg hover:border-accent disabled:opacity-40"
+            >
+              + Add
+            </button>
+          </div>
+          {savedCustomForProvider.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              {savedCustomForProvider.map((cm: string) => {
+                const isActive = !draftTrimmed && model.toLowerCase() === cm.toLowerCase()
+                return (
+                  <span
+                    key={cm}
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono text-[10px] ${
+                      isActive
+                        ? 'border-accent bg-accent/15 text-fg'
+                        : 'border-white/15 bg-surface-2 text-fg-3'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModel(cm)
+                        setCustomModelDraft('')
+                      }}
+                      className="hover:text-fg"
+                    >
+                      {cm}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeCustomModelBookmark(cm)}
+                      title={`Remove ${cm}`}
+                      className="text-fg-4 hover:text-red-400"
+                    >
+                      ✕
+                    </button>
+                  </span>
+                )
+              })}
+            </div>
+          )}
+          <p className="text-[10px] text-fg-4">
+            {provider === 'local'
+              ? 'Type any local Ollama / LM Studio model name or click Detect.'
+              : 'Paste any exact API slug (optional "models/" prefix stripped) and click + Add or Save, or click Fetch Live Models to discover exact slugs from your API key.'}
+          </p>
         </div>
 
         {/* Personal API Key */}

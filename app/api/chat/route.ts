@@ -83,7 +83,12 @@ function resolveApiKey(provider: AiProvider, clientKey?: string): string {
   return (process.env.OPENAI_API_KEY || '').trim()
 }
 
-function resolveModel(provider: AiProvider, clientModel?: string): string {
+// [hx-custom-cloud-models-v5-9a]
+function resolveModel(
+  provider: AiProvider,
+  clientModel?: string,
+  allowExplicitCustom = false
+): string {
   const trimmed = (clientModel ?? '').trim()
   if (provider === 'local') return trimmed || 'qwen3.5'
   const candidate =
@@ -93,7 +98,11 @@ function resolveModel(provider: AiProvider, clientModel?: string): string {
       : provider === 'anthropic'
         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
         : process.env.OPENAI_MODEL || 'gpt-5-mini')
-  const normalized = normalizeCloudModelForProvider(provider, candidate)
+  const normalized = normalizeCloudModelForProvider(
+    provider,
+    candidate,
+    allowExplicitCustom ? { allowExplicitCustom: true } : undefined
+  )
   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
   }
@@ -206,6 +215,7 @@ export async function POST(request: NextRequest) {
     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
+    customModelsByProvider: rawAiConfig?.customModelsByProvider ?? body.customModelsByProvider,
   }
   // [hx-bugfix-audit-v5-7s]
   // [hx-bugfix-audit-v5-7w]
@@ -468,7 +478,23 @@ export async function POST(request: NextRequest) {
     }
   }
   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
-  let model = resolveModel(provider, aiConfig?.model)
+  const rawCustomMap =
+    aiConfig?.customModelsByProvider && typeof aiConfig.customModelsByProvider === 'object'
+      ? (aiConfig.customModelsByProvider as Record<string, unknown>)
+      : undefined
+  const rawCustomForProv = rawCustomMap ? rawCustomMap[provider] : undefined
+  const isExplicitCustomModel = Boolean(
+    typeof aiConfig?.model === 'string' &&
+      aiConfig.model.trim() &&
+      Array.isArray(rawCustomForProv) &&
+      (rawCustomForProv as unknown[]).some(
+        (m: unknown) =>
+          typeof m === 'string' &&
+          m.trim().replace(/^models\//i, '').toLowerCase() ===
+            String(aiConfig.model).trim().replace(/^models\//i, '').toLowerCase()
+      )
+  )
+  let model = resolveModel(provider, aiConfig?.model, isExplicitCustomModel)
   const tavilyApiKey = (
     (aiConfig?.tavilyApiKey ?? '').trim() ||
     (process.env.TAVILY_API_KEY ?? '').trim()
@@ -580,6 +606,7 @@ export async function POST(request: NextRequest) {
       messages: cleanMessages,
       provider,
       model,
+      allowExplicitCustomModel: isExplicitCustomModel,
       apiKey,
       tavilyApiKey,
       localBaseUrl,

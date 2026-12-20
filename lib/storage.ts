@@ -36,14 +36,46 @@ export function getDefaultModelForProvider(provider: string): string {
   return DEFAULT_MODEL_BY_PROVIDER.gemini
 }
 
-export function migrateDeprecatedModelId(provider: string, model?: string): string {
+// [hx-custom-cloud-models-v5-9a]
+export function migrateDeprecatedModelId(
+  provider: string,
+  model?: string,
+  options?: { allowExplicitCustom?: boolean }
+): string {
   const cleaned = (model ?? '').trim().replace(/^models\//i, '')
+  if (options?.allowExplicitCustom && cleaned) {
+    return cleaned
+  }
   if (provider === 'gemini') {
     if (!cleaned || /^gemini-(?:1\.|2\.[05]|3\.5)/i.test(cleaned)) {
       return DEFAULT_MODEL_BY_PROVIDER.gemini
     }
   }
   return cleaned || getDefaultModelForProvider(provider)
+}
+
+export function sanitizeCustomModelsByProvider(raw: unknown): Partial<Record<AiProvider, string[]>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const out: Partial<Record<AiProvider, string[]>> = {}
+  const allowed: AiProvider[] = ['gemini', 'anthropic', 'openai', 'local']
+  for (const prov of allowed) {
+    const arr = (raw as Record<string, unknown>)[prov]
+    if (!Array.isArray(arr)) continue
+    const seen = new Set<string>()
+    const cleanList: string[] = []
+    for (const item of arr) {
+      if (typeof item !== 'string') continue
+      const slug = item.trim().replace(/^models\//i, '')
+      if (!slug) continue
+      const low = slug.toLowerCase()
+      if (seen.has(low)) continue
+      seen.add(low)
+      cleanList.push(slug)
+      if (cleanList.length >= 25) break
+    }
+    if (cleanList.length > 0) out[prov] = cleanList
+  }
+  return out
 }
 
 function safeLocalStorageSet(key: string, value: string): boolean {
@@ -105,7 +137,7 @@ export function getAiSettings(): AiSettings {
     const raw = localStorage.getItem(AI_SETTINGS_KEY)
     if (!raw) return DEFAULT_AI_SETTINGS
     const parsed = JSON.parse(raw)
-    const provider =
+    const provider: AiProvider =
       parsed?.provider === 'gemini' ||
       parsed?.provider === 'anthropic' ||
       parsed?.provider === 'openai' ||
@@ -120,12 +152,21 @@ export function getAiSettings(): AiSettings {
       parsed?.webSearchMode === 'off'
         ? parsed.webSearchMode
         : 'auto'
+    const customModelsByProvider = sanitizeCustomModelsByProvider(parsed?.customModelsByProvider)
+    const savedProvModels: string[] = customModelsByProvider[provider] ?? []
+    const rawSavedSlug =
+      typeof parsed?.model === 'string' ? parsed.model.trim().replace(/^models\//i, '') : ''
+    const isExplicitSavedCustom = Boolean(
+      rawSavedSlug &&
+        savedProvModels.some((m: string) => m.toLowerCase() === rawSavedSlug.toLowerCase())
+    )
     return {
       provider,
-      model:
-        typeof parsed?.model === 'string' && parsed.model.trim()
-          ? migrateDeprecatedModelId(provider, parsed.model)
-          : getDefaultModelForProvider(provider),
+      model: rawSavedSlug
+        ? migrateDeprecatedModelId(provider, rawSavedSlug, {
+            allowExplicitCustom: isExplicitSavedCustom,
+          })
+        : getDefaultModelForProvider(provider),
       apiKey: typeof parsed?.apiKey === 'string' ? parsed.apiKey : '',
       tavilyApiKey: typeof parsed?.tavilyApiKey === 'string' ? parsed.tavilyApiKey : '',
       localBaseUrl:
@@ -141,6 +182,7 @@ export function getAiSettings(): AiSettings {
         typeof parsed?.targetVersion === 'string' && parsed.targetVersion.trim()
           ? parsed.targetVersion.trim()
           : DEFAULT_AI_SETTINGS.targetVersion,
+      customModelsByProvider,
     }
   } catch {
     return DEFAULT_AI_SETTINGS

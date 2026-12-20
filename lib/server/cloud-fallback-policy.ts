@@ -3,8 +3,16 @@ import type { AiProvider } from '../types'
 
 const RETIRED_GEMINI_MODEL_RE = /^(?:models\/)?gemini-(?:1\.|2\.[05]|3\.5)/i
 
-export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: string): string {
+// [hx-custom-cloud-models-v5-9a]
+export function normalizeCloudModelForProvider(
+  provider: AiProvider,
+  rawModel?: string,
+  options?: { allowExplicitCustom?: boolean }
+): string {
   const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '')
+  if (options?.allowExplicitCustom && cleaned) {
+    return cleaned
+  }
   if (provider === 'gemini') {
     if (!cleaned || RETIRED_GEMINI_MODEL_RE.test(cleaned)) {
       return 'gemini-4-hydrogen'
@@ -20,8 +28,12 @@ export function normalizeCloudModelForProvider(provider: AiProvider, rawModel?: 
   return cleaned || 'qwen3.5'
 }
 
-export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: string): string[] {
-  const normPrimary = normalizeCloudModelForProvider(provider, primaryModel)
+export function getCloudModelFallbackChain(
+  provider: AiProvider,
+  primaryModel: string,
+  options?: { allowExplicitCustom?: boolean }
+): string[] {
+  const normPrimary = normalizeCloudModelForProvider(provider, primaryModel, options)
   const defaults: Record<AiProvider, string[]> = {
     gemini: ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'],
     openai: ['gpt-5-mini', 'gpt-4.1-mini', 'gpt-4.1'],
@@ -30,6 +42,10 @@ export function getCloudModelFallbackChain(provider: AiProvider, primaryModel: s
   }
   const seen = new Set<string>()
   const out: string[] = []
+  if (options?.allowExplicitCustom && normPrimary) {
+    seen.add(normPrimary)
+    out.push(normPrimary)
+  }
   for (const cand of [normPrimary, ...defaults[provider]]) {
     const m = normalizeCloudModelForProvider(provider, cand)
     if (m && !seen.has(m)) {
