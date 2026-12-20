@@ -24,10 +24,13 @@ import { compileGpOscPackets, encodeOscMessage, isAllowedGpOscHost, sendOscBuffe
   decodeOscPacketMessages,
   encodeOscStringMessage,
   verifyGpOscTargetsTwoWay,
+  computeGpTopologyFingerprintFromDocument,
 } from '../lib/server/gp-osc'
 // [hx-gp-osc-e2e-v5-2]
 import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson,
   auditGpBindingsAgainstPresetSummary,
+  compareGpTopologyFingerprints,
+  computeGpTopologyFingerprintFromHspString,
 } from '../lib/gp-osc-types'
 import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
 // [hx-gp-osc-e2e-v5-1]
@@ -12511,6 +12514,188 @@ async function main() {
       '[PASS] Gig Performer OSC Verifier V5.8b: FX-first parity (BPM informational unless /SetBPM enabled, always logged in gp-sync) & clean UI verified'
     )
   }
+
+  // [hx-gp-osc-lock-parity-v5-8c-s1]
+  // Verify V5.8c Stage 1: Coordinate-stamped Rackspace captions, /GetCaption position parity verification, & locked topology fingerprinting
+  {
+    const baseEnc = encodeHspPreset({
+      name: 'V58c Lock Parity Rig',
+      tempo: 120,
+      flows: [
+        {
+          blocks: [
+            {
+              modelId: 'HD2_DistMinotaurMono',
+              type: 'fx',
+              path: 0,
+              position: 1,
+              enabled: true,
+              params: { Gain: 0.4, Tone: 0.55, Level: 0.7 },
+            },
+            {
+              modelId: 'Agoura_AmpBritPlexi',
+              type: 'amp',
+              path: 0,
+              position: 2,
+              enabled: true,
+              params: { Bass: 0.6, Mid: 0.7 },
+            },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 3 },
+          ],
+        },
+      ],
+    })
+    assert(baseEnc.ok && !!baseEnc.document && !!baseEnc.hspString, 'V58c base preset encode failed')
+    const baseDoc = baseEnc.document!
+    const distKey = Object.entries(baseDoc.preset.flow[0]).find(([, b]) => b.type === 'fx')![0]
+    const ampKey = Object.entries(baseDoc.preset.flow[0]).find(([, b]) => b.type === 'amp')![0]
+
+    const v58cBindings = [
+      { id: 'c1', oscHandle: 'HX_K01', flowIndex: 0, blockKey: distKey, kind: 'param' as const, paramName: 'Gain', min: 0, max: 1 },
+      { id: 'c2', oscHandle: 'HX_K02', flowIndex: 0, blockKey: ampKey, kind: 'param' as const, paramName: 'Bass', min: 0, max: 1 },
+      { id: 'c3', oscHandle: 'HX_S01', flowIndex: 0, blockKey: distKey, kind: 'bypass' as const },
+    ]
+
+    const rackBuilt = buildGigPerformerRackspaceXml(baseDoc, v58cBindings, 'V58c Lock Parity Rig')
+    assert(
+      rackBuilt.rackspaceXml.includes('caption="1A@1 Minotaur Gain"') &&
+        rackBuilt.rackspaceXml.includes('caption="1A@2 BritPlexi Bass"') &&
+        rackBuilt.rackspaceXml.includes('caption="1A@1 Minotaur ON"'),
+      'Expected V5.8c Rackspace XML captions to include exact 1A@pos block coordinates'
+    )
+
+    const fpBase = computeGpTopologyFingerprintFromDocument(baseDoc)
+    const fpFromStr = computeGpTopologyFingerprintFromHspString(baseEnc.hspString!)
+    assert(fpFromStr !== null && fpFromStr.hash === fpBase.hash, 'Expected document & hspString topology hashes to match')
+
+    const tweakedDoc = structuredClone(baseDoc)
+    tweakedDoc.preset.flow[0][distKey]['@enabled'] = { value: false }
+    if (tweakedDoc.preset.flow[0][distKey].slot?.[0]?.params?.Gain) {
+      tweakedDoc.preset.flow[0][distKey].slot![0].params!.Gain = { value: 0.85 }
+    }
+    const fpTweaked = computeGpTopologyFingerprintFromDocument(tweakedDoc)
+    const cmpTweaked = compareGpTopologyFingerprints(fpBase, fpTweaked)
+    assert(cmpTweaked.matches === true && cmpTweaked.drifts.length === 0, 'Expected locked param/bypass edits to keep identical topology fingerprint')
+
+    const movedDoc = structuredClone(baseDoc)
+    movedDoc.preset.flow[0][distKey].position = 5
+    movedDoc.preset.flow[0][ampKey].slot![0].model = 'HD2_AmpBrit2203'
+    const fpMoved = computeGpTopologyFingerprintFromDocument(movedDoc)
+    const cmpMoved = compareGpTopologyFingerprints(fpBase, fpMoved)
+    assert(
+      cmpMoved.matches === false &&
+        cmpMoved.drifts.some((d) => d.kind === 'position_changed') &&
+        cmpMoved.drifts.some((d) => d.kind === 'model_changed'),
+      `Expected position_changed & model_changed drifts; got ${JSON.stringify(cmpMoved)}`
+    )
+
+    const capMockPort = 56164
+    const capMockReplyPort = 56161
+    const compiledV58c = compileGpOscPackets(baseDoc, { bindings: v58cBindings, mode: 'full' })
+    const mockCaptions = new Map<string, string>([
+      ['HX_K01', '1A@1 Minotaur Gain'],
+      ['HX_K02', '1A@5 BritPlexi Bass'],
+      ['HX_S01', 'Minotaur ON'],
+    ])
+    const mockCapSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    await new Promise<void>((resolve, reject) => {
+      mockCapSock.once('error', reject)
+      mockCapSock.bind(capMockPort, '127.0.0.1', () => resolve())
+    })
+    mockCapSock.on('message', (msg) => {
+      for (const m of decodeOscPacketMessages(msg)) {
+        if (m.address === '/GetCurrentBPM') {
+          mockCapSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), capMockReplyPort, '127.0.0.1')
+        } else if (m.address === '/RackSpace/ListOSCWidgets') {
+          mockCapSock.send(encodeOscMessage('/WidgetListStart', []), capMockReplyPort, '127.0.0.1')
+          for (const h of mockCaptions.keys()) {
+            mockCapSock.send(encodeOscStringMessage('/Widget', [h, 'Knob']), capMockReplyPort, '127.0.0.1')
+          }
+          mockCapSock.send(encodeOscMessage('/WidgetListEnd', []), capMockReplyPort, '127.0.0.1')
+        } else {
+          const getV = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+          if (getV) {
+            const target = compiledV58c.resolvedTargets.find((t) => t.oscHandle === getV[1])
+            if (target) {
+              mockCapSock.send(
+                encodeOscMessage(`/${target.oscHandle}/SetValue`, [{ type: 'f', value: target.unitValue }]),
+                capMockReplyPort,
+                '127.0.0.1'
+              )
+            }
+          }
+          const getC = /^\/([^/]+)\/GetCaption$/i.exec(m.address)
+          if (getC && mockCaptions.has(getC[1])) {
+            mockCapSock.send(
+              encodeOscStringMessage(`/${getC[1]}/Caption`, [mockCaptions.get(getC[1])!]),
+              capMockReplyPort,
+              '127.0.0.1'
+            )
+          }
+        }
+      }
+    })
+
+    try {
+      const driftCapReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: capMockPort,
+        replyPort: capMockReplyPort,
+        compareOnly: true,
+        presetBpm: 120,
+        currentTopology: fpBase,
+        lockedTopologyBaseline: fpBase,
+        targets: compiledV58c.resolvedTargets,
+        skippedBindings: [],
+      })
+      const k01Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_K01')
+      const k02Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_K02')
+      const s01Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_S01')
+      assert(
+        driftCapReport.captionMismatchCount === 1 &&
+          driftCapReport.parityExactMatch === false &&
+          k01Item?.captionStatus === 'matched' &&
+          k01Item?.status === 'verified' &&
+          k02Item?.captionStatus === 'coord_mismatch' &&
+          k02Item?.status === 'caption_mismatch' &&
+          s01Item?.captionStatus === 'matched' &&
+          s01Item?.status === 'verified',
+        `Expected HX_K02 coord_mismatch & HX_S01 legacy compat match; got ${JSON.stringify(driftCapReport)}`
+      )
+
+      mockCaptions.set('HX_K02', '1A@2 BritPlexi Bass')
+      const okCapReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: capMockPort,
+        replyPort: capMockReplyPort,
+        compareOnly: true,
+        presetBpm: 120,
+        currentTopology: fpBase,
+        lockedTopologyBaseline: fpBase,
+        targets: compiledV58c.resolvedTargets,
+        skippedBindings: [],
+      })
+      assert(
+        okCapReport.captionMismatchCount === 0 &&
+          okCapReport.captionMatchedCount === 3 &&
+          okCapReport.verifiedCount === 3 &&
+          okCapReport.parityExactMatch === true &&
+          okCapReport.topologyComparison?.matches === true,
+        `Expected 3/3 caption + value + topology parity match; got ${JSON.stringify(okCapReport)}`
+      )
+    } finally {
+      try {
+        mockCapSock.close()
+      } catch {
+        /* ignore */
+      }
+    }
+
+    console.log(
+      '[PASS] Gig Performer Lock Parity V5.8c Stage 1: coordinate-stamped Rackspace captions, /GetCaption block-position verification, & locked topology fingerprinting verified'
+    )
+  }
+
 
 
 

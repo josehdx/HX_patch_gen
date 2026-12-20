@@ -60,9 +60,11 @@ export interface GpOscSkippedBindingDetail {
   detail: string
 }
 
+// [hx-gp-osc-lock-parity-v5-8c-s1]
 export type GpOscVerifyItemStatus =
   | 'verified'
   | 'value_mismatch'
+  | 'caption_mismatch'
   | 'rejected_missing_widget'
   | 'unacknowledged'
 
@@ -74,6 +76,10 @@ export interface GpOscVerifyItem {
   actualGpValue: number | null
   delta: number | null
   inActiveRackspace: boolean | null
+  expectedCoord?: string
+  expectedCaption?: string
+  actualGpCaption?: string | null
+  captionStatus?: GpOscCaptionStatus
   status: GpOscVerifyItemStatus
   detail: string
 }
@@ -109,6 +115,11 @@ export interface GpOscVerificationReport {
   presetSkippedCount: number
   parityExactMatch: boolean
   summaryMessage: string
+  captionCheckedCount?: number
+  captionMatchedCount?: number
+  captionMismatchCount?: number
+  topologyFingerprint?: GpPresetTopologyFingerprint | null
+  topologyComparison?: GpTopologyComparisonResult | null
   items: GpOscVerifyItem[]
   skippedBindings: GpOscSkippedBindingDetail[]
 }
@@ -122,6 +133,8 @@ export interface GpOscSyncRequest {
   replyPort?: number
   verifyDelivery?: boolean
   compareOnly?: boolean
+  lockStructure?: boolean
+  lockedTopologyBaseline?: GpPresetTopologyFingerprint | null
   bindings: GpOscBinding[]
   mode?: GpOscPushMode
   batchSize?: number
@@ -145,6 +158,8 @@ export interface GpOscSyncResponse {
   skippedCount: number
   skippedBindings?: GpOscSkippedBindingDetail[]
   verification?: GpOscVerificationReport
+  topologyFingerprint?: GpPresetTopologyFingerprint | null
+  topologyComparison?: GpTopologyComparisonResult | null
   durationMs?: number
   logFile?: string | null
   packets: GpOscPacketPreview[]
@@ -678,4 +693,267 @@ export function auditGpBindingsAgainstPresetSummary(
     mismatchedCount,
     mismatchedHandles,
   }
+}
+
+// [hx-gp-osc-lock-parity-v5-8c-s1]
+export type GpOscCaptionStatus =
+  | 'matched'
+  | 'coord_mismatch'
+  | 'label_mismatch'
+  | 'unavailable'
+
+export interface GpTopologyBlockSlot {
+  flowIndex: number
+  path: 0 | 1
+  position: number
+  blockKey: string
+  type: string
+  models: string[]
+}
+
+export interface GpPresetTopologyFingerprint {
+  hash: string
+  presetName: string
+  blockCount: number
+  slots: GpTopologyBlockSlot[]
+}
+
+export interface GpTopologyDriftItem {
+  kind: 'missing_in_current' | 'added_in_current' | 'position_changed' | 'model_changed'
+  coord: string
+  detail: string
+}
+
+export interface GpTopologyComparisonResult {
+  matches: boolean
+  baselineHash: string
+  currentHash: string
+  drifts: GpTopologyDriftItem[]
+}
+
+export function formatGpBlockCoord(flowIndex: number, path: number, position: number): string {
+  const fNum = Math.max(1, (Number.isFinite(flowIndex) ? Math.trunc(flowIndex) : 0) + 1)
+  const lane = Number(path) === 1 ? 'B' : 'A'
+  const pos = Number.isFinite(position) ? Math.trunc(position) : 0
+  return `${fNum}${lane}@${pos}`
+}
+
+export function formatShortGpModelLabel(modelId: string, fallback = 'Blk'): string {
+  const cleaned = String(modelId ?? '')
+    .trim()
+    .replace(/^(?:Agoura|HD2|HX2|VIC|L6SPB|P35|C63)_/, '')
+    .replace(/^(?:Amp|CabMicIr|Dist|Delay|Reverb|Mod|Tremolo|Rotary|Pitch|Wah|EQ|Dyn)_?/, '')
+    .replace(/(?:Mono|Stereo|WithPan)$/, '')
+    .slice(0, 12)
+  return cleaned || String(fallback ?? 'Blk').slice(0, 12)
+}
+
+export function buildGpWidgetCaptionForBlock(opts: {
+  flowIndex: number
+  path: number
+  position: number
+  blockKey: string
+  modelId: string
+  slotIndex?: number
+  slotCount?: number
+  kind: 'param' | 'bypass'
+  paramName?: string
+  includeCoord?: boolean
+}): string {
+  const shortModel = formatShortGpModelLabel(opts.modelId, opts.blockKey)
+  const slotIdx = typeof opts.slotIndex === 'number' && opts.slotIndex >= 0 ? opts.slotIndex : 0
+  const slotTag = (opts.slotCount ?? 1) > 1 ? ` S${slotIdx + 1}` : ''
+  const label =
+    opts.kind === 'bypass'
+      ? `${shortModel} ON`
+      : `${shortModel}${slotTag} ${String(opts.paramName ?? 'Prm').trim() || 'Prm'}`
+  if (opts.includeCoord === false) return label.trim()
+  const coord = formatGpBlockCoord(opts.flowIndex, opts.path, opts.position)
+  return `${coord} ${label}`.trim()
+}
+
+export function parseGpWidgetCaptionCoord(caption: string): {
+  coord: string
+  flowIndex: number
+  path: 0 | 1
+  position: number
+  rest: string
+} | null {
+  const trimmed = String(caption ?? '').trim()
+  const m = /^(?:P)?([12])([AB])@(\d{1,2})\b\s*(.*)$/i.exec(trimmed)
+  if (!m) return null
+  const flowIndex = Number(m[1]) - 1
+  const path: 0 | 1 = m[2].toUpperCase() === 'B' ? 1 : 0
+  const position = Number(m[3])
+  return {
+    coord: formatGpBlockCoord(flowIndex, path, position),
+    flowIndex,
+    path,
+    position,
+    rest: (m[4] ?? '').trim(),
+  }
+}
+
+function fnv1aHex32(input: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i)
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return h.toString(16).padStart(8, '0')
+}
+
+export function buildGpTopologyFingerprintFromSlots(
+  presetName: string,
+  rawSlots: GpTopologyBlockSlot[]
+): GpPresetTopologyFingerprint {
+  const slots = [...rawSlots].sort((a, b) => {
+    if (a.flowIndex !== b.flowIndex) return a.flowIndex - b.flowIndex
+    if (a.path !== b.path) return a.path - b.path
+    if (a.position !== b.position) return a.position - b.position
+    return a.blockKey.localeCompare(b.blockKey)
+  })
+  const canonical = slots
+    .map((s) => `${formatGpBlockCoord(s.flowIndex, s.path, s.position)}:${s.blockKey}:${s.type}:${s.models.join('+')}`)
+    .join('|')
+  return {
+    hash: fnv1aHex32(canonical),
+    presetName: String(presetName || 'Preset'),
+    blockCount: slots.length,
+    slots,
+  }
+}
+
+export function computeGpTopologyFingerprintFromSummary(
+  summary: DecodedPresetSummary
+): GpPresetTopologyFingerprint {
+  const slots: GpTopologyBlockSlot[] = []
+  for (const flow of summary.flows ?? []) {
+    for (const blk of flow.blocks ?? []) {
+      if (blk.type === 'input' || blk.type === 'output') continue
+      slots.push({
+        flowIndex: flow.flowIndex,
+        path: blk.path === 1 ? 1 : 0,
+        position: Number(blk.position ?? 0),
+        blockKey: String(blk.blockKey ?? ''),
+        type: String(blk.type ?? 'fx'),
+        models: (blk.slots ?? []).map((s) => String(s?.modelId ?? '')).filter(Boolean),
+      })
+    }
+  }
+  return buildGpTopologyFingerprintFromSlots(summary.name || 'Preset', slots)
+}
+
+export function computeGpTopologyFingerprintFromHspString(
+  hspString: string
+): GpPresetTopologyFingerprint | null {
+  const raw = String(hspString ?? '').replace(/^\uFEFF/, '').trim()
+  const braceIdx = raw.indexOf('{')
+  if (braceIdx < 0) return null
+  try {
+    const doc = JSON.parse(raw.slice(braceIdx)) as Record<string, any>
+    const flows = doc?.preset?.flow
+    if (!Array.isArray(flows)) return null
+    const slots: GpTopologyBlockSlot[] = []
+    flows.forEach((flowObj: Record<string, any>, flowIndex: number) => {
+      if (!flowObj || typeof flowObj !== 'object') return
+      for (const [blockKey, blk] of Object.entries(flowObj)) {
+        if (!blk || typeof blk !== 'object') continue
+        const bType = String(blk.type ?? 'fx')
+        if (bType === 'input' || bType === 'output') continue
+        const rawSlotArr = Array.isArray(blk.slot) ? (blk.slot as Array<Record<string, unknown>>) : []
+        slots.push({
+          flowIndex,
+          path: Number(blk.path ?? 0) === 1 ? 1 : 0,
+          position: Number(blk.position ?? 0),
+          blockKey,
+          type: bType,
+          models: rawSlotArr.map((s) => String(s?.model ?? '')).filter(Boolean),
+        })
+      }
+    })
+    return buildGpTopologyFingerprintFromSlots(String(doc?.meta?.name ?? 'Preset'), slots)
+  } catch {
+    return null
+  }
+}
+
+export function compareGpTopologyFingerprints(
+  baseline: GpPresetTopologyFingerprint,
+  current: GpPresetTopologyFingerprint
+): GpTopologyComparisonResult {
+  const drifts: GpTopologyDriftItem[] = []
+  const baseByKey = new Map<string, GpTopologyBlockSlot>()
+  const curByKey = new Map<string, GpTopologyBlockSlot>()
+  for (const s of baseline.slots ?? []) baseByKey.set(`${s.flowIndex}:${s.blockKey}`, s)
+  for (const s of current.slots ?? []) curByKey.set(`${s.flowIndex}:${s.blockKey}`, s)
+
+  for (const [k, bs] of baseByKey.entries()) {
+    const bCoord = formatGpBlockCoord(bs.flowIndex, bs.path, bs.position)
+    const cs = curByKey.get(k)
+    if (!cs) {
+      drifts.push({
+        kind: 'missing_in_current',
+        coord: bCoord,
+        detail: `Locked block ${k} (${bs.models.join(' + ') || bs.type}) at ${bCoord} is missing in the current preset.`,
+      })
+      continue
+    }
+    const cCoord = formatGpBlockCoord(cs.flowIndex, cs.path, cs.position)
+    if (bs.path !== cs.path || bs.position !== cs.position) {
+      drifts.push({
+        kind: 'position_changed',
+        coord: cCoord,
+        detail: `Block ${k} (${cs.models.join(' + ') || cs.type}) moved from ${bCoord} to ${cCoord}.`,
+      })
+    }
+    const bModels = bs.models.join(' + ')
+    const cModels = cs.models.join(' + ')
+    if (bModels !== cModels) {
+      drifts.push({
+        kind: 'model_changed',
+        coord: cCoord,
+        detail: `Block ${k} at ${cCoord} changed model from "${bModels}" to "${cModels}".`,
+      })
+    }
+  }
+
+  for (const [k, cs] of curByKey.entries()) {
+    if (!baseByKey.has(k)) {
+      const cCoord = formatGpBlockCoord(cs.flowIndex, cs.path, cs.position)
+      drifts.push({
+        kind: 'added_in_current',
+        coord: cCoord,
+        detail: `Unmatched extra block ${k} (${cs.models.join(' + ') || cs.type}) added at ${cCoord}.`,
+      })
+    }
+  }
+
+  return {
+    matches: drifts.length === 0 && baseline.hash === current.hash,
+    baselineHash: baseline.hash,
+    currentHash: current.hash,
+    drifts,
+  }
+}
+
+export function sanitizeGpTopologyFingerprint(raw: unknown): GpPresetTopologyFingerprint | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (typeof r.hash !== 'string' || !r.hash.trim() || !Array.isArray(r.slots)) return null
+  const slots: GpTopologyBlockSlot[] = []
+  for (const item of r.slots) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+    const s = item as Record<string, unknown>
+    if (typeof s.blockKey !== 'string' || !s.blockKey.trim()) continue
+    slots.push({
+      flowIndex: Number.isInteger(Number(s.flowIndex)) ? Number(s.flowIndex) : 0,
+      path: Number(s.path) === 1 ? 1 : 0,
+      position: Number.isFinite(Number(s.position)) ? Math.trunc(Number(s.position)) : 0,
+      blockKey: s.blockKey.trim(),
+      type: typeof s.type === 'string' ? s.type : 'fx',
+      models: Array.isArray(s.models) ? s.models.map((m) => String(m ?? '')).filter(Boolean) : [],
+    })
+  }
+  return buildGpTopologyFingerprintFromSlots(String(r.presetName ?? 'Preset'), slots)
 }

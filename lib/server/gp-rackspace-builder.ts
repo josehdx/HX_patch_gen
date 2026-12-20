@@ -4,6 +4,8 @@ import type { HspDocument } from './helix-schema'
 import { compileGpOscPackets } from './gp-osc'
 import type { GpOscBinding } from '../gp-osc-types'
 import { getDefaultVersion } from './helix-catalog'
+import { buildGpWidgetCaptionForBlock } from '../gp-osc-types'
+
 
 
 const JUCE_ALPHABET = '.ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+'
@@ -75,20 +77,23 @@ export function resolveHelixVst3ParamIndex(oscHandle: string): number | null {
   return null
 }
 
+// [hx-gp-osc-lock-parity-v5-8c-s1]
 function buildWidgetCaption(doc: HspDocument, binding: GpOscBinding): string {
   const blk = doc.preset?.flow?.[binding.flowIndex]?.[binding.blockKey]
   const slotIdx = typeof binding.slotIndex === 'number' ? binding.slotIndex : 0
   const modelRaw = String(blk?.slot?.[slotIdx]?.model ?? blk?.slot?.[0]?.model ?? binding.blockKey)
-  const shortModel = modelRaw
-    .replace(/^(?:Agoura|HD2|HX2|VIC|L6SPB|P35|C63)_/, '')
-    .replace(/^(?:Amp|CabMicIr|Dist|Delay|Reverb|Mod|Tremolo|Rotary|Pitch|Wah|EQ|Dyn)_?/, '')
-    .replace(/(?:Mono|Stereo|WithPan)$/, '')
-    .slice(0, 12)
-  const slotTag = (blk?.slot?.length ?? 0) > 1 ? ` S${slotIdx + 1}` : ''
-  if (binding.kind === 'bypass') {
-    return `${shortModel} ON`
-  }
-  return `${shortModel}${slotTag} ${binding.paramName ?? 'Prm'}`.trim()
+  return buildGpWidgetCaptionForBlock({
+    flowIndex: binding.flowIndex,
+    path: Number(blk?.path ?? 0),
+    position: Number(blk?.position ?? 0),
+    blockKey: binding.blockKey,
+    modelId: modelRaw,
+    slotIndex: slotIdx,
+    slotCount: blk?.slot?.length ?? 1,
+    kind: binding.kind,
+    paramName: binding.paramName,
+    includeCoord: true,
+  })
 }
 
 export interface BuiltGpRackspaceResult {

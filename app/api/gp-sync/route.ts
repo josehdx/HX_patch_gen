@@ -14,6 +14,7 @@ import {
   sendOscBuffersUdp,
   verifyGpOscTargetsTwoWay,
   type CompiledGpOscTarget,
+  computeGpTopologyFingerprintFromDocument,
 } from '@/lib/server/gp-osc'
 // [hx-gp-osc-v5-3-port54344]
 import {
@@ -27,6 +28,8 @@ import {
   type GpOscPushMode,
   type GpOscSyncResponse,
   type GpOscVerificationReport,
+  compareGpTopologyFingerprints,
+  sanitizeGpTopologyFingerprint,
 } from '@/lib/gp-osc-types'
 
 export const runtime = 'nodejs'
@@ -175,8 +178,15 @@ export async function POST(request: NextRequest) {
       variationIndex: typeof body.variationIndex === 'number' && Number.isInteger(body.variationIndex) && body.variationIndex >= 0 ? body.variationIndex : null,
     })
 
+    // [hx-gp-osc-lock-parity-v5-8c-s1]
     const presetTempoNum = Number(doc.preset?.params?.tempo)
     const presetBpm = Number.isFinite(presetTempoNum) && presetTempoNum >= 20 && presetTempoNum <= 300 ? presetTempoNum : null
+    const lockStructure = body.lockStructure === true
+    const currentTopology = computeGpTopologyFingerprintFromDocument(doc)
+    const lockedTopologyBaseline = sanitizeGpTopologyFingerprint(body.lockedTopologyBaseline)
+    const topologyComparison = lockedTopologyBaseline
+      ? compareGpTopologyFingerprints(lockedTopologyBaseline, currentTopology)
+      : null
 
     if (compiled.buffers.length === 0 && !compareOnly) {
       if (mode === 'diff' && compiled.unchangedCount > 0) {
@@ -190,6 +200,8 @@ export async function POST(request: NextRequest) {
             presetBpm,
             // [hx-gp-osc-bpm-clean-v5-8b]
             enforceBpmParity: body.sendTempo === true,
+            currentTopology,
+            lockedTopologyBaseline,
             targets: compiled.resolvedTargets,
             skippedBindings: compiled.skippedBindings,
           })
@@ -211,6 +223,9 @@ export async function POST(request: NextRequest) {
           unchangedCount: compiled.unchangedCount,
           skippedCount: compiled.skippedCount,
           skippedBindings: compiled.skippedBindings as unknown as Array<Record<string, unknown>>,
+          lockStructure,
+          topologyFingerprint: currentTopology as unknown as Record<string, unknown>,
+          topologyComparison: (topologyComparison as unknown as Record<string, unknown>) ?? null,
           verification: (verification as unknown as Record<string, unknown>) ?? null,
           durationMs,
           ok: true,
@@ -228,6 +243,8 @@ export async function POST(request: NextRequest) {
           skippedCount: compiled.skippedCount,
           skippedBindings: compiled.skippedBindings,
           ...(verification ? { verification } : {}),
+          topologyFingerprint: currentTopology,
+          ...(topologyComparison ? { topologyComparison } : {}),
           durationMs,
           logFile: toRelLog(logged?.runFile ?? null),
           packets: [],
@@ -300,6 +317,8 @@ export async function POST(request: NextRequest) {
         presetBpm,
             // [hx-gp-osc-bpm-clean-v5-8b]
             enforceBpmParity: body.sendTempo === true,
+        currentTopology,
+        lockedTopologyBaseline,
         targets: targetsToVerify,
         skippedBindings: compiled.skippedBindings,
       })
@@ -331,6 +350,9 @@ export async function POST(request: NextRequest) {
       unchangedCount: compiled.unchangedCount,
       skippedCount: compiled.skippedCount,
       skippedBindings: compiled.skippedBindings as unknown as Array<Record<string, unknown>>,
+      lockStructure,
+      topologyFingerprint: currentTopology as unknown as Record<string, unknown>,
+      topologyComparison: (topologyComparison as unknown as Record<string, unknown>) ?? null,
       verification: (verification as unknown as Record<string, unknown>) ?? null,
       durationMs,
       ok: true,
@@ -350,6 +372,8 @@ export async function POST(request: NextRequest) {
       skippedCount: compiled.skippedCount,
       skippedBindings: compiled.skippedBindings,
       ...(verification ? { verification } : {}),
+      topologyFingerprint: currentTopology,
+      ...(topologyComparison ? { topologyComparison } : {}),
       durationMs,
       logFile: toRelLog(logged?.runFile ?? null),
       packets: compareOnly ? [] : compiled.packets,

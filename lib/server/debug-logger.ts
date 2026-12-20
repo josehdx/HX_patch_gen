@@ -296,6 +296,10 @@ export interface GpSyncDebugLogPayload {
   unchangedCount: number
   skippedCount: number
   skippedBindings?: Array<Record<string, unknown>>
+  // [hx-gp-osc-lock-parity-v5-8c-s1]
+  lockStructure?: boolean
+  topologyFingerprint?: Record<string, unknown> | null
+  topologyComparison?: Record<string, unknown> | null
   verification?: Record<string, unknown> | null
   durationMs: number
   ok: boolean

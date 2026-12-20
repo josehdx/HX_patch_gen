@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.70, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.71, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -30,6 +30,7 @@
 ```
 
 -- git log -n 8 --oneline --
+18ed847 sync
 e84f4b4 sync
 225b730 sync
 3dc66aa sync
@@ -37,10 +38,9 @@ a390e10 sync
 d1b4bd0 sync
 54755a4 sync
 33828a1 sync
-ad50930 sync
 
 -- VERSION.txt --
-1.9.70
+1.9.71
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -57,7 +57,7 @@ DATABASE_URL=<SET>
   app/api/decode/route.ts                                        2701 bytes
   app/api/gp-export-rackspace/route.ts                           4157 bytes
   app/api/gp-status/route.ts                                     9960 bytes
-  app/api/gp-sync/route.ts                                      13612 bytes
+  app/api/gp-sync/route.ts                                      14876 bytes
   app/api/local-models/route.ts                                  2817 bytes
   app/components/GpConnectionLed.tsx                             7151 bytes
   app/components/GpOscDrawer.tsx                                42225 bytes
@@ -70,7 +70,7 @@ DATABASE_URL=<SET>
   lib/api.ts                                                     7145 bytes
   lib/data/hx-artist-rigs.json                                  11417 bytes
   lib/data/hx-param-knowledge.json                              25770 bytes
-  lib/gp-osc-types.ts                                           22633 bytes
+  lib/gp-osc-types.ts                                           32272 bytes
   lib/preset-markdown.ts                                         2585 bytes
   lib/preset-topology.ts                                        17618 bytes
   lib/server/acoustic-sim-guard.ts                              24469 bytes
@@ -81,10 +81,10 @@ DATABASE_URL=<SET>
   lib/server/data/04_binary_registry_slice.txt                  23776 bytes
   lib/server/data/stadium-catalog.json                        1599815 bytes
   lib/server/data/stadium-param-semantics.json                1207598 bytes
-  lib/server/debug-logger.ts                                    10879 bytes
+  lib/server/debug-logger.ts                                    11052 bytes
   lib/server/gp-controller-allocator.ts                         13125 bytes
-  lib/server/gp-osc.ts                                          32869 bytes
-  lib/server/gp-rackspace-builder.ts                            18011 bytes
+  lib/server/gp-osc.ts                                          41789 bytes
+  lib/server/gp-rackspace-builder.ts                            18006 bytes
   lib/server/helix-catalog.ts                                  148515 bytes
   lib/server/helix-schema.ts                                    12066 bytes
   lib/server/hsp-decoder.ts                                      4532 bytes
@@ -115,7 +115,7 @@ DATABASE_URL=<SET>
   scripts/run-rock-suite.mjs                                    17804 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  584410 bytes
+  scripts/verify-helix-e2e.ts                                  592395 bytes
   docs/000_Like a Stone.hsp                                     62083 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10072 bytes
@@ -1541,7 +1541,7 @@ DATABASE_URL=<SET>
   237: }
 ```
 
-### `lib/server/debug-logger.ts` (10879 bytes)
+### `lib/server/debug-logger.ts` (11052 bytes)
 ```ts
     1: import fs from 'fs'
     2: import path from 'path'
@@ -1841,35 +1841,39 @@ DATABASE_URL=<SET>
   296:   unchangedCount: number
   297:   skippedCount: number
   298:   skippedBindings?: Array<Record<string, unknown>>
-  299:   verification?: Record<string, unknown> | null
-  300:   durationMs: number
-  301:   ok: boolean
-  302:   warnings?: string[]
-  303:   error?: string
-  304:   packets: Array<{ address: string; argType: 'f' | 'i'; value: number; rawValue: number | boolean | string; source: string }>
-  305: }
-  306: 
-  307: export function writeGpSyncDebugLog(
-  308:   payload: GpSyncDebugLogPayload,
-  309:   opts?: { gpSyncDir?: string }
-  310: ): { syncId: string; runFile: string; latestFile: string } | null {
-  311:   if (!isDebugLoggingEnabled()) return null
-  312:   try {
-  313:     const now = new Date()
-  314:     const syncId = `${formatCompactTimestamp(now)}_${Math.random().toString(36).slice(2, 8)}`
-  315:     const gpSyncDir = opts?.gpSyncDir ?? path.join(process.cwd(), 'logs', 'gp-sync')
-  316:     const runsDir = path.join(gpSyncDir, 'runs')
-  317:     fs.mkdirSync(runsDir, { recursive: true })
-  318:     const serialized = JSON.stringify({ version: readReleaseVersion(), syncId, timestamp: now.toISOString(), ...(redactSecrets(payload) as Record<string, unknown>) }, null, 2) + '\n'
-  319:     const runFile = path.join(runsDir, `gp_sync_${syncId}.json`)
-  320:     const latestFile = path.join(gpSyncDir, 'gp_sync_latest.json')
-  321:     fs.writeFileSync(runFile, serialized, 'utf8')
-  322:     fs.writeFileSync(latestFile, serialized, 'utf8')
-  323:     return { syncId, runFile, latestFile }
-  324:   } catch {
-  325:     return null
-  326:   }
-  327: }
+  299:   // [hx-gp-osc-lock-parity-v5-8c-s1]
+  300:   lockStructure?: boolean
+  301:   topologyFingerprint?: Record<string, unknown> | null
+  302:   topologyComparison?: Record<string, unknown> | null
+  303:   verification?: Record<string, unknown> | null
+  304:   durationMs: number
+  305:   ok: boolean
+  306:   warnings?: string[]
+  307:   error?: string
+  308:   packets: Array<{ address: string; argType: 'f' | 'i'; value: number; rawValue: number | boolean | string; source: string }>
+  309: }
+  310: 
+  311: export function writeGpSyncDebugLog(
+  312:   payload: GpSyncDebugLogPayload,
+  313:   opts?: { gpSyncDir?: string }
+  314: ): { syncId: string; runFile: string; latestFile: string } | null {
+  315:   if (!isDebugLoggingEnabled()) return null
+  316:   try {
+  317:     const now = new Date()
+  318:     const syncId = `${formatCompactTimestamp(now)}_${Math.random().toString(36).slice(2, 8)}`
+  319:     const gpSyncDir = opts?.gpSyncDir ?? path.join(process.cwd(), 'logs', 'gp-sync')
+  320:     const runsDir = path.join(gpSyncDir, 'runs')
+  321:     fs.mkdirSync(runsDir, { recursive: true })
+  322:     const serialized = JSON.stringify({ version: readReleaseVersion(), syncId, timestamp: now.toISOString(), ...(redactSecrets(payload) as Record<string, unknown>) }, null, 2) + '\n'
+  323:     const runFile = path.join(runsDir, `gp_sync_${syncId}.json`)
+  324:     const latestFile = path.join(gpSyncDir, 'gp_sync_latest.json')
+  325:     fs.writeFileSync(runFile, serialized, 'utf8')
+  326:     fs.writeFileSync(latestFile, serialized, 'utf8')
+  327:     return { syncId, runFile, latestFile }
+  328:   } catch {
+  329:     return null
+  330:   }
+  331: }
 ```
 
 ### `app/components/SettingsModal.tsx` (16674 bytes)
@@ -4471,7 +4475,7 @@ DATABASE_URL=<SET>
  3367: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 12539 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 12724 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4501,502 +4505,502 @@ DATABASE_URL=<SET>
    24:   decodeOscPacketMessages,
    25:   encodeOscStringMessage,
    26:   verifyGpOscTargetsTwoWay,
-   27: } from '../lib/server/gp-osc'
-   28: // [hx-gp-osc-e2e-v5-2]
-   29: import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson,
-   30:   auditGpBindingsAgainstPresetSummary,
-   31: } from '../lib/gp-osc-types'
-   32: import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
-   33: // [hx-gp-osc-e2e-v5-1]
-   34: import { encodeHspPreset,
-   35:   detectStereoRoutingIntent,
-   36:   buildPresetInfoMetadata,
-   37: } from '../lib/server/hsp-encoder'
-   38: import { HSP_MAX_PROCESSING_BLOCKS, validateHspDocument,
-   39:   parseHspString,
-   40: } from '../lib/server/helix-schema'
+   27:   computeGpTopologyFingerprintFromDocument,
+   28: } from '../lib/server/gp-osc'
+   29: // [hx-gp-osc-e2e-v5-2]
+   30: import { buildGpOscBindingProfileJson, buildSuggestedGpBindingsFromSummary, extractGpBindingsFromHspString, GP_OSC_MAX_BINDINGS, parseGpOscBindingProfileJson,
+   31:   auditGpBindingsAgainstPresetSummary,
+   32:   compareGpTopologyFingerprints,
+   33:   computeGpTopologyFingerprintFromHspString,
+   34: } from '../lib/gp-osc-types'
+   35: import { summarizeToolOutputForLog, writeGpSyncDebugLog, writeReplayDebugLog } from '../lib/server/debug-logger'
+   36: // [hx-gp-osc-e2e-v5-1]
+   37: import { encodeHspPreset,
+   38:   detectStereoRoutingIntent,
+   39:   buildPresetInfoMetadata,
+   40: } from '../lib/server/hsp-encoder'
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5213..5293]`
+`[scripts/verify-helix-e2e.ts lines 5216..5296]`
 ```ts
- 5213:   const qltP1Amp = qltF0.find((b) => b.type === 'amp' && b.path === 1)
- 5214:   const qltCab = qltF0.find((b) => b.type === 'cab')
- 5215:   const qltChorus = qltF0.find((b) => /chorus/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
- 5216:   const qltDelay = qltF0.find((b) => /delay|echo/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
- 5217:   assert(
- 5218:     queenLiveTraceRes.ok === true &&
- 5219:       qltInputs.length === 1 &&
- 5220:       Boolean(qltSplit && qltJoin && qltP0Amp && qltP1Amp && qltCab && qltChorus && qltDelay) &&
- 5221:       qltP0Amp!.slot?.[0]?.model === 'HD2_AmpEssexA30' &&
- 5222:       qltP1Amp!.slot?.[0]?.model === 'HD2_AmpA30FawnBrt' &&
- 5223:       qltCab!.position > qltJoin!.position &&
- 5224:       qltChorus!.position > qltCab!.position &&
- 5225:       qltDelay!.position > qltCab!.position,
- 5226:     `Expected canonical Split..Join compiler to fix all 5 Case 2 live assertions (inputs=${qltInputs.length} p0Amp=${qltP0Amp?.slot?.[0]?.model} p1Amp=${qltP1Amp?.slot?.[0]?.model} joinPos=${qltJoin?.position} cabPos=${qltCab?.position})`
- 5227:   )
- 5228:   console.log('[PASS] Canonical Parallel Split..Join Compiler: single InputHost, recovered inspected 2nd amp (A30 Fawn Brt), & post-join Dual Cab + Stereo Chorus/Delay')
- 5229: 
- 5230:   // ── Verify Pre-Save Retry Invariants for 1-into-2 Unmerged Splits & Multi-Loop Sequential Splits ──
- 5231:   const validOneIntoTwoErr = validateAdvancedSplitSaveInvariants(
- 5232:     {
- 5233:       name: 'Stereo 1-into-2 Dual Rig',
- 5234:       flows: [
- 5235:         {
- 5236:           outputModelId: 'C63_OutputHost',
- 5237:           path1OutputModelId: 'C63_OutputHost',
- 5238:           blocks: [
- 5239:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', path: 0 },
- 5240:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5241:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5242:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
- 5243:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
- 5244:             { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1 },
- 5245:           ],
- 5246:         },
- 5247:       ],
- 5248:     },
- 5249:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
- 5250:   )
- 5251:   const badOneIntoTwoWithJoinErr = validateAdvancedSplitSaveInvariants(
- 5252:     {
- 5253:       name: 'Broken 1-into-2 With Join',
- 5254:       flows: [
- 5255:         {
- 5256:           blocks: [
- 5257:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5258:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5259:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
- 5260:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
- 5261:           ],
- 5262:         },
- 5263:       ],
- 5264:     },
- 5265:     'Create a 1-into-2 split preset with separate amps on Paths A and B without Merge'
- 5266:   )
- 5267:   const badOneIntoTwoEmptyP1Err = validateAdvancedSplitSaveInvariants(
- 5268:     {
- 5269:       name: 'Broken 1-into-2 Empty Path B',
- 5270:       flows: [
- 5271:         {
- 5272:           blocks: [
- 5273:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5274:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5275:           ],
- 5276:         },
- 5277:       ],
- 5278:     },
- 5279:     'Build an unmerged split 1-into-2 rig with separate outputs'
- 5280:   )
- 5281:   const validMultiLoopErr = validateAdvancedSplitSaveInvariants(
- 5282:     {
- 5283:       name: 'Dual Sequential Split Loops',
- 5284:       flows: [
- 5285:         {
- 5286:           blocks: [
- 5287:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
- 5288:             { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
- 5289:             { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
- 5290:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
- 5291:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
- 5292:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
- 5293:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5216:   const qltP1Amp = qltF0.find((b) => b.type === 'amp' && b.path === 1)
+ 5217:   const qltCab = qltF0.find((b) => b.type === 'cab')
+ 5218:   const qltChorus = qltF0.find((b) => /chorus/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
+ 5219:   const qltDelay = qltF0.find((b) => /delay|echo/i.test(b.slot?.[0]?.model ?? '') && (b.slot?.[0]?.model ?? '').endsWith('Stereo'))
+ 5220:   assert(
+ 5221:     queenLiveTraceRes.ok === true &&
+ 5222:       qltInputs.length === 1 &&
+ 5223:       Boolean(qltSplit && qltJoin && qltP0Amp && qltP1Amp && qltCab && qltChorus && qltDelay) &&
+ 5224:       qltP0Amp!.slot?.[0]?.model === 'HD2_AmpEssexA30' &&
+ 5225:       qltP1Amp!.slot?.[0]?.model === 'HD2_AmpA30FawnBrt' &&
+ 5226:       qltCab!.position > qltJoin!.position &&
+ 5227:       qltChorus!.position > qltCab!.position &&
+ 5228:       qltDelay!.position > qltCab!.position,
+ 5229:     `Expected canonical Split..Join compiler to fix all 5 Case 2 live assertions (inputs=${qltInputs.length} p0Amp=${qltP0Amp?.slot?.[0]?.model} p1Amp=${qltP1Amp?.slot?.[0]?.model} joinPos=${qltJoin?.position} cabPos=${qltCab?.position})`
+ 5230:   )
+ 5231:   console.log('[PASS] Canonical Parallel Split..Join Compiler: single InputHost, recovered inspected 2nd amp (A30 Fawn Brt), & post-join Dual Cab + Stereo Chorus/Delay')
+ 5232: 
+ 5233:   // ── Verify Pre-Save Retry Invariants for 1-into-2 Unmerged Splits & Multi-Loop Sequential Splits ──
+ 5234:   const validOneIntoTwoErr = validateAdvancedSplitSaveInvariants(
+ 5235:     {
+ 5236:       name: 'Stereo 1-into-2 Dual Rig',
+ 5237:       flows: [
+ 5238:         {
+ 5239:           outputModelId: 'C63_OutputHost',
+ 5240:           path1OutputModelId: 'C63_OutputHost',
+ 5241:           blocks: [
+ 5242:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', path: 0 },
+ 5243:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5244:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5245:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
+ 5246:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
+ 5247:             { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 1 },
+ 5248:           ],
+ 5249:         },
+ 5250:       ],
+ 5251:     },
+ 5252:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
+ 5253:   )
+ 5254:   const badOneIntoTwoWithJoinErr = validateAdvancedSplitSaveInvariants(
+ 5255:     {
+ 5256:       name: 'Broken 1-into-2 With Join',
+ 5257:       flows: [
+ 5258:         {
+ 5259:           blocks: [
+ 5260:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5261:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5262:             { modelId: 'HD2_AmpUSDoubleNrm', type: 'amp', path: 1 },
+ 5263:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+ 5264:           ],
+ 5265:         },
+ 5266:       ],
+ 5267:     },
+ 5268:     'Create a 1-into-2 split preset with separate amps on Paths A and B without Merge'
+ 5269:   )
+ 5270:   const badOneIntoTwoEmptyP1Err = validateAdvancedSplitSaveInvariants(
+ 5271:     {
+ 5272:       name: 'Broken 1-into-2 Empty Path B',
+ 5273:       flows: [
+ 5274:         {
+ 5275:           blocks: [
+ 5276:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5277:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5278:           ],
+ 5279:         },
+ 5280:       ],
+ 5281:     },
+ 5282:     'Build an unmerged split 1-into-2 rig with separate outputs'
+ 5283:   )
+ 5284:   const validMultiLoopErr = validateAdvancedSplitSaveInvariants(
+ 5285:     {
+ 5286:       name: 'Dual Sequential Split Loops',
+ 5287:       flows: [
+ 5288:         {
+ 5289:           blocks: [
+ 5290:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+ 5291:             { modelId: 'HD2_DistMinotaurMono', type: 'fx', path: 0 },
+ 5292:             { modelId: 'HD2_DistScream808Mono', type: 'fx', path: 1 },
+ 5293:             { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+ 5294:             { modelId: 'HD2_AmpEssexA30', type: 'amp', path: 0 },
+ 5295:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', path: 0 },
+ 5296:             { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5371..5514]`
+`[scripts/verify-helix-e2e.ts lines 5374..5517]`
 ```ts
- 5371:       ],
- 5372:     },
- 5373:     'Design a Queen Bohemian Rhapsody lead preset using a parallel Split Y on Path 1 merging back via P35_AppDSPJoin into a dual cab'
- 5374:   )
- 5375:   assert(
- 5376:     validOneIntoTwoErr === undefined &&
- 5377:       Boolean(badOneIntoTwoWithJoinErr?.includes('P35_AppDSPJoin')) &&
- 5378:       Boolean(badOneIntoTwoEmptyP1Err?.includes('path:1=0')) &&
- 5379:       validMultiLoopErr === undefined &&
- 5380:       Boolean(badMultiLoopMissingSecondErr?.includes('1 Split(s)')) &&
- 5381:       Boolean(badNestedSplitsErr?.includes('nested Split')) &&
- 5382:       Boolean(badStrandedPath1Err?.includes('outside their Split..P35_AppDSPJoin span')) &&
- 5383:       singleLoopNoFalsePosErr === undefined,
- 5384:     `Expected 1-into-2 & multi-loop pre-save invariants to reject malformed graphs with zero false positives`
- 5385:   )
- 5386:   console.log('[PASS] Pre-save retry invariants: 1-into-2 unmerged splits & multi-loop sequential Split..Join graphs')
- 5387: 
- 5388:   // ── Regression: Exact live Case 3 W/D/W 9B trace (stringified flows w/ trailing tokens + dual P35_OutputPath2A + Path 2 Join/dup-Delay) ──
- 5389:   let case3LiveHsp: HspResult | undefined
- 5390:   const case3LiveRawFlows =
- 5391:     '[{"inputModelId": "C63_InputHost", "inputParams": {"noiseGate": true, "threshold": -48, "decay": 0.1, "Trim": 0}, "blocks": [{"modelId": "HX2_CompressorLAStudioCompMono", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Gain": 0.45, "Mix": 0.6}}, {"modelId": "HD2_DistRamsHeadStereo", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Sustain": 0.75, "Tone": 0.6, "Level": 0.5}}, {"modelId": "Agoura_AmpWhoWatt103", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Channel": 2, "NormDrive": 0.65, "Bass": 0.55, "Mid": 0.45, "Treble": 0.65, "Presence": 0.35}}, {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "dualCabSlot": {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "params": {"Pan": 1, "Delay": 0.015, "Mic": 5, "Distance": 3, "Level": -2}}, "params": {"Pan": 0.5, "Mic": 5, "Distance": 3, "Level": -2}}, {"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 5}], "outputModelId": "P35_OutputPath2A", "path1OutputModelId": "P35_OutputPath2A"}, {"inputModelId": "C63_InputNone", "blocks": [{"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 1, "params": {"BalanceA": 0.5, "BalanceB": 0.5}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 0, "PanB": 1}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 0, "position": 3, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 1, "PanB": 0}}, {"modelId": "P35_AppDSPJoin", "type": "join", "enabled": true, "path": 0, "position": 4, "params": {"A Level": -3, "B Level": -3, "Level": 0, "A Pan": 0.5, "B Pan": 0.5}}, {"modelId": "VIC_ReverbDynAmbienceStereo", "type": "fx", "enabled": true, "path": 0, "position": 5, "params": {"Mix": 0.6, "PreDelay": 0.045, "Decay": 2.8, "RoomSize": 1, "Level": -4}}, {"modelId": "P35_OutputHost", "type": "amp", "enabled": true, "path": 0, "position": 6}], "inputModelId": "C63_InputNone", "outputModelId": "P35_OutputHost"}], "path1OutputModelId": "P35_OutputPath2A", "outputModelId": "P35_OutputHost"}]'
- 5392:   const case3LiveRes = applyGenerateHelixPreset(
- 5393:     {
- 5394:       name: 'Comfortably Numb — W/D/W Solo',
- 5395:       tempo: 63,
- 5396:       topology: 'wdw',
- 5397:       flows: case3LiveRawFlows as unknown as HighLevelPresetSpec['flows'],
- 5398:     },
- 5399:     {
- 5400:       lockStructure: false,
- 5401:       targetVersion: '1.3.3.1',
- 5402:       provider: 'local',
- 5403:       inspectedModelIds: [
- 5404:         'Agoura_AmpWhoWatt103',
- 5405:         'HD2_CabMicIr_4x12WhoWatt100WithPan',
- 5406:         'HX2_CompressorLAStudioCompMono',
- 5407:         'HD2_DistRamsHeadStereo',
- 5408:         'HD2_DelayCrissCrossStereo',
- 5409:         'VIC_ReverbDynAmbienceStereo',
- 5410:       ],
- 5411:       latestUserMessage:
- 5412:         'Create a Pink Floyd "Comfortably Numb" solo preset at 63 BPM using a true 3-bus Kill-Dry Wet/Dry/Wet (W/D/W) architecture: Path 1A dry core with a compressor, Big Muff style fuzz, Hiwatt DR-103 amp, and 4x12 Hiwatt Fane cab feeding Host Output, while Path 1B bridges via P35_OutputPath2A into Path 2 with a Split Y feeding two 100% wet (Mix 1.0) stereo ambient buses (quad-tap/modulated stereo delay on Path 2A and lush hall reverb on Path 2B).',
- 5413:     },
- 5414:     (hsp) => {
- 5415:       case3LiveHsp = hsp
- 5416:     }
- 5417:   )
- 5418:   const c3Flows = case3LiveHsp?.document?.preset.flow ?? []
- 5419:   const c3AllBlocks = c3Flows.flatMap((fl, fi) =>
- 5420:     Object.values(fl ?? {}).map((b) => ({ fi, ...b }))
- 5421:   )
- 5422:   const c3HostOuts = c3AllBlocks.filter((b) => b.slot?.some((s) => s.model === 'C63_OutputHost'))
- 5423:   const c3HasBridge = c3AllBlocks.some(
- 5424:     (b) => b.fi === 0 && b.slot?.some((s) => /^P35_OutputPath2A/.test(s.model ?? ''))
- 5425:   )
- 5426:   const c3F1Blocks = c3AllBlocks.filter((b) => b.fi === 1)
- 5427:   const c3F1HasJoin = c3F1Blocks.some((b) => b.slot?.some((s) => s.model === 'P35_AppDSPJoin'))
- 5428:   const c3F1Wet = c3F1Blocks.filter(
- 5429:     (b) => b.type === 'fx' && b.slot?.some((s) => /Delay|Reverb/i.test(s.model ?? ''))
- 5430:   )
- 5431:   const c3AllMix1 =
- 5432:     c3F1Wet.length === 2 &&
- 5433:     c3F1Wet.every((b) =>
- 5434:       (b.slot ?? []).every((s) => {
- 5435:         const mv = s.params?.Mix
- 5436:         const num = mv && typeof mv === 'object' && 'value' in mv ? mv.value : mv
- 5437:         return num === 1
- 5438:       })
- 5439:     )
- 5440:   assert(
- 5441:     case3LiveRes.ok === true &&
- 5442:       c3Flows.length === 2 &&
- 5443:       c3HostOuts.length === 3 &&
- 5444:       c3HasBridge &&
- 5445:       !c3F1HasJoin &&
- 5446:       c3AllMix1,
- 5447:     `Expected Case 3 live W/D/W trace to compile 3 C63_OutputHost buses + Mix=1.0 dual wet buses (flows=${c3Flows.length} outs=${c3HostOuts.length} bridge=${c3HasBridge} join=${c3F1HasJoin} mix1=${c3AllMix1})`
- 5448:   )
- 5449:   console.log('[PASS] Canonical 2-Flow 3-Bus Kill-Dry W/D/W Compiler: balanced stringified-flows recovery, 3 Host buses, & Mix=1.0 dual wet buses (Case 3)')
- 5450: 
- 5451:   // ── Verify Deterministic Compilation for 1-into-2 Unmerged Splits & 2-Loop Sequential Splits ──
- 5452:   let detOneIntoTwoHsp: HspResult | undefined
- 5453:   const detOneIntoTwoPrompt =
- 5454:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
- 5455:   const detOneIntoTwoRes = applyGenerateHelixPreset(
- 5456:     {
- 5457:       name: 'Deterministic 1-into-2 Rig',
- 5458:       tempo: 110,
- 5459:       flows: [
- 5460:         {
- 5461:           path1InputModelId: 'C63_InputHost',
- 5462:           outputModelId: 'P35_OutputNone',
- 5463:           blocks: [
- 5464:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0 },
- 5465:             { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 0 },
- 5466:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0 },
- 5467:             { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
- 5468:           ],
- 5469:         },
- 5470:       ],
- 5471:     },
- 5472:     {
- 5473:       lockStructure: false,
- 5474:       targetVersion: '1.3.3.1',
- 5475:       provider: 'local',
- 5476:       inspectedModelIds: [
- 5477:         'HX2_CompressorDeluxeCompMono',
- 5478:         'HD2_AmpEssexA30',
- 5479:         'HD2_CabMicIr_2x12BlueBellWithPan',
- 5480:         'HD2_AmpUSDoubleNrm',
- 5481:         'HD2_CabMicIr_2x12DoubleC12NWithPan',
- 5482:       ],
- 5483:       latestUserMessage: detOneIntoTwoPrompt,
- 5484:     },
- 5485:     (hsp) => {
- 5486:       detOneIntoTwoHsp = hsp
- 5487:     }
- 5488:   )
- 5489:   const d12Blocks = Object.values(detOneIntoTwoHsp?.document?.preset.flow[0] ?? {})
- 5490:   const d12Outs = d12Blocks.filter((b) => b.slot?.[0]?.model === 'C63_OutputHost')
- 5491:   const d12Joins = d12Blocks.filter((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
- 5492:   const d12Splits = d12Blocks.filter((b) => (b.slot?.[0]?.model ?? '').startsWith('P35_AppDSPSplit'))
- 5493:   const d12P0Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 0)
- 5494:   const d12P1Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 1)
- 5495:   assert(
- 5496:     detOneIntoTwoRes.ok === true &&
- 5497:       d12Outs.length === 2 &&
- 5498:       d12Joins.length === 0 &&
- 5499:       d12Splits.length === 1 &&
- 5500:       Boolean(d12P0Amp && d12P1Amp),
- 5501:     `Expected deterministic 1-into-2 compiler to produce 1 Split, 0 Joins, 2 Host outputs, and both branch amps (outs=${d12Outs.length} joins=${d12Joins.length} splits=${d12Splits.length})`
- 5502:   )
- 5503: 
- 5504:   let detTwoLoopHsp: HspResult | undefined
- 5505:   const detTwoLoopPrompt =
- 5506:     'Build a preset with two sequential Split/Merge loops on Path 1: Split 1 parallel drives into Amp+Cab, then Split 2 parallel Delay and Reverb'
- 5507:   const detTwoLoopSpec: Record<string, unknown> = {
- 5508:     name: 'Deterministic Dual-Loop Rig',
- 5509:     tempo: 120,
- 5510:     flows: [
- 5511:       {
- 5512:         blocks: [
- 5513:           { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
- 5514:           { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, path: 0 },
+ 5374:       ],
+ 5375:     },
+ 5376:     'Design a Queen Bohemian Rhapsody lead preset using a parallel Split Y on Path 1 merging back via P35_AppDSPJoin into a dual cab'
+ 5377:   )
+ 5378:   assert(
+ 5379:     validOneIntoTwoErr === undefined &&
+ 5380:       Boolean(badOneIntoTwoWithJoinErr?.includes('P35_AppDSPJoin')) &&
+ 5381:       Boolean(badOneIntoTwoEmptyP1Err?.includes('path:1=0')) &&
+ 5382:       validMultiLoopErr === undefined &&
+ 5383:       Boolean(badMultiLoopMissingSecondErr?.includes('1 Split(s)')) &&
+ 5384:       Boolean(badNestedSplitsErr?.includes('nested Split')) &&
+ 5385:       Boolean(badStrandedPath1Err?.includes('outside their Split..P35_AppDSPJoin span')) &&
+ 5386:       singleLoopNoFalsePosErr === undefined,
+ 5387:     `Expected 1-into-2 & multi-loop pre-save invariants to reject malformed graphs with zero false positives`
+ 5388:   )
+ 5389:   console.log('[PASS] Pre-save retry invariants: 1-into-2 unmerged splits & multi-loop sequential Split..Join graphs')
+ 5390: 
+ 5391:   // ── Regression: Exact live Case 3 W/D/W 9B trace (stringified flows w/ trailing tokens + dual P35_OutputPath2A + Path 2 Join/dup-Delay) ──
+ 5392:   let case3LiveHsp: HspResult | undefined
+ 5393:   const case3LiveRawFlows =
+ 5394:     '[{"inputModelId": "C63_InputHost", "inputParams": {"noiseGate": true, "threshold": -48, "decay": 0.1, "Trim": 0}, "blocks": [{"modelId": "HX2_CompressorLAStudioCompMono", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Gain": 0.45, "Mix": 0.6}}, {"modelId": "HD2_DistRamsHeadStereo", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Sustain": 0.75, "Tone": 0.6, "Level": 0.5}}, {"modelId": "Agoura_AmpWhoWatt103", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Channel": 2, "NormDrive": 0.65, "Bass": 0.55, "Mid": 0.45, "Treble": 0.65, "Presence": 0.35}}, {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "dualCabSlot": {"modelId": "HD2_CabMicIr_4x12WhoWatt100WithPan", "params": {"Pan": 1, "Delay": 0.015, "Mic": 5, "Distance": 3, "Level": -2}}, "params": {"Pan": 0.5, "Mic": 5, "Distance": 3, "Level": -2}}, {"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 5}], "outputModelId": "P35_OutputPath2A", "path1OutputModelId": "P35_OutputPath2A"}, {"inputModelId": "C63_InputNone", "blocks": [{"modelId": "P35_AppDSPSplitY", "type": "split", "enabled": true, "path": 0, "position": 1, "params": {"BalanceA": 0.5, "BalanceB": 0.5}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 0, "PanB": 1}}, {"modelId": "HD2_DelayCrissCrossStereo", "type": "fx", "enabled": true, "path": 0, "position": 3, "params": {"SyncSelect1": 8, "TempoSync1": true, "FeedbackA": 0.35, "Mix": 0.45, "Level": -3, "PanA": 1, "PanB": 0}}, {"modelId": "P35_AppDSPJoin", "type": "join", "enabled": true, "path": 0, "position": 4, "params": {"A Level": -3, "B Level": -3, "Level": 0, "A Pan": 0.5, "B Pan": 0.5}}, {"modelId": "VIC_ReverbDynAmbienceStereo", "type": "fx", "enabled": true, "path": 0, "position": 5, "params": {"Mix": 0.6, "PreDelay": 0.045, "Decay": 2.8, "RoomSize": 1, "Level": -4}}, {"modelId": "P35_OutputHost", "type": "amp", "enabled": true, "path": 0, "position": 6}], "inputModelId": "C63_InputNone", "outputModelId": "P35_OutputHost"}], "path1OutputModelId": "P35_OutputPath2A", "outputModelId": "P35_OutputHost"}]'
+ 5395:   const case3LiveRes = applyGenerateHelixPreset(
+ 5396:     {
+ 5397:       name: 'Comfortably Numb — W/D/W Solo',
+ 5398:       tempo: 63,
+ 5399:       topology: 'wdw',
+ 5400:       flows: case3LiveRawFlows as unknown as HighLevelPresetSpec['flows'],
+ 5401:     },
+ 5402:     {
+ 5403:       lockStructure: false,
+ 5404:       targetVersion: '1.3.3.1',
+ 5405:       provider: 'local',
+ 5406:       inspectedModelIds: [
+ 5407:         'Agoura_AmpWhoWatt103',
+ 5408:         'HD2_CabMicIr_4x12WhoWatt100WithPan',
+ 5409:         'HX2_CompressorLAStudioCompMono',
+ 5410:         'HD2_DistRamsHeadStereo',
+ 5411:         'HD2_DelayCrissCrossStereo',
+ 5412:         'VIC_ReverbDynAmbienceStereo',
+ 5413:       ],
+ 5414:       latestUserMessage:
+ 5415:         'Create a Pink Floyd "Comfortably Numb" solo preset at 63 BPM using a true 3-bus Kill-Dry Wet/Dry/Wet (W/D/W) architecture: Path 1A dry core with a compressor, Big Muff style fuzz, Hiwatt DR-103 amp, and 4x12 Hiwatt Fane cab feeding Host Output, while Path 1B bridges via P35_OutputPath2A into Path 2 with a Split Y feeding two 100% wet (Mix 1.0) stereo ambient buses (quad-tap/modulated stereo delay on Path 2A and lush hall reverb on Path 2B).',
+ 5416:     },
+ 5417:     (hsp) => {
+ 5418:       case3LiveHsp = hsp
+ 5419:     }
+ 5420:   )
+ 5421:   const c3Flows = case3LiveHsp?.document?.preset.flow ?? []
+ 5422:   const c3AllBlocks = c3Flows.flatMap((fl, fi) =>
+ 5423:     Object.values(fl ?? {}).map((b) => ({ fi, ...b }))
+ 5424:   )
+ 5425:   const c3HostOuts = c3AllBlocks.filter((b) => b.slot?.some((s) => s.model === 'C63_OutputHost'))
+ 5426:   const c3HasBridge = c3AllBlocks.some(
+ 5427:     (b) => b.fi === 0 && b.slot?.some((s) => /^P35_OutputPath2A/.test(s.model ?? ''))
+ 5428:   )
+ 5429:   const c3F1Blocks = c3AllBlocks.filter((b) => b.fi === 1)
+ 5430:   const c3F1HasJoin = c3F1Blocks.some((b) => b.slot?.some((s) => s.model === 'P35_AppDSPJoin'))
+ 5431:   const c3F1Wet = c3F1Blocks.filter(
+ 5432:     (b) => b.type === 'fx' && b.slot?.some((s) => /Delay|Reverb/i.test(s.model ?? ''))
+ 5433:   )
+ 5434:   const c3AllMix1 =
+ 5435:     c3F1Wet.length === 2 &&
+ 5436:     c3F1Wet.every((b) =>
+ 5437:       (b.slot ?? []).every((s) => {
+ 5438:         const mv = s.params?.Mix
+ 5439:         const num = mv && typeof mv === 'object' && 'value' in mv ? mv.value : mv
+ 5440:         return num === 1
+ 5441:       })
+ 5442:     )
+ 5443:   assert(
+ 5444:     case3LiveRes.ok === true &&
+ 5445:       c3Flows.length === 2 &&
+ 5446:       c3HostOuts.length === 3 &&
+ 5447:       c3HasBridge &&
+ 5448:       !c3F1HasJoin &&
+ 5449:       c3AllMix1,
+ 5450:     `Expected Case 3 live W/D/W trace to compile 3 C63_OutputHost buses + Mix=1.0 dual wet buses (flows=${c3Flows.length} outs=${c3HostOuts.length} bridge=${c3HasBridge} join=${c3F1HasJoin} mix1=${c3AllMix1})`
+ 5451:   )
+ 5452:   console.log('[PASS] Canonical 2-Flow 3-Bus Kill-Dry W/D/W Compiler: balanced stringified-flows recovery, 3 Host buses, & Mix=1.0 dual wet buses (Case 3)')
+ 5453: 
+ 5454:   // ── Verify Deterministic Compilation for 1-into-2 Unmerged Splits & 2-Loop Sequential Splits ──
+ 5455:   let detOneIntoTwoHsp: HspResult | undefined
+ 5456:   const detOneIntoTwoPrompt =
+ 5457:     'Create a 1-into-2 split preset with two separate amps and cabs on Paths A and B without Merge'
+ 5458:   const detOneIntoTwoRes = applyGenerateHelixPreset(
+ 5459:     {
+ 5460:       name: 'Deterministic 1-into-2 Rig',
+ 5461:       tempo: 110,
+ 5462:       flows: [
+ 5463:         {
+ 5464:           path1InputModelId: 'C63_InputHost',
+ 5465:           outputModelId: 'P35_OutputNone',
+ 5466:           blocks: [
+ 5467:             { modelId: 'HX2_CompressorDeluxeCompMono', type: 'fx', enabled: true, path: 0 },
+ 5468:             { modelId: 'HD2_AmpEssexA30', type: 'amp', enabled: true, path: 0 },
+ 5469:             { modelId: 'HD2_CabMicIr_2x12BlueBellWithPan', type: 'cab', enabled: true, path: 0 },
+ 5470:             { modelId: 'P35_AppDSPJoin', type: 'join', enabled: true, path: 0 },
+ 5471:           ],
+ 5472:         },
+ 5473:       ],
+ 5474:     },
+ 5475:     {
+ 5476:       lockStructure: false,
+ 5477:       targetVersion: '1.3.3.1',
+ 5478:       provider: 'local',
+ 5479:       inspectedModelIds: [
+ 5480:         'HX2_CompressorDeluxeCompMono',
+ 5481:         'HD2_AmpEssexA30',
+ 5482:         'HD2_CabMicIr_2x12BlueBellWithPan',
+ 5483:         'HD2_AmpUSDoubleNrm',
+ 5484:         'HD2_CabMicIr_2x12DoubleC12NWithPan',
+ 5485:       ],
+ 5486:       latestUserMessage: detOneIntoTwoPrompt,
+ 5487:     },
+ 5488:     (hsp) => {
+ 5489:       detOneIntoTwoHsp = hsp
+ 5490:     }
+ 5491:   )
+ 5492:   const d12Blocks = Object.values(detOneIntoTwoHsp?.document?.preset.flow[0] ?? {})
+ 5493:   const d12Outs = d12Blocks.filter((b) => b.slot?.[0]?.model === 'C63_OutputHost')
+ 5494:   const d12Joins = d12Blocks.filter((b) => b.slot?.[0]?.model === 'P35_AppDSPJoin')
+ 5495:   const d12Splits = d12Blocks.filter((b) => (b.slot?.[0]?.model ?? '').startsWith('P35_AppDSPSplit'))
+ 5496:   const d12P0Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 0)
+ 5497:   const d12P1Amp = d12Blocks.find((b) => b.type === 'amp' && b.path === 1)
+ 5498:   assert(
+ 5499:     detOneIntoTwoRes.ok === true &&
+ 5500:       d12Outs.length === 2 &&
+ 5501:       d12Joins.length === 0 &&
+ 5502:       d12Splits.length === 1 &&
+ 5503:       Boolean(d12P0Amp && d12P1Amp),
+ 5504:     `Expected deterministic 1-into-2 compiler to produce 1 Split, 0 Joins, 2 Host outputs, and both branch amps (outs=${d12Outs.length} joins=${d12Joins.length} splits=${d12Splits.length})`
+ 5505:   )
+ 5506: 
+ 5507:   let detTwoLoopHsp: HspResult | undefined
+ 5508:   const detTwoLoopPrompt =
+ 5509:     'Build a preset with two sequential Split/Merge loops on Path 1: Split 1 parallel drives into Amp+Cab, then Split 2 parallel Delay and Reverb'
+ 5510:   const detTwoLoopSpec: Record<string, unknown> = {
+ 5511:     name: 'Deterministic Dual-Loop Rig',
+ 5512:     tempo: 120,
+ 5513:     flows: [
+ 5514:       {
+ 5515:         blocks: [
+ 5516:           { modelId: 'P35_AppDSPSplitY', type: 'split', enabled: true, path: 0 },
+ 5517:           { modelId: 'HD2_DistMinotaurMono', type: 'fx', enabled: true, path: 0 },
 ```
 
-`[scripts/verify-helix-e2e.ts lines 5625..5705]`
+`[scripts/verify-helix-e2e.ts lines 5628..5708]`
 ```ts
- 5625:     async (attempt) => {
- 5626:       authAttempts.push(`${attempt.provider}:${attempt.model}`)
- 5627:       if (attempt.provider === 'gemini') {
- 5628:         throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
- 5629:       }
- 5630:       return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
- 5631:     }
- 5632:   )
- 5633:   assert(
- 5634:     crossProvRes.activeProvider === 'openai' &&
- 5635:       crossProvRes.activeModel === 'gpt-5-mini' &&
- 5636:       authAttempts.length === 2 &&
- 5637:       classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
- 5638:     `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
- 5639:   )
- 5640:   console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
- 5641: 
- 5642:   // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
- 5643:   let case5BraceHsp: HspResult | undefined
- 5644:   const case5CorruptFlows =
- 5645:     '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
- 5646:   const case5BraceRes = applyGenerateHelixPreset(
- 5647:     {
- 5648:       name: 'Like a Stone — Ambient Lead',
- 5649:       tempo: 108,
- 5650:       topology: 'wdw',
- 5651:       flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
- 5652:     },
- 5653:     {
- 5654:       lockStructure: false,
- 5655:       targetVersion: '1.3.3.1',
- 5656:       provider: 'local',
- 5657:       latestUserMessage:
- 5658:         'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
- 5659:     },
- 5660:     (hsp) => {
- 5661:       case5BraceHsp = hsp
- 5662:     }
- 5663:   )
- 5664:   const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
- 5665:   const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
- 5666:   const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
- 5667:   const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
- 5668:   const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
- 5669:   assert(
- 5670:     case5BraceRes.ok === true &&
- 5671:       c5Flows.length === 2 &&
- 5672:       Boolean(c5DualCab) &&
- 5673:       c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
- 5674:       Math.abs(c5DelayNum - 0.018) < 0.002,
- 5675:     `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
- 5676:   )
- 5677:   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
- 5678: 
- 5679:   // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
- 5680:   const {
- 5681:     CAB_AUTO_DELAY_SENTINEL,
- 5682:     isLegacyPre350CabModelId,
- 5683:     resolveLegacyPre350CabModel,
- 5684:   } = await import('../lib/server/helix-catalog')
- 5685: 
- 5686:   // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
- 5687:   //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
- 5688:   const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
- 5689:   const expectedBritAutoDelay =
- 5690:     typeof britV30DelayMin === 'number' && britV30DelayMin < 0
- 5691:       ? britV30DelayMin
- 5692:       : CAB_AUTO_DELAY_SENTINEL
- 5693: 
- 5694:   const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
- 5695:     Delay: 'Auto',
- 5696:     Distance: '2.38"',
- 5697:     MicAngle: '45 deg',
- 5698:     Level: -2.5,
- 5699:   })
- 5700:   const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
- 5701:     Phase: 'Inverted',
- 5702:     Delay: 'Auto',
- 5703:   })
- 5704:   assert(
- 5705:     cabArchParams.Delay === expectedBritAutoDelay &&
+ 5628:     async (attempt) => {
+ 5629:       authAttempts.push(`${attempt.provider}:${attempt.model}`)
+ 5630:       if (attempt.provider === 'gemini') {
+ 5631:         throw new Error('{"error":{"code":401,"message":"API key not valid. Please pass a valid API key.","status":"UNAUTHENTICATED"}}')
+ 5632:       }
+ 5633:       return { message: `Recovered on ${attempt.provider}/${attempt.model}` }
+ 5634:     }
+ 5635:   )
+ 5636:   assert(
+ 5637:     crossProvRes.activeProvider === 'openai' &&
+ 5638:       crossProvRes.activeModel === 'gpt-5-mini' &&
+ 5639:       authAttempts.length === 2 &&
+ 5640:       classifyCloudFallbackError(new Error(`404 model models/${legacyGemFlash} is no longer available`)).reason === 'model_unavailable',
+ 5641:     `Expected 401 on primary provider to skip sibling models and fail over to secondary provider (attempts=${authAttempts.join(' -> ')})`
+ 5642:   )
+ 5643:   console.log('[PASS] Retired Gemini 2.5 purge + Cloud AI busy/quota/404 model cascade & cross-provider failover')
+ 5644: 
+ 5645:   // ── Regression: Case 5 live 16:52 trace (mid-array stray `}}}` + premature `}], {` + Reverb mislabeled type:'cab' + unsplit path:1 FX) ──
+ 5646:   let case5BraceHsp: HspResult | undefined
+ 5647:   const case5CorruptFlows =
+ 5648:     '[{"blocks": [{"modelId": "VIC_FeedbackSim", "type": "fx", "enabled": true, "path": 0, "position": 1, "params": {"Attack": 0.55, "DryCtrl": 2, "Gain": 0.72, "Reference": 1, "Trails": true}}, {"modelId": "HD2_DistScream808Mono", "type": "fx", "enabled": true, "path": 0, "position": 2, "params": {"Gain": 0.18, "Level": 0.78, "Tone": 0.65}}, {"modelId": "Agoura_AmpEVPanamaBlue", "type": "amp", "enabled": true, "path": 0, "position": 3, "params": {"Drive": 0.65, "Master": 0.4, "Bass": 0.75, "Mid": 0.5}}, {"modelId": "HD2_CabMicIr_1x12OpenCastWithPan", "type": "cab", "enabled": true, "path": 0, "position": 4, "params": {"Distance": 2.5, "LowCut": 85, "HighCut": 9000, "Pan": 0.25}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "cab", "enabled": false, "path": 0, "position": 5, "dualCabSlot": {"modelId": "VIC_ReverbRotatingStereo", "params": {"Mix": 0.5, "Level": -3}}, "params": {"Mix": 0.5, "Level": -3, "LowCut": 180}}}, {"modelId": "HD2_Tremolo60sBiasTremStereo", "type": "fx", "enabled": true, "path": 1, "position": 2, "params": {"Intensity": 0.95, "Level": -4, "TempoSync1": true, "SyncSelect1": 6}}, {"modelId": "VIC_ReverbRotatingStereo", "type": "fx", "enabled": true, "path": 1, "position": 3, "params": {"Mix": 1.0, "Level": -6, "Decay": 2.6}}], "inputModelId": "C63_InputHost", "outputModelId": "P35_OutputPath2A"}], {"blocks": [{"modelId": "C63_InputNone", "type": "amp", "enabled": false, "path": 0, "position": 1}], "inputModelId": "C63_InputNone", "outputModelId": "C63_OutputHost"}]'
+ 5649:   const case5BraceRes = applyGenerateHelixPreset(
+ 5650:     {
+ 5651:       name: 'Like a Stone — Ambient Lead',
+ 5652:       tempo: 108,
+ 5653:       topology: 'wdw',
+ 5654:       flows: case5CorruptFlows as unknown as HighLevelPresetSpec['flows'],
+ 5655:     },
+ 5656:     {
+ 5657:       lockStructure: false,
+ 5658:       targetVersion: '1.3.3.1',
+ 5659:       provider: 'local',
+ 5660:       latestUserMessage:
+ 5661:         'Build a live ambient lead preset inspired by Audioslave "Like a Stone" at 108 BPM with a mono Feedbacker block early in the chain configured for continuous swelling EBow octave-up feedback (always-on dry kill, ~550 ms attack, trails on), feeding a Tube Screamer, boutique overdrive amp, L/R dual 1x12 cabs (18 ms Haas), and bridged to Path 2 with stereo tremolo and Dynamic Hall reverb.',
+ 5662:     },
+ 5663:     (hsp) => {
+ 5664:       case5BraceHsp = hsp
+ 5665:     }
+ 5666:   )
+ 5667:   const c5Flows = case5BraceHsp?.document?.preset.flow ?? []
+ 5668:   const c5All = c5Flows.flatMap((fl) => Object.values(fl ?? {}))
+ 5669:   const c5DualCab = c5All.find((b) => b.type === 'cab' && Array.isArray(b.slot) && b.slot.length === 2)
+ 5670:   const c5D1 = c5DualCab?.slot?.[1]?.params?.Delay
+ 5671:   const c5DelayNum = c5D1 && typeof c5D1 === 'object' && 'value' in c5D1 ? Number(c5D1.value) : Number(c5D1)
+ 5672:   assert(
+ 5673:     case5BraceRes.ok === true &&
+ 5674:       c5Flows.length === 2 &&
+ 5675:       Boolean(c5DualCab) &&
+ 5676:       c5DualCab!.slot![0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+ 5677:       Math.abs(c5DelayNum - 0.018) < 0.002,
+ 5678:     `Expected Case 5 mid-array extra-brace trace to compile 2 flows + 18ms Haas Dual Cab on Turn 1 (ok=${case5BraceRes.ok} flows=${c5Flows.length} delay=${c5DelayNum})`
+ 5679:   )
+ 5680:   console.log('[PASS] Case 5 mid-array extra-brace JSON recovery, bogus type:cab demotion, & bridged path:1 post-FX hoist')
+ 5681: 
+ 5682:   // ── Verify Single/Dual Cab & Cab IR Architecture Rules (Hardware- & Version-Agnostic) ──
+ 5683:   const {
+ 5684:     CAB_AUTO_DELAY_SENTINEL,
+ 5685:     isLegacyPre350CabModelId,
+ 5686:     resolveLegacyPre350CabModel,
+ 5687:   } = await import('../lib/server/helix-catalog')
+ 5688: 
+ 5689:   // (1) Auto Delay (reads catalog's exact negative schema.min, e.g. -0.00002, or CAB_AUTO_DELAY_SENTINEL),
+ 5690:   //     0.25" Distance stepping, 0°/45° Angle toggle, & IR Polarity aliases
+ 5691:   const britV30DelayMin = getModel('HD2_CabMicIr_4x12BritV30WithPan')?.params?.Delay?.min
+ 5692:   const expectedBritAutoDelay =
+ 5693:     typeof britV30DelayMin === 'number' && britV30DelayMin < 0
+ 5694:       ? britV30DelayMin
+ 5695:       : CAB_AUTO_DELAY_SENTINEL
+ 5696: 
+ 5697:   const cabArchParams = validateAndClampParams('HD2_CabMicIr_4x12BritV30WithPan', {
+ 5698:     Delay: 'Auto',
+ 5699:     Distance: '2.38"',
+ 5700:     MicAngle: '45 deg',
+ 5701:     Level: -2.5,
+ 5702:   })
+ 5703:   const irArchParams = validateAndClampParams('HX2_ImpulseResponseWithPan', {
+ 5704:     Phase: 'Inverted',
+ 5705:     Delay: 'Auto',
+ 5706:   })
+ 5707:   assert(
+ 5708:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 12379..12539]`
+`[scripts/verify-helix-e2e.ts lines 12564..12724]`
 ```ts
-12379:     const cardDisk = fs.readFileSync(
-12380:       path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'),
-12381:       'utf8'
-12382:     )
-12383:     assert(
-12384:       drawerDisk.includes('Check GP Parity') &&
-12385:         drawerDisk.includes('Binding Map Mismatch') &&
-12386:         drawerDisk.includes('MISSING IN GP') &&
-12387:         cardDisk.includes('comparePresetWithGigPerformer') &&
-12388:         cardDisk.includes('handleCompareWithGp'),
-12389:       'Expected GpOscDrawer & SignalChainCard to wire Check GP Parity, Binding Map Mismatch banner, and 2-way rejection report table'
-12390:     )
-12391: 
-12392:     console.log(
-12393:       '[PASS] Gig Performer OSC Verifier V5.8a Stage 2 (Final): stale-map detector, JSON profile replyPort/verifyDelivery round-trip, Check GP Parity button, & full rejection/parity report table verified'
-12394:     )
-12395:   }
-12396: 
-12397:   // [hx-gp-osc-bpm-clean-v5-8b]
-12398:   // Verify V5.8b: FX-first parity (BPM informational unless /SetBPM sendTempo=true, always logged in gp-sync) & clean UI badge gating
-12399:   {
-12400:     const bEnc = encodeHspPreset({
-12401:       name: 'V58b FX First Parity Preset',
-12402:       tempo: 138,
-12403:       flows: [
-12404:         {
-12405:           blocks: [
-12406:             {
-12407:               modelId: 'Agoura_AmpBritPlexi',
-12408:               type: 'amp',
-12409:               path: 0,
-12410:               position: 1,
-12411:               enabled: true,
-12412:               params: { Bass: 0.6, Mid: 0.7 },
-12413:             },
-12414:             { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
-12415:           ],
-12416:         },
-12417:       ],
-12418:     })
-12419:     assert(bEnc.ok && !!bEnc.document && !!bEnc.hspString, 'V58b encode failed')
-12420:     const bDec = decodeHspString(bEnc.hspString!)
-12421:     assert(bDec.ok && !!bDec.summary, 'V58b decode failed')
-12422:     const bMap = buildSuggestedGpBindingsFromSummary(bDec.summary!).slice(0, 2)
-12423:     const compiledFx = compileGpOscPackets(bEnc.document!, { bindings: bMap, mode: 'full' })
-12424: 
-12425:     const bpmMockPort = 56154
-12426:     const bpmMockReplyPort = 56151
-12427:     const bpmMockSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
-12428:     await new Promise<void>((resolve, reject) => {
-12429:       bpmMockSock.once('error', reject)
-12430:       bpmMockSock.bind(bpmMockPort, '127.0.0.1', () => resolve())
-12431:     })
-12432:     bpmMockSock.on('message', (msg) => {
-12433:       for (const m of decodeOscPacketMessages(msg)) {
-12434:         if (m.address === '/GetCurrentBPM') {
-12435:           bpmMockSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), bpmMockReplyPort, '127.0.0.1')
-12436:         } else if (m.address === '/RackSpace/ListOSCWidgets') {
-12437:           bpmMockSock.send(encodeOscMessage('/WidgetListStart', []), bpmMockReplyPort, '127.0.0.1')
-12438:           for (const t of compiledFx.resolvedTargets) {
-12439:             bpmMockSock.send(encodeOscStringMessage('/Widget', [t.oscHandle, 'Knob']), bpmMockReplyPort, '127.0.0.1')
-12440:           }
-12441:           bpmMockSock.send(encodeOscMessage('/WidgetListEnd', []), bpmMockReplyPort, '127.0.0.1')
-12442:         } else {
-12443:           const getM = /^\/([^/]+)\/GetValue$/i.exec(m.address)
-12444:           if (getM) {
-12445:             const found = compiledFx.resolvedTargets.find((t) => t.oscHandle === getM[1])
-12446:             if (found) {
-12447:               bpmMockSock.send(
-12448:                 encodeOscMessage(`/${found.oscHandle}/SetValue`, [{ type: 'f', value: found.unitValue }]),
-12449:                 bpmMockReplyPort,
-12450:                 '127.0.0.1'
-12451:               )
-12452:             }
-12453:           }
-12454:         }
-12455:       }
-12456:     })
-12457: 
-12458:     try {
-12459:       const fxOnlyReport = await verifyGpOscTargetsTwoWay({
-12460:         host: '127.0.0.1',
-12461:         port: bpmMockPort,
-12462:         replyPort: bpmMockReplyPort,
-12463:         compareOnly: true,
-12464:         presetBpm: 138,
-12465:         enforceBpmParity: false,
-12466:         targets: compiledFx.resolvedTargets,
-12467:         skippedBindings: [],
-12468:       })
-12469:       assert(
-12470:         fxOnlyReport.gpBpm === 120 &&
-12471:           fxOnlyReport.presetBpm === 138 &&
-12472:           fxOnlyReport.bpmMatches === false &&
-12473:           fxOnlyReport.bpmEnforced === false &&
-12474:           fxOnlyReport.parityExactMatch === true &&
-12475:           !fxOnlyReport.summaryMessage.includes('BPM differs'),
-12476:         `Expected FX-only parityExactMatch=true with clean summary when /SetBPM is off; got ${JSON.stringify(fxOnlyReport)}`
-12477:       )
-12478: 
-12479:       const strictBpmReport = await verifyGpOscTargetsTwoWay({
-12480:         host: '127.0.0.1',
-12481:         port: bpmMockPort,
-12482:         replyPort: bpmMockReplyPort,
-12483:         compareOnly: true,
-12484:         presetBpm: 138,
-12485:         enforceBpmParity: true,
-12486:         targets: compiledFx.resolvedTargets,
-12487:         skippedBindings: [],
-12488:       })
-12489:       assert(
-12490:         strictBpmReport.bpmEnforced === true &&
-12491:           strictBpmReport.bpmMatches === false &&
-12492:           strictBpmReport.parityExactMatch === false &&
-12493:           strictBpmReport.summaryMessage.includes('BPM differs'),
-12494:         `Expected strict BPM parityExactMatch=false when /SetBPM is enabled; got ${JSON.stringify(strictBpmReport)}`
-12495:       )
-12496:     } finally {
-12497:       try {
-12498:         bpmMockSock.close()
-12499:       } catch {
-12500:         /* ignore */
-12501:       }
-12502:     }
-12503: 
-12504:     const drawerDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'), 'utf8')
-12505:     assert(
-12506:       drawerDisk.includes('bpmMismatchEnforced') && drawerDisk.includes('FX & PARAM PARITY MATCH'),
-12507:       'Expected clean BPM UI gating in GpOscDrawer.tsx'
-12508:     )
-12509: 
-12510:     console.log(
-12511:       '[PASS] Gig Performer OSC Verifier V5.8b: FX-first parity (BPM informational unless /SetBPM enabled, always logged in gp-sync) & clean UI verified'
-12512:     )
-12513:   }
-12514: 
-12515: 
-12516: 
-12517: 
-12518: 
-12519: 
-12520: 
-12521: 
-12522: 
-12523: 
-12524: 
-12525: 
-12526: 
-12527: 
-12528: 
-12529: 
-12530: 
-12531: 
-12532: 
-12533: 
-12534: }
-12535: 
-12536: main().catch((err) => {
-12537:   console.error(err)
-12538:   process.exit(1)
-12539: })
+12564:       'Expected V5.8c Rackspace XML captions to include exact 1A@pos block coordinates'
+12565:     )
+12566: 
+12567:     const fpBase = computeGpTopologyFingerprintFromDocument(baseDoc)
+12568:     const fpFromStr = computeGpTopologyFingerprintFromHspString(baseEnc.hspString!)
+12569:     assert(fpFromStr !== null && fpFromStr.hash === fpBase.hash, 'Expected document & hspString topology hashes to match')
+12570: 
+12571:     const tweakedDoc = structuredClone(baseDoc)
+12572:     tweakedDoc.preset.flow[0][distKey]['@enabled'] = { value: false }
+12573:     if (tweakedDoc.preset.flow[0][distKey].slot?.[0]?.params?.Gain) {
+12574:       tweakedDoc.preset.flow[0][distKey].slot![0].params!.Gain = { value: 0.85 }
+12575:     }
+12576:     const fpTweaked = computeGpTopologyFingerprintFromDocument(tweakedDoc)
+12577:     const cmpTweaked = compareGpTopologyFingerprints(fpBase, fpTweaked)
+12578:     assert(cmpTweaked.matches === true && cmpTweaked.drifts.length === 0, 'Expected locked param/bypass edits to keep identical topology fingerprint')
+12579: 
+12580:     const movedDoc = structuredClone(baseDoc)
+12581:     movedDoc.preset.flow[0][distKey].position = 5
+12582:     movedDoc.preset.flow[0][ampKey].slot![0].model = 'HD2_AmpBrit2203'
+12583:     const fpMoved = computeGpTopologyFingerprintFromDocument(movedDoc)
+12584:     const cmpMoved = compareGpTopologyFingerprints(fpBase, fpMoved)
+12585:     assert(
+12586:       cmpMoved.matches === false &&
+12587:         cmpMoved.drifts.some((d) => d.kind === 'position_changed') &&
+12588:         cmpMoved.drifts.some((d) => d.kind === 'model_changed'),
+12589:       `Expected position_changed & model_changed drifts; got ${JSON.stringify(cmpMoved)}`
+12590:     )
+12591: 
+12592:     const capMockPort = 56164
+12593:     const capMockReplyPort = 56161
+12594:     const compiledV58c = compileGpOscPackets(baseDoc, { bindings: v58cBindings, mode: 'full' })
+12595:     const mockCaptions = new Map<string, string>([
+12596:       ['HX_K01', '1A@1 Minotaur Gain'],
+12597:       ['HX_K02', '1A@5 BritPlexi Bass'],
+12598:       ['HX_S01', 'Minotaur ON'],
+12599:     ])
+12600:     const mockCapSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+12601:     await new Promise<void>((resolve, reject) => {
+12602:       mockCapSock.once('error', reject)
+12603:       mockCapSock.bind(capMockPort, '127.0.0.1', () => resolve())
+12604:     })
+12605:     mockCapSock.on('message', (msg) => {
+12606:       for (const m of decodeOscPacketMessages(msg)) {
+12607:         if (m.address === '/GetCurrentBPM') {
+12608:           mockCapSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), capMockReplyPort, '127.0.0.1')
+12609:         } else if (m.address === '/RackSpace/ListOSCWidgets') {
+12610:           mockCapSock.send(encodeOscMessage('/WidgetListStart', []), capMockReplyPort, '127.0.0.1')
+12611:           for (const h of mockCaptions.keys()) {
+12612:             mockCapSock.send(encodeOscStringMessage('/Widget', [h, 'Knob']), capMockReplyPort, '127.0.0.1')
+12613:           }
+12614:           mockCapSock.send(encodeOscMessage('/WidgetListEnd', []), capMockReplyPort, '127.0.0.1')
+12615:         } else {
+12616:           const getV = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+12617:           if (getV) {
+12618:             const target = compiledV58c.resolvedTargets.find((t) => t.oscHandle === getV[1])
+12619:             if (target) {
+12620:               mockCapSock.send(
+12621:                 encodeOscMessage(`/${target.oscHandle}/SetValue`, [{ type: 'f', value: target.unitValue }]),
+12622:                 capMockReplyPort,
+12623:                 '127.0.0.1'
+12624:               )
+12625:             }
+12626:           }
+12627:           const getC = /^\/([^/]+)\/GetCaption$/i.exec(m.address)
+12628:           if (getC && mockCaptions.has(getC[1])) {
+12629:             mockCapSock.send(
+12630:               encodeOscStringMessage(`/${getC[1]}/Caption`, [mockCaptions.get(getC[1])!]),
+12631:               capMockReplyPort,
+12632:               '127.0.0.1'
+12633:             )
+12634:           }
+12635:         }
+12636:       }
+12637:     })
+12638: 
+12639:     try {
+12640:       const driftCapReport = await verifyGpOscTargetsTwoWay({
+12641:         host: '127.0.0.1',
+12642:         port: capMockPort,
+12643:         replyPort: capMockReplyPort,
+12644:         compareOnly: true,
+12645:         presetBpm: 120,
+12646:         currentTopology: fpBase,
+12647:         lockedTopologyBaseline: fpBase,
+12648:         targets: compiledV58c.resolvedTargets,
+12649:         skippedBindings: [],
+12650:       })
+12651:       const k01Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_K01')
+12652:       const k02Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_K02')
+12653:       const s01Item = driftCapReport.items.find((i) => i.oscHandle === 'HX_S01')
+12654:       assert(
+12655:         driftCapReport.captionMismatchCount === 1 &&
+12656:           driftCapReport.parityExactMatch === false &&
+12657:           k01Item?.captionStatus === 'matched' &&
+12658:           k01Item?.status === 'verified' &&
+12659:           k02Item?.captionStatus === 'coord_mismatch' &&
+12660:           k02Item?.status === 'caption_mismatch' &&
+12661:           s01Item?.captionStatus === 'matched' &&
+12662:           s01Item?.status === 'verified',
+12663:         `Expected HX_K02 coord_mismatch & HX_S01 legacy compat match; got ${JSON.stringify(driftCapReport)}`
+12664:       )
+12665: 
+12666:       mockCaptions.set('HX_K02', '1A@2 BritPlexi Bass')
+12667:       const okCapReport = await verifyGpOscTargetsTwoWay({
+12668:         host: '127.0.0.1',
+12669:         port: capMockPort,
+12670:         replyPort: capMockReplyPort,
+12671:         compareOnly: true,
+12672:         presetBpm: 120,
+12673:         currentTopology: fpBase,
+12674:         lockedTopologyBaseline: fpBase,
+12675:         targets: compiledV58c.resolvedTargets,
+12676:         skippedBindings: [],
+12677:       })
+12678:       assert(
+12679:         okCapReport.captionMismatchCount === 0 &&
+12680:           okCapReport.captionMatchedCount === 3 &&
+12681:           okCapReport.verifiedCount === 3 &&
+12682:           okCapReport.parityExactMatch === true &&
+12683:           okCapReport.topologyComparison?.matches === true,
+12684:         `Expected 3/3 caption + value + topology parity match; got ${JSON.stringify(okCapReport)}`
+12685:       )
+12686:     } finally {
+12687:       try {
+12688:         mockCapSock.close()
+12689:       } catch {
+12690:         /* ignore */
+12691:       }
+12692:     }
+12693: 
+12694:     console.log(
+12695:       '[PASS] Gig Performer Lock Parity V5.8c Stage 1: coordinate-stamped Rackspace captions, /GetCaption block-position verification, & locked topology fingerprinting verified'
+12696:     )
+12697:   }
+12698: 
+12699: 
+12700: 
+12701: 
+12702: 
+12703: 
+12704: 
+12705: 
+12706: 
+12707: 
+12708: 
+12709: 
+12710: 
+12711: 
+12712: 
+12713: 
+12714: 
+12715: 
+12716: 
+12717: 
+12718: 
+12719: }
+12720: 
+12721: main().catch((err) => {
+12722:   console.error(err)
+12723:   process.exit(1)
+12724: })
 ```
 

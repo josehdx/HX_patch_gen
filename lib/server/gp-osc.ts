@@ -9,7 +9,7 @@ import {
   type GpOscPacketPreview,
   type GpOscPushMode,
 } from '../gp-osc-types'
-import { DEFAULT_GP_OSC_REPLY_PORT, type GpOscSkippedBindingDetail, type GpOscVerificationReport, type GpOscVerificationState, type GpOscVerifyItem } from '../gp-osc-types'
+import { DEFAULT_GP_OSC_REPLY_PORT, type GpOscSkippedBindingDetail, type GpOscVerificationReport, type GpOscVerificationState, type GpOscVerifyItem, buildGpTopologyFingerprintFromSlots, buildGpWidgetCaptionForBlock, compareGpTopologyFingerprints, formatGpBlockCoord, parseGpWidgetCaptionCoord, type GpOscCaptionStatus, type GpPresetTopologyFingerprint, type GpTopologyBlockSlot, type GpTopologyComparisonResult } from '../gp-osc-types'
 
 
 export interface OscArg {
@@ -133,12 +133,42 @@ function normalizeParamValueToUnit(
 }
 
 // [hx-gp-osc-verify-v5-8a-s1]
+// [hx-gp-osc-lock-parity-v5-8c-s1]
 export interface CompiledGpOscTarget {
   oscHandle: string
   addr: string
   unitValue: number
   rawValue: number | boolean | string
   source: string
+  flowIndex?: number
+  path?: 0 | 1
+  position?: number
+  blockKey?: string
+  expectedCoord?: string
+  expectedCaption?: string
+  expectedShortCaption?: string
+}
+
+export function computeGpTopologyFingerprintFromDocument(doc: HspDocument): GpPresetTopologyFingerprint {
+  const slots: GpTopologyBlockSlot[] = []
+  const flows = Array.isArray(doc?.preset?.flow) ? doc.preset.flow : []
+  flows.forEach((flowObj, flowIndex) => {
+    if (!flowObj || typeof flowObj !== 'object') return
+    for (const [blockKey, blk] of Object.entries(flowObj)) {
+      if (!blk || typeof blk !== 'object') continue
+      const bType = String(blk.type ?? 'fx')
+      if (bType === 'input' || bType === 'output') continue
+      slots.push({
+        flowIndex,
+        path: Number(blk.path ?? 0) === 1 ? 1 : 0,
+        position: Number(blk.position ?? 0),
+        blockKey,
+        type: bType,
+        models: Array.isArray(blk.slot) ? blk.slot.map((s) => String(s?.model ?? '')).filter(Boolean) : [],
+      })
+    }
+  })
+  return buildGpTopologyFingerprintFromSlots(String(doc?.meta?.name ?? 'Preset'), slots)
 }
 
 export interface CompiledGpOscBatch {
@@ -299,18 +329,60 @@ export function compileGpOscPackets(
     if (norm.warning) warnings.push(norm.warning)
     const addr = handle.includes('/') ? `/${handle}` : `/${handle}/SetValue`
     const blockEnabled = block['@enabled']?.value !== false
+    const blkPath: 0 | 1 = Number(block.path ?? 0) === 1 ? 1 : 0
+    const blkPos = Number(block.position ?? 0)
+    const modelForCap = String(block.slot?.[slotIdx]?.model ?? block.slot?.[0]?.model ?? cleanKey)
+    const expectedCoord = formatGpBlockCoord(binding.flowIndex, blkPath, blkPos)
+    const expectedCaption = buildGpWidgetCaptionForBlock({
+      flowIndex: binding.flowIndex,
+      path: blkPath,
+      position: blkPos,
+      blockKey: cleanKey,
+      modelId: modelForCap,
+      slotIndex: slotIdx,
+      slotCount: block.slot?.length ?? 1,
+      kind: binding.kind,
+      paramName: binding.paramName,
+      includeCoord: true,
+    })
+    const expectedShortCaption = buildGpWidgetCaptionForBlock({
+      flowIndex: binding.flowIndex,
+      path: blkPath,
+      position: blkPos,
+      blockKey: cleanKey,
+      modelId: modelForCap,
+      slotIndex: slotIdx,
+      slotCount: block.slot?.length ?? 1,
+      kind: binding.kind,
+      paramName: binding.paramName,
+      includeCoord: false,
+    })
+    const targetObj: CompiledGpOscTarget = {
+      oscHandle: handle,
+      addr,
+      unitValue: norm.unitValue,
+      rawValue: norm.rawValue,
+      source: norm.source,
+      flowIndex: binding.flowIndex,
+      path: blkPath,
+      position: blkPos,
+      blockKey: cleanKey,
+      expectedCoord,
+      expectedCaption,
+      expectedShortCaption,
+    }
     const existingIdx = packetIndexByAddr.get(addr)
     if (existingIdx !== undefined) {
       const prevWasEnabled = packetEnabledByAddr.get(addr) === true
       if (!prevWasEnabled && blockEnabled) {
-        resolvedEntries[existingIdx] = { oscHandle: handle, addr, unitValue: norm.unitValue, rawValue: norm.rawValue, source: norm.source }
+        resolvedEntries[existingIdx] = targetObj
         packetEnabledByAddr.set(addr, true)
       }
       continue
     }
     packetIndexByAddr.set(addr, resolvedEntries.length)
     packetEnabledByAddr.set(addr, blockEnabled)
-    resolvedEntries.push({ oscHandle: handle, addr, unitValue: norm.unitValue, rawValue: norm.rawValue, source: norm.source })
+    resolvedEntries.push(targetObj)
   }
 
   // [hx-gp-osc-v5-2]
@@ -466,6 +538,9 @@ export interface VerifyGpOscOptions {
   presetBpm?: number | null
   // [hx-gp-osc-bpm-clean-v5-8b]
   enforceBpmParity?: boolean
+  verifyCaptions?: boolean
+  currentTopology?: GpPresetTopologyFingerprint | null
+  lockedTopologyBaseline?: GpPresetTopologyFingerprint | null
   targets: CompiledGpOscTarget[]
   skippedBindings: GpOscSkippedBindingDetail[]
 }
@@ -512,9 +587,66 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
     let gpBpm: number | null = null
     let rackspaceName: string | null = null
     let variationName: string | null = null
+    // [hx-gp-osc-lock-parity-v5-8c-s1]
+    const verifyCaptions = opts.verifyCaptions !== false
     const listedHandlesLower = new Map<string, string>()
     const readbackByLower = new Map<string, number>()
+    const captionByLower = new Map<string, string>()
     const expectedLowerSet = new Set(opts.targets.map((t) => t.oscHandle.toLowerCase()))
+    const topologyComparison: GpTopologyComparisonResult | null =
+      opts.lockedTopologyBaseline && opts.currentTopology
+        ? compareGpTopologyFingerprints(opts.lockedTopologyBaseline, opts.currentTopology)
+        : null
+
+    const normalizeCapTokens = (s: string): string =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+
+    const evaluateCaptionMatch = (
+      target: CompiledGpOscTarget,
+      actualCaption: string | null
+    ): { status: GpOscCaptionStatus; note?: string } => {
+      if (!actualCaption || !actualCaption.trim()) {
+        return { status: 'unavailable' }
+      }
+      const parsedGp = parseGpWidgetCaptionCoord(actualCaption)
+      const expShort = normalizeCapTokens(target.expectedShortCaption ?? '')
+      if (parsedGp && target.expectedCoord) {
+        if (parsedGp.coord.toUpperCase() !== target.expectedCoord.toUpperCase()) {
+          return {
+            status: 'coord_mismatch',
+            note: `Block position mismatch: GP widget caption is "${actualCaption}" (${parsedGp.coord}) but .hsp expects ${target.expectedCoord} (${target.expectedCaption ?? target.source}).`,
+          }
+        }
+        const gpRestNorm = normalizeCapTokens(parsedGp.rest)
+        if (expShort && gpRestNorm && gpRestNorm !== expShort && !gpRestNorm.includes(expShort) && !expShort.includes(gpRestNorm)) {
+          return {
+            status: 'label_mismatch',
+            note: `Block/param mismatch at ${parsedGp.coord}: GP caption is "${actualCaption}" vs expected "${target.expectedCaption}".`,
+          }
+        }
+        return { status: 'matched' }
+      }
+      const gpNorm = normalizeCapTokens(actualCaption)
+      if (expShort && gpNorm) {
+        if (gpNorm === expShort || gpNorm.includes(expShort) || expShort.includes(gpNorm)) {
+          return { status: 'matched' }
+        }
+        const expWords = expShort.split(' ').filter((w) => w.length >= 2)
+        const gpWords = new Set(gpNorm.split(' ').filter((w) => w.length >= 2))
+        const overlap = expWords.filter((w) => gpWords.has(w)).length
+        if (expWords.length > 0 && overlap >= Math.min(2, expWords.length)) {
+          return { status: 'matched' }
+        }
+        return {
+          status: 'label_mismatch',
+          note: `GP widget caption "${actualCaption}" does not match expected .hsp target "${target.expectedShortCaption}" (check active Rackspace or re-export with V5.8c coordinate captions).`,
+        }
+      }
+      return { status: 'unavailable' }
+    }
 
     let maxTimer: ReturnType<typeof setTimeout> | null = null
     let earlyTimer: ReturnType<typeof setTimeout> | null = null
@@ -567,6 +699,8 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
             status: 'unacknowledged',
             detail: `Reply port UDP :${replyPort} was in use by another process.`,
           })),
+          topologyFingerprint: opts.currentTopology ?? null,
+          topologyComparison,
           skippedBindings: opts.skippedBindings,
         }
       }
@@ -606,6 +740,8 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
             status: 'unacknowledged',
             detail: `No OSC reply received on UDP :${replyPort}.`,
           })),
+          topologyFingerprint: opts.currentTopology ?? null,
+          topologyComparison,
           skippedBindings: opts.skippedBindings,
         }
       }
@@ -615,15 +751,46 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
       let mismatchCount = 0
       let rejectedMissingWidgetCount = 0
       let unacknowledgedCount = 0
+      let captionCheckedCount = 0
+      let captionMatchedCount = 0
+      let captionMismatchCount = 0
 
       const items: GpOscVerifyItem[] = opts.targets.map((t) => {
         const low = t.oscHandle.toLowerCase()
         const inRack = hasAuthoritativeWidgetList ? listedHandlesLower.has(low) : null
         const actual = readbackByLower.has(low) ? readbackByLower.get(low)! : null
+        const actualGpCaption = captionByLower.has(low) ? captionByLower.get(low)! : null
+        const capEval = verifyCaptions ? evaluateCaptionMatch(t, actualGpCaption) : { status: 'unavailable' as GpOscCaptionStatus }
+        if (capEval.status !== 'unavailable') {
+          captionCheckedCount++
+          if (capEval.status === 'matched') captionMatchedCount++
+          else captionMismatchCount++
+        }
+        const capFields = {
+          ...(t.expectedCoord ? { expectedCoord: t.expectedCoord } : {}),
+          ...(t.expectedCaption ? { expectedCaption: t.expectedCaption } : {}),
+          actualGpCaption,
+          captionStatus: capEval.status,
+        }
 
         if (actual !== null) {
           const delta = Number(Math.abs(actual - t.unitValue).toFixed(6))
+          const isCaptionBad = capEval.status === 'coord_mismatch' || capEval.status === 'label_mismatch'
           if (delta <= tolerance) {
+            if (isCaptionBad) {
+              return {
+                oscHandle: t.oscHandle,
+                source: t.source,
+                expectedValue: t.unitValue,
+                rawValue: t.rawValue,
+                actualGpValue: actual,
+                delta,
+                inActiveRackspace: inRack ?? true,
+                ...capFields,
+                status: 'caption_mismatch',
+                detail: capEval.note ?? `GP widget caption "${actualGpCaption}" does not match expected block position/label.`,
+              }
+            }
             verifiedCount++
             return {
               oscHandle: t.oscHandle,
@@ -633,8 +800,12 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
               actualGpValue: actual,
               delta,
               inActiveRackspace: inRack ?? true,
+              ...capFields,
               status: 'verified',
-              detail: `Matched GP widget (${actual.toFixed(3)} vs expected ${t.unitValue.toFixed(3)}).`,
+              detail:
+                capEval.status === 'matched' && t.expectedCoord
+                  ? `Matched GP widget & slot ${t.expectedCoord} (${actual.toFixed(3)} vs ${t.unitValue.toFixed(3)}).`
+                  : `Matched GP widget (${actual.toFixed(3)} vs expected ${t.unitValue.toFixed(3)}).`,
             }
           }
           mismatchCount++
@@ -646,8 +817,11 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
             actualGpValue: actual,
             delta,
             inActiveRackspace: inRack ?? true,
+            ...capFields,
             status: 'value_mismatch',
-            detail: `GP widget is ${actual.toFixed(3)} but .hsp expects ${t.unitValue.toFixed(3)} (delta ${delta.toFixed(3)}).`,
+            detail:
+              `GP widget is ${actual.toFixed(3)} but .hsp expects ${t.unitValue.toFixed(3)} (delta ${delta.toFixed(3)}).` +
+              (isCaptionBad && capEval.note ? ` ${capEval.note}` : ''),
           }
         }
 
@@ -661,6 +835,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
             actualGpValue: null,
             delta: null,
             inActiveRackspace: false,
+            ...capFields,
             status: 'rejected_missing_widget',
             detail: `Rejected/ignored by GP: active Rackspace${rackspaceName ? ` "${rackspaceName}"` : ''} has no OSC-enabled widget "${t.oscHandle}".`,
           }
@@ -675,6 +850,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
           actualGpValue: null,
           delta: null,
           inActiveRackspace: inRack,
+          ...capFields,
           status: 'unacknowledged',
           detail: `GP is online, but widget "${t.oscHandle}" did not answer /${t.oscHandle}/GetValue (widget missing or "Enable OSC" unchecked).`,
         }
@@ -691,12 +867,15 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
       const bpmMatches =
         gpBpm !== null && presetBpm !== null ? Math.abs(gpBpm - presetBpm) <= 0.5 : null
 
+      const topologyMatches = topologyComparison ? topologyComparison.matches : true
       const allTargetsVerified =
         opts.targets.length > 0 &&
         verifiedCount === opts.targets.length &&
         mismatchCount === 0 &&
+        captionMismatchCount === 0 &&
         rejectedMissingWidgetCount === 0 &&
-        unacknowledgedCount === 0
+        unacknowledgedCount === 0 &&
+        topologyMatches
       // [hx-gp-osc-bpm-clean-v5-8b]
       const parityExactMatch =
         allTargetsVerified &&
@@ -710,6 +889,8 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
       const summaryParts = [`${verifiedCount}/${opts.targets.length} verified${rackLabel}`]
       if (rejectedMissingWidgetCount > 0) summaryParts.push(`${rejectedMissingWidgetCount} missing in GP`)
       if (mismatchCount > 0) summaryParts.push(`${mismatchCount} value mismatch`)
+      if (captionMismatchCount > 0) summaryParts.push(`${captionMismatchCount} block-position/caption mismatch`)
+      if (topologyComparison && !topologyComparison.matches) summaryParts.push(`${topologyComparison.drifts.length} locked topology drift(s)`)
       if (unacknowledgedCount > 0) summaryParts.push(`${unacknowledgedCount} unacknowledged`)
       if (opts.skippedBindings.length > 0) summaryParts.push(`${opts.skippedBindings.length} skipped (.hsp mismatch)`)
       if (bpmEnforced && bpmMatches === false && gpBpm !== null && presetBpm !== null) {
@@ -747,6 +928,11 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         presetSkippedCount: opts.skippedBindings.length,
         parityExactMatch,
         summaryMessage: `${prefix} ${summaryParts.join(' · ')}.`,
+        captionCheckedCount,
+        captionMatchedCount,
+        captionMismatchCount,
+        topologyFingerprint: opts.currentTopology ?? null,
+        topologyComparison,
         items,
         skippedBindings: opts.skippedBindings,
       }
@@ -773,8 +959,17 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         return readbackByLower.has(low) || (sawWidgetListReply && !listedHandlesLower.has(low))
       })
       if (allResolved && (opts.targets.length > 0 || gpBpm !== null)) {
-        if (!earlyTimer) {
-          earlyTimer = setTimeout(() => finish(false), 25)
+        const allCaptionsDone =
+          !verifyCaptions ||
+          opts.targets.every((t) => {
+            const low = t.oscHandle.toLowerCase()
+            return captionByLower.has(low) || (sawWidgetListReply && !listedHandlesLower.has(low))
+          })
+        if (allCaptionsDone) {
+          if (earlyTimer) clearTimeout(earlyTimer)
+          earlyTimer = setTimeout(() => finish(false), 20)
+        } else if (!earlyTimer) {
+          earlyTimer = setTimeout(() => finish(false), 70)
         }
       }
     }
@@ -836,6 +1031,16 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
           continue
         }
 
+        const capMatch = /^\/(?:GlobalRackspace\/)?([^/]+)\/(?:Caption|SetCaption|GetCaption)$/i.exec(addr)
+        if (capMatch) {
+          const h = sanitizeOscHandle(capMatch[1])
+          const capStr = firstStringOscArg(m.args)
+          if (h && capStr !== null) {
+            captionByLower.set(h.toLowerCase(), capStr)
+          }
+          continue
+        }
+
         const valMatch = /^\/(?:GlobalRackspace\/)?([^/]+)(?:\/(?:SetValue|Value|GetValue))?$/i.exec(addr)
         if (valMatch) {
           const h = sanitizeOscHandle(valMatch[1])
@@ -872,8 +1077,11 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
           const h = opts.targets[i].oscHandle
           const getAddr = h.includes('/') ? `/${h}` : `/${h}/GetValue`
           sock.send(encodeOscMessage(getAddr, []), opts.port, sendHost)
-          if ((i + 1) % 32 === 0 && i + 1 < opts.targets.length) {
-            await new Promise((r) => setTimeout(r, 3))
+          if (verifyCaptions && !h.includes('/')) {
+            sock.send(encodeOscMessage(`/${h}/GetCaption`, []), opts.port, sendHost)
+          }
+          if ((i + 1) % 24 === 0 && i + 1 < opts.targets.length) {
+            await new Promise((r) => setTimeout(r, 4))
           }
         }
       }

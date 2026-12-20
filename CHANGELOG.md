@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.71] — 2026-12-20
+### Changed
+- Automated pre-commit version bump covering `app/api/gp-sync/route.ts`, `lib/gp-osc-types.ts`, `lib/server/debug-logger.ts`, `lib/server/gp-osc.ts`, `lib/server/gp-rackspace-builder.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.70] — 2026-12-20
 ### Changed
 - Automated pre-commit version bump covering `app/api/gp-sync/route.ts`, `app/components/GpOscDrawer.tsx`, `app/components/SignalChainCard.tsx`, `lib/gp-osc-types.ts`, `lib/server/gp-osc.ts`, `scripts/verify-helix-e2e.ts`.
