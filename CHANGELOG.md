@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.73] — 2026-12-20
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `lib/server/ai-tools.ts`, `lib/server/artist-rig-seeds.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.72] — 2026-12-20
 ### Changed
 - Automated pre-commit version bump covering `app/components/GpOscDrawer.tsx`, `app/components/SignalChainCard.tsx`, `lib/gp-osc-types.ts`, `lib/server/gp-controller-allocator.ts`, `lib/server/gp-osc.ts`, `lib/storage.ts` (+1 more).

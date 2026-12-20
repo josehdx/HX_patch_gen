@@ -12821,6 +12821,187 @@ async function main() {
     )
   }
 
+  // [hx-lock-quality-v5-8d]
+  // Verify V5.8d: Lock-aware artist rig seed directives, pre-reconcile compact alias resolution, ODLevel negative-dB guard, GSG100 Master ceiling, & inherited Wah/Tremolo cleanup
+  {
+    const srvMatch = matchArtistRigSeed('Make this preset to sound like pride and joy by SRV', '1.4.0')
+    assert(srvMatch !== null, 'Expected SRV artist rig seed match')
+    const lockedSeedDir = buildArtistRigSeedPromptDirective(srvMatch!, {
+      isLocal: true,
+      lockStructure: true,
+      lockedPresetModels: ['HD2_AmpGSG100', 'HD2_DistScream808Mono', 'VIC_ReverbRotatingStereo'],
+    })
+    assert(
+      lockedSeedDir.includes('VOICING REFERENCE ONLY') &&
+        lockedSeedDir.includes('HD2_AmpGSG100') &&
+        lockedSeedDir.includes('DO NOT call `get_helix_model_params` on the unlocked') &&
+        !lockedSeedDir.includes('Verified catalog modelIds for Stevie Ray Vaughan are already listed above'),
+      `Expected lock-aware SRV seed directive to prevent fetching unlocked seed models; got: ${lockedSeedDir}`
+    )
+
+    const tplEnc = encodeHspPreset({
+      name: 'V58d Locked Template Base',
+      tempo: 108,
+      flows: [
+        {
+          blocks: [
+            {
+              modelId: 'HD2_WahFasselMono',
+              type: 'fx',
+              path: 0,
+              position: 1,
+              enabled: true,
+              params: { Pedal: 0, FcLow: 20, FcHigh: 500, Mix: 0.17, Level: -12.7 },
+            },
+            {
+              modelId: 'HD2_DistScream808Mono',
+              type: 'fx',
+              path: 0,
+              position: 2,
+              enabled: true,
+              params: { Gain: 0.47, Tone: 0.72, Level: 0.85 },
+            },
+            {
+              modelId: 'HD2_AmpGSG100',
+              type: 'amp',
+              path: 0,
+              position: 3,
+              enabled: true,
+              params: {
+                Drive: 0.55,
+                Bass: 0.5,
+                Mid: 0.55,
+                Treble: 0.55,
+                Presence: 0.5,
+                ChVol: 0.8,
+                Master: 0.5,
+                ODSwitch: false,
+                ODDrive: 0.5,
+                ODLevel: 0.4,
+                MidSwitch: true,
+              },
+            },
+            { modelId: 'HD2_CabMicIr_1x12OpenCastWithPan', type: 'cab', path: 0, position: 4 },
+            {
+              modelId: 'HD2_TremoloOpticalTremStereo',
+              type: 'fx',
+              path: 0,
+              position: 5,
+              enabled: true,
+              params: { Speed: 0.7, Intensity: 1.0, Spread: 0.76 },
+            },
+            {
+              modelId: 'VIC_ReverbRotatingStereo',
+              type: 'fx',
+              path: 0,
+              position: 6,
+              enabled: true,
+              params: { Decay: 2.8, Predelay: 0.03, Mix: 0.45, Level: -6 },
+            },
+          ],
+        },
+      ],
+    })
+    assert(tplEnc.ok && !!tplEnc.document, 'V58d template encode failed')
+    const baseFlow = tplEnc.document!.preset.flow[0]
+    const wahKey = Object.entries(baseFlow).find(([, b]) => b.slot?.[0]?.model === 'HD2_WahFasselMono')![0]
+    const ampKey = Object.entries(baseFlow).find(([, b]) => b.slot?.[0]?.model === 'HD2_AmpGSG100')![0]
+    const tremKey = Object.entries(baseFlow).find(([, b]) => b.slot?.[0]?.model === 'HD2_TremoloOpticalTremStereo')![0]
+    const revKey = Object.entries(baseFlow).find(([, b]) => b.slot?.[0]?.model === 'VIC_ReverbRotatingStereo')![0]
+
+    let srvOutHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const srvModRes = applyModifyHelixTemplate(
+      {
+        name: 'Pride and Joy - SRV',
+        tempo: 120,
+        updates: [
+          {
+            flowIndex: 0,
+            blockKey: ampKey,
+            params: {
+              Drive: 0.65,
+              Bass: 0.45,
+              Mid: 0.61,
+              Treble: 0.75,
+              Pres: 0.66,
+              Master: 1,
+              OD: true,
+              ODDrive: 0.43,
+              ODLvl: -6,
+              MidSw: false,
+            },
+          },
+          {
+            flowIndex: 0,
+            blockKey: revKey,
+            params: { Decay: 1.4, PreDly: 0.025 },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(tplEnc.document!),
+        lockStructure: true,
+        targetVersion: '1.4.0',
+        provider: 'local',
+        latestUserMessage: 'Make this preset to sound like pride and joy by SRV',
+      },
+      (hsp) => {
+        srvOutHsp = hsp
+      }
+    )
+    assert(srvModRes.ok === true && !!srvOutHsp?.document && !!srvOutHsp?.summary, 'V58d SRV modify failed')
+    const outFlow = srvOutHsp!.document!.preset.flow[0]
+    const ampParams = outFlow[ampKey].slot![0].params!
+    const revParams = outFlow[revKey].slot![0].params!
+    const srvLint = lintDecodedPresetSummary(srvOutHsp!.summary!, {
+      userPrompt: 'Make this preset to sound like pride and joy by SRV',
+    })
+    const droppedArr = Array.isArray(srvModRes.droppedParams) ? (srvModRes.droppedParams as string[]) : []
+    assert(
+      !droppedArr.some((d) => /unknown param/i.test(d)) &&
+        Math.abs(Number(ampParams.Presence?.value) - 0.66) < 0.01 &&
+        ampParams.ODSwitch?.value === true &&
+        ampParams.MidSwitch?.value === false &&
+        Math.abs(Number(ampParams.ODLevel?.value) - 0.4) < 0.01 &&
+        Number(ampParams.Master?.value) <= 0.55 &&
+        Math.abs(Number(revParams.Predelay?.value) - 0.025) < 0.005 &&
+        outFlow[wahKey]['@enabled']?.value === false &&
+        outFlow[tremKey]['@enabled']?.value === false &&
+        !srvLint.findings.some((f) => f.id === 'amp-gsg-master-high' || f.id === 'wah-active-default'),
+      `V58d SRV locked-mode checks failed: master=${ampParams.Master?.value} pres=${ampParams.Presence?.value} od=${ampParams.ODSwitch?.value} odLvl=${ampParams.ODLevel?.value} midSw=${ampParams.MidSwitch?.value} predelay=${revParams.Predelay?.value} wahEn=${outFlow[wahKey]['@enabled']?.value} tremEn=${outFlow[tremKey]['@enabled']?.value} dropped=${JSON.stringify(droppedArr)} lint=${JSON.stringify(srvLint.findings)}`
+    )
+
+    let overrideHsp: Parameters<NonNullable<Parameters<typeof applyModifyHelixTemplate>[2]>>[0] | undefined
+    const overrideRes = applyModifyHelixTemplate(
+      {
+        updates: [{ flowIndex: 0, blockKey: ampKey, params: { Master: 0.9 } }],
+      },
+      {
+        currentPresetDocument: structuredClone(tplEnc.document!),
+        lockStructure: true,
+        targetVersion: '1.4.0',
+        latestUserMessage: 'Make this sound like Tom Morello with cranked master at 0.9, cocked wah on, and choppy tremolo',
+      },
+      (hsp) => {
+        overrideHsp = hsp
+      }
+    )
+    const ovFlow = overrideHsp?.document?.preset.flow[0]
+    assert(
+      overrideRes.ok === true &&
+        ovFlow &&
+        Number(ovFlow[ampKey].slot![0].params!.Master?.value) >= 0.85 &&
+        ovFlow[wahKey]['@enabled']?.value === true &&
+        ovFlow[tremKey]['@enabled']?.value === true,
+      'Expected explicit cranked master, cocked wah, & choppy tremolo overrides to be preserved'
+    )
+
+    console.log(
+      '[PASS] Locked-Mode Tone Quality V5.8d: lock-aware artist seeds, pre-reconcile compact alias resolution, ODLevel negative-dB guard, GSG100 Master parity cap, & inherited Wah/Tremolo cleanup verified'
+    )
+  }
+
+
 
 
 

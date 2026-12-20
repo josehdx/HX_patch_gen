@@ -147,9 +147,10 @@ export function matchArtistRigSeed(rawUserText: string, targetVersion?: string):
   }
 }
 
+// [hx-lock-quality-v5-8d]
 export function buildArtistRigSeedPromptDirective(
   match: ArtistRigMatch,
-  options: { isLocal?: boolean; lockStructure?: boolean } = {}
+  options: { isLocal?: boolean; lockStructure?: boolean; lockedPresetModels?: string[] } = {}
 ): string {
   const { artist, resolvedAmp, resolvedCab, resolvedPreFx, resolvedPostFx, hasExtraSongOrEraDetail } = match
   const preDesc =
@@ -163,13 +164,36 @@ export function buildArtistRigSeedPromptDirective(
   const postDesc =
     resolvedPostFx.map((f) => `${f.model} (${f.role})`).join(' -> ') || 'none'
   const ampHintStr = artist.ampHints ? `\n- Amp Circuit Hints: ${JSON.stringify(artist.ampHints)}` : ''
+
+  if (options.lockStructure) {
+    const activeRoles = [
+      ...resolvedPreFx.filter((f) => f.enabled !== false).map((f) => f.role),
+      ...resolvedPostFx.filter((f) => f.enabled !== false).map((f) => f.role),
+    ]
+    const lockedList = (options.lockedPresetModels ?? []).filter(Boolean).slice(0, 6)
+    const lockedModelsLine =
+      lockedList.length > 0
+        ? `\n- LOCKED ACTIVE PRESET MODELS (ONLY fetch params for these): ${lockedList.map((m) => `\`${m}\``).join(', ')}`
+        : ''
+    const localLockRule =
+      options.isLocal && !hasExtraSongOrEraDetail
+        ? `\n- LOCAL LOCKED FAST-SEED RULE: SKIP \`search_rig_tone\` and \`search_helix_models\`. DO NOT call \`get_helix_model_params\` on the unlocked ${artist.name} seed models above—call \`get_helix_model_params\` ONCE ONLY for the locked models already in the active preset, then call \`modify_helix_template\` using exact schema parameter names (never compact abbreviations like Pres/OD/ODLvl/MidSw/PreDly).`
+        : `\n- LOCKED STRUCTURE RULE: DO NOT call \`get_helix_model_params\` on the unlocked seed models above or pass \`model\` in \`modify_helix_template\`; inspect and tune ONLY the locked models already inside the active preset.`
+    return (
+      `\n\n[VERIFIED ICONIC ARTIST RIG SEED — ${artist.name}${artist.defaultEra ? ` (${artist.defaultEra})` : ''} — VOICING REFERENCE ONLY (lockStructure=true)]:\n` +
+      `- Target Real-World Voicing Reference (cannot swap models while locked): Amp \`${resolvedAmp}\`, Cab \`${resolvedCab}\`\n` +
+      `- Target Active FX Roles: ${activeRoles.length > 0 ? activeRoles.join(', ') : 'minimal dry amp + subtle reverb'} (BYPASS inherited template FX not in this rig, such as Wah, Optical Tremolo, Rotary, or heavy echo delay on dry blues/rock songs)\n` +
+      `- Target Input Noise Gate: \`noiseGate: ${artist.gate}\`${ampHintStr}` +
+      (artist.notes ? `\n- Tone Notes: ${artist.notes}` : '') +
+      lockedModelsLine +
+      localLockRule
+    )
+  }
+
   const skipWebHint =
     options.isLocal && !hasExtraSongOrEraDetail
       ? `\n- LOCAL FAST-SEED RULE: Verified catalog modelIds for ${artist.name} are already listed above—SKIP \`search_rig_tone\` and \`search_helix_models\` for these seeded blocks, call \`get_helix_model_params\` ONCE for the exact modelIds you will use, then generate/modify the preset.`
       : ''
-  const lockHint = options.lockStructure
-    ? '\n- Note: lockStructure=true is active; do NOT swap models—adapt existing preset blocks/parameters toward this voicing.'
-    : ''
 
   return (
     `\n\n[VERIFIED ICONIC ARTIST RIG SEED — ${artist.name}${artist.defaultEra ? ` (${artist.defaultEra})` : ''}]:\n` +
@@ -178,7 +202,6 @@ export function buildArtistRigSeedPromptDirective(
     `- Post-Cab Stereo FX Order: ${postDesc}\n` +
     `- Input Noise Gate: \`noiseGate: ${artist.gate}\`${ampHintStr}` +
     (artist.notes ? `\n- Tone Notes: ${artist.notes}` : '') +
-    skipWebHint +
-    lockHint
+    skipWebHint
   )
 }
