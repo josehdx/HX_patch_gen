@@ -188,6 +188,8 @@ export async function POST(request: NextRequest) {
             replyPort,
             compareOnly: true,
             presetBpm,
+            // [hx-gp-osc-bpm-clean-v5-8b]
+            enforceBpmParity: body.sendTempo === true,
             targets: compiled.resolvedTargets,
             skippedBindings: compiled.skippedBindings,
           })
@@ -296,6 +298,8 @@ export async function POST(request: NextRequest) {
         replyPort,
         compareOnly,
         presetBpm,
+            // [hx-gp-osc-bpm-clean-v5-8b]
+            enforceBpmParity: body.sendTempo === true,
         targets: targetsToVerify,
         skippedBindings: compiled.skippedBindings,
       })
@@ -303,7 +307,10 @@ export async function POST(request: NextRequest) {
 
     const sentCount = compareOnly ? 0 : compiled.packets.length
     const combinedWarnings = [...compiled.warnings]
-    if (verification && verification.state !== 'all_verified') {
+    if (
+      verification &&
+      (compareOnly ? !verification.parityExactMatch : verification.state !== 'all_verified')
+    ) {
       combinedWarnings.unshift(verification.summaryMessage)
     }
 

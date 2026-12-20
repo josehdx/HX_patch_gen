@@ -97,6 +97,8 @@ export interface GpOscVerificationReport {
   gpBpm: number | null
   presetBpm: number | null
   bpmMatches: boolean | null
+  // [hx-gp-osc-bpm-clean-v5-8b]
+  bpmEnforced?: boolean
   activeRackspaceWidgetCount: number | null
   unmappedGpHandles: string[]
   checkedCount: number

@@ -12394,6 +12394,125 @@ async function main() {
     )
   }
 
+  // [hx-gp-osc-bpm-clean-v5-8b]
+  // Verify V5.8b: FX-first parity (BPM informational unless /SetBPM sendTempo=true, always logged in gp-sync) & clean UI badge gating
+  {
+    const bEnc = encodeHspPreset({
+      name: 'V58b FX First Parity Preset',
+      tempo: 138,
+      flows: [
+        {
+          blocks: [
+            {
+              modelId: 'Agoura_AmpBritPlexi',
+              type: 'amp',
+              path: 0,
+              position: 1,
+              enabled: true,
+              params: { Bass: 0.6, Mid: 0.7 },
+            },
+            { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+          ],
+        },
+      ],
+    })
+    assert(bEnc.ok && !!bEnc.document && !!bEnc.hspString, 'V58b encode failed')
+    const bDec = decodeHspString(bEnc.hspString!)
+    assert(bDec.ok && !!bDec.summary, 'V58b decode failed')
+    const bMap = buildSuggestedGpBindingsFromSummary(bDec.summary!).slice(0, 2)
+    const compiledFx = compileGpOscPackets(bEnc.document!, { bindings: bMap, mode: 'full' })
+
+    const bpmMockPort = 56154
+    const bpmMockReplyPort = 56151
+    const bpmMockSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    await new Promise<void>((resolve, reject) => {
+      bpmMockSock.once('error', reject)
+      bpmMockSock.bind(bpmMockPort, '127.0.0.1', () => resolve())
+    })
+    bpmMockSock.on('message', (msg) => {
+      for (const m of decodeOscPacketMessages(msg)) {
+        if (m.address === '/GetCurrentBPM') {
+          bpmMockSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), bpmMockReplyPort, '127.0.0.1')
+        } else if (m.address === '/RackSpace/ListOSCWidgets') {
+          bpmMockSock.send(encodeOscMessage('/WidgetListStart', []), bpmMockReplyPort, '127.0.0.1')
+          for (const t of compiledFx.resolvedTargets) {
+            bpmMockSock.send(encodeOscStringMessage('/Widget', [t.oscHandle, 'Knob']), bpmMockReplyPort, '127.0.0.1')
+          }
+          bpmMockSock.send(encodeOscMessage('/WidgetListEnd', []), bpmMockReplyPort, '127.0.0.1')
+        } else {
+          const getM = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+          if (getM) {
+            const found = compiledFx.resolvedTargets.find((t) => t.oscHandle === getM[1])
+            if (found) {
+              bpmMockSock.send(
+                encodeOscMessage(`/${found.oscHandle}/SetValue`, [{ type: 'f', value: found.unitValue }]),
+                bpmMockReplyPort,
+                '127.0.0.1'
+              )
+            }
+          }
+        }
+      }
+    })
+
+    try {
+      const fxOnlyReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: bpmMockPort,
+        replyPort: bpmMockReplyPort,
+        compareOnly: true,
+        presetBpm: 138,
+        enforceBpmParity: false,
+        targets: compiledFx.resolvedTargets,
+        skippedBindings: [],
+      })
+      assert(
+        fxOnlyReport.gpBpm === 120 &&
+          fxOnlyReport.presetBpm === 138 &&
+          fxOnlyReport.bpmMatches === false &&
+          fxOnlyReport.bpmEnforced === false &&
+          fxOnlyReport.parityExactMatch === true &&
+          !fxOnlyReport.summaryMessage.includes('BPM differs'),
+        `Expected FX-only parityExactMatch=true with clean summary when /SetBPM is off; got ${JSON.stringify(fxOnlyReport)}`
+      )
+
+      const strictBpmReport = await verifyGpOscTargetsTwoWay({
+        host: '127.0.0.1',
+        port: bpmMockPort,
+        replyPort: bpmMockReplyPort,
+        compareOnly: true,
+        presetBpm: 138,
+        enforceBpmParity: true,
+        targets: compiledFx.resolvedTargets,
+        skippedBindings: [],
+      })
+      assert(
+        strictBpmReport.bpmEnforced === true &&
+          strictBpmReport.bpmMatches === false &&
+          strictBpmReport.parityExactMatch === false &&
+          strictBpmReport.summaryMessage.includes('BPM differs'),
+        `Expected strict BPM parityExactMatch=false when /SetBPM is enabled; got ${JSON.stringify(strictBpmReport)}`
+      )
+    } finally {
+      try {
+        bpmMockSock.close()
+      } catch {
+        /* ignore */
+      }
+    }
+
+    const drawerDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'), 'utf8')
+    assert(
+      drawerDisk.includes('bpmMismatchEnforced') && drawerDisk.includes('FX & PARAM PARITY MATCH'),
+      'Expected clean BPM UI gating in GpOscDrawer.tsx'
+    )
+
+    console.log(
+      '[PASS] Gig Performer OSC Verifier V5.8b: FX-first parity (BPM informational unless /SetBPM enabled, always logged in gp-sync) & clean UI verified'
+    )
+  }
+
+
 
 
 

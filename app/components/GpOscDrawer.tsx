@@ -1,3 +1,4 @@
+// [hx-gp-osc-bpm-clean-v5-8b]
 // [hx-gp-osc-verify-v5-8a-s2]
 // [hx-gp-osc-v5-5c]
 // [hx-gp-osc-v5-1]
@@ -81,7 +82,7 @@ export default function GpOscDrawer({
   const effectiveReplyPort = settings.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT
   const verifyEnabled = settings.verifyDelivery !== false
   const [replyPortDraft, setReplyPortDraft] = useState<string>(() => String(effectiveReplyPort))
-  const [reportTab, setReportTab] = useState<ReportFilterTab>('issues')
+  const [reportTab, setReportTab] = useState<ReportFilterTab>('all')
   const [showSentPackets, setShowSentPackets] = useState(false)
 
   useEffect(() => {
@@ -96,13 +97,13 @@ export default function GpOscDrawer({
     const ver = status.result?.verification
     const skippedLen = status.result?.skippedBindings?.length ?? status.result?.skippedCount ?? 0
     if (ver) {
-      const hasIssues =
+      const hasParamOrReachIssue =
         ver.mismatchCount > 0 ||
         ver.rejectedMissingWidgetCount > 0 ||
         ver.unacknowledgedCount > 0 ||
         ver.presetSkippedCount > 0 ||
         !ver.gpReachable
-      setReportTab(hasIssues ? 'issues' : 'all')
+      setReportTab(hasParamOrReachIssue ? 'issues' : 'all')
     } else if (skippedLen > 0) {
       setReportTab('skipped_hsp')
     }
@@ -317,6 +318,8 @@ export default function GpOscDrawer({
       ? verReport.mismatchCount + verReport.rejectedMissingWidgetCount + verReport.unacknowledgedCount
       : 0) + skippedList.length
 
+  const bpmMismatchEnforced = Boolean(verReport?.bpmEnforced && verReport?.bpmMatches === false)
+
   return (
     <div className="rounded-xl border border-emerald-500/30 bg-black/35 p-3.5 space-y-3 text-xs">
       <input
@@ -386,7 +389,7 @@ export default function GpOscDrawer({
               type="button"
               onClick={onCompareParity}
               disabled={status.state === 'sending'}
-              title="Read live widget values & BPM from Gig Performer without changing anything, and verify mapped parameters match this .hsp preset"
+              title="Read live FX/amp/cab widget values from Gig Performer without changing anything, and verify mapped parameters match this .hsp preset"
               className="rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-2.5 py-1 text-[11px] font-semibold text-indigo-100 hover:bg-indigo-500/30 disabled:opacity-50"
             >
               Check GP Parity
@@ -569,7 +572,10 @@ export default function GpOscDrawer({
             className="w-full rounded-lg border border-white/10 bg-surface-2 px-2 py-1 font-mono text-xs text-fg placeholder:text-fg-4 focus:border-emerald-400 focus:outline-none"
           />
         </label>
-        <label className="flex items-end pb-1.5 gap-1.5 cursor-pointer select-none">
+        <label
+          className="flex items-end pb-1.5 gap-1.5 cursor-pointer select-none"
+          title="When checked, pushes /SetBPM and enforces BPM matching during Check GP Parity. When unchecked, BPM is informational-only (still logged in gp_sync_latest.json)."
+        >
           <input
             type="checkbox"
             checked={settings.sendTempo}
@@ -754,7 +760,7 @@ export default function GpOscDrawer({
               >
                 {verReport.compareOnly
                   ? verReport.parityExactMatch
-                    ? 'EXACT GP <-> .HSP PARITY MATCH'
+                    ? 'FX & PARAM PARITY MATCH'
                     : 'PARITY DRIFT / MISMATCH DETECTED'
                   : verReport.state === 'all_verified' && verReport.presetSkippedCount === 0
                     ? 'ALL PUSHED WIDGETS VERIFIED'
@@ -768,13 +774,22 @@ export default function GpOscDrawer({
               )}
               {verReport.gpBpm !== null && (
                 <span
+                  title={
+                    verReport.bpmMatches === false && !verReport.bpmEnforced
+                      ? `GP is at ${verReport.gpBpm} BPM (.hsp is ${verReport.presetBpm} BPM). Tempo is informational-only while /SetBPM is unchecked, and is still recorded in gp_sync_latest.json.`
+                      : undefined
+                  }
                   className={`rounded border px-2 py-0.5 font-mono ${
-                    verReport.bpmMatches === false
+                    bpmMismatchEnforced
                       ? 'border-amber-400/50 bg-amber-500/20 text-amber-200'
-                      : 'border-white/15 bg-black/30 text-fg-2'
+                      : 'border-white/15 bg-black/30 text-fg-3'
                   }`}
                 >
-                  GP {verReport.gpBpm} BPM {verReport.bpmMatches === false ? `≠ .hsp ${verReport.presetBpm} BPM` : '✓'}
+                  {bpmMismatchEnforced
+                    ? `GP ${verReport.gpBpm} BPM ≠ .hsp ${verReport.presetBpm} BPM`
+                    : verReport.bpmMatches === false
+                      ? `GP ${verReport.gpBpm} BPM (info)`
+                      : `GP ${verReport.gpBpm} BPM`}
                 </span>
               )}
               {verReport.activeRackspaceWidgetCount !== null && (
@@ -826,7 +841,7 @@ export default function GpOscDrawer({
 
               {unifiedRows.length === 0 ? (
                 <div className="rounded border border-white/10 bg-black/25 px-2.5 py-2 text-[10px] text-emerald-200">
-                  No items in this filter — 0 rejected, mismatched, or skipped parameters.
+                  No items in this filter — 0 rejected, mismatched, or skipped FX parameters.
                 </div>
               ) : (
                 <div className="max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-black/40">

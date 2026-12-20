@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.69, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.70, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -30,6 +30,7 @@
 ```
 
 -- git log -n 8 --oneline --
+e84f4b4 sync
 225b730 sync
 3dc66aa sync
 a390e10 sync
@@ -37,10 +38,9 @@ d1b4bd0 sync
 54755a4 sync
 33828a1 sync
 ad50930 sync
-bcc08db sync
 
 -- VERSION.txt --
-1.9.69
+1.9.70
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -57,20 +57,20 @@ DATABASE_URL=<SET>
   app/api/decode/route.ts                                        2701 bytes
   app/api/gp-export-rackspace/route.ts                           4157 bytes
   app/api/gp-status/route.ts                                     9960 bytes
-  app/api/gp-sync/route.ts                                      13349 bytes
+  app/api/gp-sync/route.ts                                      13612 bytes
   app/api/local-models/route.ts                                  2817 bytes
   app/components/GpConnectionLed.tsx                             7151 bytes
-  app/components/GpOscDrawer.tsx                                41369 bytes
+  app/components/GpOscDrawer.tsx                                42225 bytes
   app/components/HspImportControl.tsx                            3555 bytes
   app/components/SettingsModal.tsx                              16674 bytes
-  app/components/SignalChainCard.tsx                            53806 bytes
+  app/components/SignalChainCard.tsx                            53902 bytes
   app/globals.css                                               11191 bytes
   app/layout.tsx                                                 1047 bytes
   app/page.tsx                                                  42396 bytes
   lib/api.ts                                                     7145 bytes
   lib/data/hx-artist-rigs.json                                  11417 bytes
   lib/data/hx-param-knowledge.json                              25770 bytes
-  lib/gp-osc-types.ts                                           22576 bytes
+  lib/gp-osc-types.ts                                           22633 bytes
   lib/preset-markdown.ts                                         2585 bytes
   lib/preset-topology.ts                                        17618 bytes
   lib/server/acoustic-sim-guard.ts                              24469 bytes
@@ -83,7 +83,7 @@ DATABASE_URL=<SET>
   lib/server/data/stadium-param-semantics.json                1207598 bytes
   lib/server/debug-logger.ts                                    10879 bytes
   lib/server/gp-controller-allocator.ts                         13125 bytes
-  lib/server/gp-osc.ts                                          32601 bytes
+  lib/server/gp-osc.ts                                          32869 bytes
   lib/server/gp-rackspace-builder.ts                            18011 bytes
   lib/server/helix-catalog.ts                                  148515 bytes
   lib/server/helix-schema.ts                                    12066 bytes
@@ -115,7 +115,7 @@ DATABASE_URL=<SET>
   scripts/run-rock-suite.mjs                                    17804 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  579835 bytes
+  scripts/verify-helix-e2e.ts                                  584410 bytes
   docs/000_Like a Stone.hsp                                     62083 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10072 bytes
@@ -4471,7 +4471,7 @@ DATABASE_URL=<SET>
  3367: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 12420 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 12539 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4835,127 +4835,8 @@ DATABASE_URL=<SET>
  5705:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 12260..12420]`
+`[scripts/verify-helix-e2e.ts lines 12379..12539]`
 ```ts
-12260:       })
-12261:       assert(
-12262:         exactReport.state === 'all_verified' &&
-12263:           exactReport.verifiedCount === 3 &&
-12264:           exactReport.parityExactMatch === true,
-12265:         `Expected exact parity match when all 3 widgets align; got ${JSON.stringify(exactReport)}`
-12266:       )
-12267:     } finally {
-12268:       try {
-12269:         mockGpSock.close()
-12270:       } catch {
-12271:         /* ignore */
-12272:       }
-12273:     }
-12274: 
-12275:     console.log(
-12276:       '[PASS] Gig Performer OSC Verifier V5.8a Stage 1: 2-way WidgetListStart..End + GetValue readback, rejected/missing widget detection, parity compare mode, & structured skippedBindings verified'
-12277:     )
-12278:   }
-12279: 
-12280:   // [hx-gp-osc-verify-v5-8a-s2]
-12281:   // Verify V5.8a Stage 2 (Final): auditGpBindingsAgainstPresetSummary stale-map detector, replyPort/verifyDelivery JSON profile round-trip, & UI report table wiring
-12282:   {
-12283:     const s2Enc = encodeHspPreset({
-12284:       name: 'V58a Stage 2 Slash Preset',
-12285:       tempo: 122,
-12286:       flows: [
-12287:         {
-12288:           blocks: [
-12289:             {
-12290:               modelId: 'HD2_DistMinotaurMono',
-12291:               type: 'fx',
-12292:               path: 0,
-12293:               position: 1,
-12294:               enabled: true,
-12295:               params: { Gain: 0.35, Tone: 0.55, Level: 0.72 },
-12296:             },
-12297:             {
-12298:               modelId: 'Agoura_AmpBritPlexi',
-12299:               type: 'amp',
-12300:               path: 0,
-12301:               position: 2,
-12302:               enabled: true,
-12303:               params: { Bass: 0.6, Mid: 0.7, Treble: 0.65 },
-12304:             },
-12305:             { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 3 },
-12306:           ],
-12307:         },
-12308:       ],
-12309:     })
-12310:     assert(s2Enc.ok && !!s2Enc.hspString, 'V58a Stage 2 encode failed')
-12311:     const s2Dec = decodeHspString(s2Enc.hspString!)
-12312:     assert(s2Dec.ok && !!s2Dec.summary, 'V58a Stage 2 decode failed')
-12313: 
-12314:     const freshMap = buildSuggestedGpBindingsFromSummary(s2Dec.summary!)
-12315:     const auditFresh = auditGpBindingsAgainstPresetSummary(s2Dec.summary!, freshMap)
-12316:     assert(
-12317:       auditFresh.totalCount === freshMap.length &&
-12318:         auditFresh.matchedCount === freshMap.length &&
-12319:         auditFresh.mismatchedCount === 0,
-12320:       `Expected 0 mismatched bindings on fresh map; got ${JSON.stringify(auditFresh)}`
-12321:     )
-12322: 
-12323:     const staleMixedBindings = [
-12324:       ...freshMap.slice(0, 2),
-12325:       {
-12326:         id: 'stale_flow1',
-12327:         oscHandle: 'HX_CC099',
-12328:         flowIndex: 1,
-12329:         blockKey: 'b13',
-12330:         kind: 'param' as const,
-12331:         paramName: 'Decay',
-12332:       },
-12333:       {
-12334:         id: 'stale_param',
-12335:         oscHandle: 'HX_K16',
-12336:         flowIndex: 0,
-12337:         blockKey: freshMap[0].blockKey,
-12338:         kind: 'param' as const,
-12339:         paramName: 'FreezeSwitch',
-12340:       },
-12341:     ]
-12342:     const auditStale = auditGpBindingsAgainstPresetSummary(s2Dec.summary!, staleMixedBindings)
-12343:     assert(
-12344:       auditStale.matchedCount === 2 &&
-12345:         auditStale.mismatchedCount === 2 &&
-12346:         auditStale.mismatchedHandles.includes('HX_CC099') &&
-12347:         auditStale.mismatchedHandles.includes('HX_K16'),
-12348:       `Expected 2 stale bindings flagged; got ${JSON.stringify(auditStale)}`
-12349:     )
-12350: 
-12351:     const exportedJson = buildGpOscBindingProfileJson(
-12352:       {
-12353:         host: '127.0.0.1',
-12354:         port: 54344,
-12355:         replyPort: 54349,
-12356:         verifyDelivery: true,
-12357:         sendTempo: true,
-12358:         variationIndex: null,
-12359:         pushMode: 'diff',
-12360:         batchSize: 24,
-12361:         batchDelayMs: 4,
-12362:         bindings: freshMap.slice(0, 3),
-12363:       },
-12364:       'V58a Stage 2 Slash Preset'
-12365:     )
-12366:     const reimported = parseGpOscBindingProfileJson(exportedJson)
-12367:     assert(
-12368:       reimported.ok === true &&
-12369:         reimported.profile?.replyPort === 54349 &&
-12370:         reimported.profile?.verifyDelivery === true &&
-12371:         reimported.profile?.bindings.length === 3,
-12372:       `Expected replyPort & verifyDelivery to round-trip in GP OSC profile JSON; got ${JSON.stringify(reimported)}`
-12373:     )
-12374: 
-12375:     const drawerDisk = fs.readFileSync(
-12376:       path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'),
-12377:       'utf8'
-12378:     )
 12379:     const cardDisk = fs.readFileSync(
 12380:       path.join(process.cwd(), 'app', 'components', 'SignalChainCard.tsx'),
 12381:       'utf8'
@@ -4974,29 +4855,148 @@ DATABASE_URL=<SET>
 12394:     )
 12395:   }
 12396: 
-12397: 
-12398: 
-12399: 
-12400: 
-12401: 
-12402: 
-12403: 
-12404: 
-12405: 
-12406: 
-12407: 
-12408: 
-12409: 
-12410: 
-12411: 
-12412: 
-12413: 
-12414: 
-12415: }
-12416: 
-12417: main().catch((err) => {
-12418:   console.error(err)
-12419:   process.exit(1)
-12420: })
+12397:   // [hx-gp-osc-bpm-clean-v5-8b]
+12398:   // Verify V5.8b: FX-first parity (BPM informational unless /SetBPM sendTempo=true, always logged in gp-sync) & clean UI badge gating
+12399:   {
+12400:     const bEnc = encodeHspPreset({
+12401:       name: 'V58b FX First Parity Preset',
+12402:       tempo: 138,
+12403:       flows: [
+12404:         {
+12405:           blocks: [
+12406:             {
+12407:               modelId: 'Agoura_AmpBritPlexi',
+12408:               type: 'amp',
+12409:               path: 0,
+12410:               position: 1,
+12411:               enabled: true,
+12412:               params: { Bass: 0.6, Mid: 0.7 },
+12413:             },
+12414:             { modelId: 'HD2_CabMicIr_4x12Greenback25WithPan', type: 'cab', path: 0, position: 2 },
+12415:           ],
+12416:         },
+12417:       ],
+12418:     })
+12419:     assert(bEnc.ok && !!bEnc.document && !!bEnc.hspString, 'V58b encode failed')
+12420:     const bDec = decodeHspString(bEnc.hspString!)
+12421:     assert(bDec.ok && !!bDec.summary, 'V58b decode failed')
+12422:     const bMap = buildSuggestedGpBindingsFromSummary(bDec.summary!).slice(0, 2)
+12423:     const compiledFx = compileGpOscPackets(bEnc.document!, { bindings: bMap, mode: 'full' })
+12424: 
+12425:     const bpmMockPort = 56154
+12426:     const bpmMockReplyPort = 56151
+12427:     const bpmMockSock = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+12428:     await new Promise<void>((resolve, reject) => {
+12429:       bpmMockSock.once('error', reject)
+12430:       bpmMockSock.bind(bpmMockPort, '127.0.0.1', () => resolve())
+12431:     })
+12432:     bpmMockSock.on('message', (msg) => {
+12433:       for (const m of decodeOscPacketMessages(msg)) {
+12434:         if (m.address === '/GetCurrentBPM') {
+12435:           bpmMockSock.send(encodeOscMessage('/CurrentBPM', [{ type: 'f', value: 120 }]), bpmMockReplyPort, '127.0.0.1')
+12436:         } else if (m.address === '/RackSpace/ListOSCWidgets') {
+12437:           bpmMockSock.send(encodeOscMessage('/WidgetListStart', []), bpmMockReplyPort, '127.0.0.1')
+12438:           for (const t of compiledFx.resolvedTargets) {
+12439:             bpmMockSock.send(encodeOscStringMessage('/Widget', [t.oscHandle, 'Knob']), bpmMockReplyPort, '127.0.0.1')
+12440:           }
+12441:           bpmMockSock.send(encodeOscMessage('/WidgetListEnd', []), bpmMockReplyPort, '127.0.0.1')
+12442:         } else {
+12443:           const getM = /^\/([^/]+)\/GetValue$/i.exec(m.address)
+12444:           if (getM) {
+12445:             const found = compiledFx.resolvedTargets.find((t) => t.oscHandle === getM[1])
+12446:             if (found) {
+12447:               bpmMockSock.send(
+12448:                 encodeOscMessage(`/${found.oscHandle}/SetValue`, [{ type: 'f', value: found.unitValue }]),
+12449:                 bpmMockReplyPort,
+12450:                 '127.0.0.1'
+12451:               )
+12452:             }
+12453:           }
+12454:         }
+12455:       }
+12456:     })
+12457: 
+12458:     try {
+12459:       const fxOnlyReport = await verifyGpOscTargetsTwoWay({
+12460:         host: '127.0.0.1',
+12461:         port: bpmMockPort,
+12462:         replyPort: bpmMockReplyPort,
+12463:         compareOnly: true,
+12464:         presetBpm: 138,
+12465:         enforceBpmParity: false,
+12466:         targets: compiledFx.resolvedTargets,
+12467:         skippedBindings: [],
+12468:       })
+12469:       assert(
+12470:         fxOnlyReport.gpBpm === 120 &&
+12471:           fxOnlyReport.presetBpm === 138 &&
+12472:           fxOnlyReport.bpmMatches === false &&
+12473:           fxOnlyReport.bpmEnforced === false &&
+12474:           fxOnlyReport.parityExactMatch === true &&
+12475:           !fxOnlyReport.summaryMessage.includes('BPM differs'),
+12476:         `Expected FX-only parityExactMatch=true with clean summary when /SetBPM is off; got ${JSON.stringify(fxOnlyReport)}`
+12477:       )
+12478: 
+12479:       const strictBpmReport = await verifyGpOscTargetsTwoWay({
+12480:         host: '127.0.0.1',
+12481:         port: bpmMockPort,
+12482:         replyPort: bpmMockReplyPort,
+12483:         compareOnly: true,
+12484:         presetBpm: 138,
+12485:         enforceBpmParity: true,
+12486:         targets: compiledFx.resolvedTargets,
+12487:         skippedBindings: [],
+12488:       })
+12489:       assert(
+12490:         strictBpmReport.bpmEnforced === true &&
+12491:           strictBpmReport.bpmMatches === false &&
+12492:           strictBpmReport.parityExactMatch === false &&
+12493:           strictBpmReport.summaryMessage.includes('BPM differs'),
+12494:         `Expected strict BPM parityExactMatch=false when /SetBPM is enabled; got ${JSON.stringify(strictBpmReport)}`
+12495:       )
+12496:     } finally {
+12497:       try {
+12498:         bpmMockSock.close()
+12499:       } catch {
+12500:         /* ignore */
+12501:       }
+12502:     }
+12503: 
+12504:     const drawerDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'components', 'GpOscDrawer.tsx'), 'utf8')
+12505:     assert(
+12506:       drawerDisk.includes('bpmMismatchEnforced') && drawerDisk.includes('FX & PARAM PARITY MATCH'),
+12507:       'Expected clean BPM UI gating in GpOscDrawer.tsx'
+12508:     )
+12509: 
+12510:     console.log(
+12511:       '[PASS] Gig Performer OSC Verifier V5.8b: FX-first parity (BPM informational unless /SetBPM enabled, always logged in gp-sync) & clean UI verified'
+12512:     )
+12513:   }
+12514: 
+12515: 
+12516: 
+12517: 
+12518: 
+12519: 
+12520: 
+12521: 
+12522: 
+12523: 
+12524: 
+12525: 
+12526: 
+12527: 
+12528: 
+12529: 
+12530: 
+12531: 
+12532: 
+12533: 
+12534: }
+12535: 
+12536: main().catch((err) => {
+12537:   console.error(err)
+12538:   process.exit(1)
+12539: })
 ```
 

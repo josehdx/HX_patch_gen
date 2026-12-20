@@ -592,7 +592,7 @@ export default function SignalChainCard({
     const ensured = ensureBindingsForActivePreset(active)
     active = ensured.settings
     setGpSettings(active)
-    setGpPanelOpen(true)
+    // [hx-gp-osc-bpm-clean-v5-8b]
     const replyPort = active.replyPort ?? DEFAULT_GP_OSC_REPLY_PORT
     setGpStatus({
       state: 'sending',
@@ -610,6 +610,9 @@ export default function SignalChainCard({
       })
       const ver = res.verification
       const isExact = Boolean(ver?.parityExactMatch)
+      if (!isExact) {
+        setGpPanelOpen(true)
+      }
       setGpStatus({
         state: isExact ? 'ok' : 'warn',
         message: ver
@@ -618,6 +621,7 @@ export default function SignalChainCard({
         result: res,
       })
     } catch (err) {
+      setGpPanelOpen(true)
       setGpStatus({
         state: 'error',
         message: err instanceof Error ? err.message : 'Failed to verify parity with Gig Performer',

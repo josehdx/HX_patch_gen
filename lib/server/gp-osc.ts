@@ -464,6 +464,8 @@ export interface VerifyGpOscOptions {
   timeoutMs?: number
   settleDelayMs?: number
   presetBpm?: number | null
+  // [hx-gp-osc-bpm-clean-v5-8b]
+  enforceBpmParity?: boolean
   targets: CompiledGpOscTarget[]
   skippedBindings: GpOscSkippedBindingDetail[]
 }
@@ -490,6 +492,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         : 35
   const presetBpm =
     typeof opts.presetBpm === 'number' && Number.isFinite(opts.presetBpm) ? opts.presetBpm : null
+  const bpmEnforced = opts.enforceBpmParity === true
 
   if (!isAllowedGpOscHost(opts.host)) {
     throw new Error(`Blocked OSC target host "${opts.host}".`)
@@ -542,6 +545,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
           gpBpm: null,
           presetBpm,
           bpmMatches: null,
+          bpmEnforced,
           activeRackspaceWidgetCount: null,
           unmappedGpHandles: [],
           checkedCount: opts.targets.length,
@@ -580,6 +584,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
           gpBpm: null,
           presetBpm,
           bpmMatches: null,
+          bpmEnforced,
           activeRackspaceWidgetCount: null,
           unmappedGpHandles: [],
           checkedCount: opts.targets.length,
@@ -692,8 +697,11 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         mismatchCount === 0 &&
         rejectedMissingWidgetCount === 0 &&
         unacknowledgedCount === 0
+      // [hx-gp-osc-bpm-clean-v5-8b]
       const parityExactMatch =
-        allTargetsVerified && opts.skippedBindings.length === 0 && bpmMatches !== false
+        allTargetsVerified &&
+        opts.skippedBindings.length === 0 &&
+        (!bpmEnforced || bpmMatches !== false)
 
       const state: GpOscVerificationState = allTargetsVerified ? 'all_verified' : 'partial_mismatch'
       const rackLabel = rackspaceName
@@ -704,7 +712,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
       if (mismatchCount > 0) summaryParts.push(`${mismatchCount} value mismatch`)
       if (unacknowledgedCount > 0) summaryParts.push(`${unacknowledgedCount} unacknowledged`)
       if (opts.skippedBindings.length > 0) summaryParts.push(`${opts.skippedBindings.length} skipped (.hsp mismatch)`)
-      if (bpmMatches === false && gpBpm !== null && presetBpm !== null) {
+      if (bpmEnforced && bpmMatches === false && gpBpm !== null && presetBpm !== null) {
         summaryParts.push(`BPM differs (GP ${gpBpm} vs .hsp ${presetBpm})`)
       }
 
@@ -728,6 +736,7 @@ export async function verifyGpOscTargetsTwoWay(opts: VerifyGpOscOptions): Promis
         gpBpm,
         presetBpm,
         bpmMatches,
+        bpmEnforced,
         activeRackspaceWidgetCount: hasAuthoritativeWidgetList ? listedHandlesLower.size : null,
         unmappedGpHandles,
         checkedCount: opts.targets.length,
