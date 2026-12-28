@@ -895,15 +895,18 @@ async function main() {
       splitCtxLine.includes('BalB:0.5'),
     `Expected 0:b11 Split Y template block to expose Path 1A@12 and BalA:0.5,BalB:0.5 in Turn-0 context, got: ${splitCtxLine}`
   )
+  // [hx-path2-join-template-v5-9b]
   const compactBuses = (compactCtx.buses as string[]) ?? []
   assert(
     HSP_MAX_PROCESSING_BLOCKS === 48 &&
       String(compactCtx.coordinateSystem ?? '').includes('Path 1A=path 0') &&
+      compactBuses.length === 3 &&
       compactBuses.some((b) => b.includes('Path 1A 0:b10')) &&
       compactBuses.some((b) => b.includes('Path 1B 0:b07')) &&
       compactBuses.some((b) => b.includes('Path 2A 1:b11')) &&
-      compactBuses.some((b) => b.includes('Path 2B 1:b05')) &&
-      compactBlocks.some((line) => line.startsWith('1:b14(') && line.includes('Path 2B@12')),
+      !compactBuses.some((b) => b.includes('Path 2B 1:b05')) &&
+      compactBlocks.some((line) => line.startsWith('1:b14(') && line.includes('Path 2B@11')) &&
+      compactBlocks.some((line) => line.startsWith('1:b01(') && line.includes('Path 2A@12')),
     `Expected unified Path 1A/1B/2A/2B coordinateSystem, 48-block cap, & exact bus map in Turn-0 context, got buses=${JSON.stringify(compactBuses)}`
   )
   const driveCtxLine = compactBlocks.find((line) => line.startsWith('0:b06(')) ?? ''
@@ -925,6 +928,14 @@ async function main() {
   )
 
   // Verify locked Split Y blocks bypass=false & BalanceA=0 edits and silently absorbs redundant RouteTo:0.5
+  const likeAStoneActiveSplitDoc = structuredClone(likeAStoneDec.document!)
+  if (likeAStoneActiveSplitDoc.preset.flow[0]?.b11?.['@enabled']) {
+    likeAStoneActiveSplitDoc.preset.flow[0].b11['@enabled'].value = true
+  }
+  if (likeAStoneActiveSplitDoc.preset.flow[1]?.b04?.['@enabled']) {
+    likeAStoneActiveSplitDoc.preset.flow[1].b04['@enabled'].value = true
+  }
+
   let splitYLockedHsp: HspResult | undefined
   const splitYLockedRes = applyModifyHelixTemplate(
     {
@@ -934,7 +945,7 @@ async function main() {
       ],
     },
     {
-      currentPresetDocument: likeAStoneDec.document,
+      currentPresetDocument: likeAStoneActiveSplitDoc,
       lockStructure: true,
       targetVersion: '1.3.3.1',
       provider: 'local',
@@ -955,7 +966,7 @@ async function main() {
   )
 
   // Also verify Split A/B RouteTo=1 locked tuning on a Split A/B variant
-  const splitAbVariantDoc = structuredClone(likeAStoneDec.document!)
+  const splitAbVariantDoc = structuredClone(likeAStoneActiveSplitDoc)
   splitAbVariantDoc.preset.flow[0].b11.slot[0] = {
     model: 'P35_AppDSPSplitAB',
     params: { RouteTo: { value: 0.5 }, enable: { value: true } },
@@ -1317,7 +1328,7 @@ async function main() {
       ],
     },
     {
-      currentPresetDocument: likeAStoneDec.document,
+      currentPresetDocument: likeAStoneActiveSplitDoc,
       lockStructure: true,
       targetVersion: '1.3.3.1',
       provider: 'local',
@@ -1420,7 +1431,7 @@ async function main() {
       ],
     },
     {
-      currentPresetDocument: likeAStoneDec.document,
+      currentPresetDocument: likeAStoneActiveSplitDoc,
       lockStructure: true,
       targetVersion: '1.3.3.1',
       provider: 'local',
@@ -1450,10 +1461,41 @@ async function main() {
 
   // 18. W/D/W Topology Identification, In-Place Conversion of 000_Like a Stone, & From-Scratch W/D/W Generation
   assert(
-    likeAStoneDec.summary!.topology?.kind === 'semi_wdw_parallel' &&
-      likeAStoneDec.summary!.topology?.hostOutputBusCount === 3 &&
-      likeAStoneDec.summary!.topology?.isTrueKillDryWdw === false,
-    `Expected 000_Like a Stone to classify as semi_wdw_parallel (3 buses), got ${JSON.stringify(likeAStoneDec.summary!.topology)}`
+    likeAStoneDec.summary!.topology?.hostOutputBusCount === 2 &&
+      likeAStoneDec.summary!.topology?.isTrueKillDryWdw === false &&
+      likeAStoneDec.document!.preset.flow[1].b01?.slot?.[0]?.model === 'P35_AppDSPJoin',
+    `Expected 000_Like a Stone Join template to expose 2 Host buses + 1:b01 P35_AppDSPJoin, got ${JSON.stringify(likeAStoneDec.summary!.topology)}`
+  )
+
+  // Derive a 3-bus unmerged W/D/W fixture from the template so 3-bus W/D/W lock-conversion regressions stay covered
+  const likeAStone3BusWdwDoc = structuredClone(likeAStoneActiveSplitDoc)
+  delete (likeAStone3BusWdwDoc.preset.flow[1] as Record<string, unknown>).b01
+  likeAStone3BusWdwDoc.preset.flow[1].b04.position = 11
+  likeAStone3BusWdwDoc.preset.flow[1].b04.endpoint = 'b05'
+  likeAStone3BusWdwDoc.preset.flow[1].b07.position = 12
+  likeAStone3BusWdwDoc.preset.flow[1].b14.position = 12
+  ;(likeAStone3BusWdwDoc.preset.flow[1] as Record<string, unknown>).b05 = {
+    '@enabled': { value: true },
+    endpoint: 'b04',
+    harness: { '@enabled': { value: true }, params: {} },
+    path: 1,
+    position: 13,
+    slot: [
+      {
+        '@enabled': true,
+        model: 'C63_OutputHost',
+        params: { gain: { value: 0.0 }, pan: { value: 0.5 } },
+      },
+    ],
+    type: 'output',
+  }
+  const likeAStone3BusDec = decodeHspString('rpshnosj' + JSON.stringify(likeAStone3BusWdwDoc))
+  assert(
+    likeAStone3BusDec.ok &&
+      likeAStone3BusDec.summary?.topology?.kind === 'semi_wdw_parallel' &&
+      likeAStone3BusDec.summary?.topology?.hostOutputBusCount === 3 &&
+      likeAStone3BusDec.summary?.topology?.isTrueKillDryWdw === false,
+    `Expected derived 3-bus W/D/W fixture to classify as semi_wdw_parallel (3 buses), got ${JSON.stringify(likeAStone3BusDec.summary?.topology)}`
   )
 
   let wdwConvertedHsp: HspResult | undefined
@@ -1472,7 +1514,7 @@ async function main() {
       ],
     },
     {
-      currentPresetDocument: likeAStoneDec.document,
+      currentPresetDocument: likeAStone3BusWdwDoc,
       lockStructure: true,
       targetVersion: '1.3.3.1',
       provider: 'local',
@@ -1564,7 +1606,7 @@ async function main() {
       ],
     },
     {
-      currentPresetDocument: likeAStoneDec.document,
+      currentPresetDocument: likeAStone3BusWdwDoc,
       lockStructure: true,
       targetVersion: '1.3.3.1',
       provider: 'local',
@@ -1645,7 +1687,7 @@ async function main() {
 
   const redirectedGenOn3Bus = guardLockedGenerateHelixPreset({
     lockStructure: true,
-    currentPresetDocument: likeAStoneDec.document,
+    currentPresetDocument: likeAStone3BusWdwDoc,
   })
   assert(
     !!redirectedGenOn3Bus &&

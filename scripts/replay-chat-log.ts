@@ -28,6 +28,31 @@ function buildSyntheticSelfTestLog(): StoredChatDebugLog {
   const templatePath = path.join(process.cwd(), 'docs', '000_Like a Stone.hsp')
   const raw = fs.readFileSync(templatePath, 'utf8')
   const dec = decodeHspString(raw)
+  // [hx-path2-join-template-v5-9b]
+  if (dec.document?.preset?.flow?.[1]?.b01) {
+    const f0 = dec.document.preset.flow[0] as Record<string, any>
+    const f1 = dec.document.preset.flow[1] as Record<string, any>
+    if (f0?.b11?.['@enabled']) f0.b11['@enabled'].value = true
+    if (f1?.b04?.['@enabled']) f1.b04['@enabled'].value = true
+    delete f1.b01
+    if (f1.b04) { f1.b04.position = 11; f1.b04.endpoint = 'b05' }
+    if (f1.b07) f1.b07.position = 12
+    if (f1.b14) f1.b14.position = 12
+    f1.b05 = {
+      '@enabled': { value: true },
+      endpoint: 'b04',
+      harness: { '@enabled': { value: true }, params: {} },
+      path: 1,
+      position: 13,
+      slot: [{ '@enabled': true, model: 'C63_OutputHost', params: { gain: { value: 0 }, pan: { value: 0.5 } } }],
+      type: 'output',
+    }
+    const reDec = decodeHspString('rpshnosj' + JSON.stringify(dec.document))
+    if (reDec.ok && reDec.document && reDec.summary) {
+      dec.document = reDec.document
+      dec.summary = reDec.summary
+    }
+  }
   if (!dec.ok || !dec.document) {
     throw new Error(`Failed to decode canonical template for self-test: ${dec.error}`)
   }

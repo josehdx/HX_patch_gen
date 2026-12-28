@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.75] — 2026-12-28
+### Changed
+- Automated pre-commit version bump covering `docs/000_Like a Stone.hsp`, `docs/helix_native_preset_configuration_000_like_a_stone.md`, `scripts/replay-chat-log.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.74] — 2026-12-20
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `app/api/cloud-models/route.ts`, `app/components/SettingsModal.tsx`, `lib/server/ai-tools.ts`, `lib/server/cloud-fallback-policy.ts`, `lib/storage.ts` (+2 more).
