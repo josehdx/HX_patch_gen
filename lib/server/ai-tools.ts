@@ -13039,13 +13039,14 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
         })
       : ''
 
+  // [hx-tone-lookup-explainer-v5-9c]
   const localToneLookupExecutionRules =
     '\n\nIMPORTANT FOR LOCAL TONE-LOOKUP EXECUTION:\n' +
-    '1. Do NOT attempt to generate or modify a preset—answer the user\'s gear/effect/parameter question directly.\n' +
-    '2. Call `search_rig_tone` ONCE (combining artist, song, effects, and settings) to verify the real-world hardware and song settings.\n' +
-    '3. Batch `search_helix_models` calls into ONE turn using short 1–2 word gear keywords + `category` to verify whether Helix has an exact match or find the nearest circuit equivalent.\n' +
-    '4. Call `get_helix_model_params` ONCE for the verified Helix model(s) (exact or nearest equivalent) so every parameter name and min/max range you report is exact.\n' +
-    '5. Then write a clear, concise Markdown answer listing: (a) real-world model + real control layout/settings, (b) whether it exists in Helix Stadium Native (or clearly state "Nearest effect in Helix:" if not modeled), and (c) approximate verified Helix parameter values for the song.'
+    '1. Do NOT attempt to generate or modify a preset—answer the user\'s block/effect/parameter question directly.\n' +
+    // [hx-tone-lookup-snapshot-marker-v5-9c]
+    '2. If a pre-verified catalog schema snapshot section is present above and no artist/song is asked, SKIP all tool calls and write a complete, accurate Markdown explanation covering EVERY listed parameter (including `Mix`, `Level`, and `Trails`), exact `min..max` bounds and units (`Hz`, `dB`, `s`, `0.0–1.0`), both `*Stereo` and `*Mono` variants when listed, and parameter/switch interactions—NEVER invent unlisted parameters.\n' +
+    '3. Otherwise: ONLY call `search_rig_tone` ONCE when an artist, song, or album is named (SKIP `search_rig_tone` on pure Helix block questions), batch `search_helix_models` into ONE turn using short 1–2 word keywords + `category`, and call `get_helix_model_params` ONCE so every parameter name and `min`/`max` range is catalog-verified.\n' +
+    '4. For artist/gear lookups, clearly list: (a) real-world hardware + control layout/settings, (b) exact Helix `modelId` or `"Nearest effect in Helix:"` if not modeled, and (c) approximate verified Helix parameter values.'
 
   const systemContent = isToneLookupOnly
     ? opts.provider === 'local'
@@ -13135,11 +13136,13 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     }
     const localMaxTokens = isDenseLocalGrid
       ? 6144
-      : /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model)
-        ? 2560
-        : opts.lockStructure && activePresetDoc
-          ? 1024
-          : 2048
+      : isToneLookupOnly
+        ? 4096
+        : /qwen[\s_-]*3|qwq|deepseek-r1/i.test(opts.model)
+          ? 2560
+          : opts.lockStructure && activePresetDoc
+            ? 1024
+            : 2048
     const buildLocalOrOpenAiPayload = (allowObjectChoice: boolean): Record<string, unknown> => {
       const restrictToSaveTool =
         localSaveBudgetReached && !allowObjectChoice && saveOnlyTools.length === 1
@@ -13390,6 +13393,27 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
           content: activePresetDoc
             ? 'STOP writing planning prose or repeating options. Call modify_helix_template IMMEDIATELY with ONLY the 1-6 blocks you are changing (OMIT slotIndex except 0 or 1 on dual-cab blocks, and emit ZERO preceding prose).'
             : 'STOP writing planning prose or debating serial vs parallel routing. Pick ONE clean single-path serial chain on Path 1A (unless parallel or W/D/W was explicitly requested) and call generate_helix_preset IMMEDIATELY with flows as a real JSON array of 1 or 2 flow objects and ZERO preceding text.',
+        })
+        continue
+      }
+      if (
+        opts.provider === 'local' &&
+        isToneLookupOnly &&
+        !localTruncationRetried &&
+        localParamTurns === 0 &&
+        localDiscoveryCalls === 0 &&
+        !systemContent.includes('[PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT —') &&
+        tools.some((t) => t.function.name === 'get_helix_model_params')
+      ) {
+        localTruncationRetried = true
+        finalText = ''
+        console.log(
+          `[local-lookup-grounding] turn=${turn} local model skipped catalog lookup without pre-verified schema; requesting read-only catalog inspection.`
+        )
+        conversation.push({
+          role: 'user',
+          content:
+            'Before writing your answer, call search_helix_models and get_helix_model_params (and search_rig_tone ONLY if an artist or song is named) so every Helix modelId, parameter name, and min/max range is catalog-verified. Emit ZERO prose on this tool-calling turn.',
         })
         continue
       }

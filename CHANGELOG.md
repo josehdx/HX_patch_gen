@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.76] — 2026-12-29
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/tone-lookup.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.75] — 2026-12-28
 ### Changed
 - Automated pre-commit version bump covering `docs/000_Like a Stone.hsp`, `docs/helix_native_preset_configuration_000_like_a_stone.md`, `scripts/replay-chat-log.ts`, `scripts/verify-helix-e2e.ts`.

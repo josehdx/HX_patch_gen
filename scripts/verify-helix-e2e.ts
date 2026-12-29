@@ -13244,6 +13244,310 @@ async function main() {
     )
   }
 
+  // [hx-tone-lookup-explainer-v5-9c]
+  // Verify V5.9c: Compound no-preset negation ("Don't build or modify a preset..."), noun-vs-imperative switch/split disambiguation,
+  // in-memory [PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT] for single-block explainers, 4096 local Q&A token ceiling,
+  // no-save anti-loop immunity on length truncation, & read-only [local-lookup-grounding] retry
+  {
+    const v59cPositiveLookups = [
+      "Don't build or modify a preset. Explain the Crisscross Delay block in detail, including every parameter and switch, and how they interact.",
+      "Don't build or modify a preset. Explain the Grammatico GSG100 (HD2_AmpGSG100) block in detail, including what real-world amp it models, every parameter and switch, and how ODSwitch, PAB, JazzRock, and MidSwitch interact.",
+      'Explain the Crisscross Delay block in detail, including every parameter and switch, and how they interact.',
+      'Describe the VIC_FeedbackSim block and all of its controls.',
+      'Explain how the Split Y and Merge blocks work in Helix.',
+      'Without modifying the template, explain L6SPB_AcousGtrSimStereo.',
+      'Do not edit or overwrite my preset — break down HD2_ChorusTrinityChorusStereo and its parameters.',
+    ]
+    const v59cNegativeCommands = [
+      'Enable WhamMono for the Like a Stone solo',
+      'Switch the Cosmos Echo delay to its stereo version without losing my settings.',
+      'Bypass all modulation and turn on the stereo delay',
+      'Split Path 1 into two amps and merge them before the cab',
+      'Change the amp to a Marshall Plexi',
+      'Explain what you changed and build a preset for Comfortably Numb',
+    ]
+
+    for (const q of v59cPositiveLookups) {
+      assert(isToneLookupOnlyRequest(q), `V5.9c expected tone-lookup TRUE for: ${q}`)
+    }
+    for (const q of v59cNegativeCommands) {
+      assert(!isToneLookupOnlyRequest(q), `V5.9c expected tone-lookup FALSE for: ${q}`)
+    }
+
+    const crissPrompt = v59cPositiveLookups[0]
+    const crissToolsLocked = getActiveToolDeclarations({
+      lockStructure: true,
+      currentPresetDocument: decodedSample.document!,
+      messages: [{ role: 'user', content: crissPrompt }],
+    }).map((fn) => fn.name)
+    assert(
+      !crissToolsLocked.includes('generate_helix_preset') &&
+        !crissToolsLocked.includes('modify_helix_template') &&
+        crissToolsLocked.includes('get_helix_model_params') &&
+        crissToolsLocked.includes('search_helix_models'),
+      `V5.9c expected CrissCross explainer to strip save tools even when locked; got ${JSON.stringify(crissToolsLocked)}`
+    )
+
+    const crissDir = buildToneLookupSystemDirective(crissPrompt, '1.3.3.1')
+    assert(
+      crissDir.includes('[PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT —') &&
+        crissDir.includes('HD2_DelayCrissCrossStereo') &&
+        crissDir.includes('HD2_DelayCrissCrossMono') &&
+        crissDir.includes('`Mix`:') &&
+        crissDir.includes('`Level`:') &&
+        crissDir.includes('`Headroom`:') &&
+        crissDir.includes('`LowCut`:') &&
+        crissDir.includes('`HighCut`:') &&
+        crissDir.includes('`SyncSelect1`:') &&
+        crissDir.includes('8=1/8D') &&
+        crissDir.includes('`Trails` (block harness parameter):') &&
+        !crissDir.includes('`Scale`:'),
+      `V5.9c expected complete CrissCross Stereo+Mono pre-verified schema snapshot without hallucinated Scale`
+    )
+
+    const gsgDir = buildToneLookupSystemDirective(v59cPositiveLookups[1], '1.3.3.1')
+    const artistDir = buildToneLookupSystemDirective(
+      'What distortion pedal did Jonny Greenwood use on Creep?',
+      '1.3.3.1'
+    )
+    assert(
+      gsgDir.includes('[PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT —') &&
+        gsgDir.includes('HD2_AmpGSG100') &&
+        gsgDir.includes('`ODSwitch`:') &&
+        gsgDir.includes('`PAB`:') &&
+        gsgDir.includes('`JazzRock`:') &&
+        gsgDir.includes('`MidSwitch`:'),
+      'V5.9c expected GSG100 pre-verified schema snapshot with ODSwitch/PAB/JazzRock/MidSwitch'
+    )
+    assert(
+      gsgDir.includes('[VERIFIED PLAYBOOK COUPLINGS FOR THIS TOPIC]:') &&
+        gsgDir.includes('6. Grammatico GSG'),
+      'V5.9c expected GSG100 displayName-enriched playbook couplings (Section 6 Grammatico GSG)'
+    )
+    assert(
+      !artistDir.includes('[PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT —'),
+      'V5.9c expected no pre-verified single-block snapshot on artist/song queries'
+    )
+
+    const origFetchV59c = globalThis.fetch
+    try {
+      // Case A: Pre-verified single-block local Q&A hitting finish_reason='length' must NOT trigger [local-anti-loop] preset save
+      const crissBodies: Array<Record<string, unknown>> = []
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        crissBodies.push(body)
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'length',
+                message: {
+                  role: 'assistant',
+                  content:
+                    '### CrissCross Delay (`HD2_DelayCrissCrossStereo` & `HD2_DelayCrissCrossMono`)\nVerified 22-parameter stereo cross-fed delay breakdown.',
+                  tool_calls: [],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const crissChatRes = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: false,
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: crissPrompt }],
+      })
+      const crissSentTools = ((crissBodies[0]?.tools as Array<{ function?: { name?: string } }>) ?? []).map(
+        (t) => t.function?.name
+      )
+      const crissSysMsg = String(
+        ((crissBodies[0]?.messages as Array<{ content?: string }>) ?? [])[0]?.content ?? ''
+      )
+      assert(
+        crissBodies.length === 1 &&
+          crissBodies[0]?.max_tokens === 4096 &&
+          !crissSentTools.includes('generate_helix_preset') &&
+          !crissSentTools.includes('modify_helix_template') &&
+          crissSysMsg.includes('[PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT —') &&
+          crissChatRes.hsp === undefined &&
+          crissChatRes.message.includes('HD2_DelayCrissCrossStereo'),
+        `V5.9c local pre-verified Q&A failed: turns=${crissBodies.length} maxTokens=${crissBodies[0]?.max_tokens} tools=${JSON.stringify(crissSentTools)}`
+      )
+
+      // Case B: Un-snapshot artist Q&A skipping catalog tools on Turn 0 triggers [local-lookup-grounding] read-only inspection
+      const groundBodies: Array<Record<string, unknown>> = []
+      let groundTurn = 0
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        groundBodies.push(body)
+        groundTurn++
+        if (groundTurn === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: {
+                    role: 'assistant',
+                    content: 'Jonny Greenwood used a Marshall ShredMaster.',
+                    tool_calls: [],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (groundTurn === 2) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_lookup_params_1',
+                        type: 'function',
+                        function: {
+                          name: 'get_helix_model_params',
+                          arguments: JSON.stringify({ modelIds: ['HD2_DistStuporODMono'] }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  role: 'assistant',
+                  content:
+                    'Marshall ShredMaster is not modeled in Helix Stadium Native; Nearest effect in Helix: `HD2_DistStuporODMono`.',
+                  tool_calls: [],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const groundRes = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: false,
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [
+          { role: 'user', content: 'What distortion pedal and settings did Jonny Greenwood use on Creep?' },
+        ],
+      })
+      const groundTurn2Tools = ((groundBodies[1]?.tools as Array<{ function?: { name?: string } }>) ?? []).map(
+        (t) => t.function?.name
+      )
+      assert(
+        groundBodies.length === 3 &&
+          groundTurn2Tools.includes('get_helix_model_params') &&
+          !groundTurn2Tools.includes('generate_helix_preset') &&
+          groundRes.hsp === undefined &&
+          groundRes.message.includes('HD2_DistStuporODMono'),
+        `V5.9c [local-lookup-grounding] retry failed: calls=${groundBodies.length} tools=${JSON.stringify(groundTurn2Tools)}`
+      )
+    } finally {
+      globalThis.fetch = origFetchV59c
+    }
+
+    console.log(
+      '[PASS] Tone-Lookup Single-Block Explainer & Local Grounding V5.9c: compound no-preset classifier, Stereo+Mono schema snapshot, 4096 Q&A cap, & read-only grounding verified'
+    )
+  }
+
+  // [hx-tone-lookup-sibling-polish-v5-9d]
+  // Verify V5.9d: Normalized continuous float/boolean types on integer-tagged & zero-occurrence (occ=0) blocks,
+  // clean IEEE-754 bounds (19.9 Hz), .hsp seconds vs UI ms delay-time notes, continuous 0..1 stereo Pan notes,
+  // hydrated hx-param-knowledge.json notes, & compact *Mono/*Stereo channel-sibling parameter delta
+  {
+    const crissGenericDir = buildToneLookupSystemDirective(
+      "Don't build or modify a preset. Explain the Crisscross Delay block in detail, including every parameter and switch, and how they interact.",
+      '1.3.3.1'
+    )
+    assert(
+      crissGenericDir.indexOf('HD2_DelayCrissCrossStereo') < crissGenericDir.indexOf('HD2_DelayCrissCrossMono') &&
+        crissGenericDir.includes('`TimeA`: float [0 .. 2]') &&
+        crissGenericDir.includes('seconds in .hsp JSON') &&
+        crissGenericDir.includes('`PanA`: float [0 .. 1]') &&
+        crissGenericDir.includes('continuous stereo pan') &&
+        crissGenericDir.includes('`ModDepth`: float [0 .. 1]') &&
+        crissGenericDir.includes('`LowCut`: float [19.9 .. 500]') &&
+        !crissGenericDir.includes('19.899999') &&
+        crissGenericDir.includes('`BitDepth`: integer [0 .. 7]') &&
+        crissGenericDir.includes('`Shape`: integer [2 .. 3]') &&
+        crissGenericDir.includes('`SyncSelect1`: integer [1 .. 19]') &&
+        crissGenericDir.includes('`TempoSync1`: boolean') &&
+        crissGenericDir.includes('Mono Channel Sibling') &&
+        crissGenericDir.includes('omits `PanA`, `PanB`'),
+      'V5.9d expected CrissCross Stereo primary float/boolean normalization, clean 19.9 Hz bound, & compact Mono sibling delta omitting PanA/PanB'
+    )
+
+    const crissExplicitMonoDir = buildToneLookupSystemDirective(
+      'What parameters does HD2_DelayCrissCrossMono have?',
+      '1.3.3.1'
+    )
+    assert(
+      crissExplicitMonoDir.indexOf('HD2_DelayCrissCrossMono') <
+        crissExplicitMonoDir.indexOf('HD2_DelayCrissCrossStereo') &&
+        crissExplicitMonoDir.includes('`TimeA`: float [0 .. 2]') &&
+        crissExplicitMonoDir.includes('`FeedbackA`: float [0 .. 1]') &&
+        crissExplicitMonoDir.includes('`Mix`: float [0 .. 1]') &&
+        crissExplicitMonoDir.includes('`Level`: float [-60 .. 6]') &&
+        crissExplicitMonoDir.includes('`TempoSync1`: boolean') &&
+        crissExplicitMonoDir.includes('`BitDepth`: integer [0 .. 7]') &&
+        crissExplicitMonoDir.includes('Stereo Channel Sibling') &&
+        crissExplicitMonoDir.includes('adds `PanA`, `PanB`'),
+      'V5.9d expected explicit HD2_DelayCrissCrossMono lookup to heal occ=0 integer types to float/boolean and list Stereo sibling additions'
+    )
+
+    const adtOccZeroDir = buildToneLookupSystemDirective(
+      'Explain HD2_DelayADTStereo and every parameter in detail.',
+      '1.4.0'
+    )
+    const gsgNotesDir = buildToneLookupSystemDirective(
+      'Explain HD2_AmpGSG100 and all of its controls.',
+      '1.3.3.1'
+    )
+    assert(
+      adtOccZeroDir.includes('HD2_DelayADTStereo') &&
+        adtOccZeroDir.includes('`: float [') &&
+        gsgNotesDir.includes('upper-mid boost'),
+      'V5.9d expected occ=0 ADT Stereo float normalization and hydrated hx-param-knowledge.json notes on GSG100'
+    )
+
+    console.log(
+      '[PASS] Single-Block Explainer Schema Polish V5.9d: normalized float/boolean DSP types, clean float bounds, hydrated param notes, & compact *Mono/*Stereo sibling delta verified'
+    )
+  }
+
 
 
 
