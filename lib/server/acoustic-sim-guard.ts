@@ -88,8 +88,9 @@ export function getActiveAcousticAuditContext(): {
   }
 }
 
+// [hx-locked-adapt-fixes-v5-9f-s2]
 const NEGATIVE_ACOUSTIC_RE =
-  /\b(?:no\s+acoustic|not\s+(?:an?\s+)?acoustic|without\s+acoustic|disable\s+acoustic|bypass\s+acoustic|electric\s+(?:guitar\s+)?only|acoustic\s+(?:360|bass))\b/i
+  /\b(?:no\s+acoustic|not\s+(?:an?\s+)?acoustic|without\s+(?:an?\s+|the\s+)?acoustic|(?:disable|bypass|turn\s+off|shut\s+off|leave\s+off|keep\s+off)\s+(?:the\s+)?acoustic(?:\s+sim(?:ulator)?)?|acoustic\s+sim(?:ulator)?\s*(?:=|:|\s+is|\s+set\s+to|\s+to)?\s*(?:off|false|bypassed|disabled)|electric\s+(?:guitar\s+)?only|acoustic\s+(?:360|bass))\b/i
 
 const NYLON_CUE_RE =
   /\b(?:nylon[-\s]*strings?|classical(?:\s+guitar)?|flamenco(?:\s+guitar)?|spanish\s+guitar|gut[-\s]*strings?|requinto|bossa\s+nova|canc[ií][oó]n\s+del\s+mariachi|desperado\s+theme)\b/i
@@ -107,7 +108,34 @@ const RESEARCH_ACOUSTIC_MAIN_RE =
   /\b(?:nylon[-\s]*string(?:ed)?\s+(?:acoustic\s+)?guitar|classical\s+guitar|flamenco\s+guitar|requinto|steel[-\s]*string\s+acoustic\s+guitar|acoustic\s+guitar\s+(?:is\s+used|throughout|lead|main|featured)|played\s+on\s+(?:an?\s+)?acoustic\s+guitar)\b/i
 
 const EXPLICIT_ELECTRIC_RIG_RE =
-  /\b(?:marshall|jcm\s*800|plexi|mesa|rectifier|5150|high[-\s]*gain|heavy\s+metal|djent|overdrive\s+amp|fuzz\s+lead|electric\s+lead)\b/i
+  /\b(?:marshall|jcm\s*800|plexi|jtm\s*45|mesa|rectifier|5150|high[-\s]*gain|heavy\s+metal|djent|overdrive\s+amp|fuzz\s+lead|electric\s+lead|les\s+paul|strat(?:ocaster)?|tele(?:caster)?|out[-\s]*of[-\s]*phase|(?:hd2|agoura)_amp[a-z0-9_]+)\b/i
+
+function stripNegatedAcousticSimClauses(rawText: string): string {
+  if (!rawText) return ''
+  const parts = rawText.split(/(\r?\n|(?<=[.!?])\s+|;)/)
+  const kept: string[] = []
+  for (const part of parts) {
+    if (/\b(?:acoustic\s+sim(?:ulator)?|l6spb_acousgtrsim(?:stereo|mono)?)\b/i.test(part)) {
+      const hasOffCue =
+        /\b(?:bypass(?:ed|ing)?|disabl(?:e|ed|ing)|turn(?:ed|ing)?\s+off|leave\s+off|keep\s+off|unused|inactive)\b|\benabled\s*[:=]\s*false\b|\b(?:set|all)\s+to\s+(?:off|false|0|bypass(?:ed)?)\b/i.test(
+          part
+        )
+      const hasExplicitEnableSim =
+        /\b(?:enabl(?:e|ed)|turn\s+on|engage|activate)\s+(?:the\s+|`?0:b\d+`?\s*\()?\s*(?:acoustic\s+sim|l6spb_acousgtrsim)/i.test(
+          part
+        )
+      const hasPrimaryAcousticGoal =
+        /\b(?:acoustic\s+(?:guitar|tone|strum(?:ming)?|fingerstyle|fingerpicking|ballad|unplugged)|(?:nylon|steel)[-\s]*strings?|classical\s+guitar|flamenco\s+guitar|spanish\s+guitar|requinto|dreadnought|jumbo\s+acoustic|piezo)\b/i.test(
+          part
+        )
+      if (hasOffCue && !hasExplicitEnableSim && !hasPrimaryAcousticGoal) {
+        continue
+      }
+    }
+    kept.push(part)
+  }
+  return kept.join('').trim()
+}
 
 export function detectAcousticGuitarIntent(
   userText: string,
@@ -131,8 +159,9 @@ export function detectAcousticGuitarIntent(
   if (cleanUser && NEGATIVE_ACOUSTIC_RE.test(cleanUser)) return neutral
   if (cleanUser && detectPresetInstrumentRole(cleanUser) === 'bass') return neutral
 
-  const combined = `${cleanUser}\n${cleanResearch}`
-  const hasExplicitPrompt = Boolean(cleanUser && EXPLICIT_ACOUSTIC_PROMPT_RE.test(cleanUser))
+  const positiveUser = stripNegatedAcousticSimClauses(cleanUser)
+  const combined = `${positiveUser}\n${cleanResearch}`
+  const hasExplicitPrompt = Boolean(positiveUser && EXPLICIT_ACOUSTIC_PROMPT_RE.test(positiveUser))
   const hasResearchMatch =
     Boolean(cleanResearch && RESEARCH_ACOUSTIC_MAIN_RE.test(cleanResearch)) &&
     !EXPLICIT_ELECTRIC_RIG_RE.test(cleanUser)

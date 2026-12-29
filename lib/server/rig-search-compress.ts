@@ -14,15 +14,36 @@ const RIG_QUERY_STOPWORDS = new Set([
   'natural', 'feedback', 'rig', 'amp', 'amps', 'pedal', 'pedals', 'settings', 'chain',
 ])
 
+// [hx-locked-adapt-fixes-v5-9f-s2]
 export function extractUserToneSubject(userPrompt?: string): string {
   if (!userPrompt) return ''
-  let s = userPrompt.trim()
+  let s = userPrompt.split(/\r?\n/)[0].trim()
   s = s.replace(/\(\s*\d+:\d+\s*(?:to|-|–)\s*\d+:\d+\s*\)/gi, ' ')
-  const mSim = s.match(/\b(?:similar\s+to|like|based\s+on|inspired\s+by|emulat(?:e|es|ing)|simulat(?:e|es|ing))\s+(?:the\s+)?(.+)/i)
+  s = s.replace(
+    /,?\s*(?:and\s+)?(?:named|name\s+it|called|call\s+it|save\s+(?:it\s+)?as)\s+(?:"[^"]*"|“[^”]*”|'[^']*'|‘[^’]*’)[\s\S]*$/i,
+    ''
+  )
+  s = s.replace(/\.\s*(?:research|keep\s+lock\s+structure|then\s+modify|exact\s+block)[\s\S]*$/i, '')
+  const mSim = s.match(
+    /\b(?:similar\s+to|to\s+match|based\s+on|inspired\s+by|emulat(?:e|es|ing)|simulat(?:e|es|ing))\s+(?:the\s+)?(.+)/i
+  )
   if (mSim?.[1]) {
     s = mSim[1]
   } else {
-    s = s.replace(/^(?:please\s+)?(?:create|make|build|generate|give\s+me)\s+(?:a\s+|an\s+|the\s+)?(?:guitar\s+)?(?:tone|sound|preset|patch)\s+(?:for|of|in\s+the\s+style\s+of)?\s*/i, '')
+    const mAdapt = s.match(
+      /^(?:please\s+)?(?:adapt|modify|tweak|update|convert)\s+(?:this|my|the)?\s*(?:active\s+|loaded\s+|current\s+|locked\s+)*(?:"[^"]*"\s+|“[^”]*”\s+)?(?:preset|template|patch)?\s*(?:into|for|to)\s+(.+)/i
+    )
+    if (mAdapt?.[1]) {
+      s = mAdapt[1]
+    } else if (/\blike\b/i.test(s) && !/"000_like\s+a\s+stone"/i.test(s)) {
+      const mLike = s.match(/\blike\s+(?:the\s+)?(.+)/i)
+      if (mLike?.[1]) s = mLike[1]
+    } else {
+      s = s.replace(
+        /^(?:please\s+)?(?:create|make|build|generate|give\s+me)\s+(?:a\s+|an\s+|the\s+)?(?:guitar\s+)?(?:tone|sound|preset|patch)\s+(?:for|of|in\s+the\s+style\s+of)?\s*/i,
+        ''
+      )
+    }
   }
   s = s.replace(/[.?!]+$/, '').replace(/\s+/g, ' ').trim()
   return s.slice(0, 120)
@@ -137,9 +158,41 @@ export function extractRigEraSongFocus(rawUserPrompt?: string, fallbackQuery?: s
   }
 
   let songFocus: string | undefined
-  const quotedM = /["“'‘]([^"”'’]{3,52})["”'’]/.exec(prompt)
-  if (quotedM) {
-    songFocus = quotedM[1].trim().toLowerCase()
+  // Strip quoted output preset names (`named "000_..."`, `name it "..."`) and quoted template filenames
+  // (`"000_Like a Stone" template`) before matching quoted song titles, and never treat possessive
+  // apostrophes (`Green's ... Mac's`) as single-quote delimiters.
+  const promptForSongQuotes = prompt
+    .replace(
+      /\b(?:named|name\s+it|called|call\s+it|titled|save\s+(?:it\s+)?as)\s+(?:"[^"]*"|“[^”]*”|'[^']*'|‘[^’]*’)/gi,
+      ' '
+    )
+    .replace(/(?:"[^"]*"|“[^”]*”)\s+(?:template|preset|patch|file)\b/gi, ' ')
+    .replace(/\b(?:template|preset|patch)\s+(?:"000_[^"]*"|“000_[^”]*”)/gi, ' ')
+
+  const isPresetIdentifierQuote = (cand: string): boolean =>
+    cand.length < 3 ||
+    /^000[_\s-]/i.test(cand) ||
+    /\.hsp$/i.test(cand) ||
+    /^(?:lock\s+structure|option\s+[ab12])$/i.test(cand)
+
+  for (const dblMatch of promptForSongQuotes.matchAll(/(?:"([^"\n]{3,52})"|“([^”\n]{3,52})”)/g)) {
+    const cand = (dblMatch[1] || dblMatch[2] || '').trim()
+    if (cand && !isPresetIdentifierQuote(cand)) {
+      songFocus = cand.toLowerCase()
+      break
+    }
+  }
+
+  if (!songFocus) {
+    for (const sglMatch of promptForSongQuotes.matchAll(
+      /(?<![A-Za-z0-9])(?:'([^'\n]{3,52})'|‘([^’\n]{3,52})’)(?![A-Za-z0-9])/g
+    )) {
+      const cand = (sglMatch[1] || sglMatch[2] || '').trim()
+      if (cand && !isPresetIdentifierQuote(cand)) {
+        songFocus = cand.toLowerCase()
+        break
+      }
+    }
   }
 
   const matchedSeed = matchArtistRigSeed(prompt)
@@ -149,7 +202,9 @@ export function extractRigEraSongFocus(rawUserPrompt?: string, fallbackQuery?: s
   }
 
   if (targetDecades.length === 0 && songFocus) {
-    if (/(?:comfortably numb|shine on|time solo|eruption|ain't talkin|running with the devil)/.test(songFocus)) {
+    if (songFocus.includes('black magic woman')) {
+      targetDecades.push(/\b(?:peter\s+green|fleetwood\s+mac)\b/i.test(prompt) ? 1960 : 1970)
+    } else if (/(?:comfortably numb|shine on|time solo|eruption|ain't talkin|running with the devil)/.test(songFocus)) {
       targetDecades.push(1970)
     } else if (/(?:master of puppets|battery|sweet child|welcome to the jungle|pride and joy|texas flood|unchained|panama)/.test(songFocus)) {
       targetDecades.push(1980)

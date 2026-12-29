@@ -13883,6 +13883,303 @@ async function main() {
     )
   }
 
+  // [hx-locked-adapt-e2e-v5-9f-s3]
+  // Verify V5.9f: Negated Acoustic-Sim clauses (`0:b01 (Acoustic Sim) ... enabled=false`), possessive-apostrophe & preset-quote
+  // disambiguation in `extractRigEraSongFocus`, compact Turn-0 local aliases (`Sync1`, `BalA`, `BalB`, `PreDly`, `Pres`, `MidSw`),
+  // locked unity Balance no-op tolerance, and inherited Wah/Tremolo auto-bypass on locked song adaptations
+  {
+    const {
+      extractRigEraSongFocus: extractFocusV59f,
+      extractUserToneSubject: extractSubjV59f,
+    } = await import('../lib/server/rig-search-compress')
+
+    const run1SpecPrompt = [
+      'Adapt the active locked "000_Like a Stone" template into Peter Green\'s "Black Magic Woman" 1st solo (1:00–1:20) out-of-phase Les Paul blues tone, named "000_PG Black Magic S1", at 125 BPM. Keep Lock Structure strict (modify existing blocks only).',
+      '',
+      'Exact Block Updates:',
+      '- Flow 0 Unused & Front-End FX: set `0:b01` (Acoustic Sim), `0:b02` (Poly Sustain), `0:b03` (Feedbacker), `0:b04` (PolyWham), `0:b14` (PitchWhamMono), `0:b05` (Fassel Wah), and `0:b06` (Scream 808) all to enabled=false so pick dynamics hit the amp directly.',
+      '- Flow 0 Amp (`0:b08` `HD2_AmpGSG100`, enabled=true): set ODSwitch=false, PAB=false, FETBoost=false, JazzRock=true, MidSwitch=true, Drive=0.38, Master=0.50.',
+      '- Flow 0 Out-of-Phase Sculpting EQ (`0:b13` `HX2_EQParametricStereo`, enabled=true): LowCut=250 Hz, LowFreq=500 Hz, LowGain=-5.0 dB, MidFreq=1100 Hz, MidGain=+4.0 dB, HighCut=5800 Hz.',
+    ].join('\n')
+
+    const studioNaturalPrompt =
+      'Adapt my locked "000_Like a Stone" template into Peter Green\'s out-of-phase Les Paul blues tone for the first solo (1:00–1:20) of "Black Magic Woman" at 125 BPM, and name the preset "000_PG Black Magic S1". Bypass all front-end and specialty pedals—the Acoustic Simulator, Poly Sustain, Feedbacker, both Whammy pitch blocks, the Fassel Wah, and the Tube Screamer—so my pick dynamics hit the amp directly.'
+
+    const run2AutoPrompt =
+      'Adapt this loaded preset for Peter Green\'s first guitar solo (0:59–1:20) on Fleetwood Mac\'s "Black Magic Woman", and name it "000_PG Black Magic S1". Research the song\'s real studio rig, pedal settings, tuning, and tempo online first, then modify the preset accordingly.'
+
+    // 1. Acoustic-Sim intent: negated/bypassed Acoustic Sim clauses must NOT trigger acoustic mode, while genuine requests still do
+    assert(
+      !detectAcousticGuitarIntent(run1SpecPrompt).isAcousticMainGuitar &&
+        !detectAcousticGuitarIntent(studioNaturalPrompt).isAcousticMainGuitar &&
+        detectAcousticGuitarIntent('Build a steel-string acoustic guitar strumming preset using Acoustic Sim')
+          .isAcousticMainGuitar &&
+        detectAcousticGuitarIntent('Enable the Acoustic Simulator block on this locked preset for an unplugged intro')
+          .isAcousticMainGuitar,
+      'V5.9f expected negated Acoustic Sim clauses to stay electric while positive Acoustic Sim prompts stay acoustic'
+    )
+
+    // 2. Era/Song disambiguator: skip quoted template/output preset names & never span possessive apostrophes (`Green's ... Mac's`)
+    const focusRun1 = extractFocusV59f(run1SpecPrompt)
+    const focusRun2 = extractFocusV59f(run2AutoPrompt)
+    const focusSantana = extractFocusV59f('Create a tone similar to "Black Magic Woman" solo by Santana.')
+    const focusEvh = extractFocusV59f("Build Eddie Van Halen's 'Eruption' lead tone")
+    const subjRun2 = extractSubjV59f(run2AutoPrompt)
+    assert(
+      focusRun1.songFocus === 'black magic woman' &&
+        focusRun1.targetDecades.includes(1960) &&
+        focusRun2.songFocus === 'black magic woman' &&
+        focusRun2.targetDecades.includes(1960) &&
+        focusSantana.songFocus === 'black magic woman' &&
+        focusSantana.targetDecades.includes(1970) &&
+        focusEvh.songFocus === 'eruption' &&
+        focusEvh.targetDecades.includes(1970) &&
+        !subjRun2.toLowerCase().includes('000_pg'),
+      `V5.9f song/era focus mismatch: f1=${JSON.stringify(focusRun1)} f2=${JSON.stringify(focusRun2)} santana=${JSON.stringify(focusSantana)} evh=${JSON.stringify(focusEvh)} subj=${subjRun2}`
+    )
+
+    const origFetchV59f = globalThis.fetch
+    try {
+      // 3. Replay Run 1 (`233346_76mahi`): locked `0:b01` stays bypassed, `0:b08` Amp + `0:b09` Cab stay ON, `0:b13` EQ turns ON
+      let run1Turn = 0
+      globalThis.fetch = (async () => {
+        run1Turn++
+        if (run1Turn === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_v59f_run1_mod',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            name: '000_PG Black Magic S1',
+                            tempo: 125,
+                            updates: [
+                              { flowIndex: 0, blockKey: 'b01', enabled: false },
+                              { flowIndex: 0, blockKey: 'b05', enabled: false },
+                              { flowIndex: 0, blockKey: 'b06', enabled: false },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b08',
+                                enabled: true,
+                                params: {
+                                  ODSwitch: false,
+                                  PAB: false,
+                                  FETBoost: false,
+                                  JazzRock: true,
+                                  MidSwitch: true,
+                                  Drive: 0.38,
+                                  Master: 0.5,
+                                },
+                              },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b13',
+                                enabled: true,
+                                params: {
+                                  LowCutEnable: true,
+                                  LowCut: 250,
+                                  LowEnable: true,
+                                  LowFreq: 500,
+                                  LowGain: -5,
+                                  LowQ: 1.5,
+                                  MidEnable: true,
+                                  MidFreq: 1100,
+                                  MidGain: 4,
+                                  MidQ: 2,
+                                  HighCutEnable: true,
+                                  HighCut: 5800,
+                                },
+                              },
+                              { flowIndex: 1, blockKey: 'b13', enabled: false },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Updated 000_PG Black Magic S1.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const run1Res = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: run1SpecPrompt }],
+      })
+      const r1Doc = run1Res.hsp?.document
+      assert(
+        Boolean(r1Doc) &&
+          r1Doc!.preset.flow[0].b01['@enabled']?.value === false &&
+          r1Doc!.preset.flow[0].b08['@enabled']?.value === true &&
+          r1Doc!.preset.flow[0].b09['@enabled']?.value === true &&
+          r1Doc!.preset.flow[0].b13['@enabled']?.value === true &&
+          r1Doc!.preset.flow[0].b05['@enabled']?.value === false,
+        'V5.9f Run 1 replay failed: expected 0:b01 Acoustic Sim OFF, 0:b08 Amp & 0:b09 Cab ON, and 0:b13 Parametric EQ ON'
+      )
+
+      // 4. Replay Run 2 (`233846_953sr4`): compact aliases (`Sync1`, `BalA`, `BalB`, `PreDly`, `Pres`, `MidSw`),
+      //    unity Balance no-op, nested `params.enabled`, and auto-bypass of unrequested inherited Wah (`0:b05`) & Tremolo (`1:b13`)
+      let capturedModToolOut: { droppedParams?: string[]; skippedStructuralEdits?: string[] } = {}
+      let run2Turn = 0
+      globalThis.fetch = (async () => {
+        run2Turn++
+        if (run2Turn === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_v59f_run2_mod',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            name: '000_PG Black Magic S1',
+                            tempo: 125,
+                            updates: [
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b05',
+                                params: { Pedal: 1, Mix: 0.85, Level: -6.5, FcHigh: 420 },
+                              },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b08',
+                                params: {
+                                  Drive: 0.42,
+                                  Mid: 0.68,
+                                  Pres: 0.38,
+                                  Master: 0.72,
+                                  ODSwitch: false,
+                                  ODLvl: 0.15,
+                                  MidSw: false,
+                                },
+                              },
+                              {
+                                flowIndex: 1,
+                                blockKey: 'b13',
+                                params: { Speed: 0.28, Intensity: 0.65, Spread: 0.45, Level: -3.5, Sync1: 9 },
+                              },
+                              {
+                                flowIndex: 1,
+                                blockKey: 'b07',
+                                params: {
+                                  Mix: 0.52,
+                                  Level: -8.5,
+                                  Decay: 2.4,
+                                  PreDly: 0.035,
+                                  RoomSize: 1,
+                                  LoCut: 220,
+                                  HiCut: 5800,
+                                  Trails: true,
+                                },
+                              },
+                              {
+                                flowIndex: 1,
+                                blockKey: 'b04',
+                                params: { BalA: 0.5, BalB: 0.5 },
+                              },
+                              {
+                                flowIndex: 1,
+                                blockKey: 'b06',
+                                params: { enabled: false },
+                              },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Adapted 000_PG Black Magic S1.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const run2Res = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: run2AutoPrompt }],
+        onToolExecuted: ({ name, output }) => {
+          if (name === 'modify_helix_template') {
+            capturedModToolOut = output as { droppedParams?: string[]; skippedStructuralEdits?: string[] }
+          }
+        },
+      })
+      const r2Doc = run2Res.hsp?.document
+      const r2Lint = run2Res.hsp?.summary
+        ? lintDecodedPresetSummary(run2Res.hsp.summary, { userPrompt: run2AutoPrompt })
+        : null
+      assert(
+        Boolean(r2Doc) &&
+          (capturedModToolOut.droppedParams ?? []).length === 0 &&
+          !(capturedModToolOut.skippedStructuralEdits ?? []).some((s) => s.includes('Balance')) &&
+          r2Doc!.preset.flow[0].b05['@enabled']?.value === false &&
+          r2Doc!.preset.flow[1].b13['@enabled']?.value === false &&
+          r2Doc!.preset.flow[1].b06['@enabled']?.value === false &&
+          Number(r2Doc!.preset.flow[1].b13.slot[0].params.SyncSelect1?.value) === 9 &&
+          Number(r2Doc!.preset.flow[0].b08.slot[0].params.Presence?.value) === 0.38 &&
+          Number(r2Doc!.preset.flow[0].b08.slot[0].params.Master?.value) <= 0.55 &&
+          Number(r2Doc!.preset.flow[1].b07.slot[0].params.Predelay?.value) === 0.035 &&
+          Number(r2Doc!.preset.flow[1].b07.slot[0].params.LowCut?.value) === 220 &&
+          !r2Lint?.findings.some((f) => f.id === 'wah-active-default'),
+        `V5.9f Run 2 replay failed: dropped=${JSON.stringify(capturedModToolOut.droppedParams)} skipped=${JSON.stringify(capturedModToolOut.skippedStructuralEdits)} wahEn=${r2Doc?.preset.flow[0].b05['@enabled']?.value} tremEn=${r2Doc?.preset.flow[1].b13['@enabled']?.value}`
+      )
+    } finally {
+      globalThis.fetch = origFetchV59f
+    }
+
+    console.log(
+      '[PASS] Locked Template Adaptation & Web-Research Fixes V5.9f: negated Acoustic Sim guard, possessive song lock, compact aliases, & inherited Wah/Tremolo auto-bypass verified'
+    )
+  }
+
 
 
 

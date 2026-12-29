@@ -3780,6 +3780,30 @@ function applyModifyHelixTemplateCore(
     return undefined
   }
 
+  // [hx-locked-adapt-e2e-v5-9f-s3]
+  const rawOmittedEnabledCoords = new Set<string>()
+  for (const rawUpd of rawUpdates) {
+    if (!rawUpd || typeof rawUpd !== 'object' || Array.isArray(rawUpd)) continue
+    const uRec = rawUpd as Record<string, unknown>
+    if (typeof uRec.enabled === 'boolean') continue
+    const pRec =
+      uRec.params && typeof uRec.params === 'object' && !Array.isArray(uRec.params)
+        ? (uRec.params as Record<string, unknown>)
+        : undefined
+    const hasNestedEnableKey = Boolean(
+      pRec &&
+        Object.keys(pRec).some((k) => {
+          const kl = k.toLowerCase()
+          return kl === '@enabled' || kl === 'enabled' || kl === 'enable'
+        })
+    )
+    if (!hasNestedEnableKey) {
+      const fIdx0 = typeof uRec.flowIndex === 'number' ? uRec.flowIndex : 0
+      const bKey0 = String(uRec.blockKey ?? '')
+      if (bKey0) rawOmittedEnabledCoords.add(`${fIdx0}:${bKey0}`)
+    }
+  }
+
   for (const rawUpd of rawUpdates) {
     if (!rawUpd || typeof rawUpd !== 'object' || Array.isArray(rawUpd)) continue
     const uRec = rawUpd as Record<string, unknown>
@@ -4537,8 +4561,72 @@ function applyModifyHelixTemplateCore(
     }
 
     // Scenario 3a: Update @enabled.value and sync @enabled.snapshots[activeSnap] when present
+    // [hx-locked-adapt-fixes-v5-9f-s2]
     const primarySlotForEnable = Array.isArray(block.slot) ? block.slot[0] : undefined
     let effectiveEnabledUpdate = u.enabled
+    const combinedLockedAdaptIntent = [
+      recentUserIntentText,
+      strippedLatestUserMsg,
+      getActiveAcousticAuditContext().userText,
+    ]
+      .filter((s) => typeof s === 'string' && s.trim().length > 0)
+      .join('\n')
+      .trim()
+    const omittedExplicitEnableOnCoord =
+      effectiveEnabledUpdate === undefined ||
+      (effectiveEnabledUpdate === true && rawOmittedEnabledCoords.has(`${flowIdx}:${blockKey}`))
+    if (
+      lockStructure &&
+      omittedExplicitEnableOnCoord &&
+      (block['@enabled']?.value ?? true) === true &&
+      typeof primarySlotForEnable?.model === 'string' &&
+      Boolean(combinedLockedAdaptIntent)
+    ) {
+      const slotMod = primarySlotForEnable.model
+      const isWahSlot = /^HD2_Wah/i.test(slotMod) || getModel(slotMod)?.category === 'wah'
+      const isTremSlot = /^HD2_Tremolo/i.test(slotMod)
+      if (isWahSlot || isTremSlot) {
+        const isSongAdaptIntent =
+          /\b(?:adapt|into|match|style\s+of|solo|tone\s+(?:of|on|in|from))\b/i.test(combinedLockedAdaptIntent) &&
+          !/\b(?:like\s+a\s+stone|morello|audioslave|cochise|killing\s+in\s+the\s+name|bulls\s+on\s+parade)\b/i.test(
+            combinedLockedAdaptIntent
+          )
+        const escapedBKey = blockKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const namesExactBlockKey =
+          escapedBKey.length > 0 && new RegExp(`\\b${escapedBKey}\\b`, 'i').test(combinedLockedAdaptIntent)
+        const activeResearchBlob = getActiveAcousticAuditContext().researchText || ''
+
+        if (isSongAdaptIntent && !namesExactBlockKey) {
+          if (
+            isWahSlot &&
+            !/\b(?:wah|fassel|cry\s*baby|vox\s+wah|cocked|filter\s+sweep|(?:wah|expression)\s+pedals?)\b/i.test(
+              combinedLockedAdaptIntent
+            ) &&
+            !/\b(?:wah|cry\s*baby)\b/i.test(activeResearchBlob)
+          ) {
+            u.enabled = false
+            effectiveEnabledUpdate = false
+            warnings.push(
+              `Auto-bypassed inherited Wah ${flowIdx}:${blockKey} (${slotMod}) because neither prompt nor rig research requested an active/cocked wah.`
+            )
+          } else if (
+            isTremSlot &&
+            !/\b(?:trem(?:olo)?|puls(?:e|ing)|chop(?:py)?|helicopter|stutter)\b/i.test(combinedLockedAdaptIntent) &&
+            !/\btremolo\b/i.test(activeResearchBlob) &&
+            (Boolean(activeResearchBlob.trim()) ||
+              /\b(?:peter\s+green|black\s+magic\s+woman|santana|clapton|woman\s+tone|slash|welcome\s+to\s+the\s+jungle|gilmour|comfortably\s+numb|hetfield|master\s+of\s+puppets|van\s+halen|malmsteen)\b/i.test(
+                combinedLockedAdaptIntent
+              ))
+          ) {
+            u.enabled = false
+            effectiveEnabledUpdate = false
+            warnings.push(
+              `Auto-bypassed inherited Tremolo ${flowIdx}:${blockKey} (${slotMod}) because neither prompt nor rig research requested tremolo on this song.`
+            )
+          }
+        }
+      }
+    }
     if (
       effectiveEnabledUpdate === true &&
       primarySlotForEnable?.model === 'VIC_DelayPolySustain' &&
@@ -5454,6 +5542,68 @@ function applyModifyHelixTemplateCore(
               filteredParams[toKey] = filteredParams[fromKey]
               delete filteredParams[fromKey]
             }
+          }
+        }
+
+        // [hx-locked-adapt-fixes-v5-9f-s2]
+        const COMPACT_CONTEXT_PARAM_ALIASES: Record<string, string[]> = {
+          sync1: ['SyncSelect1'],
+          sync2: ['SyncSelect2'],
+          sync: ['SyncSelect1'],
+          tsync1: ['TempoSync1'],
+          tsync2: ['TempoSync2'],
+          tsync: ['TempoSync1'],
+          temposync: ['TempoSync1'],
+          bala: ['BalanceA'],
+          balb: ['BalanceB'],
+          alvl: ['A Level'],
+          alevel: ['A Level'],
+          blvl: ['B Level'],
+          blevel: ['B Level'],
+          apan: ['A Pan'],
+          bpan: ['B Pan'],
+          bpol: ['B Polarity'],
+          bpolarity: ['B Polarity'],
+          predly: ['Predelay', 'PreDelay'],
+          predelay: ['Predelay', 'PreDelay'],
+          locut: ['LowCut'],
+          lowcutfreq: ['LowCut'],
+          hicut: ['HighCut'],
+          highcutfreq: ['HighCut'],
+          pres: ['Presence'],
+          odlvl: ['ODLevel'],
+          odsw: ['ODSwitch'],
+          midsw: ['MidSwitch'],
+          fet: ['FETBoost'],
+          jr: ['JazzRock'],
+          pos: ['Position'],
+          ang: ['Angle'],
+          micangle: ['Angle'],
+          dist: ['Distance'],
+        }
+        const LOCKED_PAN_BAL_TARGETS = new Set(['Pan', 'BalanceA', 'BalanceB', 'A Pan', 'B Pan'])
+        for (const rawKey of Object.keys(filteredParams)) {
+          if (rawKey in modelEntry.params) continue
+          const targets = COMPACT_CONTEXT_PARAM_ALIASES[rawKey.toLowerCase().replace(/[\s_-]+/g, '')]
+          if (!targets) continue
+          const resolvedKey = targets.find((tk) => tk in modelEntry.params)
+          if (!resolvedKey) continue
+          const incomingVal = filteredParams[rawKey]
+          delete filteredParams[rawKey]
+          if (lockStructure && LOCKED_PAN_BAL_TARGETS.has(resolvedKey)) {
+            const curVal =
+              typeof existingFlat[resolvedKey] === 'number' ? (existingFlat[resolvedKey] as number) : 0.5
+            const sameNumeric =
+              Number.isFinite(Number(incomingVal)) && Math.abs(Number(incomingVal) - curVal) < 1e-4
+            if (!sameNumeric) {
+              skippedStructuralEdits.push(
+                `Skipped Pan/Balance edit (${resolvedKey}) on ${flowIdx}:${blockKey} while lockStructure=true`
+              )
+            }
+            continue
+          }
+          if (!(resolvedKey in filteredParams)) {
+            filteredParams[resolvedKey] = incomingVal
           }
         }
 
@@ -13010,7 +13160,7 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
 
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
-      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT pass \`model\` in \`modify_helix_template\`. You MAY call \`search_rig_tone\` AT MOST ONCE—combine rig, tuning, and tempo BPM into that single query.\n2. Inspect existing \`flowIndex:blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\` (double-check \`flowIndex\` \`0\` vs \`1\` and each exact \`blockKey\`!). Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelId\`s you actually plan to tune—NEVER call \`get_helix_model_params\` again for models already inspected.\n3. ALWAYS set \`"enabled": true\` on any bypassed block required for the requested tone, AND explicitly set \`"enabled": false\` on inherited template FX that do not fit the target song (e.g., parked Wah, choppy Optical Tremolo, Rotary, or heavy echo Delay on dry blues/rock songs). Keep specialty blocks (Acoustic Sim, \`VIC_DelayPolySustain\` freeze/pad, FeedbackSim, Rotary) OFF unless specifically needed—never mistake \`VIC_DelayPolySustain\` for a standard echo delay (use \`HD2_DelayCrissCrossStereo\` for echo repeats). Use exact schema parameter names (e.g. \`Presence\`, \`ODSwitch\`, \`ODLevel\`, \`MidSwitch\`, \`Predelay\`—never compact abbreviations), and keep \`HD2_AmpGSG100\` \`Master <= 0.55\`.\n4. Pitch/Whammy Rules: Never silently enable a pitch block unless asked. When enabled, use whole-integer relative semitones (\`0\`=original pitch, \`-1\`=Eb, \`-2\`=D, \`+24\`=+2oct) with ONE of Heel/Toe anchored at \`0\` (only use symmetric \`-N\`/\`+N\` with \`0.5\` center if the user explicitly asks for a floating whammy bar). If \`[Clarification Resolved: ...]\` is present, call \`modify_helix_template\` IMMEDIATELY with both the chosen block AND all Turn-1 song/tempo/amp tweaks.\n5. Report ONLY the actual saved state from \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. State clearly if the locked amp cannot reach high-gain metal headroom and suggest unchecking Lock Structure.\n6. Call \`modify_helix_template\` ONCE with ONLY the 1–6 blocks changing (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks; pass \`tempo\` BPM when adapting to a song; you MAY tune split/join mix params like \`RouteTo\`, \`Frequency\`, \`Threshold\`, \`A Level\`/\`B Level\`; NEVER edit \`input\`/\`output\` or bypass \`split\`/\`join\`).`
+      ? `\n\nLOCKED STRUCTURE MODE (lockStructure=true):\n1. Do NOT pass \`model\` in \`modify_helix_template\`. You MAY call \`search_rig_tone\` AT MOST ONCE—combine rig, tuning, and tempo BPM into that single query.\n2. Inspect existing \`flowIndex:blockKey\`, \`modelId\`, and \`enabled\` states from \`[Active Helix Stadium Native Preset Context]\` (double-check \`flowIndex\` \`0\` vs \`1\` and each exact \`blockKey\`!). Call \`get_helix_model_params\` ONCE for AT MOST 4 \`modelId\`s you actually plan to tune—NEVER call \`get_helix_model_params\` again for models already inspected.\n3. ALWAYS set \`"enabled": true\` on any bypassed block required for the requested tone, AND explicitly set \`"enabled": false\` on inherited template FX that do not fit the target song (e.g., parked Wah, choppy Optical Tremolo, Rotary, or heavy echo Delay on dry blues/rock songs). Keep specialty blocks (Acoustic Sim, \`VIC_DelayPolySustain\` freeze/pad, FeedbackSim, Rotary) OFF unless specifically needed—never mistake \`VIC_DelayPolySustain\` for a standard echo delay (use \`HD2_DelayCrissCrossStereo\` for echo repeats). For out-of-phase or pickup-voicing tones in locked mode, enable a bypassed EQ block (e.g. \`HX2_EQParametricStereo\`) rather than leaving an inherited Wah active. Use exact schema parameter names (e.g. \`Presence\`, \`ODSwitch\`, \`ODLevel\`, \`MidSwitch\`, \`Predelay\`, \`SyncSelect1\`, \`BalanceA\`—never compact abbreviations), and keep \`HD2_AmpGSG100\` \`Master <= 0.55\`.\n4. Pitch/Whammy Rules: Never silently enable a pitch block unless asked. When enabled, use whole-integer relative semitones (\`0\`=original pitch, \`-1\`=Eb, \`-2\`=D, \`+24\`=+2oct) with ONE of Heel/Toe anchored at \`0\` (only use symmetric \`-N\`/\`+N\` with \`0.5\` center if the user explicitly asks for a floating whammy bar). If \`[Clarification Resolved: ...]\` is present, call \`modify_helix_template\` IMMEDIATELY with both the chosen block AND all Turn-1 song/tempo/amp tweaks.\n5. Report ONLY the actual saved state from \`finalBlocks\`, \`skippedStructuralEdits\`, \`skippedUnrequestedSiblings\`, and \`droppedParams\`. State clearly if the locked amp cannot reach high-gain metal headroom and suggest unchecking Lock Structure.\n6. Call \`modify_helix_template\` ONCE with ONLY the 1–6 blocks changing (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks; pass \`tempo\` BPM when adapting to a song; you MAY tune split/join mix params like \`RouteTo\`, \`Frequency\`, \`Threshold\`, \`A Level\`/\`B Level\`; NEVER edit \`input\`/\`output\` or bypass \`split\`/\`join\`).`
       : `\n\nUNLOCKED PRESET EDIT MODE (lockStructure=false — NOTHING IS LOCKED):\n1. Lock Structure is ALREADY UNCHECKED (\`lockStructure=false\`). Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset's amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. \`HD2_AmpGSG100\`), you MUST swap the amp block (e.g. \`b08\`) to the matching verified amp model.\n2. Follow this 4-step sequence: (a) optionally call \`search_rig_tone\` ONCE (combining rig, tuning, and BPM), (b) batch ALL \`search_helix_models\` calls into ONE turn using real-world gear keywords + \`category\` (e.g. \`{"query":"JCM800","category":"amp"}\`—NEVER search vendor prefixes like \`"Agoura_Amp"\`/\`"HD2_Amp"\` or models already in the preset), (c) call \`get_helix_model_params\` ONCE for up to 10 exact verified \`modelId\`s (including your new replacement amp), and (d) call \`modify_helix_template\` ONCE for ONLY the 1–6 changed blocks (OMIT \`slotIndex\` except \`0\` or \`1\` on dual-cab blocks; NEVER bypass existing EQ/reverb/anchor blocks unless explicitly asked, and keep \`P35_AppDSPJoin\` master \`Level: 0\` when setting \`A Level\`/\`B Level\`).\n3. CRITICAL FOR MODEL SWAPS: Include \`"model": "<exactVerifiedModelId>"\` inside that block's \`updates[]\` entry (e.g. \`{"flowIndex":0,"blockKey":"b08","model":"Agoura_AmpBrit2203MV","params":{...}}\`). Omitting \`"model"\` leaves the old model unchanged!\n4. IN-PLACE SPLIT / MERGE / PATH B EDITS: To add or remove a Split (\`P35_AppDSPSplitY\`, \`P35_AppDSPSplitAB\`, \`P35_AppDSPSplitXOver\`, \`P35_AppDSPSplitDyn\`), Merge (\`P35_AppDSPJoin\`), or parallel \`path: 1\` (Path B) FX block on the active preset without regenerating from scratch, pass \`insertBlocks\` WITH inline \`params\` on each new block (\`[{"flowIndex":0,"afterBlockKey":"b04","model":"P35_AppDSPSplitY"},{"flowIndex":0,"path":1,"position":5,"model":"HD2_DelayCrissCrossStereo","params":{"Mix":1.0,"Level":-4.5}},{"flowIndex":0,"beforeBlockKey":"b07","model":"P35_AppDSPJoin","params":{"B Level":-3}}]\`) and/or \`removeBlocks\` (\`[{"flowIndex":0,"blockKey":"b09"}]\`) inside \`modify_helix_template\`—NEVER leave \`insertBlocks[].params\` empty and put Path B \`Mix: 1.0\` onto an existing Path A serial block in \`updates[]\`.\n5. Keep pre-amp FX \`*Mono\` and post-dual-cab/post-stereo FX \`*Stereo\`. For Whammy pitch blocks, anchor one of Heel/Toe at \`0\` unless the user explicitly requested a symmetric floating whammy bar (\`-N\`/\`+N\` at \`0.5\` center). FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure.`
     : ''
 
