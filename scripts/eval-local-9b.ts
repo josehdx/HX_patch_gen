@@ -3,9 +3,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+// [hx-tone-lookup-catalog-sweep-v5-9e-s3]
 import {
   SYSTEM_PROMPT_FULL,
   runChat,
+  validateToneLookupResponseModelIds,
+  validateToneLookupResponseParams,
   type HspResult,
 } from '../lib/server/ai-tools'
 import { decodeHspString } from '../lib/server/hsp-decoder'
@@ -37,6 +40,10 @@ export interface LocalEvalCase {
   // [hx-hardening-v5-7t]
   requireMinBlockCount?: number
   requireStrictModelSubstring?: string[]
+  // [hx-tone-lookup-catalog-sweep-v5-9e-s3]
+  requireCleanLookupSchema?: boolean
+  requireLookupSubstrings?: string[]
+  forbidLookupSubstrings?: string[]
 }
 
 export interface LocalEvalCaseReport {
@@ -231,6 +238,79 @@ export const LOCAL_9B_EVAL_CASES: LocalEvalCase[] = [
     requireMinBlockCount: 3,
     requireStrictModelSubstring: ['Delay', 'Echo'],
   },
+  // [hx-tone-lookup-catalog-sweep-v5-9e-s3] Single-Block Q&A Archetype Canaries
+  {
+    id: 'lookup_crisscross_block_params',
+    category: 'tone_lookup',
+    description: 'Single-block Q&A canary: CrissCross Delay Stereo/Mono delta, 22 params + Trails, no preset save',
+    messages: [
+      {
+        role: 'user',
+        content:
+          "Don't build or modify a preset. Explain the Crisscross Delay block in detail, including every parameter and switch, and how they interact.",
+      },
+    ],
+    expectPreset: false,
+    requireCleanLookupSchema: true,
+    requireLookupSubstrings: ['HD2_DelayCrissCrossStereo', 'HD2_DelayCrissCrossMono', 'Crossfeed', 'Trails'],
+  },
+  {
+    id: 'lookup_gsg100_amp_couplings',
+    category: 'tone_lookup',
+    description: 'Single-block Q&A canary: Grammatico GSG100 cascading switches (ODSwitch, PAB, JazzRock, MidSwitch)',
+    messages: [
+      {
+        role: 'user',
+        content:
+          "Don't build or modify a preset. Explain the Grammatico GSG100 (HD2_AmpGSG100) block in detail, including every parameter and switch, and how ODSwitch, PAB, JazzRock, and MidSwitch interact.",
+      },
+    ],
+    expectPreset: false,
+    requireCleanLookupSchema: true,
+    requireLookupSubstrings: ['HD2_AmpGSG100', 'ODSwitch', 'PAB', 'JazzRock', 'MidSwitch'],
+  },
+  {
+    id: 'lookup_stutter_edit_action_name',
+    category: 'tone_lookup',
+    description: 'Single-block Q&A canary: action-verb block title (Stutter Edit) + imperative Show me opener',
+    messages: [
+      {
+        role: 'user',
+        content: 'Show me every parameter and switch on the Stutter Edit block.',
+      },
+    ],
+    expectPreset: false,
+    requireCleanLookupSchema: true,
+    requireLookupSubstrings: ['VIC_DelayStutterEditStereo'],
+  },
+  {
+    id: 'lookup_adt_occ_zero_types',
+    category: 'tone_lookup',
+    description: 'Single-block Q&A canary: zero-occurrence (occ=0) HD2_DelayADTStereo normalized float/boolean schema',
+    messages: [
+      {
+        role: 'user',
+        content: 'Explain HD2_DelayADTStereo in detail, including every parameter and switch.',
+      },
+    ],
+    expectPreset: false,
+    requireCleanLookupSchema: true,
+    requireLookupSubstrings: ['HD2_DelayADTStereo'],
+  },
+  {
+    id: 'lookup_split_xover_routing',
+    category: 'tone_lookup',
+    description: 'Single-block Q&A canary: Split Crossover routing utility parameters',
+    messages: [
+      {
+        role: 'user',
+        content: 'Explain the Split Crossover block in detail, including every parameter and switch.',
+      },
+    ],
+    expectPreset: false,
+    requireCleanLookupSchema: true,
+    requireLookupSubstrings: ['P35_AppDSPSplitXOver', 'Frequency'],
+  },
 ]
 
 export function buildDualCabEvalTemplateDocument(): HspDocument {
@@ -307,10 +387,60 @@ export function evaluateLocalCaseResult(
     const hasSubstantiveAnswer = outcome.message.trim().length >= 40
     if (!noPresetOk) notes.push('Unexpectedly generated a .hsp preset on a Tone-Lookup Q&A turn')
     if (!hasSubstantiveAnswer) notes.push('Assistant response was empty or too short (< 40 chars)')
+
+    let schemaOk = true
+    const bodyWithoutNotes = outcome.message
+      .split(/\r?\n/)
+      .filter((ln) => !ln.trim().startsWith('> **Parameter Schema Verification Note') && !ln.trim().startsWith('> **Catalog Verification Note'))
+      .join('\n')
+
+    if (testCase.requireCleanLookupSchema) {
+      const idCheck = validateToneLookupResponseModelIds(bodyWithoutNotes, '1.4.0')
+      const paramCheck = validateToneLookupResponseParams(bodyWithoutNotes, latestUserPrompt, '1.4.0')
+      if (idCheck.unverifiedIds.length > 0) {
+        schemaOk = false
+        notes.push(`Unverified model IDs: ${idCheck.unverifiedIds.join(', ')}`)
+      }
+      if (paramCheck.inventedParams.length > 0) {
+        schemaOk = false
+        notes.push(`Invented parameter(s): ${paramCheck.inventedParams.join(', ')}`)
+      }
+      if (paramCheck.missingParams.length > 0) {
+        schemaOk = false
+        notes.push(`Omitted verified parameter(s): ${paramCheck.missingParams.join(', ')}`)
+      }
+      if (paramCheck.filterDirectionSwaps.length > 0) {
+        schemaOk = false
+        notes.push(`Swapped LowCut/HighCut filter direction (${paramCheck.filterDirectionSwaps.length})`)
+      }
+      if (paramCheck.falseMonoIntegerClaim) {
+        schemaOk = false
+        notes.push('False *Mono discrete-integer claim on continuous controls')
+      }
+    }
+
+    if (testCase.requireLookupSubstrings && testCase.requireLookupSubstrings.length > 0) {
+      const lowMsg = bodyWithoutNotes.toLowerCase()
+      const missingSubs = testCase.requireLookupSubstrings.filter((s) => !lowMsg.includes(s.toLowerCase()))
+      if (missingSubs.length > 0) {
+        schemaOk = false
+        notes.push(`Missing expected Q&A token(s): ${missingSubs.join(', ')}`)
+      }
+    }
+
+    if (testCase.forbidLookupSubstrings && testCase.forbidLookupSubstrings.length > 0) {
+      const lowBody = bodyWithoutNotes.toLowerCase()
+      const hitForbidden = testCase.forbidLookupSubstrings.filter((s) => lowBody.includes(s.toLowerCase()))
+      if (hitForbidden.length > 0) {
+        schemaOk = false
+        notes.push(`Contained forbidden Q&A token(s): ${hitForbidden.join(', ')}`)
+      }
+    }
+
     return {
       id: testCase.id,
       category: testCase.category,
-      pass: noPresetOk && hasSubstantiveAnswer,
+      pass: noPresetOk && hasSubstantiveAnswer && schemaOk,
       durationMs: outcome.durationMs,
       toolCallCount: outcome.toolCallCount ?? 0,
       generatedPreset,
@@ -560,16 +690,48 @@ async function runSelfTest(): Promise<void> {
     durationMs: 900,
     toolCallCount: 1,
   })
+  const crissCanary = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'lookup_crisscross_block_params')
+  if (!crissCanary) {
+    throw new Error('Self-test missing lookup_crisscross_block_params canary case')
+  }
+  const crissPassReport = evaluateLocalCaseResult(crissCanary, {
+    message: [
+      '### CrissCross Delay (`HD2_DelayCrissCrossStereo` & `HD2_DelayCrissCrossMono`)',
+      '- `TimeA` / `TimeB`: float [0 .. 2] s',
+      '- `TempoSync1` / `TempoSync2`: boolean',
+      '- `SyncSelect1` / `SyncSelect2`: integer [1 .. 19]',
+      '- `FeedbackA` / `FeedbackB`: float [0 .. 1]',
+      '- `PanA` / `PanB`: float [0 .. 1] (omitted on `HD2_DelayCrissCrossMono`)',
+      '- `Crossfeed`: float [0 .. 1]',
+      '- `BitDepth` / `SampleRate`: integer [0 .. 7]',
+      '- `ModDepth`: float [0 .. 1], `ModRate`: float [0.1 .. 10] Hz, `Shape`: integer [2 .. 3], `Phase`: integer [0 .. 2]',
+      '- `Headroom`: float [-12 .. 12] dB, `LowCut`: float [19.9 .. 500] Hz high-pass filter, `HighCut`: float [500 .. 20100] Hz low-pass filter',
+      '- `Mix`: float [0 .. 1], `Level`: float [-60 .. 6] dB, `Trails`: boolean harness switch.',
+    ].join('\n'),
+    durationMs: 950,
+    toolCallCount: 0,
+  })
+  const crissFailReport = evaluateLocalCaseResult(crissCanary, {
+    message: [
+      '### CrissCross Delay (`HD2_DelayCrissCrossStereo`)',
+      '- **Scale**: Offsets Right channel repeat time (0.0–1.0).',
+      '- **LowCut**: (Float 0.0–1.0) Low-pass filter on the repeats.',
+    ].join('\n'),
+    durationMs: 950,
+    toolCallCount: 0,
+  })
   // [hx-bugfix-audit-v5-7s]
   if (
     !dualDoc.preset.flow.length ||
     !presetReport.pass ||
     typeof presetReport.toneHealthScore !== 'number' ||
     !Number.isFinite(presetReport.toneHealthScore) ||
-    !lookupReport.pass
+    !lookupReport.pass ||
+    !crissPassReport.pass ||
+    crissFailReport.pass
   ) {
     throw new Error(
-      `Self-test failed: presetPass=${presetReport.pass} (${presetReport.notes.join('; ')}), lookupPass=${lookupReport.pass} (${lookupReport.notes.join('; ')})`
+      `Self-test failed: presetPass=${presetReport.pass} (${presetReport.notes.join('; ')}), lookupPass=${lookupReport.pass}, crissPass=${crissPassReport.pass} (${crissPassReport.notes.join('; ')}), crissFail=${crissFailReport.pass}`
     )
   }
   const md = formatEvalMarkdownReport(

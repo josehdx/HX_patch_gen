@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.77] — 2026-12-29
+### Changed
+- Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/tone-lookup.ts`, `scripts/eval-local-9b.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.76] — 2026-12-29
 ### Changed
 - Automated pre-commit version bump covering `lib/server/ai-tools.ts`, `lib/server/tone-lookup.ts`, `scripts/verify-helix-e2e.ts`.

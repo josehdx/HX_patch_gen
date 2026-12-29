@@ -13548,6 +13548,341 @@ async function main() {
     )
   }
 
+  // [hx-tone-lookup-edge-cases-v5-9e-s1]
+  // Verify V5.9e Stage 1: Action-word block titles (Stutter Edit, Dr Z Route 66), imperative Q&A openers + singular/plural "switch",
+  // generic category-named Helix blocks (Chorus, Tremolo, Pitch Delay, 70s Chorus), & brand-only false-snapshot prevention
+  {
+    const { resolvePreVerifiedLookupModels } = await import('../lib/server/tone-lookup')
+
+    const s1PositiveBlockPrompts = [
+      "Don't build or modify a preset. Explain the Stutter Edit block in detail, including every parameter and switch, and how they interact.",
+      'Explain the Stutter Edit block in detail, including every parameter and switch, and how they interact.',
+      'Explain the Dr Z Route 66 amp in detail, including every parameter and switch.',
+      'Show me every parameter and switch on the Trinity Chorus block.',
+      'List every parameter and switch on the Crisscross Delay block.',
+      'Tell me about the 70s Chorus block and its parameters.',
+      'How does the Pitch Delay block work, and what do its switches do?',
+      'Explain the Chorus block in detail.',
+      'Explain the Tremolo block in detail.',
+    ]
+    const s1NegativeMutations = [
+      'Edit the Stutter Edit block on this preset to 1/8 notes',
+      'Add a Stutter Edit block after the cab',
+      'Swap the amp to Dr Z Route 66',
+      'Show me a David Gilmour preset',
+      'Show me the delay parameters and switch the delay to stereo',
+    ]
+
+    for (const q of s1PositiveBlockPrompts) {
+      assert(isToneLookupOnlyRequest(q), `V5.9e-s1 expected tone-lookup TRUE for: ${q}`)
+    }
+    for (const q of s1NegativeMutations) {
+      assert(!isToneLookupOnlyRequest(q), `V5.9e-s1 expected tone-lookup FALSE for: ${q}`)
+    }
+
+    const stutterResolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[1], '1.4.0').map((m) => m.model)
+    const route66Resolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[2], '1.4.0').map((m) => m.model)
+    const showTrinityResolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[3], '1.4.0').map((m) => m.model)
+    const listCrissResolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[4], '1.4.0').map((m) => m.model)
+    const chorus70sResolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[5], '1.4.0').map((m) => m.model)
+    const pitchDelayResolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[6], '1.4.0').map((m) => m.model)
+    const genericChorusResolved = resolvePreVerifiedLookupModels(s1PositiveBlockPrompts[7], '1.4.0').map((m) => m.model)
+    const unmodeledShredMaster = resolvePreVerifiedLookupModels(
+      'Explain the Marshall ShredMaster pedal in detail.',
+      '1.4.0'
+    )
+
+    assert(
+      stutterResolved.includes('VIC_DelayStutterEditStereo') &&
+        route66Resolved.includes('HD2_AmpInterstateZed') &&
+        showTrinityResolved.includes('HD2_ChorusTrinityChorusStereo') &&
+        listCrissResolved.includes('HD2_DelayCrissCrossStereo') &&
+        chorus70sResolved.includes('HD2_Chorus70sChorusStereo') &&
+        pitchDelayResolved.includes('HD2_DelayPitchStereo') &&
+        genericChorusResolved.includes('HD2_ChorusStereo') &&
+        unmodeledShredMaster.length === 0,
+      `V5.9e-s1 pre-verified model resolution mismatch: stutter=${JSON.stringify(stutterResolved)} route66=${JSON.stringify(route66Resolved)} trinity=${JSON.stringify(showTrinityResolved)} criss=${JSON.stringify(listCrissResolved)} c70=${JSON.stringify(chorus70sResolved)} pitchDly=${JSON.stringify(pitchDelayResolved)} chorus=${JSON.stringify(genericChorusResolved)} shred=${unmodeledShredMaster.length}`
+    )
+
+    console.log(
+      '[PASS] Tone-Lookup Block-Name & Phrasing Edge Cases V5.9e Stage 1: Stutter Edit/Route 66 masking, Show/List/How extractors, generic blocks, & brand-safe matching verified'
+    )
+  }
+
+  // [hx-tone-lookup-param-linter-v5-9e-s2]
+  // Verify V5.9e Stage 2: validateToneLookupResponseParams catches invented controls (Scale, ModShape),
+  // omitted parameters on exhaustive prompts (Mix, Level), swapped LowCut/HighCut filter directions,
+  // and false *Mono discrete-integer claims while passing clean GSG100/CrissCross answers untouched
+  {
+    const tlDirect = await import('../lib/server/tone-lookup')
+    const aiReExport = await import('../lib/server/ai-tools')
+
+    assert(
+      tlDirect.validateToneLookupResponseParams === aiReExport.validateToneLookupResponseParams &&
+        tlDirect.resolvePreVerifiedLookupModels === aiReExport.resolvePreVerifiedLookupModels,
+      'V5.9e-s2 expected referential re-export parity between tone-lookup.ts and ai-tools.ts'
+    )
+
+    const gsgPrompt =
+      "Don't build or modify a preset. Explain the Grammatico GSG100 (HD2_AmpGSG100) block in detail, including every parameter and switch."
+    const gsgCleanSample = [
+      '### Grammatico GSG (`HD2_AmpGSG100`)',
+      '| UI Label | Raw Parameter | Type | Function |',
+      '| :--- | :--- | :--- | :--- |',
+      '| **FET Boost** | `FETBoost` | boolean | Front-end boost |',
+      '| **Bright** | `Bright` | integer 0..2 | Bright cap |',
+      '| **Drive** | `Drive` | float 0..1 | First preamp stage |',
+      '| **Jazz Rock** | `JazzRock` | boolean | Tone stack mode |',
+      '| **Mid Switch** | `MidSwitch` | boolean | Upper-mid boost |',
+      '| **PAB** | `PAB` | boolean | Preamp boost |',
+      '| **Bass** | `Bass` | float 0..1 | Low EQ |',
+      '| **Mid** | `Mid` | float 0..1 | Mid EQ |',
+      '| **Treble** | `Treble` | float 0..1 | High EQ |',
+      '| **OD Switch** | `ODSwitch` | boolean | 2-stage OD |',
+      '| **OD Drive** | `ODDrive` | float 0..1 | OD saturation |',
+      '| **OD Level** | `ODLevel` | float 0..1 | OD volume |',
+      '| **Presence** | `Presence` | float 0..1 | Power-amp treble |',
+      '| **Master** | `Master` | float 0..1 | Power-amp master |',
+      '| **Level** | `ChVol` | float 0..1 | Clean channel volume |',
+      '| **Sag** | `Sag` | float 0..1 | Power droop |',
+      '| **Bias** | `Bias` | float 0..1 | Tube bias |',
+      '| **Bias X** | `BiasX` | float 0..1 | Bias excursion |',
+      '| **Hum** | `Hum` | float 0..1 | 60 Hz hum |',
+      '| **Ripple** | `Ripple` | float 0..1 | 120 Hz ripple |',
+    ].join('\n')
+    const gsgCheck = tlDirect.validateToneLookupResponseParams(gsgCleanSample, gsgPrompt, '1.3.3.1')
+    assert(
+      !gsgCheck.modified &&
+        gsgCheck.primaryModelId === 'HD2_AmpGSG100' &&
+        gsgCheck.inventedParams.length === 0 &&
+        gsgCheck.missingParams.length === 0 &&
+        gsgCheck.filterDirectionSwaps.length === 0 &&
+        !gsgCheck.falseMonoIntegerClaim,
+      `V5.9e-s2 expected clean GSG100 response (with Level->ChVol UI label) untouched; got ${JSON.stringify(gsgCheck)}`
+    )
+
+    const crissPrompt =
+      "Don't build or modify a preset. Explain the Crisscross Delay block in detail, including every parameter and switch, and how they interact."
+    const crissFlawedSample = [
+      '### CrissCross Delay (`HD2_DelayCrissCrossStereo`)',
+      '- **TimeA / TimeB**: Delay times (0.0–2.0 seconds).',
+      '- **TempoSync1 / TempoSync2**: Enable tempo sync (true/false).',
+      '- **SyncSelect1 / SyncSelect2**: Note subdivisions (1..19).',
+      '- **FeedbackA / FeedbackB**: Repeat feedback (0.0–1.0) — higher feedback level increases repeats.',
+      '- **PanA / PanB**: Stereo panning (0.0–1.0).',
+      '- **Crossfeed**: Cross-line feed amount (0.0–1.0).',
+      '- **BitDepth**: 0–7 lo-fi bit depth.',
+      '- **SampleRate**: 0–7 sample rate.',
+      '- **ModRate**: LFO rate (0.1–10 Hz).',
+      '- **ModDepth**: LFO depth (0.0–1.0).',
+      '- **Shape**: 2=Sine, 3=Triangle.',
+      '- **ModShape**: 0–3 waveform selector.',
+      '- **Phase**: 0..2 stereo LFO phase.',
+      '- **Headroom**: -12..12 dB repeat headroom.',
+      '- **LowCut**: (Float 0.0–1.0) Low-pass filter on the repeats.',
+      '- **HighCut**: (Float 0.0–1.0) High-pass filter on the repeats.',
+      '- **Scale**: Offsets Right channel repeat time (0.0–1.0).',
+      '- **Trails**: Boolean bypass decay.',
+      '- **`HD2_DelayCrissCrossMono`**: All timing and filter parameters are **Integer** (discrete steps).',
+    ].join('\n')
+    const crissFlawedCheck = tlDirect.validateToneLookupResponseParams(crissFlawedSample, crissPrompt, '1.3.3.1')
+    assert(
+      crissFlawedCheck.modified &&
+        crissFlawedCheck.primaryModelId === 'HD2_DelayCrissCrossStereo' &&
+        crissFlawedCheck.inventedParams.includes('ModShape') &&
+        crissFlawedCheck.inventedParams.includes('Scale') &&
+        crissFlawedCheck.missingParams.includes('Mix') &&
+        crissFlawedCheck.missingParams.includes('Level') &&
+        crissFlawedCheck.filterDirectionSwaps.length === 2 &&
+        crissFlawedCheck.falseMonoIntegerClaim &&
+        crissFlawedCheck.text.includes('Parameter Schema Verification Note (`HD2_DelayCrissCrossStereo`):'),
+      `V5.9e-s2 expected flawed CrissCross response to flag Scale/ModShape, missing Mix/Level, filter swaps, & false Mono integer claim; got ${JSON.stringify({ inv: crissFlawedCheck.inventedParams, miss: crissFlawedCheck.missingParams, swaps: crissFlawedCheck.filterDirectionSwaps, monoInt: crissFlawedCheck.falseMonoIntegerClaim })}`
+    )
+
+    const artistNoOp = tlDirect.validateToneLookupResponseParams(
+      'Jonny Greenwood used a Marshall ShredMaster with Gain at 8 and Contour at 3.',
+      'What distortion pedal and settings did Jonny Greenwood use on Creep?',
+      '1.4.0'
+    )
+    assert(
+      !artistNoOp.modified && artistNoOp.primaryModelId === null,
+      'V5.9e-s2 expected artist/song lookup without pre-verified single block to pass untouched'
+    )
+
+    console.log(
+      '[PASS] Tone-Lookup Post-Response Parameter & Filter Linter V5.9e Stage 2: invented params, exhaustive omissions, LowCut/HighCut direction swaps, & Mono integer guard verified'
+    )
+  }
+
+  // [hx-tone-lookup-catalog-sweep-v5-9e-s3]
+  // Verify V5.9e Stage 3 (Final): Exhaustive offline verified-catalog Q&A sweep across selectable models (6 phrasings each),
+  // complete slot-parameter snapshot & occ=0 float normalization audit, clause-bounded LowCut/HighCut check, & 15-case eval-local-9b canaries
+  {
+    const {
+      isInternalNonSelectableModel: isNonSelectableSweep,
+      isUnsupportedHardwareLoopOrLooperModel: isHwLoopSweep,
+    } = await import('../lib/server/helix-catalog')
+    const {
+      resolvePreVerifiedLookupModels: resolveLookupSweep,
+      validateToneLookupResponseParams: validateParamsSweep,
+    } = await import('../lib/server/tone-lookup')
+
+    const allVerifiedSweep = searchModels('', undefined, true, '1.4.0')
+    const selectableSweepModels = allVerifiedSweep.filter(
+      (m) =>
+        !isNonSelectableSweep(m.model) &&
+        !isHwLoopSweep(m.model) &&
+        Object.keys(m.params ?? {}).length > 0
+    )
+    assert(
+      selectableSweepModels.length >= 700,
+      `V5.9e-s3 expected >= 700 selectable param-verified v1.4.0 models, got ${selectableSweepModels.length}`
+    )
+
+    let totalPromptsSwept = 0
+    let displayNameResolutions = 0
+
+    for (const m of selectableSweepModels) {
+      const disp = (typeof m.displayName === 'string' && m.displayName.trim()) || m.model
+      const phrasings = [
+        `Don't build or modify a preset. Explain the ${m.model} block in detail, including every parameter and switch, and how they interact.`,
+        `Explain the ${disp} block in detail, including every parameter and switch, and how they interact.`,
+        `What parameters and switches does ${disp} have?`,
+        `Show me every parameter and switch on the ${disp} block.`,
+        `List every parameter and switch on the ${disp} block.`,
+        `How does the ${disp} block work, and what do its switches do?`,
+      ]
+
+      for (const q of phrasings) {
+        totalPromptsSwept++
+        assert(
+          isToneLookupOnlyRequest(q),
+          `V5.9e-s3 classifier sweep failed on model=${m.model} ("${disp}") prompt: ${q}`
+        )
+      }
+
+      const lockedToolsForModel = getActiveToolDeclarations({
+        lockStructure: true,
+        currentPresetDocument: decodedSample.document!,
+        messages: [{ role: 'user', content: phrasings[1] }],
+      }).map((fn) => fn.name)
+      assert(
+        !lockedToolsForModel.includes('generate_helix_preset') &&
+          !lockedToolsForModel.includes('modify_helix_template'),
+        `V5.9e-s3 expected save tools stripped for ${m.model}; got ${JSON.stringify(lockedToolsForModel)}`
+      )
+
+      // Exact modelId snapshot completeness + occ=0 continuous float normalization check
+      const idDirective = buildToneLookupSystemDirective(
+        `Explain ${m.model} in detail, including every parameter and switch.`,
+        '1.4.0'
+      )
+      assert(
+        idDirective.includes('[PRE-VERIFIED HELIX CATALOG SCHEMA SNAPSHOT —') &&
+          idDirective.includes(`**\`${m.model}\`**`),
+        `V5.9e-s3 missing pre-verified snapshot header for ${m.model}`
+      )
+      for (const [pKey, rawMeta] of Object.entries(m.params ?? {})) {
+        assert(
+          idDirective.includes(`- \`${pKey}\`:`),
+          `V5.9e-s3 snapshot omitted verified slot parameter ${m.model}.${pKey}`
+        )
+        const metaRec = (rawMeta ?? {}) as unknown as Record<string, unknown>
+        const hasDiscreteOpts = Array.isArray(metaRec.options) && metaRec.options.length >= 2
+        const isBoolMeta = metaRec.valueType === 'boolean' || typeof metaRec.default === 'boolean'
+        const hasNumericRange = typeof metaRec.min === 'number' && typeof metaRec.max === 'number'
+        if (
+          hasNumericRange &&
+          !hasDiscreteOpts &&
+          !isBoolMeta &&
+          (pKey === 'Mix' ||
+            pKey === 'Crossfeed' ||
+            pKey === 'FeedbackA' ||
+            pKey === 'PanA' ||
+            ((pKey === 'LowCut' || pKey === 'HighCut') && Number(metaRec.max) >= 200))
+        ) {
+          assert(
+            idDirective.includes(`- \`${pKey}\`: float [`),
+            `V5.9e-s3 expected continuous float normalization on ${m.model}.${pKey}`
+          )
+        }
+      }
+
+      // Display-name Turn-0 snapshot resolution check
+      const cleanedDisp = disp.replace(/[™®"’‘]/g, '').replace(/\([^)]*\)/g, ' ').trim()
+      if (
+        cleanedDisp.length >= 2 &&
+        !/\b(?:used\s+by|use\s+on|used\s+on|played\s+on|tone\s+(?:on|in|from)|solo\s+(?:on|in))\b/i.test(cleanedDisp)
+      ) {
+        const resolvedByDisp = resolveLookupSweep(phrasings[3], '1.4.0')
+        assert(
+          resolvedByDisp.length >= 1,
+          `V5.9e-s3 expected non-empty Turn-0 pre-verified snapshot for displayName="${disp}" (model=${m.model})`
+        )
+        displayNameResolutions++
+      }
+    }
+
+    // Single-line combined LowCut (high-pass) + HighCut (low-pass) must NOT false-trigger filterDirectionSwaps
+    const singleLineFilterCheck = validateParamsSweep(
+      '- `LowCut`: float [19.9 .. 500] Hz high-pass filter, `HighCut`: float [500 .. 20100] Hz low-pass filter.',
+      'How does HD2_DelayCrissCrossStereo filter repeats?',
+      '1.4.0'
+    )
+    assert(
+      singleLineFilterCheck.filterDirectionSwaps.length === 0 && !singleLineFilterCheck.modified,
+      `V5.9e-s3 expected single-line LowCut+HighCut summary to pass cleanly; got ${JSON.stringify(singleLineFilterCheck)}`
+    )
+
+    // Trademark & dotted-abbreviation resilience checks
+    const tmSl100 = resolveLookupSweep('Explain the Agoura™ Brit SL100 block in detail.', '1.4.0').map((e) => e.model)
+    const dottedDrZ = resolveLookupSweep('Show me every parameter and switch on the Dr. Z Route 66 block.', '1.4.0').map(
+      (e) => e.model
+    )
+    const spring63 = resolveLookupSweep("Show me every parameter and switch on the '63 Spring block.", '1.4.0').map(
+      (e) => e.model
+    )
+    assert(
+      tmSl100.includes('Agoura_AmpBritSL100') &&
+        dottedDrZ.includes('HD2_AmpInterstateZed') &&
+        spring63.includes('HD2_Reverb63SpringStereo'),
+      `V5.9e-s3 punctuation/trademark resolution mismatch: sl100=${JSON.stringify(tmSl100)} drz=${JSON.stringify(dottedDrZ)} spring=${JSON.stringify(spring63)}`
+    )
+
+    // Verify 5 new single-block Q&A canary cases in LOCAL_9B_EVAL_CASES
+    const canaryIds = [
+      'lookup_crisscross_block_params',
+      'lookup_gsg100_amp_couplings',
+      'lookup_stutter_edit_action_name',
+      'lookup_adt_occ_zero_types',
+      'lookup_split_xover_routing',
+    ]
+    assert(
+      LOCAL_9B_EVAL_CASES.length >= 15 &&
+        canaryIds.every((cid) =>
+          LOCAL_9B_EVAL_CASES.some((c) => c.id === cid && c.category === 'tone_lookup' && !c.expectPreset)
+        ),
+      `V5.9e-s3 expected all 5 single-block Q&A canary cases in LOCAL_9B_EVAL_CASES (len=${LOCAL_9B_EVAL_CASES.length})`
+    )
+
+    const crissEvalCase = LOCAL_9B_EVAL_CASES.find((c) => c.id === 'lookup_crisscross_block_params')!
+    const badCrissEval = evaluateLocalCaseResult(crissEvalCase, {
+      message:
+        '### CrissCross Delay (`HD2_DelayCrissCrossStereo` & `HD2_DelayCrissCrossMono`)\n- **Scale**: Offsets Right channel (0.0–1.0).\n- **Crossfeed**: 0..1.\n- **Trails**: true.',
+      durationMs: 500,
+    })
+    assert(
+      !badCrissEval.pass &&
+        badCrissEval.notes.some((n) => n.includes('Scale')) &&
+        badCrissEval.notes.some((n) => n.includes('Omitted verified parameter')),
+      `V5.9e-s3 expected evaluateLocalCaseResult to reject hallucinated Scale & omitted CrissCross params; got ${JSON.stringify(badCrissEval)}`
+    )
+
+    console.log(
+      `[PASS] Exhaustive Catalog Q&A Sweep & 9B Canaries V5.9e Stage 3 (Final): ${selectableSweepModels.length} models (${totalPromptsSwept} prompts, ${displayNameResolutions} display-name snapshots) & ${LOCAL_9B_EVAL_CASES.length}-case eval suite verified`
+    )
+  }
+
 
 
 

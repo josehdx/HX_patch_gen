@@ -101,15 +101,24 @@ import {
   runWithAcousticAuditContext,
 } from './acoustic-sim-guard'
 // [hx-decompose-v5-7q-s1]
+// [hx-tone-lookup-param-linter-v5-9e-s2]
 import {
   TONE_LOOKUP_EXCLUDED_TOOL_NAMES,
   isToneLookupOnlyRequest,
+  resolvePreVerifiedLookupModels,
   buildToneLookupSystemDirective,
   validateToneLookupResponseModelIds,
+  validateToneLookupResponseParams,
 } from './tone-lookup'
 import { enforceStereoIntegrityOnPresetDocument } from './stereo-doc-guard'
-export { isToneLookupOnlyRequest, buildToneLookupSystemDirective, validateToneLookupResponseModelIds } from './tone-lookup'
-export type { ToneLookupModelValidationResult } from './tone-lookup'
+export {
+  isToneLookupOnlyRequest,
+  resolvePreVerifiedLookupModels,
+  buildToneLookupSystemDirective,
+  validateToneLookupResponseModelIds,
+  validateToneLookupResponseParams,
+} from './tone-lookup'
+export type { ToneLookupModelValidationResult, ToneLookupParamValidationResult } from './tone-lookup'
 export { enforceStereoIntegrityOnPresetDocument } from './stereo-doc-guard'
 // [hx-decompose-v5-7q-s2]
 import {
@@ -14142,6 +14151,10 @@ export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
     const validatedLookup = validateToneLookupResponseModelIds(res.message, opts.targetVersion)
     if (validatedLookup.modified) {
       res.message = validatedLookup.text
+    }
+    const validatedParams = validateToneLookupResponseParams(res.message, reqUserText, opts.targetVersion)
+    if (validatedParams.modified) {
+      res.message = validatedParams.text
     }
   }
 
