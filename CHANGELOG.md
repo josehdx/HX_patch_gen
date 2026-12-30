@@ -1,5 +1,9 @@
 # HX Patch Gen — Changelog
 
+## [1.9.79] — 2026-12-30
+### Changed
+- Automated pre-commit version bump covering `app/api/chat/route.ts`, `lib/server/ai-tools.ts`, `lib/server/locked-dry-split-guard.ts`, `scripts/verify-helix-e2e.ts`.
+
 ## [1.9.78] — 2026-12-30
 ### Changed
 - Automated pre-commit version bump covering `app/api/chat/route.ts`, `lib/server/acoustic-sim-guard.ts`, `lib/server/ai-tools.ts`, `lib/server/rig-search-compress.ts`, `scripts/verify-helix-e2e.ts`.

@@ -14180,6 +14180,560 @@ async function main() {
     )
   }
 
+  // [hx-locked-dry-split-e2e-v5-9g-s3]
+  // Verify V5.9g: Locked-Structure Dry-Only Split Exception — turns OFF time-based effects and their Split path
+  // (plus silences parallel dry bleed) when only time-based FX exist on the split branch, while keeping the Split
+  // and effects ON whenever any active non-time-based blocks exist on the split branch
+  {
+    const {
+      detectDryOnlyLockedSplitIntent: detectDrySplitV59g,
+      isTimeBasedSplitBranchModel: isTimeModelV59g,
+      enforceLockedDryOnlySplitException: enforceDrySplitV59g,
+    } = await import('../lib/server/ai-tools')
+
+    // 1. Intent & time-based model classifier checks
+    assert(
+      detectDrySplitV59g('Make this locked preset dry only — turn off the split block and wet effects.') &&
+        detectDrySplitV59g('Make this preset dry only and keep the reverb off.') &&
+        detectDrySplitV59g('Give me a 100% dry tone with no delay or reverb.') &&
+        detectDrySplitV59g('Make it dry only with zero reverb and delay turned off.') &&
+        !detectDrySplitV59g(
+          "Adapt my locked preset into Peter Green's dry, intimate tone and keep just a quiet, short vintage room reverb in the background."
+        ) &&
+        !detectDrySplitV59g(
+          '4. Subtle Amp Spring Reverb (`HD2_Reverb63SpringStereo`, enabled): Decay=0.42, Mix=0.14. Do NOT include an active delay block.'
+        ) &&
+        !detectDrySplitV59g('Convert 000_Like a Stone into a true 3-bus Kill-Dry Wet/Dry/Wet preset.') &&
+        isTimeModelV59g('VIC_ReverbRotatingStereo', 'fx') &&
+        isTimeModelV59g('HD2_DelayCrissCrossStereo', 'fx') &&
+        !isTimeModelV59g('VIC_DelayPolySustain', 'fx') &&
+        !isTimeModelV59g('HD2_TremoloOpticalTremStereo', 'fx') &&
+        !isTimeModelV59g('HD2_ChorusTrinityChorusStereo', 'fx') &&
+        !isTimeModelV59g('HD2_AmpGSG100', 'amp'),
+      'V5.9g dry-only intent or time-based FX classifier mismatch'
+    )
+
+    const origFetchV59g = globalThis.fetch
+    try {
+      // 2. Cross-flow `000_Like a Stone.hsp` (`lockStructure: true`) — Pure dry-only (modulation bypassed -> only time-based FX on Path 2)
+      let dryToolOut1: { skippedStructuralEdits?: string[]; warnings?: string[]; finalBlocks?: unknown[] } = {}
+      let turnCase1 = 0
+      globalThis.fetch = (async () => {
+        turnCase1++
+        if (turnCase1 === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_v59g_dry_all_off',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            name: '000_Dry Only Test',
+                            updates: [
+                              { flowIndex: 0, blockKey: 'b05', enabled: false },
+                              { flowIndex: 0, blockKey: 'b11', enabled: false },
+                              { flowIndex: 1, blockKey: 'b13', enabled: false },
+                              { flowIndex: 1, blockKey: 'b04', enabled: false },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Configured dry-only path.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const dryPromptAllOff =
+        'Make my locked "000_Like a Stone" preset dry only — turn off the split blocks and all wet time-based effects, and bypass the wah and optical tremolo.'
+      const dryRes1 = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: dryPromptAllOff }],
+        onToolExecuted: ({ name, output }) => {
+          if (name === 'modify_helix_template') {
+            dryToolOut1 = output as typeof dryToolOut1
+          }
+        },
+      })
+      const dDoc1 = dryRes1.hsp?.document
+      const dLint1 = dryRes1.hsp?.summary
+        ? lintDecodedPresetSummary(dryRes1.hsp.summary, { userPrompt: dryPromptAllOff })
+        : null
+      assert(
+        Boolean(dDoc1) &&
+          !(dryToolOut1.skippedStructuralEdits ?? []).some((s) => s.includes('Skipped bypass change on')) &&
+          dDoc1!.preset.flow[0].b11['@enabled']?.value === false &&
+          dDoc1!.preset.flow[0].b11.slot[0].params.enable?.value === false &&
+          (dDoc1!.preset.flow[0].b11.harness as { params?: Record<string, { value?: unknown }> })?.params?.bypass?.value === true &&
+          Number(dDoc1!.preset.flow[0].b07.slot[0].params.gain?.value) === -60 &&
+          dDoc1!.preset.flow[1].b04['@enabled']?.value === false &&
+          dDoc1!.preset.flow[1].b07['@enabled']?.value === false &&
+          dDoc1!.preset.flow[1].b14['@enabled']?.value === false &&
+          Number(dDoc1!.preset.flow[1].b01.slot[0].params['B Level']?.value) === -60 &&
+          Number(dDoc1!.preset.flow[1].b01.slot[0].params.Level?.value) === 0 &&
+          !dLint1?.findings.some((f) => f.id === 'merge-positive-level'),
+        `V5.9g Case 1 (all time-based split shutdown) failed: skipped=${JSON.stringify(dryToolOut1.skippedStructuralEdits)} f0Split=${dDoc1?.preset.flow[0].b11['@enabled']?.value} bridgeGain=${dDoc1?.preset.flow[0].b07.slot[0].params.gain?.value} rev=${dDoc1?.preset.flow[1].b07['@enabled']?.value}`
+      )
+
+      // 3. Cross-flow `000_Like a Stone.hsp` (`lockStructure: true`) — Non-time-based `1:b13` Optical Tremolo remains active on Path 2
+      //    (even when an earlier clause says "bypass the wah and overdrive, and keep the optical tremolo active"):
+      //    Inner time-based split `1:b04` + Reverb/Delay turn OFF, while cross-flow Split `0:b11` and `1:b13` Tremolo stay ON
+      const docWithActiveTrem = structuredClone(decodedSample.document!)
+      docWithActiveTrem.preset.flow[0].b11['@enabled'] = {
+        ...(docWithActiveTrem.preset.flow[0].b11['@enabled'] ?? {}),
+        value: true,
+      }
+      const docWithActiveTremInitial = structuredClone(docWithActiveTrem)
+      docWithActiveTrem.preset.flow[1].b13['@enabled'] = {
+        ...(docWithActiveTrem.preset.flow[1].b13['@enabled'] ?? {}),
+        value: false,
+      }
+      const resKeepBridge = enforceDrySplitV59g(docWithActiveTrem, {
+        lockStructure: true,
+        userText:
+          'Adapt my locked "000_Like a Stone" preset: turn off all time-based delay and reverb effects and their split for a dry-only tone without echo or hall wash, bypass the wah and overdrive, and keep the optical tremolo active on Path 2.',
+        initialDocument: docWithActiveTremInitial,
+        rawUpdates: [
+          { flowIndex: 0, blockKey: 'b11', enabled: false },
+          { flowIndex: 1, blockKey: 'b13', enabled: false },
+          { flowIndex: 1, blockKey: 'b04', enabled: false },
+        ],
+      })
+      assert(
+        resKeepBridge.applied &&
+          resKeepBridge.disabledSplitKeys.includes('1:b04') &&
+          resKeepBridge.keptSplitKeys.includes('0:b11') &&
+          docWithActiveTrem.preset.flow[1].b04['@enabled']?.value === false &&
+          docWithActiveTrem.preset.flow[1].b07['@enabled']?.value === false &&
+          docWithActiveTrem.preset.flow[1].b14['@enabled']?.value === false &&
+          docWithActiveTrem.preset.flow[0].b11['@enabled']?.value === true &&
+          docWithActiveTrem.preset.flow[1].b13['@enabled']?.value === true &&
+          Number(docWithActiveTrem.preset.flow[0].b07.slot[0].params.gain?.value) === 0,
+        `V5.9g Case 2 (keep cross-flow split when non-time Tremolo active) failed: ${JSON.stringify(resKeepBridge)}`
+      )
+
+      // 4. Single-flow `Split -> Merge` rig (`lockStructure: true`) with non-time-based Chorus + time-based Delay on Path B:
+      //    Delay turns OFF, while Chorus and Split Y stay ON even if an update tried to disable them
+      const singleFlowMixedEnc = encodeHspPreset({
+        name: 'Locked Split Mixed Path B',
+        tempo: 120,
+        flows: [
+          {
+            blocks: [
+              { modelId: 'Agoura_AmpUSDoubleBlack', type: 'amp', path: 0 },
+              { modelId: 'HD2_CabMicIr_2x12DoubleC12NWithPan', type: 'cab', path: 0 },
+              { modelId: 'P35_AppDSPSplitY', type: 'split', path: 0 },
+              { modelId: 'HD2_ChorusTrinityChorusStereo', type: 'fx', path: 1, enabled: true },
+              { modelId: 'HD2_DelaySimpleDelayStereo', type: 'fx', path: 1, enabled: true },
+              { modelId: 'P35_AppDSPJoin', type: 'join', path: 0 },
+            ],
+          },
+        ],
+      })
+      assert(singleFlowMixedEnc.ok && Boolean(singleFlowMixedEnc.document), 'V5.9g failed to encode single-flow Split->Merge test preset')
+      const mixedDocInitial = structuredClone(singleFlowMixedEnc.document!)
+      const mixedDocWorking = structuredClone(singleFlowMixedEnc.document!)
+      const splitEntryMixed = Object.entries(mixedDocWorking.preset.flow[0]).find(([, b]) => b.type === 'split')!
+      const chorusEntryMixed = Object.entries(mixedDocWorking.preset.flow[0]).find(([
+        ,
+        b,
+      ]) => b.slot?.[0]?.model === 'HD2_ChorusTrinityChorusStereo')!
+      const delayEntryMixed = Object.entries(mixedDocWorking.preset.flow[0]).find(([
+        ,
+        b,
+      ]) => b.slot?.[0]?.model === 'HD2_DelaySimpleDelayStereo')!
+      splitEntryMixed[1]['@enabled'] = { value: false }
+      chorusEntryMixed[1]['@enabled'] = { value: false }
+      const mixedRes = enforceDrySplitV59g(mixedDocWorking, {
+        lockStructure: true,
+        userText: 'Turn off the time-based wet effects and split for a dry-only signal.',
+        initialDocument: mixedDocInitial,
+        rawUpdates: [
+          { flowIndex: 0, blockKey: splitEntryMixed[0], enabled: false },
+          { flowIndex: 0, blockKey: chorusEntryMixed[0], enabled: false },
+          { flowIndex: 0, blockKey: delayEntryMixed[0], enabled: false },
+        ],
+      })
+      assert(
+        mixedRes.applied &&
+          mixedRes.keptSplitKeys.includes(`0:${splitEntryMixed[0]}`) &&
+          mixedDocWorking.preset.flow[0][splitEntryMixed[0]]['@enabled']?.value === true &&
+          mixedDocWorking.preset.flow[0][chorusEntryMixed[0]]['@enabled']?.value === true &&
+          mixedDocWorking.preset.flow[0][delayEntryMixed[0]]['@enabled']?.value === false &&
+          mixedRes.skippedStructuralEdits.some((s) => s.includes('Kept Split')),
+        `V5.9g Case 3 (single-flow mixed non-time Chorus + time Delay) failed: ${JSON.stringify(mixedRes)}`
+      )
+    } finally {
+      globalThis.fetch = origFetchV59g
+    }
+
+    console.log(
+      '[PASS] Locked Dry-Only Split Exception V5.9g: time-based split & FX shutdown + dry-bleed mute vs. non-time-based split preservation verified'
+    )
+  }
+
+  // [hx-locked-solo2-e2e-v5-9h-s3]
+  // Verify V5.9h: Cross-flow `0:b14` -> `1:b14` Delay redirect with `Feedback` alias, Pre-pass A2 duplicate `0:b13`
+  // `enabled:false` + `params` split onto `1:b13` Tremolo, out-of-phase Parametric EQ `MidGain < 0` inversion healing,
+  // GSG100 Oxford-comma `ODSwitch=false` coupling, Delay `SyncSelect1` + `TempoSync1:false` zero-time healing,
+  // electric cab sub-60 Hz `LowCut` rumble guard, `P35_AppDSPJoin` `+3 dB -> 0 dB` clamp, & locked 1/1 search footer
+  {
+    const solo2DetailedPrompt =
+      'Adapt my locked "000_Like a Stone" preset into Peter Green\'s hotter, echo-soaked out-of-phase Les Paul tone for the 2nd solo (1:21+) of "Black Magic Woman" at 125 BPM, named "000_PG Black Magic S2". Leave the existing routing splits and already-bypassed specialty blocks untouched, and bypass the Fassel Wah, Scream 808 overdrive, and Optical Tremolo. Push the Grammatico amp slightly harder on its clean Rock voicing (overdrive channel, PAB, FET boost, and bright switch off, Mid switch on, Drive around 4.4/10, Master at 5.0), engage the post-cab stereo parametric EQ (+1 dB output, 250 Hz low cut, 5.8 kHz high cut, -5 dB scoop at 500 Hz, and +4.2 dB nasal peak at 1.1 kHz), and run both parallel Path 2 ambience branches 100% kill-dry (Mix 1.0) into a 0 dB Merge level: enable the CrissCross Delay as a dark, tape-modulated dotted-eighth echo (180 Hz–2.4 kHz filtering, 0 dB headroom, -10 dB level, subtle wow/flutter, trails on) alongside a deeper 3.1-second 10m vintage room/hall reverb at -11 dB.'
+
+    const solo2ShortPrompt =
+      'Adapt my locked "000_Like a Stone" preset into Peter Green\'s hotter, echo-soaked out-of-phase Les Paul tone for the 2nd solo (1:21+) of "Black Magic Woman" at 125 BPM, named "000_PG Black Magic S2"'
+
+    const origFetchV59h = globalThis.fetch
+    try {
+      // 1. Replay `chat_20261230_055158_mahuin`: duplicate `0:b13` disable/params split, EQ inversion heal,
+      //    GSG100 Oxford-comma `ODSwitch=false`, Delay `SyncSelect1: 8` + `TempoSync1: true`, & Merge `Level: 0`
+      let mahuinTurn = 0
+      let mahuinModOut: { droppedParams?: string[]; warnings?: string[] } = {}
+      globalThis.fetch = (async () => {
+        mahuinTurn++
+        if (mahuinTurn === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_v59h_mahuin_mod',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            name: '000_PG Black Magic S2',
+                            tempo: 125,
+                            updates: [
+                              { flowIndex: 0, blockKey: 'b05', enabled: false },
+                              { flowIndex: 0, blockKey: 'b06', enabled: false },
+                              { flowIndex: 0, blockKey: 'b13', enabled: false },
+                              { flowIndex: 0, blockKey: 'b08', params: { Drive: 0.44, Master: 0.5 } },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b13',
+                                params: {
+                                  HighCut: 5800,
+                                  LowCut: 250,
+                                  MidGain: -5,
+                                  HighShelfEnable: false,
+                                  LowShelfEnable: true,
+                                  MidFreq: 1100,
+                                  HighGain: 1,
+                                  LowShelfFreq: 650,
+                                  MidEnable: true,
+                                  HighEnable: false,
+                                },
+                              },
+                              { flowIndex: 1, blockKey: 'b07', enabled: true, params: { Mix: 1, Level: -11 } },
+                              {
+                                flowIndex: 1,
+                                blockKey: 'b14',
+                                enabled: true,
+                                params: {
+                                  Mix: 1,
+                                  Level: -10,
+                                  Headroom: 0,
+                                  Trails: true,
+                                  FeedbackA: 0.4571,
+                                  SyncSelect1: 8,
+                                  TempoSync1: false,
+                                  LowCut: 180,
+                                },
+                              },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved 000_PG Black Magic S2.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const mahuinRes = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: solo2DetailedPrompt }],
+        onToolExecuted: ({ name, output }) => {
+          if (name === 'modify_helix_template') {
+            mahuinModOut = output as typeof mahuinModOut
+          }
+        },
+      })
+      const mDoc = mahuinRes.hsp?.document
+      const mLint = mahuinRes.hsp?.summary
+        ? lintDecodedPresetSummary(mahuinRes.hsp.summary, { userPrompt: solo2DetailedPrompt })
+        : null
+      assert(
+        Boolean(mDoc) &&
+          (mahuinModOut.droppedParams ?? []).length === 0 &&
+          mDoc!.preset.flow[0].b13['@enabled']?.value === true &&
+          mDoc!.preset.flow[1].b13['@enabled']?.value === false &&
+          mDoc!.preset.flow[0].b08.slot[0].params.ODSwitch?.value === false &&
+          Number(mDoc!.preset.flow[0].b13.slot[0].params.LowFreq?.value) === 500 &&
+          Number(mDoc!.preset.flow[0].b13.slot[0].params.LowGain?.value) === -5 &&
+          Number(mDoc!.preset.flow[0].b13.slot[0].params.MidFreq?.value) === 1100 &&
+          Math.abs(Number(mDoc!.preset.flow[0].b13.slot[0].params.MidGain?.value) - 4.2) < 1e-4 &&
+          mDoc!.preset.flow[1].b14['@enabled']?.value === true &&
+          mDoc!.preset.flow[1].b14.slot[0].params.TempoSync1?.value === true &&
+          Number(mDoc!.preset.flow[1].b14.slot[0].params.SyncSelect1?.value) === 8 &&
+          Number(mDoc!.preset.flow[1].b14.slot[0].params.SyncSelect2?.value) === 8 &&
+          Number(mDoc!.preset.flow[1].b01.slot[0].params.Level?.value) === 0 &&
+          mLint?.grade === 'A' &&
+          !mLint.findings.some((f) => f.id === 'merge-positive-level'),
+        `V5.9h mahuin replay failed: eqEn=${mDoc?.preset.flow[0].b13['@enabled']?.value} tremEn=${mDoc?.preset.flow[1].b13['@enabled']?.value} odSw=${mDoc?.preset.flow[0].b08.slot[0].params.ODSwitch?.value} midGain=${mDoc?.preset.flow[0].b13.slot[0].params.MidGain?.value} tSync1=${mDoc?.preset.flow[1].b14.slot[0].params.TempoSync1?.value} joinLvl=${mDoc?.preset.flow[1].b01.slot[0].params.Level?.value}`
+      )
+
+      // 2. Replay `chat_20261230_055931_2030zr`: locked 1/1 web-search completion footer delivered on Turn 2,
+      //    `0:b14` -> `1:b14` cross-flow Delay redirect (`TimeA` + `Feedback` + `Mix`), Dual-Cab `LoCut: 30` -> `80 Hz`
+      //    & `Haas` -> `Delay`, & Merge `Level: 0`
+      let shortTurn = 0
+      let turn2ToolSearchContent = ''
+      let shortModOut: { droppedParams?: string[]; warnings?: string[] } = {}
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        shortTurn++
+        if (shortTurn === 2 && init?.body) {
+          const parsedBody = JSON.parse(String(init.body)) as {
+            messages?: Array<{ role?: string; content?: string }>
+          }
+          const searchToolMsg = (parsedBody.messages ?? []).find((m) => m.role === 'tool')
+          turn2ToolSearchContent = String(searchToolMsg?.content ?? '')
+        }
+        if (shortTurn === 1) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_v59h_short_search',
+                        type: 'function',
+                        function: {
+                          name: 'search_rig_tone',
+                          arguments: JSON.stringify({
+                            query: 'Peter Green Black Magic Woman solo Les Paul out-of-phase tone amp cab pedals 125 BPM',
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        if (shortTurn === 2) {
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [
+                      {
+                        id: 'call_v59h_short_mod',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            name: '000_PG Black Magic S2',
+                            tempo: 125,
+                            updates: [
+                              { flowIndex: 0, blockKey: 'b05', params: { Pedal: 1, Mix: 1, Level: -8 } },
+                              { flowIndex: 0, blockKey: 'b06', params: { Drive: 0.15, Tone: 0.48, Level: 0.72 } },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b08',
+                                params: {
+                                  Drive: 0.45,
+                                  Bass: 0.62,
+                                  Mid: 0.78,
+                                  Treble: 0.55,
+                                  Presence: 0.42,
+                                  ChVol: 0.78,
+                                  Master: 0.52,
+                                  Sag: 0.65,
+                                  BiasX: 0.7,
+                                  Hum: 0.12,
+                                  Ripple: 0.15,
+                                  ODSwitch: false,
+                                },
+                              },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b09',
+                                params: {
+                                  slot0: { Pan: 0.15, Distance: 2.75, Angle: 45, LoCut: 30, HiCut: 4800, Level: 0 },
+                                  slot1: {
+                                    Pan: 0.85,
+                                    Haas: 0.012,
+                                    Distance: 3,
+                                    Angle: 45,
+                                    LoCut: 30,
+                                    HiCut: 4800,
+                                    Level: 0,
+                                  },
+                                },
+                              },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b13',
+                                enabled: true,
+                                params: {
+                                  Level: 0.85,
+                                  LowGain: -4,
+                                  MidFreq: 1650,
+                                  MidGain: 4.2,
+                                  MidQ: 2.1,
+                                  HighCut: 5200,
+                                  LowEnable: false,
+                                  LowShelfGain: -1.5,
+                                },
+                              },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b14',
+                                enabled: true,
+                                params: { TimeA: 0.285, Feedback: 0.42, Mix: 0.38 },
+                              },
+                              { flowIndex: 1, blockKey: 'b13', enabled: false },
+                              { flowIndex: 0, blockKey: 'b11', params: { BalA: 0.5, BalB: 0.5 } },
+                              { flowIndex: 1, blockKey: 'b07', params: { Decay: 2.1, Predelay: 0.045 } },
+                              { flowIndex: 1, blockKey: 'b01', enabled: true },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved 000_PG Black Magic S2.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const shortRes = await runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: 'Test system prompt',
+        messages: [{ role: 'user', content: solo2ShortPrompt }],
+        onToolExecuted: ({ name, output }) => {
+          if (name === 'modify_helix_template') {
+            shortModOut = output as typeof shortModOut
+          }
+        },
+      })
+      const sDoc = shortRes.hsp?.document
+      const sLint = shortRes.hsp?.summary
+        ? lintDecodedPresetSummary(shortRes.hsp.summary, { userPrompt: solo2ShortPrompt })
+        : null
+      const dlyParams = sDoc?.preset.flow[1].b14.slot[0].params
+      assert(
+        Boolean(sDoc) &&
+          turn2ToolSearchContent.includes('[LOCKED WEB SEARCH COMPLETE (1/1 query used') &&
+          (shortModOut.droppedParams ?? []).length === 0 &&
+          !(shortModOut.warnings ?? []).some((w) => w.includes('Kept pitch block 0:b14')) &&
+          sDoc!.preset.flow[0].b14['@enabled']?.value === false &&
+          sDoc!.preset.flow[1].b14['@enabled']?.value === true &&
+          Math.abs(Number(dlyParams?.TimeA?.value) - 0.285) < 1e-4 &&
+          (dlyParams?.TempoSync2?.value === true || Math.abs(Number(dlyParams?.TimeB?.value) - 0.285) < 1e-4) &&
+          Math.abs(Number(dlyParams?.FeedbackA?.value) - 0.42) < 1e-4 &&
+          Math.abs(Number(dlyParams?.FeedbackB?.value) - 0.42) < 1e-4 &&
+          Number(dlyParams?.Headroom?.value) === 0 &&
+          Number(sDoc!.preset.flow[0].b09.slot[0].params.LowCut?.value) >= 80 &&
+          Number(sDoc!.preset.flow[0].b09.slot[1].params.LowCut?.value) >= 80 &&
+          Math.abs(Number(sDoc!.preset.flow[0].b09.slot[1].params.Delay?.value) - 0.012) < 1e-4 &&
+          sDoc!.preset.flow[0].b05['@enabled']?.value === false &&
+          Number(sDoc!.preset.flow[1].b01.slot[0].params.Level?.value) === 0 &&
+          sLint?.grade === 'A' &&
+          !sLint.findings.some(
+            (f) =>
+              f.id === 'cab-electric-missing-lowcut' ||
+              f.id === 'merge-positive-level' ||
+              f.id === 'wah-active-default'
+          ),
+        `V5.9h 2030zr replay failed: searchFooter=${turn2ToolSearchContent.includes('[LOCKED WEB SEARCH COMPLETE')} timeA=${dlyParams?.TimeA?.value} tSync2=${dlyParams?.TempoSync2?.value} timeB=${dlyParams?.TimeB?.value} fbA=${dlyParams?.FeedbackA?.value} fbB=${dlyParams?.FeedbackB?.value} hdrm=${dlyParams?.Headroom?.value} cabDly1=${sDoc?.preset.flow[0].b09.slot[1].params.Delay?.value} lint=${JSON.stringify(sLint)}`
+      )
+    } finally {
+      globalThis.fetch = origFetchV59h
+    }
+
+    console.log(
+      '[PASS] Locked Solo-2 Cross-Flow, Cab/Merge Linter & Search Hygiene V5.9h: 0:b14->1:b14 Delay redirect, 0:b13/1:b13 split, Cab LowCut>=80Hz, Merge 0dB, & 1/1 search footer verified'
+    )
+  }
+
 
 
 
