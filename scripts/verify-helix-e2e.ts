@@ -6611,7 +6611,7 @@ async function main() {
       HD2_AmpA30FawnBrt: { resolvedModelId: 'HD2_AmpA30FawnBrt' },
     }
   )
-  const aiToolsDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+  const aiToolsDisk = (fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8') + '\n' + fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'provider-chat-runners.ts'), 'utf8'))
   const gemSlice = aiToolsDisk.match(/async function runGeminiChat[\s\S]*?(?=async function runAnthropicChat)/)?.[0] ?? ''
   const antSlice = aiToolsDisk.match(/async function runAnthropicChat[\s\S]*?(?=const REGISTERED_TOOL_NAMES|async function runOpenAIChat)/)?.[0] ?? ''
   assert(
@@ -6823,7 +6823,7 @@ async function main() {
   const filteredModels = Array.isArray(paramMetaFilterCheck.summary.models)
     ? (paramMetaFilterCheck.summary.models as string[])
     : []
-  const aiToolsFinalDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+  const aiToolsFinalDisk = (fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8') + '\n' + fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'provider-chat-runners.ts'), 'utf8'))
   const rockSuiteDisk = fs.readFileSync(path.join(process.cwd(), 'scripts', 'run-rock-suite.mjs'), 'utf8')
   const routeFinalDisk = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
   const nextCfgDisk = fs.readFileSync(path.join(process.cwd(), 'next.config.ts'), 'utf8')
@@ -11971,7 +11971,7 @@ async function main() {
     const bomHsp = `\uFEFF  ${v57vBase.hspString!}`
     const bomExtract = extractGpBindingsFromHspString(bomHsp)
     const bomAlloc = allocateHspControllers(bomHsp, { autofill: true, overrideExisting: false })
-    const aiToolsDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+    const aiToolsDisk = (fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8') + '\n' + fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'provider-chat-runners.ts'), 'utf8'))
     assert(
       bomExtract.ok === true &&
         bomAlloc.bindings.length > 0 &&
@@ -12039,7 +12039,7 @@ async function main() {
       `Expected native stage filter to keep [tc_0, tc_2_cab]; got ${JSON.stringify(stageDedup.toolCalls.map((c) => c.id))}`
     )
 
-    const aiToolsV57wDisk = fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8')
+    const aiToolsV57wDisk = (fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'ai-tools.ts'), 'utf8') + '\n' + fs.readFileSync(path.join(process.cwd(), 'lib', 'server', 'provider-chat-runners.ts'), 'utf8'))
     assert(
       aiToolsV57wDisk.includes('filterStageAndDedupNativeToolCalls(') &&
         aiToolsV57wDisk.includes('const cleanedNativeContent =') &&

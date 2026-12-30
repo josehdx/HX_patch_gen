@@ -206,7 +206,18 @@ function main() {
     return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''
   }
 
-  const aiToolsText = readText('lib/server/ai-tools.ts')
+  // [hx-decompose-v5-9i-s2]
+  // [hx-decompose-v5-9j-s3]
+  const aiToolsText =
+    readText('lib/server/ai-tools.ts') +
+    '\n' +
+    readText('lib/server/provider-chat-runners.ts') +
+    '\n' +
+    readText('lib/server/flow-readiness-guards.ts') +
+    '\n' +
+    readText('lib/server/split-wdw-compilers.ts') +
+    '\n' +
+    readText('lib/server/template-modifier.ts')
   const linterText = readText('lib/server/sonic-linter.ts')
   const playbookText = readText('docs/preset_effect_couplings_and_recipes.md')
   const e2eText = readText('scripts/verify-helix-e2e.ts')

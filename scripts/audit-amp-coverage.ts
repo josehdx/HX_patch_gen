@@ -196,7 +196,20 @@ function main() {
   }
 
   const oemAmpGuardsText = readText('lib/server/oem-amp-guards.ts')
-  const aiToolsText = readText('lib/server/ai-tools.ts') + '\n' + oemAmpGuardsText
+  // [hx-decompose-v5-9i-s2]
+  // [hx-decompose-v5-9j-s3]
+  const aiToolsText =
+    readText('lib/server/ai-tools.ts') +
+    '\n' +
+    readText('lib/server/provider-chat-runners.ts') +
+    '\n' +
+    readText('lib/server/flow-readiness-guards.ts') +
+    '\n' +
+    readText('lib/server/split-wdw-compilers.ts') +
+    '\n' +
+    readText('lib/server/template-modifier.ts') +
+    '\n' +
+    oemAmpGuardsText
   const linterText = readText('lib/server/sonic-linter.ts') + '\n' + oemAmpGuardsText
   const playbookText = readText('docs/preset_effect_couplings_and_recipes.md')
   const e2eText = readText('scripts/verify-helix-e2e.ts')
