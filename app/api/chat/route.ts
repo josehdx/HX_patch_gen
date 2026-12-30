@@ -13,6 +13,9 @@ import {
   detectAcousticGuitarIntent,
   SYSTEM_PROMPT_FULL,
   isToneLookupOnlyRequest,
+  // [hx-local-diet-critic-v6-0a-s2]
+  buildLocalSystemPromptProfile,
+  extractLockedPresetProcessingModels,
 } from '@/lib/server/ai-tools'
 import {
   getAvailableVersions,
@@ -411,11 +414,16 @@ export async function POST(request: NextRequest) {
       )
       const isToneLookupOnlyTurn = isToneLookupOnlyRequest(latestUserOnlyForLookup)
 
+      // [hx-local-diet-critic-v6-0a-s2]
       const lockNote = isToneLookupOnlyTurn
         ? ''
-        : lockStructure
-        ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=6 models ALREADY IN THE LOCKED PRESET (never fetch unlocked replacement models; use exact schema param names like Presence/ODSwitch/ODLevel/MidSwitch/Predelay, keep HD2_AmpGSG100 Master<=0.55, set enabled:false on inherited Wah/Tremolo/Delay blocks that do not fit the requested song, and for out-of-phase or pickup-voicing tones enable a bypassed EQ block like HX2_EQParametricStereo instead of leaving an inherited Wah ON). Keep structure, models, input/output, join bypass, and stereo pan/balance intact (exception: when the user requests a dry-only signal / turning off wet signals, Split blocks feeding time-based delay/reverb paths with no active non-time-based blocks may be turned off along with those time-based FX, whereas splits with active non-time-based blocks stay ON); update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
-        : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
+        : provider === 'local'
+          ? lockStructure
+            ? '\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]'
+            : '\n[Mode: lockStructure=false — unlocked edit: swap models via updates[].model or use insertBlocks/removeBlocks freely.]'
+          : lockStructure
+            ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=6 models ALREADY IN THE LOCKED PRESET (never fetch unlocked replacement models; use exact schema param names like Presence/ODSwitch/ODLevel/MidSwitch/Predelay, keep HD2_AmpGSG100 Master<=0.55, set enabled:false on inherited Wah/Tremolo/Delay blocks that do not fit the requested song, and for out-of-phase or pickup-voicing tones enable a bypassed EQ block like HX2_EQParametricStereo instead of leaving an inherited Wah ON). Keep structure, models, input/output, join bypass, and stereo pan/balance intact (exception: when the user requests a dry-only signal / turning off wet signals, Split blocks feeding time-based delay/reverb paths with no active non-time-based blocks may be turned off along with those time-based FX, whereas splits with active non-time-based blocks stay ON); update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
+            : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
 
       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
       let duplicateNote = ''
@@ -617,7 +625,40 @@ export async function POST(request: NextRequest) {
       onFallbackAttemptReset: () => {
         recordedTools.length = 0
       },
-      systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
+      // [hx-local-diet-critic-v6-0a-s2]
+      systemInstruction:
+        provider === 'local'
+          ? (() => {
+              const isLookupLocal = isToneLookupOnlyRequest(rawUserPrompt)
+              const localMode = isLookupLocal
+                ? 'tone_lookup'
+                : currentPresetDocument
+                  ? lockStructure
+                    ? 'locked_edit'
+                    : 'unlocked_edit'
+                  : 'fresh_generate'
+              const lockedModelIds =
+                !isLookupLocal && lockStructure && currentPresetDocument
+                  ? extractLockedPresetProcessingModels(currentPresetDocument)
+                  : undefined
+              const localPlaybook = isLookupLocal
+                ? ''
+                : selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary), {
+                    lockStructure: Boolean(lockStructure && currentPresetDocument),
+                    maxBlockSections: lockStructure ? 1 : 2,
+                    maxRecipeSections: 1,
+                    maxTotalChars: lockStructure ? 2000 : 3200,
+                    lockedModelIds,
+                  })
+              const localProfilePrompt = buildLocalSystemPromptProfile({
+                mode: localMode,
+                targetVersion,
+                userPrompt: rawUserPrompt,
+                isIntroLicense: userMentionsIntroLicense(rawUserPrompt),
+              })
+              return `${localProfilePrompt}${localPlaybook}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`
+            })()
+          : `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
       currentPresetDocument: currentPresetDocument ?? undefined,
       lockStructure: Boolean(lockStructure),
       targetVersion,

@@ -240,6 +240,18 @@ export type {
   ExecuteHelixToolOpts,
   NativeOpenAiToolCallEntry,
 } from './provider-chat-runners'
+// [hx-local-diet-critic-v6-0a-s2]
+export {
+  buildLocalSystemPromptProfile,
+  replaceFullSystemPromptForLocal,
+  buildCompactLocalToolSchema,
+  evaluateLocalSaveCritic,
+} from './local-prompt-profiles'
+export type {
+  LocalPromptMode,
+  LocalPromptProfileOptions,
+  LocalSaveCriticReport,
+} from './local-prompt-profiles'
 
 export {
   buildArtistRigSeedPromptDirective,
@@ -308,6 +320,8 @@ export interface RunChatOptions {
   inspectedModelIds?: string[]
   // [hx-custom-cloud-models-v5-9a]
   allowExplicitCustomModel?: boolean
+  // [hx-local-diet-critic-v6-0a-s2]
+  enableLocalCriticRepair?: boolean
   enableCloudFallback?: boolean
   secondaryTargets?: CloudFallbackTarget[]
   retryDelayMs?: number

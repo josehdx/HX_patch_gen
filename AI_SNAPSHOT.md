@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.80, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.81, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -32,6 +32,7 @@
 ```
 
 -- git log -n 8 --oneline --
+2171ca6 sync
 7b45b17 sync
 62ec0bc sync
 a714cc3 sync
@@ -39,10 +40,9 @@ d0ff509 sync
 b3aeaae sync
 e3114a8 sync
 1a674bb sync
-95a2caa sync
 
 -- VERSION.txt --
-1.9.80
+1.9.81
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -54,7 +54,7 @@ DATABASE_URL=<SET>
 ```
   app/UpdateBanner.tsx                                           2198 bytes
   app/api/catalog-meta/route.ts                                   764 bytes
-  app/api/chat/route.ts                                         34431 bytes
+  app/api/chat/route.ts                                         36532 bytes
   app/api/cloud-models/route.ts                                  6399 bytes
   app/api/convert/route.ts                                       3626 bytes
   app/api/decode/route.ts                                        2701 bytes
@@ -77,7 +77,7 @@ DATABASE_URL=<SET>
   lib/preset-markdown.ts                                         2585 bytes
   lib/preset-topology.ts                                        17618 bytes
   lib/server/acoustic-sim-guard.ts                              26077 bytes
-  lib/server/ai-tools.ts                                        52055 bytes
+  lib/server/ai-tools.ts                                        52451 bytes
   lib/server/artist-rig-seeds.ts                                 8612 bytes
   lib/server/cloud-fallback-policy.ts                            4680 bytes
   lib/server/data/03_binary_blocks_filtered.txt                 29008 bytes
@@ -94,16 +94,17 @@ DATABASE_URL=<SET>
   lib/server/hsp-decoder.ts                                      4532 bytes
   lib/server/hsp-encoder.ts                                    129703 bytes
   lib/server/local-llm-helpers.ts                                8461 bytes
+  lib/server/local-prompt-profiles.ts                           23996 bytes
   lib/server/locked-dry-split-guard.ts                          28028 bytes
   lib/server/oem-amp-guards.ts                                  23810 bytes
-  lib/server/playbook-engine.ts                                  8688 bytes
-  lib/server/provider-chat-runners.ts                          122029 bytes
+  lib/server/playbook-engine.ts                                 10182 bytes
+  lib/server/provider-chat-runners.ts                          124620 bytes
   lib/server/rig-search-compress.ts                             19149 bytes
   lib/server/sonic-linter.ts                                    55316 bytes
   lib/server/split-wdw-compilers.ts                            154298 bytes
   lib/server/stereo-doc-guard.ts                                24948 bytes
   lib/server/tavily.ts                                           7200 bytes
-  lib/server/template-modifier.ts                              217906 bytes
+  lib/server/template-modifier.ts                              221665 bytes
   lib/server/tone-lookup.ts                                     53696 bytes
   lib/sonic-lint-types.ts                                         592 bytes
   lib/storage.ts                                                15178 bytes
@@ -123,7 +124,7 @@ DATABASE_URL=<SET>
   scripts/run-rock-suite.mjs                                    17804 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  691763 bytes
+  scripts/verify-helix-e2e.ts                                  714742 bytes
   docs/000_Like a Stone.hsp                                     62651 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10547 bytes
@@ -136,7 +137,7 @@ DATABASE_URL=<SET>
 ```
 
 ## Core Route, Storage, Settings, Logger & Suite Runner
-### `app/api/chat/route.ts` (34431 bytes)
+### `app/api/chat/route.ts` (36532 bytes)
 ```ts
     1: import { NextRequest, NextResponse } from 'next/server'
     2: import {
@@ -153,719 +154,760 @@ DATABASE_URL=<SET>
    13:   detectAcousticGuitarIntent,
    14:   SYSTEM_PROMPT_FULL,
    15:   isToneLookupOnlyRequest,
-   16: } from '@/lib/server/ai-tools'
-   17: import {
-   18:   getAvailableVersions,
-   19:   getDefaultVersion,
-   20:   getModel,
-   21:   isLegacyPre350CabModelId,
-   22:   userMentionsIntroLicense,
-   23:   userRequestsSymmetricWhammyBar,
-   24:   userRequestsWdwTopology,
-   25:   normalizeStadiumVersion,
-   26: } from '@/lib/server/helix-catalog'
-   27: import { analyzePresetTopology } from '@/lib/preset-topology'
-   28: import { lintDecodedPresetSummary } from '@/lib/server/sonic-linter'
-   29: import {
-   30:   summarizeToolOutputForLog,
-   31:   writeChatDebugLog,
-   32:   type RecordedToolCall,
-   33: } from '@/lib/server/debug-logger'
-   34: import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
-   35: import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
-   36: import { type HspDocument } from '@/lib/server/helix-schema'
-   37: 
-   38: 
-   39: 
-   40: export const maxDuration = 300
+   16:   // [hx-local-diet-critic-v6-0a-s2]
+   17:   buildLocalSystemPromptProfile,
+   18:   extractLockedPresetProcessingModels,
+   19: } from '@/lib/server/ai-tools'
+   20: import {
+   21:   getAvailableVersions,
+   22:   getDefaultVersion,
+   23:   getModel,
+   24:   isLegacyPre350CabModelId,
+   25:   userMentionsIntroLicense,
+   26:   userRequestsSymmetricWhammyBar,
+   27:   userRequestsWdwTopology,
+   28:   normalizeStadiumVersion,
+   29: } from '@/lib/server/helix-catalog'
+   30: import { analyzePresetTopology } from '@/lib/preset-topology'
+   31: import { lintDecodedPresetSummary } from '@/lib/server/sonic-linter'
+   32: import {
+   33:   summarizeToolOutputForLog,
+   34:   writeChatDebugLog,
+   35:   type RecordedToolCall,
+   36: } from '@/lib/server/debug-logger'
+   37: import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
+   38: import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
+   39: import { type HspDocument } from '@/lib/server/helix-schema'
+   40: 
    41: 
-   42: const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
-   43: 
-   44: function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
-   45:   const norm = (raw ?? '').trim().toLowerCase()
-   46:   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
-   47:     return norm
-   48:   }
-   49:   if (hasExplicitLocalUrl) {
-   50:     return 'local'
+   42: 
+   43: export const maxDuration = 300
+   44: 
+   45: const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+   46: 
+   47: function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
+   48:   const norm = (raw ?? '').trim().toLowerCase()
+   49:   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
+   50:     return norm
    51:   }
-   52:   return 'gemini'
-   53: }
-   54: 
-   55: function normalizeLocalBaseUrl(raw?: string): string {
-   56:   const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
-   57:   const parsed = new URL(candidate)
-   58:   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-   59:     throw new Error('Local LLM URL must use http:// or https://')
-   60:   }
-   61:   if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
-   62:     throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
+   52:   if (hasExplicitLocalUrl) {
+   53:     return 'local'
+   54:   }
+   55:   return 'gemini'
+   56: }
+   57: 
+   58: function normalizeLocalBaseUrl(raw?: string): string {
+   59:   const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
+   60:   const parsed = new URL(candidate)
+   61:   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+   62:     throw new Error('Local LLM URL must use http:// or https://')
    63:   }
-   64:   let base = parsed.toString().replace(/\/+$/, '')
-   65:   if (!base.endsWith('/v1')) base = `${base}/v1`
-   66:   return base
-   67: }
-   68: 
-   69: function resolveApiKey(provider: AiProvider, clientKey?: string): string {
-   70:   const trimmed = (clientKey ?? '').trim()
-   71:   if (provider === 'local') return trimmed || 'local-llm'
-   72:   if (trimmed) return trimmed
-   73:   if (provider === 'gemini') {
-   74:     return (
-   75:       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-   76:       process.env.GEMINI_API_KEY ||
-   77:       ''
-   78:     ).trim()
-   79:   }
-   80:   if (provider === 'anthropic') {
-   81:     return (process.env.ANTHROPIC_API_KEY || '').trim()
+   64:   if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
+   65:     throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
+   66:   }
+   67:   let base = parsed.toString().replace(/\/+$/, '')
+   68:   if (!base.endsWith('/v1')) base = `${base}/v1`
+   69:   return base
+   70: }
+   71: 
+   72: function resolveApiKey(provider: AiProvider, clientKey?: string): string {
+   73:   const trimmed = (clientKey ?? '').trim()
+   74:   if (provider === 'local') return trimmed || 'local-llm'
+   75:   if (trimmed) return trimmed
+   76:   if (provider === 'gemini') {
+   77:     return (
+   78:       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+   79:       process.env.GEMINI_API_KEY ||
+   80:       ''
+   81:     ).trim()
    82:   }
-   83:   return (process.env.OPENAI_API_KEY || '').trim()
-   84: }
-   85: 
-   86: // [hx-custom-cloud-models-v5-9a]
-   87: function resolveModel(
-   88:   provider: AiProvider,
-   89:   clientModel?: string,
-   90:   allowExplicitCustom = false
-   91: ): string {
-   92:   const trimmed = (clientModel ?? '').trim()
-   93:   if (provider === 'local') return trimmed || 'qwen3.5'
-   94:   const candidate =
-   95:     trimmed ||
-   96:     (provider === 'gemini'
-   97:       ? process.env.GEMINI_MODEL || 'gemini-4-hydrogen'
-   98:       : provider === 'anthropic'
-   99:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
-  100:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
-  101:   const normalized = normalizeCloudModelForProvider(
-  102:     provider,
-  103:     candidate,
-  104:     allowExplicitCustom ? { allowExplicitCustom: true } : undefined
-  105:   )
-  106:   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
-  107:     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
-  108:   }
-  109:   return normalized
-  110: }
-  111: 
-  112: // [hx-final-polish-s1-route-fallback]
-  113: async function resolveLiveLocalTarget(
-  114:   baseUrl: string,
-  115:   requestedModel: string
-  116: ): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
-  117:   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
-  118:     try {
-  119:       const res = await fetch(`${candidateBase}/models`, {
-  120:         method: 'GET',
-  121:         signal: AbortSignal.timeout(1500),
-  122:       })
-  123:       if (!res.ok) return null
-  124:       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
-  125:       if (!Array.isArray(data?.data)) return null
-  126:       // [hx-tier1-stage1-route]
-  127:       return data.data
-  128:         .filter((m) => {
-  129:           const id = String(m?.id ?? '').trim()
-  130:           const typ = String(m?.type ?? '').toLowerCase()
-  131:           return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
-  132:         })
-  133:         .map((m) => String(m?.id ?? '').trim())
-  134:     } catch {
-  135:       return null
-  136:     }
-  137:   }
-  138: 
-  139:   let activeBase = baseUrl
-  140:   let loaded = await probeModels(activeBase)
-  141:   if (!loaded || loaded.length === 0) {
-  142:     const candidates = [
-  143:       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
-  144:       'http://127.0.0.1:1234/v1',
-  145:       'http://127.0.0.1:1235/v1',
-  146:       'http://127.0.0.1:11434/v1',
-  147:     ].filter((u) => Boolean(u) && u !== activeBase)
-  148:     for (const alt of candidates) {
-  149:       const altModels = await probeModels(alt)
-  150:       if (altModels && altModels.length > 0) {
-  151:         activeBase = alt
-  152:         loaded = altModels
-  153:         break
-  154:       }
-  155:     }
-  156:   }
-  157: 
-  158:   if (!loaded || loaded.length === 0) {
-  159:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
-  160:   }
-  161:   if (loaded.includes(requestedModel)) {
-  162:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+   83:   if (provider === 'anthropic') {
+   84:     return (process.env.ANTHROPIC_API_KEY || '').trim()
+   85:   }
+   86:   return (process.env.OPENAI_API_KEY || '').trim()
+   87: }
+   88: 
+   89: // [hx-custom-cloud-models-v5-9a]
+   90: function resolveModel(
+   91:   provider: AiProvider,
+   92:   clientModel?: string,
+   93:   allowExplicitCustom = false
+   94: ): string {
+   95:   const trimmed = (clientModel ?? '').trim()
+   96:   if (provider === 'local') return trimmed || 'qwen3.5'
+   97:   const candidate =
+   98:     trimmed ||
+   99:     (provider === 'gemini'
+  100:       ? process.env.GEMINI_MODEL || 'gemini-4-hydrogen'
+  101:       : provider === 'anthropic'
+  102:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
+  103:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
+  104:   const normalized = normalizeCloudModelForProvider(
+  105:     provider,
+  106:     candidate,
+  107:     allowExplicitCustom ? { allowExplicitCustom: true } : undefined
+  108:   )
+  109:   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
+  110:     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
+  111:   }
+  112:   return normalized
+  113: }
+  114: 
+  115: // [hx-final-polish-s1-route-fallback]
+  116: async function resolveLiveLocalTarget(
+  117:   baseUrl: string,
+  118:   requestedModel: string
+  119: ): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
+  120:   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
+  121:     try {
+  122:       const res = await fetch(`${candidateBase}/models`, {
+  123:         method: 'GET',
+  124:         signal: AbortSignal.timeout(1500),
+  125:       })
+  126:       if (!res.ok) return null
+  127:       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
+  128:       if (!Array.isArray(data?.data)) return null
+  129:       // [hx-tier1-stage1-route]
+  130:       return data.data
+  131:         .filter((m) => {
+  132:           const id = String(m?.id ?? '').trim()
+  133:           const typ = String(m?.type ?? '').toLowerCase()
+  134:           return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
+  135:         })
+  136:         .map((m) => String(m?.id ?? '').trim())
+  137:     } catch {
+  138:       return null
+  139:     }
+  140:   }
+  141: 
+  142:   let activeBase = baseUrl
+  143:   let loaded = await probeModels(activeBase)
+  144:   if (!loaded || loaded.length === 0) {
+  145:     const candidates = [
+  146:       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
+  147:       'http://127.0.0.1:1234/v1',
+  148:       'http://127.0.0.1:1235/v1',
+  149:       'http://127.0.0.1:11434/v1',
+  150:     ].filter((u) => Boolean(u) && u !== activeBase)
+  151:     for (const alt of candidates) {
+  152:       const altModels = await probeModels(alt)
+  153:       if (altModels && altModels.length > 0) {
+  154:         activeBase = alt
+  155:         loaded = altModels
+  156:         break
+  157:       }
+  158:     }
+  159:   }
+  160: 
+  161:   if (!loaded || loaded.length === 0) {
+  162:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
   163:   }
-  164: 
-  165:   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
-  166:   const reqLow = requestedModel.toLowerCase()
-  167:   const reqNorm = norm(requestedModel)
-  168:   const matched = loaded.find((id) => {
-  169:     const idLow = id.toLowerCase()
-  170:     const idNorm = norm(id)
-  171:     if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
-  172:     if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
-  173:       return true
-  174:     }
-  175:     return false
-  176:   })
-  177:   if (matched) {
-  178:     return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
-  179:   }
-  180:   if (loaded.length === 1) {
-  181:     return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
+  164:   if (loaded.includes(requestedModel)) {
+  165:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+  166:   }
+  167: 
+  168:   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
+  169:   const reqLow = requestedModel.toLowerCase()
+  170:   const reqNorm = norm(requestedModel)
+  171:   const matched = loaded.find((id) => {
+  172:     const idLow = id.toLowerCase()
+  173:     const idNorm = norm(id)
+  174:     if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
+  175:     if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
+  176:       return true
+  177:     }
+  178:     return false
+  179:   })
+  180:   if (matched) {
+  181:     return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
   182:   }
-  183:   return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
-  184: }
-  185: 
-  186: export async function POST(request: NextRequest) {
-  187:   console.log('[chat] request received')
+  183:   if (loaded.length === 1) {
+  184:     return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
+  185:   }
+  186:   return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+  187: }
   188: 
-  189:   let body: Record<string, unknown>
-  190:   try {
-  191:     const parsedBody = await request.json()
-  192:     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
-  193:       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
-  194:     }
-  195:     body = parsedBody as Record<string, unknown>
-  196:   } catch {
-  197:     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
-  198:   }
-  199:   const {
-  200:     messages,
-  201:     currentPresetSummary: rawCurrentPresetSummary,
-  202:     currentPresetDocument: rawCurrentPresetDocument,
-  203:     lockStructure,
-  204:     targetVersion: rawTargetVersion,
-  205:     aiConfig: rawAiConfig,
-  206:   } = body as Record<string, any>
-  207:   const aiConfig = {
-  208:     provider: rawAiConfig?.provider ?? body.provider,
-  209:     model: rawAiConfig?.model ?? body.model,
-  210:     apiKey: rawAiConfig?.apiKey ?? body.apiKey,
-  211:     tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
-  212:     localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
-  213:     webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
-  214:     searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
-  215:     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
-  216:     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
-  217:     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
-  218:     customModelsByProvider: rawAiConfig?.customModelsByProvider ?? body.customModelsByProvider,
-  219:   }
-  220:   // [hx-bugfix-audit-v5-7s]
-  221:   // [hx-bugfix-audit-v5-7w]
-  222:   const MAX_PRESET_PAYLOAD_BYTES = 2 * 1024 * 1024
-  223:   if (
-  224:     typeof body.currentPresetHspString === 'string' &&
-  225:     Buffer.byteLength(body.currentPresetHspString, 'utf8') > MAX_PRESET_PAYLOAD_BYTES
-  226:   ) {
-  227:     return NextResponse.json({ error: 'Preset content exceeds 2048 KB limit' }, { status: 413 })
-  228:   }
-  229:   const isStructurallyValidPresetDoc = (cand: unknown): cand is HspDocument =>
-  230:     Boolean(
-  231:       cand &&
-  232:         typeof cand === 'object' &&
-  233:         !Array.isArray(cand) &&
-  234:         Array.isArray((cand as Record<string, any>).preset?.flow) &&
-  235:         (cand as Record<string, any>).preset.flow.length > 0 &&
-  236:         (cand as Record<string, any>).preset.flow.every(
-  237:           (fl: unknown) => Boolean(fl && typeof fl === 'object' && !Array.isArray(fl))
-  238:         )
-  239:     )
-  240:   const currentPresetDocument: HspDocument | undefined = isStructurallyValidPresetDoc(
-  241:     rawCurrentPresetDocument
-  242:   )
-  243:     ? rawCurrentPresetDocument
-  244:     : typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
-  245:       ? (() => {
-  246:           try {
-  247:             const parsed: unknown = JSON.parse(
-  248:               body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{'))
-  249:             )
-  250:             return isStructurallyValidPresetDoc(parsed) ? parsed : undefined
-  251:           } catch {
-  252:             return undefined
-  253:           }
-  254:         })()
-  255:       : undefined
-  256:   const currentPresetSummary =
-  257:     rawCurrentPresetSummary ??
-  258:     (currentPresetDocument &&
-  259:     typeof currentPresetDocument === 'object' &&
-  260:     Array.isArray(currentPresetDocument.preset?.flow)
-  261:       ? (() => {
-  262:           const flows = (currentPresetDocument.preset.flow as unknown as Array<Record<string, Record<string, unknown>>>).map(
-  263:             (fl, flowIndex) => {
-  264:               const entries = Object.entries(fl ?? {})
-  265:                 .filter(([, blk]) => blk && typeof blk === 'object')
-  266:                 .map(([blockKey, blk]) => {
-  267:                   const rawSlots = Array.isArray(blk.slot)
-  268:                     ? (blk.slot as Array<Record<string, unknown>>)
-  269:                     : []
-  270:                   const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
-  271:                   const blkEnabled =
-  272:                     typeof enObj === 'boolean'
-  273:                       ? enObj
-  274:                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
-  275:                         ? enObj.value
-  276:                         : true
-  277:                   const blkType = String(blk.type ?? 'fx')
-  278:                   const rawTrails = (
-  279:                     blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
-  280:                   )?.params?.Trails?.value
-  281:                   return {
-  282:                     flowIndex,
-  283:                     blockKey,
-  284:                     type: blkType,
-  285:                     path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
-  286:                     position: Number(blk.position ?? 0),
-  287:                     enabled: blkEnabled,
-  288:                     ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
-  289:                     ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
-  290:                     ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
-  291:                     slots: rawSlots.map((s) => {
-  292:                       const modelId = String(s?.model ?? '')
-  293:                       const catalogEntry = getModel(modelId)
-  294:                       const resolvedCat =
-  295:                         catalogEntry?.category ??
-  296:                         (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
-  297:                           ? 'cab'
-  298:                           : blkType === 'amp'
-  299:                             ? 'amp'
-  300:                             : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
-  301:                               ? 'routing'
-  302:                               : 'unknown')
-  303:                       const rawParams =
-  304:                         s && typeof s.params === 'object' && s.params
-  305:                           ? (s.params as Record<string, unknown>)
-  306:                           : {}
-  307:                       const flatParams: Record<string, number | boolean | string> = {}
-  308:                       for (const [pk, pv] of Object.entries(rawParams)) {
-  309:                         const v =
-  310:                           pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
-  311:                             ? (pv as Record<string, unknown>).value
-  312:                             : pv
-  313:                         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
-  314:                           flatParams[pk] = v
-  315:                         }
-  316:                       }
-  317:                       return {
-  318:                         modelId,
-  319:                         category: resolvedCat,
-  320:                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
-  321:                         params: flatParams,
-  322:                       }
-  323:                     }),
-  324:                   }
-  325:                 })
-  326:                 .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
-  327:               return { flowIndex, blocks: entries }
-  328:             }
-  329:           )
-  330:           // [hx-bugfix-audit-v5-7v]
-  331:           const rawSnaps = Array.isArray(currentPresetDocument.preset?.snapshots)
-  332:             ? (currentPresetDocument.preset.snapshots as unknown as Array<Record<string, unknown>>)
-  333:             : []
-  334:           return {
-  335:             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
-  336:             deviceId: Number(currentPresetDocument.meta?.device_id ?? 2490624),
-  337:             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
-  338:             activeSnapshot: Number(currentPresetDocument.preset?.params?.activesnapshot ?? 0),
-  339:             outputLevel:
-  340:               typeof currentPresetDocument.preset?.params?.outputlevel === 'number'
-  341:                 ? currentPresetDocument.preset.params.outputlevel
-  342:                 : 0,
-  343:             snapshots: rawSnaps.map((s, index) => ({
-  344:               index,
-  345:               name: String(s?.name ?? `Snapshot ${index + 1}`),
-  346:               valid: typeof s?.valid === 'boolean' ? s.valid : true,
-  347:             })),
-  348:             flows,
-  349:             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
-  350:           }
-  351:         })()
-  352:       : null)
-  353: 
-  354:   const availableVersions = getAvailableVersions()
-  355:   const defaultVersion = getDefaultVersion()
-  356:   const normalizedReqVersion =
-  357:     typeof rawTargetVersion === 'string' ? normalizeStadiumVersion(rawTargetVersion) : ''
-  358:   const targetVersion =
-  359:     normalizedReqVersion && availableVersions.includes(normalizedReqVersion)
-  360:       ? normalizedReqVersion
-  361:       : defaultVersion
-  362: 
-  363:   if (!Array.isArray(messages) || messages.length === 0) {
-  364:     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
-  365:   }
-  366: 
-  367:   const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
-  368:   for (const rawMsg of messages) {
-  369:     if (
-  370:       !rawMsg ||
-  371:       typeof rawMsg !== 'object' ||
-  372:       (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
-  373:       typeof rawMsg.content !== 'string'
-  374:     ) {
-  375:       return NextResponse.json(
-  376:         { error: 'Each message must have role ("user"|"assistant") and string content' },
-  377:         { status: 400 }
-  378:       )
-  379:     }
-  380:     cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
-  381:   }
-  382: 
-  383:   const provider = resolveProvider(
-  384:     aiConfig?.provider,
-  385:     Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
-  386:   )
-  387:   const rawUserPrompt = stripPresetContext(
-  388:     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  189: export async function POST(request: NextRequest) {
+  190:   console.log('[chat] request received')
+  191: 
+  192:   let body: Record<string, unknown>
+  193:   try {
+  194:     const parsedBody = await request.json()
+  195:     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+  196:       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+  197:     }
+  198:     body = parsedBody as Record<string, unknown>
+  199:   } catch {
+  200:     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
+  201:   }
+  202:   const {
+  203:     messages,
+  204:     currentPresetSummary: rawCurrentPresetSummary,
+  205:     currentPresetDocument: rawCurrentPresetDocument,
+  206:     lockStructure,
+  207:     targetVersion: rawTargetVersion,
+  208:     aiConfig: rawAiConfig,
+  209:   } = body as Record<string, any>
+  210:   const aiConfig = {
+  211:     provider: rawAiConfig?.provider ?? body.provider,
+  212:     model: rawAiConfig?.model ?? body.model,
+  213:     apiKey: rawAiConfig?.apiKey ?? body.apiKey,
+  214:     tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
+  215:     localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
+  216:     webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
+  217:     searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
+  218:     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
+  219:     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
+  220:     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
+  221:     customModelsByProvider: rawAiConfig?.customModelsByProvider ?? body.customModelsByProvider,
+  222:   }
+  223:   // [hx-bugfix-audit-v5-7s]
+  224:   // [hx-bugfix-audit-v5-7w]
+  225:   const MAX_PRESET_PAYLOAD_BYTES = 2 * 1024 * 1024
+  226:   if (
+  227:     typeof body.currentPresetHspString === 'string' &&
+  228:     Buffer.byteLength(body.currentPresetHspString, 'utf8') > MAX_PRESET_PAYLOAD_BYTES
+  229:   ) {
+  230:     return NextResponse.json({ error: 'Preset content exceeds 2048 KB limit' }, { status: 413 })
+  231:   }
+  232:   const isStructurallyValidPresetDoc = (cand: unknown): cand is HspDocument =>
+  233:     Boolean(
+  234:       cand &&
+  235:         typeof cand === 'object' &&
+  236:         !Array.isArray(cand) &&
+  237:         Array.isArray((cand as Record<string, any>).preset?.flow) &&
+  238:         (cand as Record<string, any>).preset.flow.length > 0 &&
+  239:         (cand as Record<string, any>).preset.flow.every(
+  240:           (fl: unknown) => Boolean(fl && typeof fl === 'object' && !Array.isArray(fl))
+  241:         )
+  242:     )
+  243:   const currentPresetDocument: HspDocument | undefined = isStructurallyValidPresetDoc(
+  244:     rawCurrentPresetDocument
+  245:   )
+  246:     ? rawCurrentPresetDocument
+  247:     : typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
+  248:       ? (() => {
+  249:           try {
+  250:             const parsed: unknown = JSON.parse(
+  251:               body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{'))
+  252:             )
+  253:             return isStructurallyValidPresetDoc(parsed) ? parsed : undefined
+  254:           } catch {
+  255:             return undefined
+  256:           }
+  257:         })()
+  258:       : undefined
+  259:   const currentPresetSummary =
+  260:     rawCurrentPresetSummary ??
+  261:     (currentPresetDocument &&
+  262:     typeof currentPresetDocument === 'object' &&
+  263:     Array.isArray(currentPresetDocument.preset?.flow)
+  264:       ? (() => {
+  265:           const flows = (currentPresetDocument.preset.flow as unknown as Array<Record<string, Record<string, unknown>>>).map(
+  266:             (fl, flowIndex) => {
+  267:               const entries = Object.entries(fl ?? {})
+  268:                 .filter(([, blk]) => blk && typeof blk === 'object')
+  269:                 .map(([blockKey, blk]) => {
+  270:                   const rawSlots = Array.isArray(blk.slot)
+  271:                     ? (blk.slot as Array<Record<string, unknown>>)
+  272:                     : []
+  273:                   const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
+  274:                   const blkEnabled =
+  275:                     typeof enObj === 'boolean'
+  276:                       ? enObj
+  277:                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
+  278:                         ? enObj.value
+  279:                         : true
+  280:                   const blkType = String(blk.type ?? 'fx')
+  281:                   const rawTrails = (
+  282:                     blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+  283:                   )?.params?.Trails?.value
+  284:                   return {
+  285:                     flowIndex,
+  286:                     blockKey,
+  287:                     type: blkType,
+  288:                     path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
+  289:                     position: Number(blk.position ?? 0),
+  290:                     enabled: blkEnabled,
+  291:                     ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
+  292:                     ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
+  293:                     ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
+  294:                     slots: rawSlots.map((s) => {
+  295:                       const modelId = String(s?.model ?? '')
+  296:                       const catalogEntry = getModel(modelId)
+  297:                       const resolvedCat =
+  298:                         catalogEntry?.category ??
+  299:                         (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
+  300:                           ? 'cab'
+  301:                           : blkType === 'amp'
+  302:                             ? 'amp'
+  303:                             : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
+  304:                               ? 'routing'
+  305:                               : 'unknown')
+  306:                       const rawParams =
+  307:                         s && typeof s.params === 'object' && s.params
+  308:                           ? (s.params as Record<string, unknown>)
+  309:                           : {}
+  310:                       const flatParams: Record<string, number | boolean | string> = {}
+  311:                       for (const [pk, pv] of Object.entries(rawParams)) {
+  312:                         const v =
+  313:                           pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
+  314:                             ? (pv as Record<string, unknown>).value
+  315:                             : pv
+  316:                         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
+  317:                           flatParams[pk] = v
+  318:                         }
+  319:                       }
+  320:                       return {
+  321:                         modelId,
+  322:                         category: resolvedCat,
+  323:                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
+  324:                         params: flatParams,
+  325:                       }
+  326:                     }),
+  327:                   }
+  328:                 })
+  329:                 .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
+  330:               return { flowIndex, blocks: entries }
+  331:             }
+  332:           )
+  333:           // [hx-bugfix-audit-v5-7v]
+  334:           const rawSnaps = Array.isArray(currentPresetDocument.preset?.snapshots)
+  335:             ? (currentPresetDocument.preset.snapshots as unknown as Array<Record<string, unknown>>)
+  336:             : []
+  337:           return {
+  338:             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
+  339:             deviceId: Number(currentPresetDocument.meta?.device_id ?? 2490624),
+  340:             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
+  341:             activeSnapshot: Number(currentPresetDocument.preset?.params?.activesnapshot ?? 0),
+  342:             outputLevel:
+  343:               typeof currentPresetDocument.preset?.params?.outputlevel === 'number'
+  344:                 ? currentPresetDocument.preset.params.outputlevel
+  345:                 : 0,
+  346:             snapshots: rawSnaps.map((s, index) => ({
+  347:               index,
+  348:               name: String(s?.name ?? `Snapshot ${index + 1}`),
+  349:               valid: typeof s?.valid === 'boolean' ? s.valid : true,
+  350:             })),
+  351:             flows,
+  352:             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
+  353:           }
+  354:         })()
+  355:       : null)
+  356: 
+  357:   const availableVersions = getAvailableVersions()
+  358:   const defaultVersion = getDefaultVersion()
+  359:   const normalizedReqVersion =
+  360:     typeof rawTargetVersion === 'string' ? normalizeStadiumVersion(rawTargetVersion) : ''
+  361:   const targetVersion =
+  362:     normalizedReqVersion && availableVersions.includes(normalizedReqVersion)
+  363:       ? normalizedReqVersion
+  364:       : defaultVersion
+  365: 
+  366:   if (!Array.isArray(messages) || messages.length === 0) {
+  367:     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
+  368:   }
+  369: 
+  370:   const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
+  371:   for (const rawMsg of messages) {
+  372:     if (
+  373:       !rawMsg ||
+  374:       typeof rawMsg !== 'object' ||
+  375:       (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
+  376:       typeof rawMsg.content !== 'string'
+  377:     ) {
+  378:       return NextResponse.json(
+  379:         { error: 'Each message must have role ("user"|"assistant") and string content' },
+  380:         { status: 400 }
+  381:       )
+  382:     }
+  383:     cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
+  384:   }
+  385: 
+  386:   const provider = resolveProvider(
+  387:     aiConfig?.provider,
+  388:     Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
   389:   )
-  390:   const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
-  391: 
-  392:   if (currentPresetSummary && cleanMessages.length > 0) {
-  393:     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
-  394:       currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
-  395:     }
-  396:     const lastIdx = cleanMessages.length - 1
-  397:     if (cleanMessages[lastIdx].role === 'user') {
-  398:       const resolvedClarification = resolveClarificationFollowUp(
-  399:         cleanMessages,
-  400:         currentPresetSummary
-  401:       )
-  402:       const recentUserText = cleanMessages
-  403:         .filter((m) => m.role === 'user')
-  404:         .slice(-2)
-  405:         .map((m) => stripPresetContext(m.content))
-  406:         .join('\n')
-  407:       const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
-  408:       // [hx-tone-lookup-qa-v5-7m]
-  409:       const latestUserOnlyForLookup = stripPresetContext(
-  410:         [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
-  411:       )
-  412:       const isToneLookupOnlyTurn = isToneLookupOnlyRequest(latestUserOnlyForLookup)
-  413: 
-  414:       const lockNote = isToneLookupOnlyTurn
-  415:         ? ''
-  416:         : lockStructure
-  417:         ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=6 models ALREADY IN THE LOCKED PRESET (never fetch unlocked replacement models; use exact schema param names like Presence/ODSwitch/ODLevel/MidSwitch/Predelay, keep HD2_AmpGSG100 Master<=0.55, set enabled:false on inherited Wah/Tremolo/Delay blocks that do not fit the requested song, and for out-of-phase or pickup-voicing tones enable a bypassed EQ block like HX2_EQParametricStereo instead of leaving an inherited Wah ON). Keep structure, models, input/output, join bypass, and stereo pan/balance intact (exception: when the user requests a dry-only signal / turning off wet signals, Split blocks feeding time-based delay/reverb paths with no active non-time-based blocks may be turned off along with those time-based FX, whereas splits with active non-time-based blocks stay ON); update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
-  418:         : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
-  419: 
-  420:       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
-  421:       let duplicateNote = ''
-  422:       if (duplicateGroups.length > 0) {
-  423:         const famSummary = duplicateGroups
-  424:           .map(
-  425:             (g) =>
-  426:               `${g.category}: ${g.blocks
-  427:                 .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
-  428:                 .join(', ')}`
-  429:           )
-  430:           .join(' | ')
-  431:         if (resolvedClarification) {
-  432:           const chosenDesc = resolvedClarification.selectedBlocks
-  433:             .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
-  434:             .join(', ')
-  435:           const pitchGuidance =
-  436:             resolvedClarification.category === 'pitch'
-  437:               ? wantsSymmetricWhammy
-  438:                 ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
-  439:                 : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
-  440:               : ''
-  441:           const priorCue = resolvedClarification.priorUserRequest
-  442:             ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
-  443:             : ''
-  444:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
-  445:         } else {
-  446:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
-  447:         }
-  448:       }
-  449: 
-  450:       const symmetricWhammyNote = wantsSymmetricWhammy
-  451:         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
-  452:         : ''
-  453: 
-  454:       const wantsWdw = userRequestsWdwTopology(recentUserText)
-  455:       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
-  456:       const f0SplitModel =
-  457:         currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
-  458:       const f0SplitHint =
-  459:         f0SplitModel === 'P35_AppDSPSplitAB'
-  460:           ? ' (plus Path 1 [flowIndex:0] Split A/B RouteTo if needed)'
-  461:           : ' (leave Path 1 [flowIndex:0] Split Y untouched—it already splits evenly and has no RouteTo param)'
-  462:       const wdwConversionNote = !wantsWdw
-  463:         ? ''
-  464:         : hasExistingWdwSkeleton
-  465:           ? `\n[W/D/W Conversion Requested]: Keep Path 1 (flowIndex:0) dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Path 2 (flowIndex:1) blocks${f0SplitHint}. On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).`
-  466:           : lockStructure
-  467:             ? `\n[Locked Topology Boundary]: Active preset uses "${currentPresetSummary.topology?.shortBadge ?? '1-Flow Serial'}" routing without a 2-flow, 3-bus W/D/W split skeleton. Converting it to Wet/Dry/Wet requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host outputs—DO NOT call modify_helix_template; tell the user directly to uncheck Lock Structure and re-send the request.`
-  468:             : '\n[Unlocked Topology Rebuild -> W/D/W]: Active preset lacks a 2-flow, 3-bus W/D/W skeleton and lockStructure=false. Call generate_helix_preset with topology: "wdw", carrying over the active preset\'s amp, cab, drives, and tempo to rebuild it into a 2-flow, 3-bus Kill-Dry W/D/W rig.'
-  469: 
-  470:       const serializedPresetContext =
-  471:         provider === 'local'
-  472:           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
-  473:           : JSON.stringify(currentPresetSummary)
-  474:       cleanMessages[lastIdx] = {
-  475:         ...cleanMessages[lastIdx],
-  476:         content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
-  477:       }
-  478:     }
-  479:   }
-  480:   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
-  481:   const rawCustomMap =
-  482:     aiConfig?.customModelsByProvider && typeof aiConfig.customModelsByProvider === 'object'
-  483:       ? (aiConfig.customModelsByProvider as Record<string, unknown>)
-  484:       : undefined
-  485:   const rawCustomForProv = rawCustomMap ? rawCustomMap[provider] : undefined
-  486:   const isExplicitCustomModel = Boolean(
-  487:     typeof aiConfig?.model === 'string' &&
-  488:       aiConfig.model.trim() &&
-  489:       Array.isArray(rawCustomForProv) &&
-  490:       (rawCustomForProv as unknown[]).some(
-  491:         (m: unknown) =>
-  492:           typeof m === 'string' &&
-  493:           m.trim().replace(/^models\//i, '').toLowerCase() ===
-  494:             String(aiConfig.model).trim().replace(/^models\//i, '').toLowerCase()
-  495:       )
-  496:   )
-  497:   let model = resolveModel(provider, aiConfig?.model, isExplicitCustomModel)
-  498:   const tavilyApiKey = (
-  499:     (aiConfig?.tavilyApiKey ?? '').trim() ||
-  500:     (process.env.TAVILY_API_KEY ?? '').trim()
-  501:   )
-  502:   const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
-  503:   const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
-  504: 
-  505:   let localBaseUrl: string | undefined
-  506:   if (provider === 'local') {
-  507:     try {
-  508:       localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
-  509:     } catch (err) {
-  510:       return NextResponse.json(
-  511:         { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
-  512:         { status: 400 }
-  513:       )
-  514:     }
-  515:     const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
-  516:     localBaseUrl = resolvedLocal.baseUrl
-  517:     model = resolvedLocal.model
-  518:   }
-  519: 
-  520:   if (!apiKey && provider !== 'local') {
-  521:     return NextResponse.json(
-  522:       {
-  523:         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
-  524:       },
-  525:       { status: 400 }
-  526:     )
-  527:   }
-  528: 
-  529:   console.log(
-  530:     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
-  531:   )
-  532: 
-  533:   const reqStartMs = Date.now()
-  534:   const recordedTools: RecordedToolCall[] = []
-  535:   const inputSummaryMeta = currentPresetSummary
-  536:     ? {
-  537:         name: String(currentPresetSummary.name ?? ''),
-  538:         tempo: Number(currentPresetSummary.tempo ?? 120),
-  539:         ...(currentPresetSummary.topology?.shortBadge
-  540:           ? { topology: String(currentPresetSummary.topology.shortBadge) }
-  541:           : {}),
-  542:       }
-  543:     : null
-  544: 
-  545:   const secondaryTargets: CloudFallbackTarget[] = []
-  546:   if (provider !== 'local' && aiConfig.enableFallback !== false) {
-  547:     if (Array.isArray(aiConfig.fallbackTargets)) {
-  548:       for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
-  549:         if (!ft || typeof ft !== 'object') continue
-  550:         const fp = resolveProvider(String(ft.provider ?? ''))
-  551:         const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
-  552:         const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
-  553:         if (fp === 'local') {
-  554:           try {
-  555:             const fbBase = normalizeLocalBaseUrl(
-  556:               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
-  557:             )
-  558:             const live = await resolveLiveLocalTarget(fbBase, fm)
-  559:             secondaryTargets.push({
-  560:               provider: 'local',
-  561:               model: live.model,
-  562:               apiKey: 'local-llm',
-  563:               localBaseUrl: live.baseUrl,
-  564:             })
-  565:           } catch {
-  566:             // ignore invalid local fallback URL
-  567:           }
-  568:         } else if (fk) {
-  569:           secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
-  570:         }
-  571:       }
-  572:     }
-  573:     for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
-  574:       if (altProv === provider) continue
-  575:       const envKey = resolveApiKey(altProv)
-  576:       if (envKey) {
-  577:         secondaryTargets.push({
-  578:           provider: altProv,
-  579:           model: resolveModel(altProv),
-  580:           apiKey: envKey,
-  581:         })
-  582:       }
-  583:     }
-  584:     if (aiConfig.allowLocalFallback === true) {
-  585:       try {
-  586:         const candLocalBase = normalizeLocalBaseUrl(
-  587:           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
-  588:         )
-  589:         const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
-  590:         if (live.hasLoadedModels) {
-  591:           secondaryTargets.push({
-  592:             provider: 'local',
-  593:             model: live.model,
-  594:             apiKey: 'local-llm',
-  595:             localBaseUrl: live.baseUrl,
-  596:           })
-  597:         }
-  598:       } catch {
-  599:         // ignore offline local fallback
-  600:       }
-  601:     }
-  602:   }
-  603: 
-  604:   try {
-  605:     const result = await runChat({
-  606:       messages: cleanMessages,
-  607:       provider,
-  608:       model,
-  609:       allowExplicitCustomModel: isExplicitCustomModel,
-  610:       apiKey,
-  611:       tavilyApiKey,
-  612:       localBaseUrl,
-  613:       webSearchMode,
-  614:       searxngUrl,
-  615:       enableCloudFallback: aiConfig.enableFallback !== false,
-  616:       secondaryTargets,
-  617:       onFallbackAttemptReset: () => {
-  618:         recordedTools.length = 0
-  619:       },
-  620:       systemInstruction: `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
-  621:       currentPresetDocument: currentPresetDocument ?? undefined,
-  622:       lockStructure: Boolean(lockStructure),
-  623:       targetVersion,
-  624:       onToolExecuted: ({ name, input, output, durationMs }) => {
-  625:         const { ok, summary } = summarizeToolOutputForLog(name, output)
-  626:         recordedTools.push({
-  627:           seq: recordedTools.length + 1,
-  628:           name,
-  629:           input,
-  630:           durationMs,
-  631:           ok,
-  632:           outputSummary: summary,
-  633:         })
-  634:       },
-  635:     })
-  636: 
-  637:     const effectiveProvider = result.activeProvider ?? provider
-  638:     const effectiveModel = result.activeModel ?? model
-  639: 
-  640:     if (result.hsp?.summary) {
-  641:       result.hsp.sonicLint = lintDecodedPresetSummary(result.hsp.summary, {
-  642:         userPrompt: rawUserPrompt,
-  643:       })
-  644:       // [hx-hardening-v5-7r-s4]
-  645:       if (!result.hsp.presetInfo && result.hsp.document) {
-  646:         result.hsp.presetInfo = buildPresetInfoMetadata(result.hsp.document, {
-  647:           userPrompt: rawUserPrompt,
-  648:         })
-  649:       }
-  650:     }
-  651: 
-  652:     writeChatDebugLog({
-  653:       provider: effectiveProvider,
-  654:       model: effectiveModel,
-  655:       ...(result.fallbackUsed
-  656:         ? {
-  657:             requestedProvider: provider,
-  658:             requestedModel: model,
-  659:             fallbackUsed: true,
-  660:             fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
-  661:           }
-  662:         : {}),
-  663:       targetVersion,
-  664:       lockStructure: Boolean(lockStructure),
-  665:       webSearchMode,
-  666:       ...(localBaseUrl ? { localBaseUrl } : {}),
-  667:       ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
-  668:       userPrompt: rawUserPrompt,
-  669:       messageCount: cleanMessages.length,
-  670:       inputPresetSummary: inputSummaryMeta,
-  671:       inputPresetDocument: currentPresetDocument ?? null,
-  672:       toolCalls: recordedTools,
-  673:       outputPreset: result.hsp
-  674:         ? {
-  675:             filename: result.hsp.filename,
-  676:             name: result.hsp.summary.name,
-  677:             tempo: result.hsp.summary.tempo,
-  678:             ...(result.hsp.summary.topology?.shortBadge
-  679:               ? { topology: result.hsp.summary.topology.shortBadge }
-  680:               : {}),
-  681:             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
-  682:             ...(result.hsp.sonicLint
-  683:               ? {
-  684:                   sonicLint: {
-  685:                     score: result.hsp.sonicLint.score,
-  686:                     grade: result.hsp.sonicLint.grade,
-  687:                     categoryScores: result.hsp.sonicLint.categoryScores,
-  688:                     findingsCount: result.hsp.sonicLint.findings.length,
-  689:                     findings: result.hsp.sonicLint.findings.map((fn) => ({
-  690:                       id: fn.id,
-  691:                       severity: fn.severity,
-  692:                       category: fn.category,
-  693:                       ...(fn.blockRef ? { blockRef: fn.blockRef } : {}),
-  694:                       message: fn.message,
-  695:                     })),
-  696:                   },
-  697:                 }
-  698:               : {}),
-  699:           }
-  700:         : null,
-  701:       assistantMessage: result.message,
-  702:       sourcesCount: result.sources?.length ?? 0,
-  703:       totalDurationMs: Date.now() - reqStartMs,
-  704:     })
-  705: 
-  706:     console.log('[chat] done')
-  707:     return NextResponse.json(result)
-  708:   } catch (err) {
-  709:     console.error('[chat] error:', err)
-  710:     const message = err instanceof Error ? err.message : 'Internal server error'
-  711:     writeChatDebugLog({
-  712:       provider,
-  713:       model,
-  714:       targetVersion,
-  715:       lockStructure: Boolean(lockStructure),
-  716:       webSearchMode,
-  717:       ...(localBaseUrl ? { localBaseUrl } : {}),
-  718:       userPrompt: rawUserPrompt,
-  719:       messageCount: cleanMessages.length,
-  720:       inputPresetSummary: inputSummaryMeta,
-  721:       inputPresetDocument: currentPresetDocument ?? null,
-  722:       toolCalls: recordedTools,
-  723:       error: message,
-  724:       totalDurationMs: Date.now() - reqStartMs,
-  725:     })
-  726:     return NextResponse.json({ error: message }, { status: 500 })
-  727:   }
-  728: }
+  390:   const rawUserPrompt = stripPresetContext(
+  391:     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  392:   )
+  393:   const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
+  394: 
+  395:   if (currentPresetSummary && cleanMessages.length > 0) {
+  396:     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
+  397:       currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
+  398:     }
+  399:     const lastIdx = cleanMessages.length - 1
+  400:     if (cleanMessages[lastIdx].role === 'user') {
+  401:       const resolvedClarification = resolveClarificationFollowUp(
+  402:         cleanMessages,
+  403:         currentPresetSummary
+  404:       )
+  405:       const recentUserText = cleanMessages
+  406:         .filter((m) => m.role === 'user')
+  407:         .slice(-2)
+  408:         .map((m) => stripPresetContext(m.content))
+  409:         .join('\n')
+  410:       const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
+  411:       // [hx-tone-lookup-qa-v5-7m]
+  412:       const latestUserOnlyForLookup = stripPresetContext(
+  413:         [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  414:       )
+  415:       const isToneLookupOnlyTurn = isToneLookupOnlyRequest(latestUserOnlyForLookup)
+  416: 
+  417:       // [hx-local-diet-critic-v6-0a-s2]
+  418:       const lockNote = isToneLookupOnlyTurn
+  419:         ? ''
+  420:         : provider === 'local'
+  421:           ? lockStructure
+  422:             ? '\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]'
+  423:             : '\n[Mode: lockStructure=false — unlocked edit: swap models via updates[].model or use insertBlocks/removeBlocks freely.]'
+  424:           : lockStructure
+  425:             ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=6 models ALREADY IN THE LOCKED PRESET (never fetch unlocked replacement models; use exact schema param names like Presence/ODSwitch/ODLevel/MidSwitch/Predelay, keep HD2_AmpGSG100 Master<=0.55, set enabled:false on inherited Wah/Tremolo/Delay blocks that do not fit the requested song, and for out-of-phase or pickup-voicing tones enable a bypassed EQ block like HX2_EQParametricStereo instead of leaving an inherited Wah ON). Keep structure, models, input/output, join bypass, and stereo pan/balance intact (exception: when the user requests a dry-only signal / turning off wet signals, Split blocks feeding time-based delay/reverb paths with no active non-time-based blocks may be turned off along with those time-based FX, whereas splits with active non-time-based blocks stay ON); update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
+  426:             : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
+  427: 
+  428:       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
+  429:       let duplicateNote = ''
+  430:       if (duplicateGroups.length > 0) {
+  431:         const famSummary = duplicateGroups
+  432:           .map(
+  433:             (g) =>
+  434:               `${g.category}: ${g.blocks
+  435:                 .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
+  436:                 .join(', ')}`
+  437:           )
+  438:           .join(' | ')
+  439:         if (resolvedClarification) {
+  440:           const chosenDesc = resolvedClarification.selectedBlocks
+  441:             .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
+  442:             .join(', ')
+  443:           const pitchGuidance =
+  444:             resolvedClarification.category === 'pitch'
+  445:               ? wantsSymmetricWhammy
+  446:                 ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
+  447:                 : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
+  448:               : ''
+  449:           const priorCue = resolvedClarification.priorUserRequest
+  450:             ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
+  451:             : ''
+  452:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
+  453:         } else {
+  454:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
+  455:         }
+  456:       }
+  457: 
+  458:       const symmetricWhammyNote = wantsSymmetricWhammy
+  459:         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
+  460:         : ''
+  461: 
+  462:       const wantsWdw = userRequestsWdwTopology(recentUserText)
+  463:       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
+  464:       const f0SplitModel =
+  465:         currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
+  466:       const f0SplitHint =
+  467:         f0SplitModel === 'P35_AppDSPSplitAB'
+  468:           ? ' (plus Path 1 [flowIndex:0] Split A/B RouteTo if needed)'
+  469:           : ' (leave Path 1 [flowIndex:0] Split Y untouched—it already splits evenly and has no RouteTo param)'
+  470:       const wdwConversionNote = !wantsWdw
+  471:         ? ''
+  472:         : hasExistingWdwSkeleton
+  473:           ? `\n[W/D/W Conversion Requested]: Keep Path 1 (flowIndex:0) dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Path 2 (flowIndex:1) blocks${f0SplitHint}. On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).`
+  474:           : lockStructure
+  475:             ? `\n[Locked Topology Boundary]: Active preset uses "${currentPresetSummary.topology?.shortBadge ?? '1-Flow Serial'}" routing without a 2-flow, 3-bus W/D/W split skeleton. Converting it to Wet/Dry/Wet requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host outputs—DO NOT call modify_helix_template; tell the user directly to uncheck Lock Structure and re-send the request.`
+  476:             : '\n[Unlocked Topology Rebuild -> W/D/W]: Active preset lacks a 2-flow, 3-bus W/D/W skeleton and lockStructure=false. Call generate_helix_preset with topology: "wdw", carrying over the active preset\'s amp, cab, drives, and tempo to rebuild it into a 2-flow, 3-bus Kill-Dry W/D/W rig.'
+  477: 
+  478:       const serializedPresetContext =
+  479:         provider === 'local'
+  480:           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
+  481:           : JSON.stringify(currentPresetSummary)
+  482:       cleanMessages[lastIdx] = {
+  483:         ...cleanMessages[lastIdx],
+  484:         content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
+  485:       }
+  486:     }
+  487:   }
+  488:   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
+  489:   const rawCustomMap =
+  490:     aiConfig?.customModelsByProvider && typeof aiConfig.customModelsByProvider === 'object'
+  491:       ? (aiConfig.customModelsByProvider as Record<string, unknown>)
+  492:       : undefined
+  493:   const rawCustomForProv = rawCustomMap ? rawCustomMap[provider] : undefined
+  494:   const isExplicitCustomModel = Boolean(
+  495:     typeof aiConfig?.model === 'string' &&
+  496:       aiConfig.model.trim() &&
+  497:       Array.isArray(rawCustomForProv) &&
+  498:       (rawCustomForProv as unknown[]).some(
+  499:         (m: unknown) =>
+  500:           typeof m === 'string' &&
+  501:           m.trim().replace(/^models\//i, '').toLowerCase() ===
+  502:             String(aiConfig.model).trim().replace(/^models\//i, '').toLowerCase()
+  503:       )
+  504:   )
+  505:   let model = resolveModel(provider, aiConfig?.model, isExplicitCustomModel)
+  506:   const tavilyApiKey = (
+  507:     (aiConfig?.tavilyApiKey ?? '').trim() ||
+  508:     (process.env.TAVILY_API_KEY ?? '').trim()
+  509:   )
+  510:   const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
+  511:   const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
+  512: 
+  513:   let localBaseUrl: string | undefined
+  514:   if (provider === 'local') {
+  515:     try {
+  516:       localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
+  517:     } catch (err) {
+  518:       return NextResponse.json(
+  519:         { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
+  520:         { status: 400 }
+  521:       )
+  522:     }
+  523:     const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
+  524:     localBaseUrl = resolvedLocal.baseUrl
+  525:     model = resolvedLocal.model
+  526:   }
+  527: 
+  528:   if (!apiKey && provider !== 'local') {
+  529:     return NextResponse.json(
+  530:       {
+  531:         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
+  532:       },
+  533:       { status: 400 }
+  534:     )
+  535:   }
+  536: 
+  537:   console.log(
+  538:     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
+  539:   )
+  540: 
+  541:   const reqStartMs = Date.now()
+  542:   const recordedTools: RecordedToolCall[] = []
+  543:   const inputSummaryMeta = currentPresetSummary
+  544:     ? {
+  545:         name: String(currentPresetSummary.name ?? ''),
+  546:         tempo: Number(currentPresetSummary.tempo ?? 120),
+  547:         ...(currentPresetSummary.topology?.shortBadge
+  548:           ? { topology: String(currentPresetSummary.topology.shortBadge) }
+  549:           : {}),
+  550:       }
+  551:     : null
+  552: 
+  553:   const secondaryTargets: CloudFallbackTarget[] = []
+  554:   if (provider !== 'local' && aiConfig.enableFallback !== false) {
+  555:     if (Array.isArray(aiConfig.fallbackTargets)) {
+  556:       for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
+  557:         if (!ft || typeof ft !== 'object') continue
+  558:         const fp = resolveProvider(String(ft.provider ?? ''))
+  559:         const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
+  560:         const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
+  561:         if (fp === 'local') {
+  562:           try {
+  563:             const fbBase = normalizeLocalBaseUrl(
+  564:               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
+  565:             )
+  566:             const live = await resolveLiveLocalTarget(fbBase, fm)
+  567:             secondaryTargets.push({
+  568:               provider: 'local',
+  569:               model: live.model,
+  570:               apiKey: 'local-llm',
+  571:               localBaseUrl: live.baseUrl,
+  572:             })
+  573:           } catch {
+  574:             // ignore invalid local fallback URL
+  575:           }
+  576:         } else if (fk) {
+  577:           secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
+  578:         }
+  579:       }
+  580:     }
+  581:     for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
+  582:       if (altProv === provider) continue
+  583:       const envKey = resolveApiKey(altProv)
+  584:       if (envKey) {
+  585:         secondaryTargets.push({
+  586:           provider: altProv,
+  587:           model: resolveModel(altProv),
+  588:           apiKey: envKey,
+  589:         })
+  590:       }
+  591:     }
+  592:     if (aiConfig.allowLocalFallback === true) {
+  593:       try {
+  594:         const candLocalBase = normalizeLocalBaseUrl(
+  595:           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
+  596:         )
+  597:         const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
+  598:         if (live.hasLoadedModels) {
+  599:           secondaryTargets.push({
+  600:             provider: 'local',
+  601:             model: live.model,
+  602:             apiKey: 'local-llm',
+  603:             localBaseUrl: live.baseUrl,
+  604:           })
+  605:         }
+  606:       } catch {
+  607:         // ignore offline local fallback
+  608:       }
+  609:     }
+  610:   }
+  611: 
+  612:   try {
+  613:     const result = await runChat({
+  614:       messages: cleanMessages,
+  615:       provider,
+  616:       model,
+  617:       allowExplicitCustomModel: isExplicitCustomModel,
+  618:       apiKey,
+  619:       tavilyApiKey,
+  620:       localBaseUrl,
+  621:       webSearchMode,
+  622:       searxngUrl,
+  623:       enableCloudFallback: aiConfig.enableFallback !== false,
+  624:       secondaryTargets,
+  625:       onFallbackAttemptReset: () => {
+  626:         recordedTools.length = 0
+  627:       },
+  628:       // [hx-local-diet-critic-v6-0a-s2]
+  629:       systemInstruction:
+  630:         provider === 'local'
+  631:           ? (() => {
+  632:               const isLookupLocal = isToneLookupOnlyRequest(rawUserPrompt)
+  633:               const localMode = isLookupLocal
+  634:                 ? 'tone_lookup'
+  635:                 : currentPresetDocument
+  636:                   ? lockStructure
+  637:                     ? 'locked_edit'
+  638:                     : 'unlocked_edit'
+  639:                   : 'fresh_generate'
+  640:               const lockedModelIds =
+  641:                 !isLookupLocal && lockStructure && currentPresetDocument
+  642:                   ? extractLockedPresetProcessingModels(currentPresetDocument)
+  643:                   : undefined
+  644:               const localPlaybook = isLookupLocal
+  645:                 ? ''
+  646:                 : selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary), {
+  647:                     lockStructure: Boolean(lockStructure && currentPresetDocument),
+  648:                     maxBlockSections: lockStructure ? 1 : 2,
+  649:                     maxRecipeSections: 1,
+  650:                     maxTotalChars: lockStructure ? 2000 : 3200,
+  651:                     lockedModelIds,
+  652:                   })
+  653:               const localProfilePrompt = buildLocalSystemPromptProfile({
+  654:                 mode: localMode,
+  655:                 targetVersion,
+  656:                 userPrompt: rawUserPrompt,
+  657:                 isIntroLicense: userMentionsIntroLicense(rawUserPrompt),
+  658:               })
+  659:               return `${localProfilePrompt}${localPlaybook}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`
+  660:             })()
+  661:           : `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
+  662:       currentPresetDocument: currentPresetDocument ?? undefined,
+  663:       lockStructure: Boolean(lockStructure),
+  664:       targetVersion,
+  665:       onToolExecuted: ({ name, input, output, durationMs }) => {
+  666:         const { ok, summary } = summarizeToolOutputForLog(name, output)
+  667:         recordedTools.push({
+  668:           seq: recordedTools.length + 1,
+  669:           name,
+  670:           input,
+  671:           durationMs,
+  672:           ok,
+  673:           outputSummary: summary,
+  674:         })
+  675:       },
+  676:     })
+  677: 
+  678:     const effectiveProvider = result.activeProvider ?? provider
+  679:     const effectiveModel = result.activeModel ?? model
+  680: 
+  681:     if (result.hsp?.summary) {
+  682:       result.hsp.sonicLint = lintDecodedPresetSummary(result.hsp.summary, {
+  683:         userPrompt: rawUserPrompt,
+  684:       })
+  685:       // [hx-hardening-v5-7r-s4]
+  686:       if (!result.hsp.presetInfo && result.hsp.document) {
+  687:         result.hsp.presetInfo = buildPresetInfoMetadata(result.hsp.document, {
+  688:           userPrompt: rawUserPrompt,
+  689:         })
+  690:       }
+  691:     }
+  692: 
+  693:     writeChatDebugLog({
+  694:       provider: effectiveProvider,
+  695:       model: effectiveModel,
+  696:       ...(result.fallbackUsed
+  697:         ? {
+  698:             requestedProvider: provider,
+  699:             requestedModel: model,
+  700:             fallbackUsed: true,
+  701:             fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
+  702:           }
+  703:         : {}),
+  704:       targetVersion,
+  705:       lockStructure: Boolean(lockStructure),
+  706:       webSearchMode,
+  707:       ...(localBaseUrl ? { localBaseUrl } : {}),
+  708:       ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
+  709:       userPrompt: rawUserPrompt,
+  710:       messageCount: cleanMessages.length,
+  711:       inputPresetSummary: inputSummaryMeta,
+  712:       inputPresetDocument: currentPresetDocument ?? null,
+  713:       toolCalls: recordedTools,
+  714:       outputPreset: result.hsp
+  715:         ? {
+  716:             filename: result.hsp.filename,
+  717:             name: result.hsp.summary.name,
+  718:             tempo: result.hsp.summary.tempo,
+  719:             ...(result.hsp.summary.topology?.shortBadge
+  720:               ? { topology: result.hsp.summary.topology.shortBadge }
+  721:               : {}),
+  722:             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
+  723:             ...(result.hsp.sonicLint
+  724:               ? {
+  725:                   sonicLint: {
+  726:                     score: result.hsp.sonicLint.score,
+  727:                     grade: result.hsp.sonicLint.grade,
+  728:                     categoryScores: result.hsp.sonicLint.categoryScores,
+  729:                     findingsCount: result.hsp.sonicLint.findings.length,
+  730:                     findings: result.hsp.sonicLint.findings.map((fn) => ({
+  731:                       id: fn.id,
+  732:                       severity: fn.severity,
+  733:                       category: fn.category,
+  734:                       ...(fn.blockRef ? { blockRef: fn.blockRef } : {}),
+  735:                       message: fn.message,
+  736:                     })),
+  737:                   },
+  738:                 }
+  739:               : {}),
+  740:           }
+  741:         : null,
+  742:       assistantMessage: result.message,
+  743:       sourcesCount: result.sources?.length ?? 0,
+  744:       totalDurationMs: Date.now() - reqStartMs,
+  745:     })
+  746: 
+  747:     console.log('[chat] done')
+  748:     return NextResponse.json(result)
+  749:   } catch (err) {
+  750:     console.error('[chat] error:', err)
+  751:     const message = err instanceof Error ? err.message : 'Internal server error'
+  752:     writeChatDebugLog({
+  753:       provider,
+  754:       model,
+  755:       targetVersion,
+  756:       lockStructure: Boolean(lockStructure),
+  757:       webSearchMode,
+  758:       ...(localBaseUrl ? { localBaseUrl } : {}),
+  759:       userPrompt: rawUserPrompt,
+  760:       messageCount: cleanMessages.length,
+  761:       inputPresetSummary: inputSummaryMeta,
+  762:       inputPresetDocument: currentPresetDocument ?? null,
+  763:       toolCalls: recordedTools,
+  764:       error: message,
+  765:       totalDurationMs: Date.now() - reqStartMs,
+  766:     })
+  767:     return NextResponse.json({ error: message }, { status: 500 })
+  768:   }
+  769: }
 ```
 
 ### `lib/types.ts` (2509 bytes)
@@ -3162,7 +3204,7 @@ DATABASE_URL=<SET>
   483: main();
 ```
 
-### `lib/server/ai-tools.ts` Slices (total 784 lines)
+### `lib/server/ai-tools.ts` Slices (total 798 lines)
 
 `[lib/server/ai-tools.ts lines 1..105]`
 ```ts
@@ -3273,314 +3315,314 @@ DATABASE_URL=<SET>
   105: export {
 ```
 
-`[lib/server/ai-tools.ts lines 359..439]`
+`[lib/server/ai-tools.ts lines 373..453]`
 ```ts
-  359:       const mentionsFbControl =
-  360:         /(?:always[-\s]*on|dry\s*kill|momentary|footswitch|on[-\s]*demand|silence\s*thresh|toggle\s+it|off\s+by\s+default)/i.test(
-  361:           lowerMsg
-  362:         ) &&
-  363:         /feedbacker|e[-\s]*bow/i.test(lowerMsg) &&
-  364:         (!hasAlwaysOnDryKill || /dry[-\s]*kill/i.test(lowerMsg))
-  365:       return !mentionsFbControl
-  366:     }
-  367:     return true
-  368:   })
-  369:   if (missingNotes.length === 0) return message
-  370:   const section = `\n\n### Performance & Triggering Notes\n${missingNotes.map((n) => `- ${n}`).join('\n')}`
-  371:   return `${message.trimEnd()}${section}`
-  372: }
-  373: 
-  374: export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
-  375: 
-  376: Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\` presets using the provided tools.
-  377: 
-  378: ## Platform Rules (Helix Stadium Native v1.4)
-  379: - **Hardware Compatibility & DSP**: Helix Stadium Native supports **Hardware Compatibility: Off** (lifts hardware DSP percentage limits on host CPU) and **Hardware Compatibility: On** (balances DSP across Path 1 and Path 2—placing pre-FX/Amp/Cab on Path 1 and post-FX on Path 2).
-  380: - **Exact 2-Path Coordinate Mapping (NEVER invent a 3rd "Flow 2")**: Helix Stadium Native has **ONLY 2 main signal paths**, each with an upper (A) and lower parallel (B) stereo 2-channel branch (up to **12** processing/Split/Merge slots at \`position: 1..12\` per sub-path; **24** blocks in a single Path 1A->1B serial chain; up to **48** total blocks in a 1A->1B->2A->2B super-serial chain):
-  381:   - **Path 1A** = \`flowIndex: 0, path: 0\` (block prefix \`0:bXX\`)
-  382:   - **Path 1B** = \`flowIndex: 0, path: 1\` (block prefix \`0:bXX\`)
-  383:   - **Path 2A** = \`flowIndex: 1, path: 0\` (block prefix \`1:bXX\`)
-  384:   - **Path 2B** = \`flowIndex: 1, path: 1\` (block prefix \`1:bXX\`)
-  385:   - When describing presets to the user, ALWAYS use official UI names (**Path 1A, Path 1B, Path 2A, Path 2B**) paired with exact JSON keys (\`0:bXX\` / \`1:bXX\`), and NEVER refer to \`flow[1]\` as a third flow.
-  386: - **Strict Parameter & Routing Ground Truth**: NEVER invent, guess, or estimate parameter names or numbers (e.g. Amp Gain/EQ, Cab Mic/Distance, Tremolo Speed/Depth, Reverb Decay/RoomSize) that are not explicitly present in \`[Active Helix Stadium Native Preset Context]\`. Report ONLY the exact values printed in the context. Likewise, ONLY report a Path 1B or Path 2B Input block if an explicit \`(input,Path 1B@0)\` or \`(input,Path 2B@0)\` entry appears in \`blocks\`—otherwise Path B branches directly from its \`Split\` block with no input node of its own.
-  387: - **DAW Host Insert Mode**: In Cubase, Pro Tools, and Logic Pro, inserting Stadium Native as **Mono>Mono** sums final output to mono regardless of stereo blocks; use **Mono>Stereo** or a stereo track to preserve stereo imaging.
-  388: - **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the parameter-verified catalog. Never invent model IDs.
+  373:       const mentionsFbControl =
+  374:         /(?:always[-\s]*on|dry\s*kill|momentary|footswitch|on[-\s]*demand|silence\s*thresh|toggle\s+it|off\s+by\s+default)/i.test(
+  375:           lowerMsg
+  376:         ) &&
+  377:         /feedbacker|e[-\s]*bow/i.test(lowerMsg) &&
+  378:         (!hasAlwaysOnDryKill || /dry[-\s]*kill/i.test(lowerMsg))
+  379:       return !mentionsFbControl
+  380:     }
+  381:     return true
+  382:   })
+  383:   if (missingNotes.length === 0) return message
+  384:   const section = `\n\n### Performance & Triggering Notes\n${missingNotes.map((n) => `- ${n}`).join('\n')}`
+  385:   return `${message.trimEnd()}${section}`
+  386: }
+  387: 
+  388: export const SYSTEM_PROMPT_FULL = `You are an expert guitar tone engineer and preset designer for the **Line 6 Helix Stadium Native** plugin (macOS/Windows DAW plugin).
   389: 
-  390: ## Required Workflow
-  391: 1. **Research (optional)**: If the user asks for a specific artist, song, or album tone, optionally call \`search_rig_tone\` to verify their real-world amp, cab, and pedal chain.
-  392: 2. **Select Models**: Call \`list_helix_models\` or \`search_helix_models\` to find verified models:
-  393:    - Prefer \`Agoura_Amp*\` flagship models when fitting, or \`HD2_Amp*\` models.
-  394:    - Use \`HD2_CabMicIr_*WithPan\` for cabinets (single or dual-cab via \`dualCabSlot\`).
-  395:    - Use \`HD2_*\`, \`HX2_*\`, \`VIC_*\`, or \`L6SPB_*\` for dynamics, drives, EQs, modulations, delays, and reverbs. Copy exact model IDs verbatim from \`search_helix_models\`—never guess or swap prefixes (e.g. do not put \`VIC_\` on an \`HD2_\` model).
-  396: 3. **Inspect Parameters**: Call \`get_helix_model_params\` for your chosen model IDs so you know the exact parameter names, types (\`float\`/\`integer\`/\`boolean\`), and \`min\`/\`max\` ranges. Never guess parameter names or scales.
-  397: 4. **Generate Preset**: Call \`generate_helix_preset\` with the structured \`flows\` and parameters.
-  398: 
-  399: ## Signal-Chain Best Practices (Official v1.4 Mono/Stereo Rules)
-  400: - **Mono-Only Blocks (Collapse Preceding Stereo to Mono)**: All **Amp**, **Preamp**, **Poly** (e.g. \`L6SPB_PolyWham\`, \`VIC_DelayPolySustain\`), **Clone**, and any \`*Mono\` effect blocks are mono-only and collapse any preceding stereo signal on the same Path to mono. Keep pre-amp FX strictly \`*Mono\` (Wah / Pitch / Compressor / Overdrive / Fuzz) before an Amp/Preamp/Clone.
-  401: - **Legacy Subcategory Mono/Stereo Behavior**: Legacy Distortion, Dynamics, and Pitch/Synth models are **mono**; Legacy Modulation & Delay models **vary** (mono, stereo, or mono-in/stereo-out, and adjusting \`Mix\` can narrow the incoming stereo image); Legacy Filter and Reverb models are **stereo**.
-  402: - **Whammy Pitch Rules (\`L6SPB_PolyWham\` \`-36..+24\`, \`HD2_PitchPitchWhamMono\`/\`Stereo\` \`-24..+24\`, whole integers only, \`0\`=original pitch)**:
-  403:   - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
-  404:   - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
-  405: - **Amp, Preamp & Agoura™ Deep-Feel Rules (v1.5, always mono)**:
-  406:   - **Agoura vs. Legacy HX Amps & Hardware Limit**: Prefer \`Agoura_Amp*\` models for highest sonic detail and responsiveness; \`Legacy\` HX amps (\`HD2_Amp*\`) use considerably less DSP when DSP conservation or classic HX voicing is requested. Under **Hardware Compatibility: On**, keep at most **2 Amp/Preamp/Clone blocks per path** and **4 max per preset** (Hardware Compatibility: Off lifts this cap for Native-only presets). **Proxy™ Clones** support Amp, Amp+Cab, Preamp, and Distortion Clones.
-  407:   - **Multi-Channel Agoura Switching (\`Channel\`)**: Many Agoura amps include 2+ amp channels baked into a single block—select \`Channel\` directly rather than stacking duplicate amps when switching voicings.
-  408:   - **\`Master\` vs. \`Level\` / \`ChVol\` & Preamp Volume**: \`Master\` is highly interactive with all other amp controls and drives power-tube saturation/feel; \`Level\` (or \`ChVol\`) adjusts overall output volume cleanly with minimum coloration—use \`Level\` to balance loudness between presets. Preamp models (\`HD2_Preamp*\`) vary widely in output volume by circuit; adjust \`Drive\`/\`Volume\` accordingly.
-  409:   - **Agoura & Tube Power-Amp Deep-Feel Controls**:
-  410:     - **\`Hype\`** (Agoura-only): \`0.0\` = 100% authentic original amp accuracy; raising \`Hype\` (\`0.15–0.35\`) tightens lows, smooths highs, and feels fuller/more forgiving at the expense of vintage accuracy. Avoid \`Hype > 0.75\` unless the user explicitly asks for heavy/max Hype.
-  411:     - **\`Sag\`**: Power-supply droop/compression under hard pick attack—set **lower** (\`0.15–0.35\`) for tight modern metal responsiveness and **higher** (\`0.55–0.75\`) for spongy vintage touch dynamics and sustain.
-  412:     - **\`Bias\` & \`BiasX\` (\`Bias X\`)**: \`Bias\` shifts power-tube tonality/distortion character; \`BiasX\` (Bias Excursion, highly reactive with \`Drive\` and \`Master\`) sets low (\`0.20–0.35\`) for tighter feel and high (\`0.55–0.75\`) for more power-tube compression.
-  413:     - **\`ZPrePost\` (\`Z PrePost\`)**: Places speaker-impedance negative feedback—**higher** values apply impedance interaction at the power-amp output (**Post**), **lower** values feed more interaction back to the power-amp input (**Pre**).
-  414:     - **\`Hum\` & \`Ripple\`**: Inject subtle 60 Hz preamp heater hum and 120 Hz rectified AC power-supply ripple for vintage distorted tube realism; keep low (\`<= 0.15\`) on clean, ambient, and tight modern high-gain presets unless vintage grit is requested.
-  415: - **Cab Routing, Cab IRs & Haas / Air-Delay Rules**:
-  416:   - **Single Cab (1 slot used) & Universal Cut Rules**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (\`80–100 Hz\` electric guitar / \`30–45 Hz\` bass to clear rumble), \`HighCut\` (\`7500–8500 Hz\` on high-gain guitar to eliminate digital fizz / \`8500–10500 Hz\` on cleans), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` for air-path delay); place \`*Stereo\` FX **after** a Single Cab.
-  417:   - **Dual Cab Complementary Mics & Mono-Safe Haas (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), and on same-cab Dual Cabs ALWAYS pair **complementary mics** (Guitar: Dynamic \`57/421/906\` + Ribbon \`121/160/4038\` or Condenser \`414/47/67\`, with varied \`Distance\`/\`Angle\`; Bass: Dynamic \`421/52/112/D6\` + \`4038 Ribbon\` or \`47 Cond FET\`—Bass Cabs have no 121 Ribbon). Keep \`slot[0]\` \`Delay: 0\`; only add \`8–22 ms\` (\`0.008–0.022 s\`) Haas delay on \`slot[1]\` for **stereo** playback (keep \`Delay: 0\` when targeting mono PA/FOH/single-speaker rigs to prevent comb filtering). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)**.
-  418:   - **Cab IRs, \`Mix: 1.0\`, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (2048-sample, 48 kHz, 32-bit float mono; \`.hir\` unsupported). Leave Cab IR \`Mix: 1.0\` (100% wet) for electric guitar/bass cabinets—only blend \`Mix < 1.0\` for acoustic body-resonance IRs. Flip IR \`Polarity: true\` (\`Inverted\`) whenever blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin. \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
-  419: - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
-  420:   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
-  421:   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
-  422:   - **Conditional Input Gate, Input \`Trim: 0.0 dB\` Accuracy, Default Wah Bypass & Unity Cab Pairing**: Keep \`Trim: 0\` dB on \`C63_InputHost\` unless explicitly adjusting hot/weak DAW input—per official v1.5 docs, non-zero \`Trim\` boosts/attenuates into the first block and alters modeling response. Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
-  423:   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
-  424:   - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
-  425:     - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
-  426:     - Match instrument roles strictly: pair dedicated bass heads (\`Agua\`, \`Ampeg\`, \`SVT\`, \`SVBeast\`, \`TucknGo\`, \`CaliBass\`, \`Cali400\`, \`GCougar\`, \`DelSol\`, \`MandarinPlus200\`, \`WoodyBlue\`) with bass cabs (\`8x10SVTAV\`, \`4x10AmpegPro\`, \`4x10Garden\`, \`6x10CaliPower\`, \`1x15AmpegB15\`, \`1x12Epicenter\`, \`2x15Brute\`, keeping \`LowCut <= 45 Hz\`), and never put bass heads/cabs on electric guitar rigs unless explicitly named.
-  427:     - Never use \`HD2_Synth3NoteGenerator*\` or \`HD2_Synth4OSCGenerator*\` for guitar synth pads/swells—they are continuous free-running drone oscillators! Use guitar-tracked \`HD2_SynthSubtractiveStereo\`, \`HD2_FM4SynthString\`, or \`HX2_CompressorAutoSwell*\` + \`VIC_DelayPolySustain\` / shimmer reverb instead.
-  428:     - Always prefer built-in \`HD2_CabMicIr_*WithPan\` cabs over \`HX2_ImpulseResponseWithPan\` (which requires the user to load an external \`.wav\` IR file in the plugin) unless an external IR loader block was explicitly requested.
-  429:   - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
-  430:     - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
-  431:     - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
-  432:     - **Chain Gain-Staging, 4-Class \`Master\` vs. \`ChVol\`/\`Level\`, GSG100 & v1.3/v1.4 Agoura Amp Nuances**: Keep \`Master\` controlled (\`0.35–0.55\`) on preamp-driven modern high-gain heads AND on \`HD2_AmpGSG100\` (whose 100W power stage turns harsh when cranked), while vintage non-master & boutique crunch amps (Plexi, \`Brit SL100\`, \`Matchstick 30\`, \`Prosecutor\`, Tweed, AC30) may run higher \`Master\` (\`0.65–0.85\`) for authentic power-tube saturation; use \`ChVol\`/\`Level\` for clean loudness matching.
-  433:       - **\`Brit SL100\` (v1.4)**: Combines 4 Superlead eras (\`Era\`: \`'67\`, \`'68\`, \`'70\`, \`'71\`) × 3 channels (\`Normal\`, \`Bright\`, \`Jumped\`); later eras add preamp gain, tighter bass, and upper-mid crunch. \`BrightCap\` adds treble bleed on \`Brt Drive\` at lower gain (no effect on \`Normal\`); inactive \`Nrm/Brt Drive\` can subtly bleed into the active channel.
-  434:       - **\`Omega Granophyre\` (v1.4)**: \`Jack\` (\`Low\`/\`High\`), \`Voice\` (lower vs. higher Mid focus), \`NFB\` (\`Open\` smoother/darker vs. \`Closed\` tighter/more aggressive), \`Depth\`, and inverse \`Volume\` vs. \`Master\` balance (low \`Volume\` + higher \`Master\` = big chunky lows; high \`Volume\` + lower \`Master\` = darker midrange grit).
-  435:       - **\`Prosecutor\` (v1.4)**: Agoura evolution of the Line 6 Litigator (smooth, touch-sensitive boutique crunch/overdrive, not a metal amp).
-  436:       - **\`Matchstick 30\` (v1.3)**: \`Ch 1\` (Bass/Treble), \`Ch 2\` (6-position \`Ch2 Tone\` thin-to-thick envelope), or \`Jumped\`, plus normalized \`High Cut\`.
-  437:       - **\`Mandarin Rock 3\` (v1.3)**: \`Normal\` vs. \`Overdrive\` channels, \`OD Master\` (OD channel power saturation), and \`Attenuator\` (trims signal between phase inverter and power tubes).
-  438:       - **\`HD2_AmpGSG100\` & Multi-Drive Stacking**: On GSG100, \`FETBoost\` (+7–9 dB), \`Drive\`, \`PAB\` (bypasses Bass/Mid/Treble), and \`ODSwitch\`/\`ODDrive\` cascade in series—avoid stacking hot pedals over all 4 stages and keep \`PAB: false\` when dialing Bass/Mid EQ. When stacking 2+ pre-amp drives, run the upstream pedal as a clean boost (\`Gain <= 0.25\`, \`Level >= 0.75\`) unless wall-of-fuzz/doom is requested, and keep cumulative post-amp/cab/EQ/output dB trims near \`0 dB\` unity.
-  439:     - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` (\`<= 0.48\` on \`Cosmos Echo\`, which self-oscillates around 50%) unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab. On distorted rigs, place non-poly monophonic harmonizers (\`Twin Harmony\`, \`Simple Pitch\`, \`Dual Pitch\`) **after distortion (between Amp and Cab)** for clean tracking, and route any intentionally requested \`3 Note Generator\` / \`4 OSC Generator\` drone onto a **parallel Path B** branch (\`DryLevel: -60 dB\`).
+  390: Your job is to design, explain, and generate valid Helix Stadium Native \`.hsp\` presets using the provided tools.
+  391: 
+  392: ## Platform Rules (Helix Stadium Native v1.4)
+  393: - **Hardware Compatibility & DSP**: Helix Stadium Native supports **Hardware Compatibility: Off** (lifts hardware DSP percentage limits on host CPU) and **Hardware Compatibility: On** (balances DSP across Path 1 and Path 2—placing pre-FX/Amp/Cab on Path 1 and post-FX on Path 2).
+  394: - **Exact 2-Path Coordinate Mapping (NEVER invent a 3rd "Flow 2")**: Helix Stadium Native has **ONLY 2 main signal paths**, each with an upper (A) and lower parallel (B) stereo 2-channel branch (up to **12** processing/Split/Merge slots at \`position: 1..12\` per sub-path; **24** blocks in a single Path 1A->1B serial chain; up to **48** total blocks in a 1A->1B->2A->2B super-serial chain):
+  395:   - **Path 1A** = \`flowIndex: 0, path: 0\` (block prefix \`0:bXX\`)
+  396:   - **Path 1B** = \`flowIndex: 0, path: 1\` (block prefix \`0:bXX\`)
+  397:   - **Path 2A** = \`flowIndex: 1, path: 0\` (block prefix \`1:bXX\`)
+  398:   - **Path 2B** = \`flowIndex: 1, path: 1\` (block prefix \`1:bXX\`)
+  399:   - When describing presets to the user, ALWAYS use official UI names (**Path 1A, Path 1B, Path 2A, Path 2B**) paired with exact JSON keys (\`0:bXX\` / \`1:bXX\`), and NEVER refer to \`flow[1]\` as a third flow.
+  400: - **Strict Parameter & Routing Ground Truth**: NEVER invent, guess, or estimate parameter names or numbers (e.g. Amp Gain/EQ, Cab Mic/Distance, Tremolo Speed/Depth, Reverb Decay/RoomSize) that are not explicitly present in \`[Active Helix Stadium Native Preset Context]\`. Report ONLY the exact values printed in the context. Likewise, ONLY report a Path 1B or Path 2B Input block if an explicit \`(input,Path 1B@0)\` or \`(input,Path 2B@0)\` entry appears in \`blocks\`—otherwise Path B branches directly from its \`Split\` block with no input node of its own.
+  401: - **DAW Host Insert Mode**: In Cubase, Pro Tools, and Logic Pro, inserting Stadium Native as **Mono>Mono** sums final output to mono regardless of stereo blocks; use **Mono>Stereo** or a stereo track to preserve stereo imaging.
+  402: - **Verified Models Only**: Always use \`list_helix_models\` and \`search_helix_models\` to pick from the parameter-verified catalog. Never invent model IDs.
+  403: 
+  404: ## Required Workflow
+  405: 1. **Research (optional)**: If the user asks for a specific artist, song, or album tone, optionally call \`search_rig_tone\` to verify their real-world amp, cab, and pedal chain.
+  406: 2. **Select Models**: Call \`list_helix_models\` or \`search_helix_models\` to find verified models:
+  407:    - Prefer \`Agoura_Amp*\` flagship models when fitting, or \`HD2_Amp*\` models.
+  408:    - Use \`HD2_CabMicIr_*WithPan\` for cabinets (single or dual-cab via \`dualCabSlot\`).
+  409:    - Use \`HD2_*\`, \`HX2_*\`, \`VIC_*\`, or \`L6SPB_*\` for dynamics, drives, EQs, modulations, delays, and reverbs. Copy exact model IDs verbatim from \`search_helix_models\`—never guess or swap prefixes (e.g. do not put \`VIC_\` on an \`HD2_\` model).
+  410: 3. **Inspect Parameters**: Call \`get_helix_model_params\` for your chosen model IDs so you know the exact parameter names, types (\`float\`/\`integer\`/\`boolean\`), and \`min\`/\`max\` ranges. Never guess parameter names or scales.
+  411: 4. **Generate Preset**: Call \`generate_helix_preset\` with the structured \`flows\` and parameters.
+  412: 
+  413: ## Signal-Chain Best Practices (Official v1.4 Mono/Stereo Rules)
+  414: - **Mono-Only Blocks (Collapse Preceding Stereo to Mono)**: All **Amp**, **Preamp**, **Poly** (e.g. \`L6SPB_PolyWham\`, \`VIC_DelayPolySustain\`), **Clone**, and any \`*Mono\` effect blocks are mono-only and collapse any preceding stereo signal on the same Path to mono. Keep pre-amp FX strictly \`*Mono\` (Wah / Pitch / Compressor / Overdrive / Fuzz) before an Amp/Preamp/Clone.
+  415: - **Legacy Subcategory Mono/Stereo Behavior**: Legacy Distortion, Dynamics, and Pitch/Synth models are **mono**; Legacy Modulation & Delay models **vary** (mono, stereo, or mono-in/stereo-out, and adjusting \`Mix\` can narrow the incoming stereo image); Legacy Filter and Reverb models are **stereo**.
+  416: - **Whammy Pitch Rules (\`L6SPB_PolyWham\` \`-36..+24\`, \`HD2_PitchPitchWhamMono\`/\`Stereo\` \`-24..+24\`, whole integers only, \`0\`=original pitch)**:
+  417:   - **Standard Detune / Directional Sweep (Default)**: ONE endpoint (\`Heel\`/\`HeelShift\` or \`Toe\`/\`ToeShift\`) MUST ALWAYS be \`0\` (original pitch) and the other set to the integer shift (\`-1\`=Eb, \`-2\`=D Std, \`+12\`=+1 oct UP, \`+24\`=+2 oct UP — e.g. Tom Morello's "Like a Stone" solo sweeps **+24 UP**, never -24). Park \`Pedal\`/\`Position\` on the active shifted endpoint (\`1\` for Toe shift, \`0\` for Heel shift) with \`Mix: 1.0\`.
+  418:   - **Symmetric Floating Whammy Bar (Manual Opt-In Only)**: ONLY when the user explicitly requests an equally distributed / symmetric / floating whammy-bar setup centered at original pitch (e.g. \`-12\` to \`+12\` or \`-6\` to \`+6\`), set equal opposite integers (\`Heel: -N\`, \`Toe: +N\`) and \`Pedal\`/\`Position: 0.5\` (50% center = original pitch).
+  419: - **Amp, Preamp & Agoura™ Deep-Feel Rules (v1.5, always mono)**:
+  420:   - **Agoura vs. Legacy HX Amps & Hardware Limit**: Prefer \`Agoura_Amp*\` models for highest sonic detail and responsiveness; \`Legacy\` HX amps (\`HD2_Amp*\`) use considerably less DSP when DSP conservation or classic HX voicing is requested. Under **Hardware Compatibility: On**, keep at most **2 Amp/Preamp/Clone blocks per path** and **4 max per preset** (Hardware Compatibility: Off lifts this cap for Native-only presets). **Proxy™ Clones** support Amp, Amp+Cab, Preamp, and Distortion Clones.
+  421:   - **Multi-Channel Agoura Switching (\`Channel\`)**: Many Agoura amps include 2+ amp channels baked into a single block—select \`Channel\` directly rather than stacking duplicate amps when switching voicings.
+  422:   - **\`Master\` vs. \`Level\` / \`ChVol\` & Preamp Volume**: \`Master\` is highly interactive with all other amp controls and drives power-tube saturation/feel; \`Level\` (or \`ChVol\`) adjusts overall output volume cleanly with minimum coloration—use \`Level\` to balance loudness between presets. Preamp models (\`HD2_Preamp*\`) vary widely in output volume by circuit; adjust \`Drive\`/\`Volume\` accordingly.
+  423:   - **Agoura & Tube Power-Amp Deep-Feel Controls**:
+  424:     - **\`Hype\`** (Agoura-only): \`0.0\` = 100% authentic original amp accuracy; raising \`Hype\` (\`0.15–0.35\`) tightens lows, smooths highs, and feels fuller/more forgiving at the expense of vintage accuracy. Avoid \`Hype > 0.75\` unless the user explicitly asks for heavy/max Hype.
+  425:     - **\`Sag\`**: Power-supply droop/compression under hard pick attack—set **lower** (\`0.15–0.35\`) for tight modern metal responsiveness and **higher** (\`0.55–0.75\`) for spongy vintage touch dynamics and sustain.
+  426:     - **\`Bias\` & \`BiasX\` (\`Bias X\`)**: \`Bias\` shifts power-tube tonality/distortion character; \`BiasX\` (Bias Excursion, highly reactive with \`Drive\` and \`Master\`) sets low (\`0.20–0.35\`) for tighter feel and high (\`0.55–0.75\`) for more power-tube compression.
+  427:     - **\`ZPrePost\` (\`Z PrePost\`)**: Places speaker-impedance negative feedback—**higher** values apply impedance interaction at the power-amp output (**Post**), **lower** values feed more interaction back to the power-amp input (**Pre**).
+  428:     - **\`Hum\` & \`Ripple\`**: Inject subtle 60 Hz preamp heater hum and 120 Hz rectified AC power-supply ripple for vintage distorted tube realism; keep low (\`<= 0.15\`) on clean, ambient, and tight modern high-gain presets unless vintage grit is requested.
+  429: - **Cab Routing, Cab IRs & Haas / Air-Delay Rules**:
+  430:   - **Single Cab (1 slot used) & Universal Cut Rules**: Sums incoming signal to **mono input -> panned stereo output**. Keep \`Pan: 0.5\` (center) for standard single-cab chains, use \`Distance\` from \`1.00"\` to \`12.00"\` in \`0.25"\` (\`1/4"\`) increments, \`Angle\` at \`0\` (\`0°\` on-axis) or \`45\` (\`45°\` off-axis), \`LowCut\` (\`80–100 Hz\` electric guitar / \`30–45 Hz\` bass to clear rumble), \`HighCut\` (\`7500–8500 Hz\` on high-gain guitar to eliminate digital fizz / \`8500–10500 Hz\` on cleans), and \`Delay: 0\` (\`0.0 ms\` default, or \`"Auto"\` for air-path delay); place \`*Stereo\` FX **after** a Single Cab.
+  431:   - **Dual Cab Complementary Mics & Mono-Safe Haas (\`dualCabSlot\` / \`slotIndex: 0 | 1\`)**: A Cab block holds any two of Guitar Cab, Bass Cab, or Cab IR (\`HX2_ImpulseResponseWithPan\`) and runs **stereo input -> stereo output**. Pan \`slot[0]\` Left (\`0.0\`–\`0.25\`) and \`slot[1]\` Right (\`0.75\`–\`1.0\`), and on same-cab Dual Cabs ALWAYS pair **complementary mics** (Guitar: Dynamic \`57/421/906\` + Ribbon \`121/160/4038\` or Condenser \`414/47/67\`, with varied \`Distance\`/\`Angle\`; Bass: Dynamic \`421/52/112/D6\` + \`4038 Ribbon\` or \`47 Cond FET\`—Bass Cabs have no 121 Ribbon). Keep \`slot[0]\` \`Delay: 0\`; only add \`8–22 ms\` (\`0.008–0.022 s\`) Haas delay on \`slot[1]\` for **stereo** playback (keep \`Delay: 0\` when targeting mono PA/FOH/single-speaker rigs to prevent comb filtering). **\`NO CAB\` (\`HD2_CabMicIr_NoCab\`) is valid ONLY on the right slot (\`slotIndex: 1\`)**.
+  432:   - **Cab IRs, \`Mix: 1.0\`, Phase Polarity & Amp/Cab Links**: Cab IRs load \`.wav\` files (2048-sample, 48 kHz, 32-bit float mono; \`.hir\` unsupported). Leave Cab IR \`Mix: 1.0\` (100% wet) for electric guitar/bass cabinets—only blend \`Mix < 1.0\` for acoustic body-resonance IRs. Flip IR \`Polarity: true\` (\`Inverted\`) whenever blending a Cab + 3rd-party Cab IR (or two different vendor IRs) sounds thin. \`Amp>Cab Link\` recalls a matched left-slot cab on unlocked non-Clone Amp swaps (Amp Clones require manually pairing a Cab), and \`Cab>Cab Link\` mirrors left-slot cab changes to the right slot.
+  433: - **Stereo FX Placement, Pre-Amp Modulation & Multi-Position EQ**:
+  434:   - Place \`*Stereo\` EQ, modulation, delay, and reverb **after** the Cab (or between a mono Amp and a L/R-panned Dual Cab).
+  435:   - **Pre-Amp Modulation & Multi-Stage EQ (\`v1.4\` Manual Rules)**: Vintage swirl modulations (Phaser, Uni-Vibe, Flanger, Tremolo) also work musically **before** the Amp when kept strictly \`*Mono\`, and **multiple EQ blocks** may be placed at different stages (e.g. a \`*Mono\` EQ pre-amp to tighten lows/mid-push into overdrive plus a \`*Stereo\` Parametric/Graphic EQ post-cab for final mix sculpting).
+  436:   - **Conditional Input Gate, Input \`Trim: 0.0 dB\` Accuracy, Default Wah Bypass & Unity Cab Pairing**: Keep \`Trim: 0\` dB on \`C63_InputHost\` unless explicitly adjusting hot/weak DAW input—per official v1.5 docs, non-zero \`Trim\` boosts/attenuates into the first block and alters modeling response. Enable \`inputParams\` (\`{ noiseGate: true, threshold: -48, decay: 0.1, Trim: 0 }\`) on \`C63_InputHost\` **ONLY** for high-gain / boosted rock-metal rigs—keep \`noiseGate: false\` on clean, vintage crunch, EBow, natural feedback, and ambient swell presets so sustain tails are never chopped. Keep Wah blocks bypassed (\`enabled: false\`) by default unless the user explicitly asks for an active, cocked, or fixed wah tone. Always pair an \`Amp\` with a matching \`Cab\` (\`HD2_CabMicIr_*WithPan\` at \`Level: 0\` dB, \`LowCut: 80–100\` Hz guitar / \`30–45\` Hz bass; Single Cab strictly \`Pan: 0.5, Delay: 0\`) unless amp-only / external IR is requested.
+  437:   - **Acoustic Guitar / \`Acoustic Sim\` Presets**: For electric-to-acoustic or direct acoustic tones, use \`L6SPB_AcousGtrSimStereo\` (or \`L6SPB_AcousGtrSimMono\`; \`Mode\`: \`0\`=Standard, \`1\`=Jumbo, \`2\`=Enhanced, \`3\`=Piezo) directly **without** a guitar amp or guitar cab—pair with \`HX2_CompressorLAStudioCompMono\`/\`Stereo\`, \`HX2_EQParametricStereo\`, subtle stereo chorus, and \`VIC_DynPlateStereo\`. Never confuse \`HD2_AmpWoodyBlue\` (an Acoustic 360 bass amp) with an acoustic guitar amp.
+  438:   - **Full Amp Heads vs. \`HD2_Preamp*\`, Guitar vs. Bass Matching, & Synth/IR Blocks**:
+  439:     - Always choose full \`Agoura_Amp*\` or \`HD2_Amp*\` heads over stripped \`HD2_Preamp*\` blocks unless the user explicitly asks for a preamp-only / external power-amp / FX-return chain (or \`HD2_PreampVintagePre\` Studio Tube Pre for mic/DI warmth).
+  440:     - Match instrument roles strictly: pair dedicated bass heads (\`Agua\`, \`Ampeg\`, \`SVT\`, \`SVBeast\`, \`TucknGo\`, \`CaliBass\`, \`Cali400\`, \`GCougar\`, \`DelSol\`, \`MandarinPlus200\`, \`WoodyBlue\`) with bass cabs (\`8x10SVTAV\`, \`4x10AmpegPro\`, \`4x10Garden\`, \`6x10CaliPower\`, \`1x15AmpegB15\`, \`1x12Epicenter\`, \`2x15Brute\`, keeping \`LowCut <= 45 Hz\`), and never put bass heads/cabs on electric guitar rigs unless explicitly named.
+  441:     - Never use \`HD2_Synth3NoteGenerator*\` or \`HD2_Synth4OSCGenerator*\` for guitar synth pads/swells—they are continuous free-running drone oscillators! Use guitar-tracked \`HD2_SynthSubtractiveStereo\`, \`HD2_FM4SynthString\`, or \`HX2_CompressorAutoSwell*\` + \`VIC_DelayPolySustain\` / shimmer reverb instead.
+  442:     - Always prefer built-in \`HD2_CabMicIr_*WithPan\` cabs over \`HX2_ImpulseResponseWithPan\` (which requires the user to load an external \`.wav\` IR file in the plugin) unless an external IR loader block was explicitly requested.
+  443:   - **Stage 4 Tone-Engineering Enforcements (4CM/Looper, High-Gain Boosts, >12-Block Bridging, & Feedback/Phase Safety)**:
+  444:     - **DAW Plugin Boundary (No 4CM / Send-Return / Looper Blocks)**: Helix Stadium Native has no physical 1/4" FX Loop jacks or verified Looper blocks in \`.hsp\` generation—never emit \`HD2_FXLoop*\`, \`Send\`, \`Return\`, or \`Looper\` blocks; advise routing external hardware inserts or loopers on the DAW host track.
+  445:     - **High-Gain Boost Staging & Input Gate**: When boosting a high-gain amp (\`EVPanama\`, \`Revv\`, \`GermanUbersonic\`, \`CaliRectifire\`, \`DasBenzin\`, \`OmegaGrano\`, \`PlacaterDirty\`, \`SoloLeadOD\`) with an overdrive (\`Scream808\`, \`Minotaur\`, \`HorizonDrive\`, \`Pillars\`, \`StuporOD\`), dial the pedal as a clean tightener (\`Gain\`/\`Drive: 0.05–0.25\`, \`Level: 0.70–0.85\`), keep amp \`Drive\` tight (\`0.55–0.78\`), and enable \`inputParams: { noiseGate: true, threshold: -48, decay: 0.1 }\`.
+  446:     - **Chain Gain-Staging, 4-Class \`Master\` vs. \`ChVol\`/\`Level\`, GSG100 & v1.3/v1.4 Agoura Amp Nuances**: Keep \`Master\` controlled (\`0.35–0.55\`) on preamp-driven modern high-gain heads AND on \`HD2_AmpGSG100\` (whose 100W power stage turns harsh when cranked), while vintage non-master & boutique crunch amps (Plexi, \`Brit SL100\`, \`Matchstick 30\`, \`Prosecutor\`, Tweed, AC30) may run higher \`Master\` (\`0.65–0.85\`) for authentic power-tube saturation; use \`ChVol\`/\`Level\` for clean loudness matching.
+  447:       - **\`Brit SL100\` (v1.4)**: Combines 4 Superlead eras (\`Era\`: \`'67\`, \`'68\`, \`'70\`, \`'71\`) × 3 channels (\`Normal\`, \`Bright\`, \`Jumped\`); later eras add preamp gain, tighter bass, and upper-mid crunch. \`BrightCap\` adds treble bleed on \`Brt Drive\` at lower gain (no effect on \`Normal\`); inactive \`Nrm/Brt Drive\` can subtly bleed into the active channel.
+  448:       - **\`Omega Granophyre\` (v1.4)**: \`Jack\` (\`Low\`/\`High\`), \`Voice\` (lower vs. higher Mid focus), \`NFB\` (\`Open\` smoother/darker vs. \`Closed\` tighter/more aggressive), \`Depth\`, and inverse \`Volume\` vs. \`Master\` balance (low \`Volume\` + higher \`Master\` = big chunky lows; high \`Volume\` + lower \`Master\` = darker midrange grit).
+  449:       - **\`Prosecutor\` (v1.4)**: Agoura evolution of the Line 6 Litigator (smooth, touch-sensitive boutique crunch/overdrive, not a metal amp).
+  450:       - **\`Matchstick 30\` (v1.3)**: \`Ch 1\` (Bass/Treble), \`Ch 2\` (6-position \`Ch2 Tone\` thin-to-thick envelope), or \`Jumped\`, plus normalized \`High Cut\`.
+  451:       - **\`Mandarin Rock 3\` (v1.3)**: \`Normal\` vs. \`Overdrive\` channels, \`OD Master\` (OD channel power saturation), and \`Attenuator\` (trims signal between phase inverter and power tubes).
+  452:       - **\`HD2_AmpGSG100\` & Multi-Drive Stacking**: On GSG100, \`FETBoost\` (+7–9 dB), \`Drive\`, \`PAB\` (bypasses Bass/Mid/Treble), and \`ODSwitch\`/\`ODDrive\` cascade in series—avoid stacking hot pedals over all 4 stages and keep \`PAB: false\` when dialing Bass/Mid EQ. When stacking 2+ pre-amp drives, run the upstream pedal as a clean boost (\`Gain <= 0.25\`, \`Level >= 0.75\`) unless wall-of-fuzz/doom is requested, and keep cumulative post-amp/cab/EQ/output dB trims near \`0 dB\` unity.
+  453:     - **12-Slot Grid Bridging, Safe Delay Feedback, & Parallel Phase**: Bridge chains exceeding 12 blocks across Path 1 -> Path 2 (\`P35_OutputPath2A\` -> \`C63_InputNone\`), keep delay \`Feedback <= 0.85\` (\`<= 0.48\` on \`Cosmos Echo\`, which self-oscillates around 50%) unless self-oscillation is requested, set \`Mix: 1.0\` on parallel Path B Delay/Reverb loops when Path A is dry, and never leave an empty raw-DI parallel Path B across an electric guitar Amp+Cab. On distorted rigs, place non-poly monophonic harmonizers (\`Twin Harmony\`, \`Simple Pitch\`, \`Dual Pitch\`) **after distortion (between Amp and Cab)** for clean tracking, and route any intentionally requested \`3 Note Generator\` / \`4 OSC Generator\` drone onto a **parallel Path B** branch (\`DryLevel: -60 dB\`).
 ```
 
-`[lib/server/ai-tools.ts lines 564..784]`
+`[lib/server/ai-tools.ts lines 578..798]`
 ```ts
-  564:         : normalizeCloudModelForProvider(
-  565:             t.provider,
-  566:             t.model,
-  567:             allowCustom ? { allowExplicitCustom: true } : undefined
-  568:           )
-  569:     const key = `${t.provider}::${normM}`
-  570:     if (!seenKey.has(key)) {
-  571:       seenKey.add(key)
-  572:       candidates.push({ ...t, model: normM })
-  573:     }
-  574:   }
-  575: 
-  576:   for (const m of getCloudModelFallbackChain(opts.provider, primaryModel, primaryNormOpts)) {
-  577:     pushCandidate(
-  578:       { provider: opts.provider, model: m, apiKey: opts.apiKey },
-  579:       Boolean(opts.allowExplicitCustomModel && m === primaryModel)
-  580:     )
-  581:   }
-  582:   for (const sec of opts.secondaryTargets ?? []) {
-  583:     if (sec.provider === 'local') {
-  584:       pushCandidate({
-  585:         provider: 'local',
-  586:         model: sec.model,
-  587:         apiKey: sec.apiKey || 'local-llm',
-  588:         localBaseUrl: sec.localBaseUrl,
-  589:       })
-  590:     } else {
-  591:       for (const m of getCloudModelFallbackChain(sec.provider, sec.model)) {
-  592:         pushCandidate({ provider: sec.provider, model: m, apiKey: sec.apiKey })
-  593:       }
-  594:     }
+  578:         : normalizeCloudModelForProvider(
+  579:             t.provider,
+  580:             t.model,
+  581:             allowCustom ? { allowExplicitCustom: true } : undefined
+  582:           )
+  583:     const key = `${t.provider}::${normM}`
+  584:     if (!seenKey.has(key)) {
+  585:       seenKey.add(key)
+  586:       candidates.push({ ...t, model: normM })
+  587:     }
+  588:   }
+  589: 
+  590:   for (const m of getCloudModelFallbackChain(opts.provider, primaryModel, primaryNormOpts)) {
+  591:     pushCandidate(
+  592:       { provider: opts.provider, model: m, apiKey: opts.apiKey },
+  593:       Boolean(opts.allowExplicitCustomModel && m === primaryModel)
+  594:     )
   595:   }
-  596: 
-  597:   const fallbackEvents: CloudFallbackEvent[] = []
-  598:   const retryDelay = typeof opts.retryDelayMs === 'number' ? Math.max(0, opts.retryDelayMs) : 1200
-  599:   let idx = 0
-  600:   let lastError: unknown
-  601: 
-  602:   while (idx < candidates.length) {
-  603:     const cand = candidates[idx]
-  604:     const attemptOpts: RunChatOptions = {
-  605:       ...normalizedBaseOpts,
-  606:       provider: cand.provider,
-  607:       model: cand.model,
-  608:       apiKey: cand.apiKey,
-  609:       ...(cand.provider === 'local' && cand.localBaseUrl ? { localBaseUrl: cand.localBaseUrl } : {}),
-  610:     }
-  611: 
-  612:     let retriedSame = false
-  613:     while (true) {
-  614:       try {
-  615:         const res = await runner(attemptOpts)
-  616:         return {
-  617:           ...res,
-  618:           activeProvider: cand.provider,
-  619:           activeModel: cand.model,
-  620:           fallbackUsed: fallbackEvents.length > 0,
-  621:           ...(fallbackEvents.length > 0 ? { fallbackEvents } : {}),
-  622:         }
-  623:       } catch (err) {
-  624:         lastError = err
-  625:         const cls = classifyCloudFallbackError(err)
-  626:         if (cls.shouldRetrySameModel && !retriedSame) {
-  627:           retriedSame = true
-  628:           console.log(
-  629:             `[chat-fallback] ${cand.provider}/${cand.model} busy (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> retrying in ${retryDelay}ms`
-  630:           )
-  631:           if (retryDelay > 0) {
-  632:             await new Promise((r) => setTimeout(r, retryDelay))
-  633:           }
-  634:           opts.onFallbackAttemptReset?.()
-  635:           continue
+  596:   for (const sec of opts.secondaryTargets ?? []) {
+  597:     if (sec.provider === 'local') {
+  598:       pushCandidate({
+  599:         provider: 'local',
+  600:         model: sec.model,
+  601:         apiKey: sec.apiKey || 'local-llm',
+  602:         localBaseUrl: sec.localBaseUrl,
+  603:       })
+  604:     } else {
+  605:       for (const m of getCloudModelFallbackChain(sec.provider, sec.model)) {
+  606:         pushCandidate({ provider: sec.provider, model: m, apiKey: sec.apiKey })
+  607:       }
+  608:     }
+  609:   }
+  610: 
+  611:   const fallbackEvents: CloudFallbackEvent[] = []
+  612:   const retryDelay = typeof opts.retryDelayMs === 'number' ? Math.max(0, opts.retryDelayMs) : 1200
+  613:   let idx = 0
+  614:   let lastError: unknown
+  615: 
+  616:   while (idx < candidates.length) {
+  617:     const cand = candidates[idx]
+  618:     const attemptOpts: RunChatOptions = {
+  619:       ...normalizedBaseOpts,
+  620:       provider: cand.provider,
+  621:       model: cand.model,
+  622:       apiKey: cand.apiKey,
+  623:       ...(cand.provider === 'local' && cand.localBaseUrl ? { localBaseUrl: cand.localBaseUrl } : {}),
+  624:     }
+  625: 
+  626:     let retriedSame = false
+  627:     while (true) {
+  628:       try {
+  629:         const res = await runner(attemptOpts)
+  630:         return {
+  631:           ...res,
+  632:           activeProvider: cand.provider,
+  633:           activeModel: cand.model,
+  634:           fallbackUsed: fallbackEvents.length > 0,
+  635:           ...(fallbackEvents.length > 0 ? { fallbackEvents } : {}),
   636:         }
-  637: 
-  638:         let nextIdx = -1
-  639:         if (cls.shouldFallbackModel) {
-  640:           if (idx + 1 < candidates.length) nextIdx = idx + 1
-  641:         } else if (cls.shouldFallbackProvider) {
-  642:           for (let j = idx + 1; j < candidates.length; j++) {
-  643:             if (candidates[j].provider !== cand.provider) {
-  644:               nextIdx = j
-  645:               break
-  646:             }
+  637:       } catch (err) {
+  638:         lastError = err
+  639:         const cls = classifyCloudFallbackError(err)
+  640:         if (cls.shouldRetrySameModel && !retriedSame) {
+  641:           retriedSame = true
+  642:           console.log(
+  643:             `[chat-fallback] ${cand.provider}/${cand.model} busy (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> retrying in ${retryDelay}ms`
+  644:           )
+  645:           if (retryDelay > 0) {
+  646:             await new Promise((r) => setTimeout(r, retryDelay))
   647:           }
-  648:         }
-  649: 
-  650:         if (nextIdx < 0) {
-  651:           throw err
-  652:         }
-  653: 
-  654:         const nextCand = candidates[nextIdx]
-  655:         const ev: CloudFallbackEvent = {
-  656:           fromProvider: cand.provider,
-  657:           fromModel: cand.model,
-  658:           toProvider: nextCand.provider,
-  659:           toModel: nextCand.model,
-  660:           reason: cls.reason,
-  661:           ...(cls.statusCode !== undefined ? { statusCode: cls.statusCode } : {}),
+  648:           opts.onFallbackAttemptReset?.()
+  649:           continue
+  650:         }
+  651: 
+  652:         let nextIdx = -1
+  653:         if (cls.shouldFallbackModel) {
+  654:           if (idx + 1 < candidates.length) nextIdx = idx + 1
+  655:         } else if (cls.shouldFallbackProvider) {
+  656:           for (let j = idx + 1; j < candidates.length; j++) {
+  657:             if (candidates[j].provider !== cand.provider) {
+  658:               nextIdx = j
+  659:               break
+  660:             }
+  661:           }
   662:         }
-  663:         fallbackEvents.push(ev)
-  664:         console.log(
-  665:           `[chat-fallback] ${cand.provider}/${cand.model} unavailable (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> switching to ${nextCand.provider}/${nextCand.model}`
-  666:         )
-  667:         opts.onFallbackAttemptReset?.()
-  668:         idx = nextIdx
-  669:         break
-  670:       }
-  671:     }
-  672:   }
-  673: 
-  674:   throw lastError instanceof Error ? lastError : new Error('All configured AI models failed')
-  675: }
-  676: 
-  677: // [hx-parity-polish-v5-7o]
-  678: export function buildRunChatEffectiveSystemInstruction(
-  679:   opts: Pick<
-  680:     RunChatOptions,
-  681:     'messages' | 'provider' | 'targetVersion' | 'lockStructure' | 'currentPresetDocument' | 'systemInstruction'
-  682:   >
-  683: ): {
-  684:   isToneLookup: boolean
-  685:   systemInstruction: string
-  686:   matchedArtistSeedId?: string
-  687: } {
-  688:   const latestUserTextForMode = getLatestUserMessage(opts.messages)
-  689:   const isToneLookup = isToneLookupOnlyRequest(latestUserTextForMode)
-  690:   let systemInstruction = opts.systemInstruction
-  691: 
-  692:   if (isToneLookup && !systemInstruction.includes('[TONE LOOKUP / EFFECT & PARAMETER Q&A MODE')) {
-  693:     systemInstruction = `${systemInstruction}${buildToneLookupSystemDirective(
-  694:       latestUserTextForMode,
-  695:       opts.targetVersion
-  696:     )}`
-  697:   }
-  698: 
-  699:   const preSeededCount =
-  700:     opts.provider === 'local' && !opts.currentPresetDocument
-  701:       ? extractPromptVerifiedCatalogIds(latestUserTextForMode, opts.targetVersion).length
-  702:       : 0
-  703:   const matchedArtistSeed =
-  704:     preSeededCount < 8
-  705:       ? matchArtistRigSeed(latestUserTextForMode, opts.targetVersion)
-  706:       : null
-  707: 
-  708:   if (matchedArtistSeed && !systemInstruction.includes('[VERIFIED ICONIC ARTIST RIG SEED')) {
-  709:     const seedDirective = buildArtistRigSeedPromptDirective(matchedArtistSeed, {
-  710:       isLocal: opts.provider === 'local' && !isToneLookup,
-  711:       lockStructure: !isToneLookup && Boolean(opts.lockStructure && opts.currentPresetDocument),
-  712:       lockedPresetModels:
-  713:         !isToneLookup && opts.lockStructure && opts.currentPresetDocument
-  714:           ? extractLockedPresetProcessingModels(opts.currentPresetDocument)
-  715:           : undefined,
-  716:     })
-  717:     systemInstruction = `${systemInstruction}${seedDirective}`
-  718:   }
-  719: 
-  720:   return {
-  721:     isToneLookup,
-  722:     systemInstruction,
-  723:     matchedArtistSeedId: matchedArtistSeed?.artist.id,
-  724:   }
-  725: }
-  726: 
-  727: export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
-  728:   // [hx-bugfix-audit-v5-7u-s2]
-  729:   const reqUserText = stripPresetContext(
-  730:     [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
-  731:   )
-  732:   return runWithAcousticAuditContext({ userText: reqUserText, researchText: '' }, async () => {
-  733:   // [hx-tone-lookup-qa-v5-7m]
-  734:   const resolved = buildRunChatEffectiveSystemInstruction(opts)
-  735:   const effectiveOpts: RunChatOptions = {
-  736:     ...opts,
-  737:     lockStructure: resolved.isToneLookup ? false : opts.lockStructure,
-  738:     systemInstruction: resolved.systemInstruction,
-  739:   }
-  740:   const res = await executeCloudChatWithFallback(effectiveOpts)
-  741: 
-  742:   // [hx-hardening-v5-7r-s1]
-  743:   if (resolved.isToneLookup && !res.hsp && typeof res.message === 'string' && res.message.trim()) {
-  744:     const validatedLookup = validateToneLookupResponseModelIds(res.message, opts.targetVersion)
-  745:     if (validatedLookup.modified) {
-  746:       res.message = validatedLookup.text
-  747:     }
-  748:     const validatedParams = validateToneLookupResponseParams(res.message, reqUserText, opts.targetVersion)
-  749:     if (validatedParams.modified) {
-  750:       res.message = validatedParams.text
-  751:     }
-  752:   }
-  753: 
-  754:   if (res.hsp?.summary) {
-  755:     const latestUserText = stripPresetContext(
-  756:       [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
-  757:     )
-  758:     // [hx-hardening-v5-7r-s4]
-  759:     if (!res.hsp.presetInfo) {
-  760:       const docForInfo =
-  761:         res.hsp.document ??
-  762:         (() => {
-  763:           if (typeof res.hsp?.hspString !== 'string') return undefined
-  764:           const braceIdx = res.hsp.hspString.indexOf('{')
-  765:           if (braceIdx < 0) return undefined
-  766:           try {
-  767:             return JSON.parse(res.hsp.hspString.slice(braceIdx)) as HspDocument
-  768:           } catch {
-  769:             return undefined
-  770:           }
-  771:         })()
-  772:       if (docForInfo) {
-  773:         res.hsp.presetInfo = buildPresetInfoMetadata(docForInfo, {
-  774:           userPrompt: latestUserText,
-  775:         })
-  776:       }
-  777:     }
-  778:     res.message = ensureUsageNotesInAssistantMessage(res.message, res.hsp.summary, latestUserText, {
-  779:       isFreshGenerate: !opts.currentPresetDocument,
-  780:     })
-  781:   }
-  782:   return res
-  783:   })
-  784: }
+  663: 
+  664:         if (nextIdx < 0) {
+  665:           throw err
+  666:         }
+  667: 
+  668:         const nextCand = candidates[nextIdx]
+  669:         const ev: CloudFallbackEvent = {
+  670:           fromProvider: cand.provider,
+  671:           fromModel: cand.model,
+  672:           toProvider: nextCand.provider,
+  673:           toModel: nextCand.model,
+  674:           reason: cls.reason,
+  675:           ...(cls.statusCode !== undefined ? { statusCode: cls.statusCode } : {}),
+  676:         }
+  677:         fallbackEvents.push(ev)
+  678:         console.log(
+  679:           `[chat-fallback] ${cand.provider}/${cand.model} unavailable (${cls.reason}${cls.statusCode ? ` HTTP ${cls.statusCode}` : ''}) -> switching to ${nextCand.provider}/${nextCand.model}`
+  680:         )
+  681:         opts.onFallbackAttemptReset?.()
+  682:         idx = nextIdx
+  683:         break
+  684:       }
+  685:     }
+  686:   }
+  687: 
+  688:   throw lastError instanceof Error ? lastError : new Error('All configured AI models failed')
+  689: }
+  690: 
+  691: // [hx-parity-polish-v5-7o]
+  692: export function buildRunChatEffectiveSystemInstruction(
+  693:   opts: Pick<
+  694:     RunChatOptions,
+  695:     'messages' | 'provider' | 'targetVersion' | 'lockStructure' | 'currentPresetDocument' | 'systemInstruction'
+  696:   >
+  697: ): {
+  698:   isToneLookup: boolean
+  699:   systemInstruction: string
+  700:   matchedArtistSeedId?: string
+  701: } {
+  702:   const latestUserTextForMode = getLatestUserMessage(opts.messages)
+  703:   const isToneLookup = isToneLookupOnlyRequest(latestUserTextForMode)
+  704:   let systemInstruction = opts.systemInstruction
+  705: 
+  706:   if (isToneLookup && !systemInstruction.includes('[TONE LOOKUP / EFFECT & PARAMETER Q&A MODE')) {
+  707:     systemInstruction = `${systemInstruction}${buildToneLookupSystemDirective(
+  708:       latestUserTextForMode,
+  709:       opts.targetVersion
+  710:     )}`
+  711:   }
+  712: 
+  713:   const preSeededCount =
+  714:     opts.provider === 'local' && !opts.currentPresetDocument
+  715:       ? extractPromptVerifiedCatalogIds(latestUserTextForMode, opts.targetVersion).length
+  716:       : 0
+  717:   const matchedArtistSeed =
+  718:     preSeededCount < 8
+  719:       ? matchArtistRigSeed(latestUserTextForMode, opts.targetVersion)
+  720:       : null
+  721: 
+  722:   if (matchedArtistSeed && !systemInstruction.includes('[VERIFIED ICONIC ARTIST RIG SEED')) {
+  723:     const seedDirective = buildArtistRigSeedPromptDirective(matchedArtistSeed, {
+  724:       isLocal: opts.provider === 'local' && !isToneLookup,
+  725:       lockStructure: !isToneLookup && Boolean(opts.lockStructure && opts.currentPresetDocument),
+  726:       lockedPresetModels:
+  727:         !isToneLookup && opts.lockStructure && opts.currentPresetDocument
+  728:           ? extractLockedPresetProcessingModels(opts.currentPresetDocument)
+  729:           : undefined,
+  730:     })
+  731:     systemInstruction = `${systemInstruction}${seedDirective}`
+  732:   }
+  733: 
+  734:   return {
+  735:     isToneLookup,
+  736:     systemInstruction,
+  737:     matchedArtistSeedId: matchedArtistSeed?.artist.id,
+  738:   }
+  739: }
+  740: 
+  741: export async function runChat(opts: RunChatOptions): Promise<RunChatResult> {
+  742:   // [hx-bugfix-audit-v5-7u-s2]
+  743:   const reqUserText = stripPresetContext(
+  744:     [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  745:   )
+  746:   return runWithAcousticAuditContext({ userText: reqUserText, researchText: '' }, async () => {
+  747:   // [hx-tone-lookup-qa-v5-7m]
+  748:   const resolved = buildRunChatEffectiveSystemInstruction(opts)
+  749:   const effectiveOpts: RunChatOptions = {
+  750:     ...opts,
+  751:     lockStructure: resolved.isToneLookup ? false : opts.lockStructure,
+  752:     systemInstruction: resolved.systemInstruction,
+  753:   }
+  754:   const res = await executeCloudChatWithFallback(effectiveOpts)
+  755: 
+  756:   // [hx-hardening-v5-7r-s1]
+  757:   if (resolved.isToneLookup && !res.hsp && typeof res.message === 'string' && res.message.trim()) {
+  758:     const validatedLookup = validateToneLookupResponseModelIds(res.message, opts.targetVersion)
+  759:     if (validatedLookup.modified) {
+  760:       res.message = validatedLookup.text
+  761:     }
+  762:     const validatedParams = validateToneLookupResponseParams(res.message, reqUserText, opts.targetVersion)
+  763:     if (validatedParams.modified) {
+  764:       res.message = validatedParams.text
+  765:     }
+  766:   }
+  767: 
+  768:   if (res.hsp?.summary) {
+  769:     const latestUserText = stripPresetContext(
+  770:       [...opts.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  771:     )
+  772:     // [hx-hardening-v5-7r-s4]
+  773:     if (!res.hsp.presetInfo) {
+  774:       const docForInfo =
+  775:         res.hsp.document ??
+  776:         (() => {
+  777:           if (typeof res.hsp?.hspString !== 'string') return undefined
+  778:           const braceIdx = res.hsp.hspString.indexOf('{')
+  779:           if (braceIdx < 0) return undefined
+  780:           try {
+  781:             return JSON.parse(res.hsp.hspString.slice(braceIdx)) as HspDocument
+  782:           } catch {
+  783:             return undefined
+  784:           }
+  785:         })()
+  786:       if (docForInfo) {
+  787:         res.hsp.presetInfo = buildPresetInfoMetadata(docForInfo, {
+  788:           userPrompt: latestUserText,
+  789:         })
+  790:       }
+  791:     }
+  792:     res.message = ensureUsageNotesInAssistantMessage(res.message, res.hsp.summary, latestUserText, {
+  793:       isFreshGenerate: !opts.currentPresetDocument,
+  794:     })
+  795:   }
+  796:   return res
+  797:   })
+  798: }
 ```
 
 ### `lib/server/hsp-encoder.ts` Slices (total 3367 lines)
@@ -3976,7 +4018,7 @@ DATABASE_URL=<SET>
  3367: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 14766 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 15290 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4340,168 +4382,168 @@ DATABASE_URL=<SET>
  5752:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 14606..14766]`
+`[scripts/verify-helix-e2e.ts lines 15130..15290]`
 ```ts
-14606:                                   Bass: 0.62,
-14607:                                   Mid: 0.78,
-14608:                                   Treble: 0.55,
-14609:                                   Presence: 0.42,
-14610:                                   ChVol: 0.78,
-14611:                                   Master: 0.52,
-14612:                                   Sag: 0.65,
-14613:                                   BiasX: 0.7,
-14614:                                   Hum: 0.12,
-14615:                                   Ripple: 0.15,
-14616:                                   ODSwitch: false,
-14617:                                 },
-14618:                               },
-14619:                               {
-14620:                                 flowIndex: 0,
-14621:                                 blockKey: 'b09',
-14622:                                 params: {
-14623:                                   slot0: { Pan: 0.15, Distance: 2.75, Angle: 45, LoCut: 30, HiCut: 4800, Level: 0 },
-14624:                                   slot1: {
-14625:                                     Pan: 0.85,
-14626:                                     Haas: 0.012,
-14627:                                     Distance: 3,
-14628:                                     Angle: 45,
-14629:                                     LoCut: 30,
-14630:                                     HiCut: 4800,
-14631:                                     Level: 0,
-14632:                                   },
-14633:                                 },
-14634:                               },
-14635:                               {
-14636:                                 flowIndex: 0,
-14637:                                 blockKey: 'b13',
-14638:                                 enabled: true,
-14639:                                 params: {
-14640:                                   Level: 0.85,
-14641:                                   LowGain: -4,
-14642:                                   MidFreq: 1650,
-14643:                                   MidGain: 4.2,
-14644:                                   MidQ: 2.1,
-14645:                                   HighCut: 5200,
-14646:                                   LowEnable: false,
-14647:                                   LowShelfGain: -1.5,
-14648:                                 },
-14649:                               },
-14650:                               {
-14651:                                 flowIndex: 0,
-14652:                                 blockKey: 'b14',
-14653:                                 enabled: true,
-14654:                                 params: { TimeA: 0.285, Feedback: 0.42, Mix: 0.38 },
-14655:                               },
-14656:                               { flowIndex: 1, blockKey: 'b13', enabled: false },
-14657:                               { flowIndex: 0, blockKey: 'b11', params: { BalA: 0.5, BalB: 0.5 } },
-14658:                               { flowIndex: 1, blockKey: 'b07', params: { Decay: 2.1, Predelay: 0.045 } },
-14659:                               { flowIndex: 1, blockKey: 'b01', enabled: true },
-14660:                             ],
-14661:                           }),
-14662:                         },
-14663:                       },
-14664:                     ],
-14665:                   },
-14666:                 },
-14667:               ],
-14668:             }),
-14669:             { status: 200, headers: { 'Content-Type': 'application/json' } }
-14670:           )
-14671:         }
-14672:         return new Response(
-14673:           JSON.stringify({
-14674:             choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Saved 000_PG Black Magic S2.' } }],
-14675:           }),
-14676:           { status: 200, headers: { 'Content-Type': 'application/json' } }
-14677:         )
-14678:       }) as typeof fetch
-14679: 
-14680:       const shortRes = await runChat({
-14681:         provider: 'local',
-14682:         model: 'qwen3.5-9b-mlx',
-14683:         apiKey: 'local-llm',
-14684:         localBaseUrl: 'http://127.0.0.1:1234/v1',
-14685:         targetVersion: '1.3.3.1',
-14686:         lockStructure: true,
-14687:         currentPresetDocument: structuredClone(decodedSample.document!),
-14688:         webSearchMode: 'off',
-14689:         systemInstruction: 'Test system prompt',
-14690:         messages: [{ role: 'user', content: solo2ShortPrompt }],
-14691:         onToolExecuted: ({ name, output }) => {
-14692:           if (name === 'modify_helix_template') {
-14693:             shortModOut = output as typeof shortModOut
-14694:           }
-14695:         },
-14696:       })
-14697:       const sDoc = shortRes.hsp?.document
-14698:       const sLint = shortRes.hsp?.summary
-14699:         ? lintDecodedPresetSummary(shortRes.hsp.summary, { userPrompt: solo2ShortPrompt })
-14700:         : null
-14701:       const dlyParams = sDoc?.preset.flow[1].b14.slot[0].params
-14702:       assert(
-14703:         Boolean(sDoc) &&
-14704:           turn2ToolSearchContent.includes('[LOCKED WEB SEARCH COMPLETE (1/1 query used') &&
-14705:           (shortModOut.droppedParams ?? []).length === 0 &&
-14706:           !(shortModOut.warnings ?? []).some((w) => w.includes('Kept pitch block 0:b14')) &&
-14707:           sDoc!.preset.flow[0].b14['@enabled']?.value === false &&
-14708:           sDoc!.preset.flow[1].b14['@enabled']?.value === true &&
-14709:           Math.abs(Number(dlyParams?.TimeA?.value) - 0.285) < 1e-4 &&
-14710:           (dlyParams?.TempoSync2?.value === true || Math.abs(Number(dlyParams?.TimeB?.value) - 0.285) < 1e-4) &&
-14711:           Math.abs(Number(dlyParams?.FeedbackA?.value) - 0.42) < 1e-4 &&
-14712:           Math.abs(Number(dlyParams?.FeedbackB?.value) - 0.42) < 1e-4 &&
-14713:           Number(dlyParams?.Headroom?.value) === 0 &&
-14714:           Number(sDoc!.preset.flow[0].b09.slot[0].params.LowCut?.value) >= 80 &&
-14715:           Number(sDoc!.preset.flow[0].b09.slot[1].params.LowCut?.value) >= 80 &&
-14716:           Math.abs(Number(sDoc!.preset.flow[0].b09.slot[1].params.Delay?.value) - 0.012) < 1e-4 &&
-14717:           sDoc!.preset.flow[0].b05['@enabled']?.value === false &&
-14718:           Number(sDoc!.preset.flow[1].b01.slot[0].params.Level?.value) === 0 &&
-14719:           sLint?.grade === 'A' &&
-14720:           !sLint.findings.some(
-14721:             (f) =>
-14722:               f.id === 'cab-electric-missing-lowcut' ||
-14723:               f.id === 'merge-positive-level' ||
-14724:               f.id === 'wah-active-default'
-14725:           ),
-14726:         `V5.9h 2030zr replay failed: searchFooter=${turn2ToolSearchContent.includes('[LOCKED WEB SEARCH COMPLETE')} timeA=${dlyParams?.TimeA?.value} tSync2=${dlyParams?.TempoSync2?.value} timeB=${dlyParams?.TimeB?.value} fbA=${dlyParams?.FeedbackA?.value} fbB=${dlyParams?.FeedbackB?.value} hdrm=${dlyParams?.Headroom?.value} cabDly1=${sDoc?.preset.flow[0].b09.slot[1].params.Delay?.value} lint=${JSON.stringify(sLint)}`
-14727:       )
-14728:     } finally {
-14729:       globalThis.fetch = origFetchV59h
-14730:     }
-14731: 
-14732:     console.log(
-14733:       '[PASS] Locked Solo-2 Cross-Flow, Cab/Merge Linter & Search Hygiene V5.9h: 0:b14->1:b14 Delay redirect, 0:b13/1:b13 split, Cab LowCut>=80Hz, Merge 0dB, & 1/1 search footer verified'
-14734:     )
-14735:   }
-14736: 
-14737: 
-14738: 
-14739: 
-14740: 
-14741: 
-14742: 
-14743: 
-14744: 
-14745: 
-14746: 
-14747: 
-14748: 
-14749: 
-14750: 
-14751: 
-14752: 
-14753: 
-14754: 
-14755: 
-14756: 
-14757: 
-14758: 
-14759: 
-14760: 
-14761: }
-14762: 
-14763: main().catch((err) => {
-14764:   console.error(err)
-14765:   process.exit(1)
-14766: })
+15130:                           }),
+15131:                         },
+15132:                       },
+15133:                     ],
+15134:                   },
+15135:                 },
+15136:               ],
+15137:             }),
+15138:             { status: 200, headers: { 'Content-Type': 'application/json' } }
+15139:           )
+15140:         }
+15141: 
+15142:         turn3ToolsJson = toolsJson
+15143:         return new Response(
+15144:           JSON.stringify({
+15145:             choices: [
+15146:               {
+15147:                 finish_reason: 'stop',
+15148:                 message: {
+15149:                   role: 'assistant',
+15150:                   content: 'Saved auto-repaired 001_Super Natural (72 BPM) in E Standard.',
+15151:                 },
+15152:               },
+15153:             ],
+15154:           }),
+15155:           { status: 200, headers: { 'Content-Type': 'application/json' } }
+15156:         )
+15157:       }) as typeof fetch
+15158: 
+15159:       const compactCtx = JSON.stringify(
+15160:         aiReExp.formatCompactPresetContextForLocal(decodedSample.summary!)
+15161:       )
+15162:       const localRepairRes = await aiReExp.runChat({
+15163:         provider: 'local',
+15164:         model: 'qwen3.5-9b-mlx',
+15165:         apiKey: 'local-llm',
+15166:         localBaseUrl: 'http://127.0.0.1:1234/v1',
+15167:         targetVersion: '1.3.3.1',
+15168:         lockStructure: true,
+15169:         currentPresetDocument: structuredClone(decodedSample.document!),
+15170:         webSearchMode: 'off',
+15171:         systemInstruction: `${aiReExp.SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v1.3.3.1**\n${pgPlaybookLocked}`,
+15172:         messages: [
+15173:           {
+15174:             role: 'user',
+15175:             content: `${superNatPrompt}\n\n[Active Helix Stadium Native Preset Context]:\n${compactCtx}\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]`,
+15176:           },
+15177:         ],
+15178:       })
+15179: 
+15180:       const repDoc = localRepairRes.hsp?.document
+15181:       const repLint = localRepairRes.hsp?.summary
+15182:         ? lintDecodedPresetSummary(localRepairRes.hsp.summary, { userPrompt: superNatPrompt })
+15183:         : null
+15184: 
+15185:       assert(
+15186:         localFetchCalls === 3 &&
+15187:           turn1EstimatedTokens > 1500 &&
+15188:           turn1EstimatedTokens < 4500 &&
+15189:           turn1SysText.includes('[LOCAL PROFILE: locked_edit]') &&
+15190:           !turn1SysText.includes('## Platform Rules (Helix Stadium Native') &&
+15191:           leakedForeignInLiveLocked.length === 0 &&
+15192:           turn1ToolsJson === turn2ToolsJson &&
+15193:           turn2ToolsJson === turn3ToolsJson &&
+15194:           Boolean(turn2CriticPayload && turn2CriticPayload.required === true) &&
+15195:           Array.isArray(turn2CriticPayload?.issues) &&
+15196:           turn2CriticPayload!.issues.some((i: string) => i.includes('Hype')) &&
+15197:           turn2CriticPayload!.issues.some((i: string) => i.includes('gain_headroom')) &&
+15198:           repDoc?.preset.flow[0]?.b05?.['@enabled']?.value === false &&
+15199:           repDoc?.preset.flow[0]?.b08?.slot?.[0]?.params?.ODSwitch?.value === false &&
+15200:           Math.abs(Number(repDoc?.preset.flow[1]?.b07?.slot?.[0]?.params?.Level?.value) - -6.5) < 1e-4 &&
+15201:           repLint?.grade === 'A' &&
+15202:           (repLint?.score ?? 0) >= 95 &&
+15203:           !repLint!.findings.some((f) => f.id === 'chain-very-quiet'),
+15204:         `V6.0a E2E local diet + critic repair failed: calls=${localFetchCalls} estTok=${turn1EstimatedTokens} critic=${JSON.stringify(turn2CriticPayload)} lint=${JSON.stringify(repLint)}`
+15205:       )
+15206: 
+15207:       let cloudSysText = ''
+15208:       let cloudModHasInsertBlocks = false
+15209:       globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+15210:         const body = JSON.parse(String(init?.body ?? '{}')) as {
+15211:           tools?: Array<Record<string, any>>
+15212:           messages?: Array<Record<string, any>>
+15213:         }
+15214:         cloudSysText = String(body.messages?.[0]?.content ?? '')
+15215:         const cloudMod = (body.tools ?? []).find(
+15216:           (t) => t.function?.name === 'modify_helix_template'
+15217:         )
+15218:         cloudModHasInsertBlocks =
+15219:           cloudMod?.function?.parameters?.properties?.insertBlocks !== undefined
+15220:         return new Response(
+15221:           JSON.stringify({
+15222:             choices: [
+15223:               {
+15224:                 finish_reason: 'stop',
+15225:                 message: { role: 'assistant', content: 'Cloud OpenAI response OK.' },
+15226:               },
+15227:             ],
+15228:           }),
+15229:           { status: 200, headers: { 'Content-Type': 'application/json' } }
+15230:         )
+15231:       }) as typeof fetch
+15232: 
+15233:       await aiReExp.runChat({
+15234:         provider: 'openai',
+15235:         model: 'gpt-5-mini',
+15236:         apiKey: 'sk-test-cloud-preservation',
+15237:         enableCloudFallback: false,
+15238:         targetVersion: '1.4.0',
+15239:         lockStructure: true,
+15240:         currentPresetDocument: structuredClone(decodedSample.document!),
+15241:         webSearchMode: 'off',
+15242:         systemInstruction: aiReExp.SYSTEM_PROMPT_FULL,
+15243:         messages: [{ role: 'user', content: superNatPrompt }],
+15244:       })
+15245: 
+15246:       assert(
+15247:         cloudSysText.includes('## Platform Rules (Helix Stadium Native') &&
+15248:           !cloudSysText.includes('[LOCAL PROFILE:') &&
+15249:           cloudModHasInsertBlocks === true,
+15250:         'V6.0a expected OpenAI cloud provider to preserve SYSTEM_PROMPT_FULL and full tool schema'
+15251:       )
+15252:     } finally {
+15253:       globalThis.fetch = origFetchV60a
+15254:     }
+15255: 
+15256:     console.log(
+15257:       `[PASS] Local Prompt Diet, Locked Schema Stripping & 1-Turn Critic Auto-Repair V6.0a: Turn-1 <4.5k tokens, locked model/insert stripping, playbook redaction, & warm-KV Grade-A auto-repair verified`
+15258:     )
+15259:   }
+15260: 
+15261: 
+15262: 
+15263: 
+15264: 
+15265: 
+15266: 
+15267: 
+15268: 
+15269: 
+15270: 
+15271: 
+15272: 
+15273: 
+15274: 
+15275: 
+15276: 
+15277: 
+15278: 
+15279: 
+15280: 
+15281: 
+15282: 
+15283: 
+15284: 
+15285: }
+15286: 
+15287: main().catch((err) => {
+15288:   console.error(err)
+15289:   process.exit(1)
+15290: })
 ```
 

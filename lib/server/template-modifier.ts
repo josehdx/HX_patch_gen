@@ -1771,6 +1771,8 @@ function applyModifyHelixTemplateCore(
   const blockedUpdateIndices = new Set<number>()
   const stripParamsUpdateIndices = new Set<number>()
   const allExplicitDisableKeys = new Set<string>()
+  // [hx-locked-nocab-cut-mirror-v5-9k]
+  const explicitSlot1CabCutKeys = new Map<string, Set<'LowCut' | 'HighCut'>>()
 
   const strippedLatestUserMsg =
     opts.messages && opts.messages.length > 0
@@ -4605,6 +4607,13 @@ function applyModifyHelixTemplateCore(
           recSet.add('Trails')
         }
         explicitlySetParamKeysByBlock.set(blockCompositeKey, recSet)
+        if (block.type === 'cab' && slotIdx === 1) {
+          const s1CutSet =
+            explicitSlot1CabCutKeys.get(blockCompositeKey) ?? new Set<'LowCut' | 'HighCut'>()
+          if ('LowCut' in filteredParams) s1CutSet.add('LowCut')
+          if ('HighCut' in filteredParams) s1CutSet.add('HighCut')
+          if (s1CutSet.size > 0) explicitSlot1CabCutKeys.set(blockCompositeKey, s1CutSet)
+        }
       }
       const appliedMeaningfulEdit =
         modelChanged || harnessParamChanged || Object.keys(filteredParams).length > 0
@@ -4690,6 +4699,87 @@ function applyModifyHelixTemplateCore(
             )
           }
         }
+      }
+    }
+  }
+
+  // [hx-locked-nocab-cut-mirror-v5-9k]
+  // When `lockStructure=true` skips a `NoCab` clear on Dual-Cab `slot[1]`, mirror `slot[0]`'s
+  // `LowCut` / `HighCut` onto `slot[1]` (unless `slot[1]` explicitly set its own cut) to avoid L/R brightness tilt.
+  if (lockStructure && skippedStructuralEdits.length > 0) {
+    const seenSkippedNoCabCoords = new Set<string>()
+    for (const skippedMsg of skippedStructuralEdits) {
+      const noCabMatch = /^Skipped clearing right cab slot \(NO CAB\) on (\d+):([A-Za-z0-9_]+)\b/i.exec(
+        skippedMsg
+      )
+      if (!noCabMatch) continue
+      const ncFlowIdx = Number(noCabMatch[1])
+      const ncBlockKey = noCabMatch[2]
+      const ncCompKey = `${ncFlowIdx}:${ncBlockKey}`
+      if (seenSkippedNoCabCoords.has(ncCompKey)) continue
+      seenSkippedNoCabCoords.add(ncCompKey)
+
+      const cabBlock = doc.preset.flow[ncFlowIdx]?.[ncBlockKey]
+      if (
+        !cabBlock ||
+        cabBlock.type !== 'cab' ||
+        !Array.isArray(cabBlock.slot) ||
+        cabBlock.slot.length < 2
+      ) {
+        continue
+      }
+      const s0 = cabBlock.slot[0]
+      const s1 = cabBlock.slot[1]
+      if (!s0?.params || !s1?.params || isRightSlotNoCabSpecifier(s1.model)) continue
+      if (isBassCabModel(s0.model) !== isBassCabModel(s1.model)) continue
+
+      const s1ExplicitCuts = explicitSlot1CabCutKeys.get(ncCompKey)
+      const s1ModelEntry = getModel(s1.model)
+      const mirroredCuts: string[] = []
+
+      for (const cutKey of ['LowCut', 'HighCut'] as const) {
+        if (s1ExplicitCuts?.has(cutKey)) continue
+        const rawS0Val = s0.params[cutKey]?.value
+        if (typeof rawS0Val !== 'number' || !Number.isFinite(rawS0Val)) continue
+        const s1SupportsCut = Boolean(
+          (s1ModelEntry && cutKey in s1ModelEntry.params) || cutKey in s1.params
+        )
+        if (!s1SupportsCut) continue
+
+        const clampedCutMap = s1ModelEntry
+          ? validateAndClampParams(s1.model, { [cutKey]: rawS0Val })
+          : { [cutKey]: rawS0Val }
+        const nextCutVal =
+          typeof clampedCutMap[cutKey] === 'number' &&
+          Number.isFinite(clampedCutMap[cutKey] as number)
+            ? (clampedCutMap[cutKey] as number)
+            : rawS0Val
+        const curS1Val =
+          typeof s1.params[cutKey]?.value === 'number'
+            ? (s1.params[cutKey].value as number)
+            : undefined
+        if (curS1Val !== undefined && Math.abs(curS1Val - nextCutVal) <= 1e-4) continue
+
+        const prevCut = s1.params[cutKey]
+        const nextParam: HspParamValue = { ...(prevCut ?? {}), value: nextCutVal }
+        if (
+          prevCut &&
+          Array.isArray(prevCut.snapshots) &&
+          activeSnap >= 0 &&
+          activeSnap < prevCut.snapshots.length
+        ) {
+          const snaps = [...prevCut.snapshots]
+          snaps[activeSnap] = nextCutVal
+          nextParam.snapshots = snaps
+        }
+        s1.params[cutKey] = nextParam
+        mirroredCuts.push(`${cutKey}=${Math.round(nextCutVal)} Hz`)
+      }
+
+      if (mirroredCuts.length > 0) {
+        warnings.push(
+          `Mirrored locked Dual Cab ${ncCompKey} slot 0 ${mirroredCuts.join(', ')} onto slot 1 (${s1.model}) after skipping NO CAB clear.`
+        )
       }
     }
   }

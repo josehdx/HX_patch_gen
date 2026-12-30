@@ -179,10 +179,27 @@ function loadEffectPlaybookSections(): ParsedPlaybookSection[] {
   }
 }
 
+// [hx-local-diet-critic-v6-0a-s2]
 export interface PlaybookSelectionOptions {
   maxBlockSections?: number
   maxRecipeSections?: number
   playbookMarkdownOverride?: string
+  lockStructure?: boolean
+  maxTotalChars?: number
+  lockedModelIds?: string[]
+}
+
+function redactForeignModelsForLockedPlaybook(body: string, lockedModelIds?: string[]): string {
+  if (!lockedModelIds || lockedModelIds.length === 0) return body
+  const allowed = new Set(lockedModelIds.map((m) => m.trim().toLowerCase()).filter(Boolean))
+  return body.replace(
+    /`?(?:Agoura|HD2|HX2)_(?:Amp|Preamp|CabMicIr_|ImpulseResponse)[A-Za-z0-9_]+`?/g,
+    (match) => {
+      const bare = match.replace(/`/g, '')
+      if (allowed.has(bare.toLowerCase())) return match
+      return '[locked preset model]'
+    }
+  )
 }
 
 /**
@@ -258,7 +275,24 @@ export function selectRelevantPlaybookGuidance(
   )
   if (combined.length === 0) return ''
 
-  return `\n\n## Relevant Effect Playbook & Template Coupling Rules\n${combined
-    .map((m) => `### ${m.section.heading}\n${m.section.body}`)
-    .join('\n\n')}`
+  const lockModeBanner = opts?.lockStructure
+    ? '[LOCKED MODE PLAYBOOK FILTER: Structure and models are LOCKED. Use ONLY EQ, gain, reverb, and delay voicing principles below—do NOT swap models or copy unlisted amp/cab IDs.]\n'
+    : ''
+  const renderedSections = combined.map((m) => {
+    const bodyText = opts?.lockStructure
+      ? redactForeignModelsForLockedPlaybook(m.section.body, opts.lockedModelIds)
+      : m.section.body
+    return `### ${m.section.heading}\n${bodyText}`
+  })
+  let assembled = `\n\n## Relevant Effect Playbook & Template Coupling Rules\n${lockModeBanner}${renderedSections.join('\n\n')}`
+  if (
+    typeof opts?.maxTotalChars === 'number' &&
+    opts.maxTotalChars > 200 &&
+    assembled.length > opts.maxTotalChars
+  ) {
+    const cut = assembled.slice(0, opts.maxTotalChars)
+    const lastNl = cut.lastIndexOf('\n')
+    assembled = `${(lastNl > opts.maxTotalChars * 0.65 ? cut.slice(0, lastNl) : cut).trimEnd()}\n... (truncated for local context budget)`
+  }
+  return assembled
 }

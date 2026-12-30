@@ -14734,6 +14734,530 @@ async function main() {
     )
   }
 
+  // [hx-locked-nocab-cut-mirror-v5-9k]
+  // Verify V5.9k: Mirroring locked `slot0` cab `LowCut`/`HighCut` onto `slot1` whenever a `NoCab` clear is skipped
+  {
+    // 1. Replay `221149_9g08x0` ("001_Super Natural"): nested `slot0` (`LowCut: 90, HighCut: 4400`) + `slot1: HD2_CabMicIr_NoCab`
+    let superNatDoc: typeof decodedSample.document
+    const superNatOut = applyModifyHelixTemplate(
+      {
+        name: '001_Super Natural',
+        tempo: 72,
+        updates: [
+          {
+            flowIndex: 0,
+            blockKey: 'b09',
+            params: {
+              slot0: {
+                model: 'HD2_CabMicIr_4x12Greenback25WithPan',
+                params: { Pan: 0.5, Delay: 0, LowCut: 90, HighCut: 4400 },
+              },
+              slot1: {
+                model: 'HD2_CabMicIr_NoCab',
+                params: {},
+              },
+            },
+          },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        lockStructure: true,
+        targetVersion: '1.3.3.1',
+        provider: 'local',
+        latestUserMessage:
+          'modify this preset to make it sound like the peter green tone in the super natural song',
+      },
+      (hsp) => {
+        superNatDoc = hsp.document
+      }
+    ) as {
+      ok?: boolean
+      warnings?: string[]
+      skippedStructuralEdits?: string[]
+    }
+
+    const snCab = superNatDoc?.preset.flow[0]?.b09
+    const snActiveSnap = Number(superNatDoc?.preset.params?.activesnapshot ?? 0)
+    const snS1LowSnaps = snCab?.slot?.[1]?.params?.LowCut?.snapshots
+    const snS1HighSnaps = snCab?.slot?.[1]?.params?.HighCut?.snapshots
+    assert(
+      superNatOut.ok === true &&
+        Boolean(snCab && snCab.slot.length === 2) &&
+        (superNatOut.skippedStructuralEdits ?? []).some((s) =>
+          s.includes('Skipped clearing right cab slot (NO CAB) on 0:b09 while lockStructure=true')
+        ) &&
+        (superNatOut.warnings ?? []).some((w) =>
+          w.includes('Mirrored locked Dual Cab 0:b09 slot 0 LowCut=90 Hz, HighCut=4400 Hz onto slot 1')
+        ) &&
+        snCab!.slot[0].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+        snCab!.slot[1].model === 'HD2_CabMicIr_1x12OpenCastWithPan' &&
+        Number(snCab!.slot[0].params.Pan?.value) === 0 &&
+        Number(snCab!.slot[1].params.Pan?.value) === 1 &&
+        Math.abs(Number(snCab!.slot[1].params.Delay?.value) - 0.018) < 1e-4 &&
+        Number(snCab!.slot[0].params.LowCut?.value) === 90 &&
+        Number(snCab!.slot[1].params.LowCut?.value) === 90 &&
+        Number(snCab!.slot[0].params.HighCut?.value) === 4400 &&
+        Number(snCab!.slot[1].params.HighCut?.value) === 4400 &&
+        (!Array.isArray(snS1LowSnaps) || Number(snS1LowSnaps[snActiveSnap]) === 90) &&
+        (!Array.isArray(snS1HighSnaps) || Number(snS1HighSnaps[snActiveSnap]) === 4400),
+      `V5.9k Case 1 (nested slot0 + slot1 NoCab mirror) failed: s0Hi=${snCab?.slot?.[0]?.params?.HighCut?.value} s1Hi=${snCab?.slot?.[1]?.params?.HighCut?.value} warnings=${JSON.stringify(superNatOut.warnings)}`
+    )
+
+    // 2. Reverse-order updates (`slotIndex: 1` NoCab before `slotIndex: 0` `LoCut: 30, HiCut: 5100`)
+    let revOrderDoc: typeof decodedSample.document
+    const revOrderOut = applyModifyHelixTemplate(
+      {
+        updates: [
+          { flowIndex: 0, blockKey: 'b09', slotIndex: 1, model: 'HD2_CabMicIr_NoCab' },
+          { flowIndex: 0, blockKey: 'b09', slotIndex: 0, params: { LoCut: 30, HiCut: 5100 } },
+        ],
+      },
+      {
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        lockStructure: true,
+        targetVersion: '1.3.3.1',
+        provider: 'local',
+        latestUserMessage: 'Warm up the guitar cab high end for a vintage blues lead',
+      },
+      (hsp) => {
+        revOrderDoc = hsp.document
+      }
+    ) as { ok?: boolean }
+    const revCab = revOrderDoc?.preset.flow[0]?.b09
+    assert(
+      revOrderOut.ok === true &&
+        Number(revCab?.slot?.[0]?.params?.LowCut?.value) === 80 &&
+        Number(revCab?.slot?.[1]?.params?.LowCut?.value) === 80 &&
+        Number(revCab?.slot?.[0]?.params?.HighCut?.value) === 5100 &&
+        Number(revCab?.slot?.[1]?.params?.HighCut?.value) === 5100,
+      `V5.9k Case 2 (reverse-order slot1 NoCab + slot0 LoCut/HiCut) failed: s0Lo=${revCab?.slot?.[0]?.params?.LowCut?.value} s1Lo=${revCab?.slot?.[1]?.params?.LowCut?.value} s1Hi=${revCab?.slot?.[1]?.params?.HighCut?.value}`
+    )
+
+    // 3. Intentional single-slot Dual-Cab asymmetry (no `NoCab` requested) remains untouched
+    let asymDoc: typeof decodedSample.document
+    applyModifyHelixTemplate(
+      {
+        updates: [{ flowIndex: 0, blockKey: 'b09', slotIndex: 0, params: { HighCut: 4800 } }],
+      },
+      {
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        lockStructure: true,
+        targetVersion: '1.3.3.1',
+        provider: 'local',
+        latestUserMessage: 'Darken only the left cab slot slightly to 4800 Hz',
+      },
+      (hsp) => {
+        asymDoc = hsp.document
+      }
+    )
+    assert(
+      Number(asymDoc?.preset.flow[0]?.b09?.slot?.[0]?.params?.HighCut?.value) === 4800 &&
+        Number(asymDoc?.preset.flow[0]?.b09?.slot?.[1]?.params?.HighCut?.value) === 6500,
+      `V5.9k Case 3 (non-NoCab intentional Dual-Cab asymmetry) failed: s1Hi=${asymDoc?.preset.flow[0]?.b09?.slot?.[1]?.params?.HighCut?.value}`
+    )
+
+    console.log(
+      '[PASS] Locked Dual-Cab Skipped-NoCab Cut Mirror V5.9k: slot0 LowCut/HighCut mirrored onto slot1 on skipped NO CAB while preserving stereo Pan/Haas & non-NoCab asymmetry'
+    )
+  }
+
+  // [hx-local-diet-critic-e2e-v6-0a-s3]
+  // Verify V6.0a: Mode-Specific Local Prompt Diet (<4.5k Turn-1 tokens), Locked Schema Stripping,
+  // Lock-Filtered Playbook Redaction, 1-Turn Warm-KV Critic/Auto-Repair Loop, & Cloud Preservation
+  {
+    const lpDirect = await import('../lib/server/local-prompt-profiles')
+    const aiReExp = await import('../lib/server/ai-tools')
+
+    // 1. Referential barrel re-export parity
+    assert(
+      lpDirect.buildLocalSystemPromptProfile === aiReExp.buildLocalSystemPromptProfile &&
+        lpDirect.replaceFullSystemPromptForLocal === aiReExp.replaceFullSystemPromptForLocal &&
+        lpDirect.buildCompactLocalToolSchema === aiReExp.buildCompactLocalToolSchema &&
+        lpDirect.evaluateLocalSaveCritic === aiReExp.evaluateLocalSaveCritic,
+      'V6.0a expected referential barrel re-export parity between local-prompt-profiles.ts and ai-tools.ts'
+    )
+
+    // 2. Mode-specific prompt profiles & on-demand addenda budgets
+    const superNatPrompt =
+      'modify this preset to make it sound like the peter green tone in the super natural song'
+    const lockedProf = lpDirect.buildLocalSystemPromptProfile({
+      mode: 'locked_edit',
+      targetVersion: '1.3.3.1',
+      userPrompt: superNatPrompt,
+    })
+    const unlockedProf = lpDirect.buildLocalSystemPromptProfile({
+      mode: 'unlocked_edit',
+      targetVersion: '1.4.0',
+      userPrompt: 'Adapt this preset to a Marshall JCM800 crunch rig',
+    })
+    const freshWdwBassProf = lpDirect.buildLocalSystemPromptProfile({
+      mode: 'fresh_generate',
+      targetVersion: '1.4.0',
+      userPrompt: 'Create a 3-bus W/D/W ambient bass preset with SVT and 8x10 cab',
+      isDenseGrid: true,
+    })
+    const lookupProf = lpDirect.buildLocalSystemPromptProfile({
+      mode: 'tone_lookup',
+      targetVersion: '1.4.0',
+      userPrompt: 'Explain HD2_AmpGSG100 parameters without building a preset',
+    })
+    const replacedFromFull = lpDirect.replaceFullSystemPromptForLocal(
+      `${aiReExp.SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v1.3.3.1**\n\n## Relevant Effect Playbook & Template Coupling Rules\n### Sample Coupling\nUse warm delay.`,
+      {
+        mode: 'locked_edit',
+        targetVersion: '1.3.3.1',
+        userPrompt: superNatPrompt,
+      }
+    )
+    assert(
+      aiReExp.SYSTEM_PROMPT_FULL.length > 25_000 &&
+        lockedProf.includes('[LOCAL PROFILE: locked_edit]') &&
+        lockedProf.length < 4000 &&
+        !lockedProf.includes('Agoura Deep-Feel') &&
+        unlockedProf.includes('[LOCAL PROFILE: unlocked_edit]') &&
+        unlockedProf.length < 4200 &&
+        unlockedProf.includes('Agoura Deep-Feel') &&
+        freshWdwBassProf.includes('[LOCAL PROFILE: fresh_generate]') &&
+        freshWdwBassProf.includes('W/D/W 3-Bus Rule') &&
+        freshWdwBassProf.includes('Bass Rig Rule') &&
+        freshWdwBassProf.includes('Dense / 48-Block Grid Rule') &&
+        lookupProf.includes('[LOCAL PROFILE: tone_lookup]') &&
+        lookupProf.length < 1500 &&
+        replacedFromFull.includes('[LOCAL PROFILE: locked_edit]') &&
+        replacedFromFull.includes('### Sample Coupling') &&
+        !replacedFromFull.includes('## Platform Rules (Helix Stadium Native') &&
+        replacedFromFull.length < 4500,
+      `V6.0a profile diet check failed: full=${aiReExp.SYSTEM_PROMPT_FULL.length} locked=${lockedProf.length} replaced=${replacedFromFull.length}`
+    )
+
+    // 3. Locked schema physical stripping vs unlocked local & unmutated cloud declarations
+    const lockedDecls = aiReExp.getActiveToolDeclarations({
+      lockStructure: true,
+      currentPresetDocument: decodedSample.document,
+    })
+    const compactLockedTools = lockedDecls.map((fn) =>
+      lpDirect.buildCompactLocalToolSchema(fn, {
+        lockStructure: true,
+        hasActivePreset: true,
+        userPrompt: superNatPrompt,
+      })
+    )
+    const compactLockedMod = compactLockedTools.find(
+      (t) => t.function.name === 'modify_helix_template'
+    )
+    const lockedModProps = (
+      compactLockedMod?.function.parameters as { properties?: Record<string, any> } | undefined
+    )?.properties
+    const lockedUpdItemProps = lockedModProps?.updates?.items?.properties as
+      | Record<string, unknown>
+      | undefined
+
+    const unlockedModDecl = aiReExp.HELIX_FUNCTION_DECLARATIONS.find(
+      (fn) => fn.name === 'modify_helix_template'
+    )!
+    const compactUnlockedMod = lpDirect.buildCompactLocalToolSchema(unlockedModDecl, {
+      lockStructure: false,
+      hasActivePreset: true,
+      userPrompt: superNatPrompt,
+    })
+    const unlockedModProps = (
+      compactUnlockedMod.function.parameters as { properties?: Record<string, any> }
+    ).properties
+    const cloudOrigModProps = (
+      unlockedModDecl.parametersJsonSchema as { properties?: Record<string, any> }
+    ).properties
+
+    assert(
+      Boolean(lockedModProps && lockedUpdItemProps) &&
+        lockedModProps!.insertBlocks === undefined &&
+        lockedModProps!.removeBlocks === undefined &&
+        lockedUpdItemProps!.model === undefined &&
+        lockedModProps!.updates !== undefined &&
+        lockedUpdItemProps!.params !== undefined &&
+        JSON.stringify(compactLockedTools).length < 2800 &&
+        unlockedModProps?.insertBlocks !== undefined &&
+        unlockedModProps?.removeBlocks !== undefined &&
+        unlockedModProps?.updates?.items?.properties?.model !== undefined &&
+        cloudOrigModProps?.insertBlocks !== undefined &&
+        cloudOrigModProps?.removeBlocks !== undefined &&
+        cloudOrigModProps?.updates?.items?.properties?.model !== undefined,
+      `V6.0a compact tool schema stripping failed: lockedToolsChars=${JSON.stringify(compactLockedTools).length}`
+    )
+
+    // 4. Lock-filtered playbook foreign amp/cab redaction & character cap
+    const lockedPresetModelIds = aiReExp.extractLockedPresetProcessingModels(decodedSample.document)
+    const foreignAmpCabRe = /\b(?:Agoura|HD2|HX2)_(?:Amp|Preamp|CabMicIr_|ImpulseResponse)[A-Za-z0-9_]+\b/g
+    const pgPlaybookUnlocked = selectRelevantPlaybookGuidance(
+      'Create a Peter Green out-of-phase blues lead tone',
+      true
+    )
+    const pgPlaybookLocked = selectRelevantPlaybookGuidance(
+      'Create a Peter Green out-of-phase blues lead tone',
+      true,
+      {
+        lockStructure: true,
+        maxBlockSections: 1,
+        maxRecipeSections: 1,
+        maxTotalChars: 2000,
+        lockedModelIds: lockedPresetModelIds,
+      }
+    )
+    const allowedLockedSet = new Set(lockedPresetModelIds.map((id) => id.toLowerCase()))
+    const leakedForeignInLiveLocked = (pgPlaybookLocked.match(foreignAmpCabRe) ?? []).filter(
+      (id) => !allowedLockedSet.has(id.toLowerCase())
+    )
+    const overridePlaybookLocked = selectRelevantPlaybookGuidance(
+      'Create a Peter Green out-of-phase blues lead tone',
+      true,
+      {
+        lockStructure: true,
+        lockedModelIds: lockedPresetModelIds,
+        playbookMarkdownOverride:
+          '## 36. Peter Green Voicing\n<!-- triggers: peter green, out of phase -->\n<!-- kind: recipe -->\nPair `Agoura_AmpBritPlexi` + `HD2_CabMicIr_4x12Greenback25WithPan` or keep existing `HD2_AmpGSG100` clean.',
+      }
+    )
+    assert(
+      pgPlaybookUnlocked.length > 100 &&
+        pgPlaybookLocked.includes('[LOCKED MODE PLAYBOOK FILTER:') &&
+        leakedForeignInLiveLocked.length === 0 &&
+        pgPlaybookLocked.length <= 2150 &&
+        !overridePlaybookLocked.includes('Agoura_AmpBritPlexi') &&
+        !overridePlaybookLocked.includes('HD2_CabMicIr_4x12Greenback25WithPan') &&
+        overridePlaybookLocked.includes('HD2_AmpGSG100') &&
+        overridePlaybookLocked.includes('[locked preset model]'),
+      `V6.0a lock-filtered playbook redaction failed: len=${pgPlaybookLocked.length} leaked=${JSON.stringify(leakedForeignInLiveLocked)}`
+    )
+
+    // 5. End-to-End mocked runChat: Turn-1 <4,500 token budget + 1-turn warm-KV Critic/Auto-Repair + Cloud preservation
+    const origFetchV60a = globalThis.fetch
+    try {
+      let localFetchCalls = 0
+      let turn1EstimatedTokens = 0
+      let turn1ToolsJson = ''
+      let turn2ToolsJson = ''
+      let turn3ToolsJson = ''
+      let turn1SysText = ''
+      let turn2CriticPayload: Record<string, any> | null = null
+
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        localFetchCalls++
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          tools?: Array<Record<string, any>>
+          messages?: Array<Record<string, any>>
+        }
+        const toolsJson = JSON.stringify(body.tools ?? [])
+        const msgsJson = JSON.stringify(body.messages ?? [])
+
+        if (localFetchCalls === 1) {
+          turn1ToolsJson = toolsJson
+          turn1SysText = String(body.messages?.[0]?.content ?? '')
+          turn1EstimatedTokens = Math.ceil((toolsJson.length + msgsJson.length) / 4)
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [
+                      {
+                        id: 'call_v60a_save1',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            name: '001_Super Natural',
+                            tempo: 72,
+                            updates: [
+                              { flowIndex: 0, blockKey: 'b05', enabled: false },
+                              { flowIndex: 0, blockKey: 'b06', enabled: false },
+                              { flowIndex: 0, blockKey: 'b08', params: { Drive: 0.62, Hype: 0 } },
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b13',
+                                enabled: true,
+                                params: { LowCut: 240, MidFreq: 1650, MidGain: 4, HighCut: 5200 },
+                              },
+                              { flowIndex: 1, blockKey: 'b13', enabled: false },
+                              { flowIndex: 1, blockKey: 'b07', params: { Mix: 0.26, Decay: 1.5 } },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+
+        if (localFetchCalls === 2) {
+          turn2ToolsJson = toolsJson
+          const lastMsg = body.messages?.[body.messages.length - 1]
+          const parsedToolMsg = JSON.parse(String(lastMsg?.content ?? '{}')) as Record<string, any>
+          turn2CriticPayload = parsedToolMsg.autoRepairCritic ?? null
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [
+                      {
+                        id: 'call_v60a_repair2',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            updates: [
+                              {
+                                flowIndex: 0,
+                                blockKey: 'b08',
+                                params: { ODSwitch: false, Drive: 0.48, Master: 0.48 },
+                              },
+                              {
+                                flowIndex: 1,
+                                blockKey: 'b07',
+                                params: { Mix: 0.32, Level: -6.5 },
+                              },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+
+        turn3ToolsJson = toolsJson
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  role: 'assistant',
+                  content: 'Saved auto-repaired 001_Super Natural (72 BPM) in E Standard.',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const compactCtx = JSON.stringify(
+        aiReExp.formatCompactPresetContextForLocal(decodedSample.summary!)
+      )
+      const localRepairRes = await aiReExp.runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: `${aiReExp.SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v1.3.3.1**\n${pgPlaybookLocked}`,
+        messages: [
+          {
+            role: 'user',
+            content: `${superNatPrompt}\n\n[Active Helix Stadium Native Preset Context]:\n${compactCtx}\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]`,
+          },
+        ],
+      })
+
+      const repDoc = localRepairRes.hsp?.document
+      const repLint = localRepairRes.hsp?.summary
+        ? lintDecodedPresetSummary(localRepairRes.hsp.summary, { userPrompt: superNatPrompt })
+        : null
+
+      assert(
+        localFetchCalls === 3 &&
+          turn1EstimatedTokens > 1500 &&
+          turn1EstimatedTokens < 4500 &&
+          turn1SysText.includes('[LOCAL PROFILE: locked_edit]') &&
+          !turn1SysText.includes('## Platform Rules (Helix Stadium Native') &&
+          leakedForeignInLiveLocked.length === 0 &&
+          turn1ToolsJson === turn2ToolsJson &&
+          turn2ToolsJson === turn3ToolsJson &&
+          Boolean(turn2CriticPayload && turn2CriticPayload.required === true) &&
+          Array.isArray(turn2CriticPayload?.issues) &&
+          turn2CriticPayload!.issues.some((i: string) => i.includes('Hype')) &&
+          turn2CriticPayload!.issues.some((i: string) => i.includes('gain_headroom')) &&
+          repDoc?.preset.flow[0]?.b05?.['@enabled']?.value === false &&
+          repDoc?.preset.flow[0]?.b08?.slot?.[0]?.params?.ODSwitch?.value === false &&
+          Math.abs(Number(repDoc?.preset.flow[1]?.b07?.slot?.[0]?.params?.Level?.value) - -6.5) < 1e-4 &&
+          repLint?.grade === 'A' &&
+          (repLint?.score ?? 0) >= 95 &&
+          !repLint!.findings.some((f) => f.id === 'chain-very-quiet'),
+        `V6.0a E2E local diet + critic repair failed: calls=${localFetchCalls} estTok=${turn1EstimatedTokens} critic=${JSON.stringify(turn2CriticPayload)} lint=${JSON.stringify(repLint)}`
+      )
+
+      let cloudSysText = ''
+      let cloudModHasInsertBlocks = false
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          tools?: Array<Record<string, any>>
+          messages?: Array<Record<string, any>>
+        }
+        cloudSysText = String(body.messages?.[0]?.content ?? '')
+        const cloudMod = (body.tools ?? []).find(
+          (t) => t.function?.name === 'modify_helix_template'
+        )
+        cloudModHasInsertBlocks =
+          cloudMod?.function?.parameters?.properties?.insertBlocks !== undefined
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: { role: 'assistant', content: 'Cloud OpenAI response OK.' },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      await aiReExp.runChat({
+        provider: 'openai',
+        model: 'gpt-5-mini',
+        apiKey: 'sk-test-cloud-preservation',
+        enableCloudFallback: false,
+        targetVersion: '1.4.0',
+        lockStructure: true,
+        currentPresetDocument: structuredClone(decodedSample.document!),
+        webSearchMode: 'off',
+        systemInstruction: aiReExp.SYSTEM_PROMPT_FULL,
+        messages: [{ role: 'user', content: superNatPrompt }],
+      })
+
+      assert(
+        cloudSysText.includes('## Platform Rules (Helix Stadium Native') &&
+          !cloudSysText.includes('[LOCAL PROFILE:') &&
+          cloudModHasInsertBlocks === true,
+        'V6.0a expected OpenAI cloud provider to preserve SYSTEM_PROMPT_FULL and full tool schema'
+      )
+    } finally {
+      globalThis.fetch = origFetchV60a
+    }
+
+    console.log(
+      `[PASS] Local Prompt Diet, Locked Schema Stripping & 1-Turn Critic Auto-Repair V6.0a: Turn-1 <4.5k tokens, locked model/insert stripping, playbook redaction, & warm-KV Grade-A auto-repair verified`
+    )
+  }
+
 
 
 

@@ -74,6 +74,13 @@ import {
   getLatestUserMessage,
   applyModifyHelixTemplate,
 } from './template-modifier'
+// [hx-local-diet-critic-v6-0a-s2]
+import {
+  buildCompactLocalToolSchema,
+  evaluateLocalSaveCritic,
+  replaceFullSystemPromptForLocal,
+  type LocalPromptMode,
+} from './local-prompt-profiles'
 import type { HspResult, RunChatOptions, RunChatResult } from './ai-tools'
 
 async function searchRigTone(
@@ -1725,34 +1732,24 @@ export function filterStageAndDedupNativeToolCalls<T extends NativeOpenAiToolCal
 }
 
 async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
-  const tools = getActiveToolDeclarations(opts).map((fn) => ({
-    type: 'function' as const,
-    function: {
-      name: fn.name,
-      description: fn.description,
-      parameters: (() => {
-        if (
-          opts.provider === 'local' &&
-          fn.name === 'generate_helix_preset' &&
-          !/\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
-            getLatestUserMessage(opts.messages)
-          )
-        ) {
-          const cloned = JSON.parse(JSON.stringify(fn.parametersJsonSchema)) as Record<string, unknown>
-          const flowItemProps = (
-            ((cloned.properties as Record<string, unknown> | undefined)?.flows as Record<string, unknown> | undefined)
-              ?.items as Record<string, unknown> | undefined
-          )?.properties as Record<string, unknown> | undefined
-          if (flowItemProps) {
-            delete flowItemProps.path1InputModelId
-            delete flowItemProps.path1InputParams
-          }
-          return cloned
+  const latestUserMessageForTools = getLatestUserMessage(opts.messages)
+  // [hx-local-diet-critic-v6-0a-s2]
+  const tools = getActiveToolDeclarations(opts).map((fn) =>
+    opts.provider === 'local'
+      ? buildCompactLocalToolSchema(fn, {
+          lockStructure: Boolean(opts.lockStructure),
+          hasActivePreset: Boolean(opts.currentPresetDocument),
+          userPrompt: latestUserMessageForTools,
+        })
+      : {
+          type: 'function' as const,
+          function: {
+            name: fn.name,
+            description: fn.description,
+            parameters: fn.parametersJsonSchema,
+          },
         }
-        return fn.parametersJsonSchema
-      })(),
-    },
-  }))
+  )
 
   const lockStructureRules = opts.currentPresetDocument
     ? opts.lockStructure
@@ -1803,12 +1800,37 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     '3. Otherwise: ONLY call `search_rig_tone` ONCE when an artist, song, or album is named (SKIP `search_rig_tone` on pure Helix block questions), batch `search_helix_models` into ONE turn using short 1–2 word keywords + `category`, and call `get_helix_model_params` ONCE so every parameter name and `min`/`max` range is catalog-verified.\n' +
     '4. For artist/gear lookups, clearly list: (a) real-world hardware + control layout/settings, (b) exact Helix `modelId` or `"Nearest effect in Helix:"` if not modeled, and (c) approximate verified Helix parameter values.'
 
+  // [hx-local-diet-critic-v6-0a-s2]
+  const resolvedLocalMode: LocalPromptMode = isToneLookupOnly
+    ? 'tone_lookup'
+    : opts.currentPresetDocument
+      ? opts.lockStructure
+        ? 'locked_edit'
+        : 'unlocked_edit'
+      : 'fresh_generate'
+  const effectiveLocalSystemInstruction =
+    opts.provider === 'local'
+      ? replaceFullSystemPromptForLocal(opts.systemInstruction, {
+          mode: resolvedLocalMode,
+          targetVersion: opts.targetVersion || getDefaultVersion(),
+          userPrompt: latestUserMessageForSetup,
+          isDenseGrid: isDenseLocalGrid,
+          preSeededModelCount: preSeededPromptModelIds.length,
+        })
+      : opts.systemInstruction
+  const usesLeanLocalProfile =
+    opts.provider === 'local' && effectiveLocalSystemInstruction.includes('[LOCAL PROFILE:')
+
   const systemContent = isToneLookupOnly
     ? opts.provider === 'local'
-      ? `${opts.systemInstruction}${lookupDirectiveForOpenAi}${localToneLookupExecutionRules}${artistRigSeedNote}`
+      ? usesLeanLocalProfile
+        ? `${effectiveLocalSystemInstruction}${lookupDirectiveForOpenAi}${artistRigSeedNote}`
+        : `${effectiveLocalSystemInstruction}${lookupDirectiveForOpenAi}${localToneLookupExecutionRules}${artistRigSeedNote}`
       : `${opts.systemInstruction}${lookupDirectiveForOpenAi}${artistRigSeedNote}`
     : opts.provider === 'local'
-      ? `${opts.systemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}${artistRigSeedNote}`
+      ? usesLeanLocalProfile
+        ? `${effectiveLocalSystemInstruction}${localPreSeededFastPathNote}${artistRigSeedNote}`
+        : `${effectiveLocalSystemInstruction}\n\nIMPORTANT FOR LOCAL EXECUTION:\n1. SKIP \`search_rig_tone\` completely whenever amps, pedals, cabs, or Path 1/2 Split/Merge routing are already specified—ONLY call \`search_rig_tone\` (at most 1 query combining rig + tuning + BPM) for artist, song, or album tone requests.\n2. Batch ALL \`search_helix_models\` calls into ONE turn using short 1–2 word core gear keywords + \`category\` (e.g. \`"Kinky"\`, \`"Minotaur"\`, \`"2203"\`, \`"Matchstick"\`, \`"Brit V30"\`, \`"Match G25"\`, \`"Trinity"\`, \`"CrissCross"\`, \`"DynPlate"\`). Include a \`cab\` (\`HD2_CabMicIr_*WithPan\`) whenever using an \`amp\`. All \`0..1\` knobs use decimals (\`0.65\`, not \`6.5\`). Keep Wah \`enabled: false\` unless active/cocked wah is requested, and set \`noiseGate: true\` ONLY on high-gain rigs (\`false\` on cleans/EBow/feedback). On single cabs ALWAYS keep \`Pan: 0.5\`, \`Delay: 0\`, \`Level: 0\`, \`LowCut: 80\` (guitar) — Haas \`Delay\` is ONLY for Dual Cab \`slotIndex: 1\`; on dual cabs keep \`slotIndex: 0\` Left (\`0.0\`, \`Delay: 0\`) and \`slotIndex: 1\` Right (\`1.0\`, \`Delay: 0.008–0.022\` s).\n3. Call \`get_helix_model_params\` ONCE for up to 10 \`modelIds\` you will actually use, swap, or tune. Every \`Split\` (\`P35_AppDSPSplit*\`) MUST include its downstream Path A (\`path: 0\`) and Path B (\`path: 1\`) blocks (e.g. both parallel amps — NEVER drop the second amp fetched in \`get_helix_model_params\`), \`P35_AppDSPJoin\` (\`type: "join"\`, \`path: 0\`) at the merge point, and post-merge Cab/FX inside the SAME flow—NEVER stop \`flows[0].blocks\` at a Split without its amps/cabs, and omit \`path1InputModelId\` whenever an internal \`Split\` feeds Path B. When a shared stereo Dual Cab is requested after \`P35_AppDSPJoin\`, represent it as a post-join cab block on \`path: 0\` using \`dualCabSlot\` (rather than stranding one single cab on \`path: 0\` and another alone on \`path: 1\`).\n4. In \`generate_helix_preset\`, \`flows\` MUST be a JSON array (NEVER a quoted string) of **1 or 2** flow objects (\`flows[0]\` = Path 1, \`flows[1]\` = Path 2; NEVER 3 or 4 flows). Keep all Path 1 pre-split FX, \`Split\`, \`path: 0\` (Path A) blocks, \`path: 1\` (Path B) blocks, \`P35_AppDSPJoin\` (\`Merge\`), and post-merge Cab/FX together inside \`flows[0].blocks\`; set \`outputModelId: "P35_OutputPath2A"\` on \`flows[0]\` and \`inputModelId: "C63_InputNone"\` on \`flows[1]\` when bridging Path 1 into Path 2, and NEVER place \`P35_Output*\` or \`C63_Output*\` inside \`blocks[]\`. Valid block \`type\` values are \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.\n5. CRITICAL: Emit EMPTY content (ZERO planning prose or bullet plans) on every tool-calling turn—only write your concise summary AFTER preset generation succeeds.${lockStructureRules}${localPreSeededFastPathNote}${artistRigSeedNote}`
       : `${opts.systemInstruction}${lockStructureRules}${artistRigSeedNote}`
 
   const conversation: Array<Record<string, unknown>> = [
@@ -1840,6 +1862,9 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
   let localModifySaves = 0
   let lastLocalSaveSignature = ''
   let stopLocalToolLoop = false
+  // [hx-local-diet-critic-v6-0a-s2]
+  let localCriticRepairAttempted = false
+  let localLockedToolsSnapshot: typeof tools | null = null
   let clarificationRequested = false
   let pendingClarification: Record<string, unknown> | undefined
   let endedOnEmptyAssistantTurn = false
@@ -1901,7 +1926,10 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
     const buildLocalOrOpenAiPayload = (allowObjectChoice: boolean): Record<string, unknown> => {
       const restrictToSaveTool =
         localSaveBudgetReached && !allowObjectChoice && saveOnlyTools.length === 1
-      const effectiveTools = restrictToSaveTool ? saveOnlyTools : tools
+      if (restrictToSaveTool && !localLockedToolsSnapshot) {
+        localLockedToolsSnapshot = saveOnlyTools
+      }
+      const effectiveTools = localLockedToolsSnapshot ?? (restrictToSaveTool ? saveOnlyTools : tools)
       if (opts.provider === 'local') {
         lastLocalSentTools = effectiveTools
       }
@@ -2488,7 +2516,42 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
             lastLocalSaveSignature = saveSignature
             localModifySaves++
             finalText = ''
-            stopLocalToolLoop = true
+            // [hx-local-diet-critic-v6-0a-s2] 1-turn warm-KV-cache Critic / Auto-Repair pass
+            const criticReport =
+              !localCriticRepairAttempted &&
+              !localLockedToolsSnapshot &&
+              !isToneLookupOnly &&
+              !clarificationRequested &&
+              opts.enableLocalCriticRepair !== false &&
+              generatedHsp &&
+              turn < maxTurns - 2
+                ? evaluateLocalSaveCritic({
+                    hsp: generatedHsp,
+                    toolName: tc.function.name,
+                    toolOutput: output,
+                    userPrompt: latestUserMessage,
+                    lockStructure: Boolean(opts.lockStructure && opts.currentPresetDocument),
+                  })
+                : null
+            if (criticReport?.needsRepair) {
+              localCriticRepairAttempted = true
+              console.log(
+                `[local-critic-repair] turn=${turn} score=${criticReport.sonicLintScore}/100 (${criticReport.sonicLintGrade}) issues=${criticReport.issues.length} -> requesting 1-turn auto-repair`
+              )
+              output = {
+                ...output,
+                autoRepairCritic: {
+                  required: true,
+                  sonicLintScore: criticReport.sonicLintScore,
+                  sonicLintGrade: criticReport.sonicLintGrade,
+                  issues: criticReport.issues,
+                  instruction: criticReport.repairInstruction,
+                },
+              }
+              stopLocalToolLoop = false
+            } else {
+              stopLocalToolLoop = true
+            }
           }
           if (opts.provider === 'local' && isDiscoveryCall && localDiscoveryCalls >= 6) {
             output = {
