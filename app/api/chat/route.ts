@@ -34,7 +34,7 @@ import {
   writeChatDebugLog,
   type RecordedToolCall,
 } from '@/lib/server/debug-logger'
-import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
+import type { AiProvider, DecodedBlockSummary, DecodedPresetSummary, WebSearchMode } from '@/lib/types'
 import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
 import { type HspDocument } from '@/lib/server/helix-schema'
 
@@ -44,8 +44,9 @@ export const maxDuration = 300
 
 const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
-function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
-  const norm = (raw ?? '').trim().toLowerCase()
+// [hx-audit-hardening-v6-0b]
+function resolveProvider(raw?: unknown, hasExplicitLocalUrl?: boolean): AiProvider {
+  const norm = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
     return norm
   }
@@ -55,8 +56,8 @@ function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvide
   return 'gemini'
 }
 
-function normalizeLocalBaseUrl(raw?: string): string {
-  const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
+function normalizeLocalBaseUrl(raw?: unknown): string {
+  const candidate = (typeof raw === 'string' && raw.trim() ? raw : 'http://127.0.0.1:11434/v1').trim()
   const parsed = new URL(candidate)
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Local LLM URL must use http:// or https://')
@@ -69,8 +70,8 @@ function normalizeLocalBaseUrl(raw?: string): string {
   return base
 }
 
-function resolveApiKey(provider: AiProvider, clientKey?: string): string {
-  const trimmed = (clientKey ?? '').trim()
+function resolveApiKey(provider: AiProvider, clientKey?: unknown): string {
+  const trimmed = typeof clientKey === 'string' ? clientKey.trim() : ''
   if (provider === 'local') return trimmed || 'local-llm'
   if (trimmed) return trimmed
   if (provider === 'gemini') {
@@ -89,10 +90,10 @@ function resolveApiKey(provider: AiProvider, clientKey?: string): string {
 // [hx-custom-cloud-models-v5-9a]
 function resolveModel(
   provider: AiProvider,
-  clientModel?: string,
+  clientModel?: unknown,
   allowExplicitCustom = false
 ): string {
-  const trimmed = (clientModel ?? '').trim()
+  const trimmed = typeof clientModel === 'string' ? clientModel.trim() : ''
   if (provider === 'local') return trimmed || 'qwen3.5'
   const candidate =
     trimmed ||
@@ -199,6 +200,21 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
   }
+  // [hx-audit-hardening-v6-0b] Outer try/catch protects all request preparation & validation
+  const reqStartMs = Date.now()
+  const recordedTools: RecordedToolCall[] = []
+  let logProvider: AiProvider = 'gemini'
+  let logModel = ''
+  let logTargetVersion = getDefaultVersion()
+  let logLockStructure = false
+  let logWebSearchMode: WebSearchMode = 'auto'
+  let logLocalBaseUrl: string | undefined
+  let logUserPrompt = ''
+  let logMessageCount = 0
+  let logInputSummaryMeta: { name: string; tempo: number; topology?: string } | null = null
+  let logInputDoc: HspDocument | null = null
+
+  try {
   const {
     messages,
     currentPresetSummary: rawCurrentPresetSummary,
@@ -207,6 +223,7 @@ export async function POST(request: NextRequest) {
     targetVersion: rawTargetVersion,
     aiConfig: rawAiConfig,
   } = body as Record<string, any>
+  logLockStructure = Boolean(lockStructure)
   const aiConfig = {
     provider: rawAiConfig?.provider ?? body.provider,
     model: rawAiConfig?.model ?? body.model,
@@ -256,8 +273,26 @@ export async function POST(request: NextRequest) {
           }
         })()
       : undefined
+  const isStructurallyValidPresetSummary = (cand: unknown): cand is DecodedPresetSummary =>
+    Boolean(
+      cand &&
+        typeof cand === 'object' &&
+        !Array.isArray(cand) &&
+        Array.isArray((cand as Record<string, any>).flows) &&
+        (cand as Record<string, any>).flows.every(
+          (fl: unknown) =>
+            Boolean(
+              fl &&
+                typeof fl === 'object' &&
+                !Array.isArray(fl) &&
+                Array.isArray((fl as Record<string, any>).blocks)
+            )
+        )
+    )
   const currentPresetSummary =
-    rawCurrentPresetSummary ??
+    (isStructurallyValidPresetSummary(rawCurrentPresetSummary)
+      ? rawCurrentPresetSummary
+      : null) ??
     (currentPresetDocument &&
     typeof currentPresetDocument === 'object' &&
     Array.isArray(currentPresetDocument.preset?.flow)
@@ -504,11 +539,19 @@ export async function POST(request: NextRequest) {
   )
   let model = resolveModel(provider, aiConfig?.model, isExplicitCustomModel)
   const tavilyApiKey = (
-    (aiConfig?.tavilyApiKey ?? '').trim() ||
+    (typeof aiConfig?.tavilyApiKey === 'string' ? aiConfig.tavilyApiKey.trim() : '') ||
     (process.env.TAVILY_API_KEY ?? '').trim()
   )
-  const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
-  const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
+  const validWebSearchModes = new Set<WebSearchMode>(['auto', 'tavily', 'duckduckgo', 'searxng', 'off'])
+  const webSearchMode: WebSearchMode =
+    typeof aiConfig?.webSearchMode === 'string' &&
+    validWebSearchModes.has(aiConfig.webSearchMode as WebSearchMode)
+      ? (aiConfig.webSearchMode as WebSearchMode)
+      : 'auto'
+  const searxngUrl =
+    typeof aiConfig?.searxngUrl === 'string' && aiConfig.searxngUrl.trim()
+      ? aiConfig.searxngUrl.trim()
+      : 'http://127.0.0.1:8080'
 
   let localBaseUrl: string | undefined
   if (provider === 'local') {
@@ -538,8 +581,6 @@ export async function POST(request: NextRequest) {
     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
   )
 
-  const reqStartMs = Date.now()
-  const recordedTools: RecordedToolCall[] = []
   const inputSummaryMeta = currentPresetSummary
     ? {
         name: String(currentPresetSummary.name ?? ''),
@@ -564,12 +605,14 @@ export async function POST(request: NextRequest) {
               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
             )
             const live = await resolveLiveLocalTarget(fbBase, fm)
-            secondaryTargets.push({
-              provider: 'local',
-              model: live.model,
-              apiKey: 'local-llm',
-              localBaseUrl: live.baseUrl,
-            })
+            if (live.hasLoadedModels) {
+              secondaryTargets.push({
+                provider: 'local',
+                model: live.model,
+                apiKey: 'local-llm',
+                localBaseUrl: live.baseUrl,
+              })
+            }
           } catch {
             // ignore invalid local fallback URL
           }
@@ -609,7 +652,17 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  try {
+  logProvider = provider
+  logModel = model
+  logTargetVersion = targetVersion
+  logLockStructure = Boolean(lockStructure)
+  logWebSearchMode = webSearchMode
+  logLocalBaseUrl = localBaseUrl
+  logUserPrompt = rawUserPrompt
+  logMessageCount = cleanMessages.length
+  logInputSummaryMeta = inputSummaryMeta
+  logInputDoc = currentPresetDocument ?? null
+
     const result = await runChat({
       messages: cleanMessages,
       provider,
@@ -750,16 +803,16 @@ export async function POST(request: NextRequest) {
     console.error('[chat] error:', err)
     const message = err instanceof Error ? err.message : 'Internal server error'
     writeChatDebugLog({
-      provider,
-      model,
-      targetVersion,
-      lockStructure: Boolean(lockStructure),
-      webSearchMode,
-      ...(localBaseUrl ? { localBaseUrl } : {}),
-      userPrompt: rawUserPrompt,
-      messageCount: cleanMessages.length,
-      inputPresetSummary: inputSummaryMeta,
-      inputPresetDocument: currentPresetDocument ?? null,
+      provider: logProvider,
+      model: logModel,
+      targetVersion: logTargetVersion,
+      lockStructure: logLockStructure,
+      webSearchMode: logWebSearchMode,
+      ...(logLocalBaseUrl ? { localBaseUrl: logLocalBaseUrl } : {}),
+      userPrompt: logUserPrompt,
+      messageCount: logMessageCount,
+      inputPresetSummary: logInputSummaryMeta,
+      inputPresetDocument: logInputDoc,
       toolCalls: recordedTools,
       error: message,
       totalDurationMs: Date.now() - reqStartMs,

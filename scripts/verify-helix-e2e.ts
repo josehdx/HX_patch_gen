@@ -15258,6 +15258,74 @@ async function main() {
     )
   }
 
+  // [hx-audit-hardening-v6-0b]
+  // Verify V6.0b: route.ts validation/outer-try-catch/fallbackTargets hasLoadedModels,
+  // storage.ts getTheme() try/catch, & api.ts customModelsByProvider passthrough
+  {
+    const { getTheme } = await import('../lib/storage')
+    const origWindow = (globalThis as Record<string, unknown>).window
+    const origLocalStorage = (globalThis as Record<string, unknown>).localStorage
+    try {
+      ;(globalThis as Record<string, unknown>).window = {}
+      ;(globalThis as Record<string, unknown>).localStorage = {
+        getItem() {
+          throw new Error('SecurityError: storage blocked')
+        },
+      }
+      assert(
+        getTheme() === 'dark',
+        'V6.0b expected getTheme() to return "dark" safely when localStorage.getItem throws'
+      )
+    } finally {
+      if (origWindow === undefined) delete (globalThis as Record<string, unknown>).window
+      else (globalThis as Record<string, unknown>).window = origWindow
+      if (origLocalStorage === undefined) delete (globalThis as Record<string, unknown>).localStorage
+      else (globalThis as Record<string, unknown>).localStorage = origLocalStorage
+    }
+
+    const apiDiskV60b = fs.readFileSync(path.join(process.cwd(), 'lib', 'api.ts'), 'utf8')
+    const routeDiskV60b = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+
+    assert(
+      apiDiskV60b.includes('customModelsByProvider: aiSettings.customModelsByProvider') &&
+        routeDiskV60b.includes('isStructurallyValidPresetSummary') &&
+        (routeDiskV60b.match(/if\s*\(\s*live\.hasLoadedModels\s*\)/g) ?? []).length >= 2,
+      'V6.0b expected api.ts customModelsByProvider passthrough and route.ts summary validation + 2x hasLoadedModels guards'
+    )
+
+    // Invoke POST /api/chat directly with malformed currentPresetSummary & non-string aiConfig fields
+    // Uses non-loopback localBaseUrl so it deterministically returns HTTP 400 after validation with zero network I/O
+    const { POST: chatPostV60b } = await import('../app/api/chat/route')
+    const badReq = new Request('http://localhost:3000/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: 'Test malformed summary safety' }],
+        currentPresetSummary: { name: 'Broken Summary Without Flows' },
+        aiConfig: {
+          provider: 'local',
+          localBaseUrl: 'http://evil.example.com/v1',
+          apiKey: 12345,
+          model: false,
+          tavilyApiKey: 999,
+          searxngUrl: 42,
+        },
+      }),
+    })
+    const badResp = await chatPostV60b(badReq as unknown as Parameters<typeof chatPostV60b>[0])
+    const badJson = (await badResp.json()) as { error?: string }
+    assert(
+      badResp.status === 400 &&
+        typeof badJson.error === 'string' &&
+        badJson.error.includes('localhost'),
+      `V6.0b expected malformed currentPresetSummary + non-string aiConfig to pass prep safely and return 400 loopback guard; got status=${badResp.status} body=${JSON.stringify(badJson)}`
+    )
+
+    console.log(
+      '[PASS] Crash Hardening V6.0b: route.ts summary validation/outer try-catch/fallbackTargets guard, storage.ts getTheme(), & api.ts customModelsByProvider verified'
+    )
+  }
+
 
 
 

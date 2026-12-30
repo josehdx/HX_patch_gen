@@ -62,6 +62,10 @@ export async function sendChat(
         localBaseUrl: aiSettings.localBaseUrl ?? 'http://127.0.0.1:1234/v1',
         webSearchMode: aiSettings.webSearchMode ?? 'auto',
         searxngUrl: aiSettings.searxngUrl ?? 'http://127.0.0.1:8080',
+        // [hx-audit-hardening-v6-0b]
+        ...(aiSettings.customModelsByProvider
+          ? { customModelsByProvider: aiSettings.customModelsByProvider }
+          : {}),
       },
     }),
   })

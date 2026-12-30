@@ -1,4 +1,4 @@
-# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.81, mode=sliced)
+# HX_patch_gen Project Snapshot & Readiness Scorecard (v1.9.82, mode=sliced)
 
 ## Automated Blocks Readiness & Preset Build Confidence
 
@@ -32,6 +32,7 @@
 ```
 
 -- git log -n 8 --oneline --
+a2d9deb sync
 2171ca6 sync
 7b45b17 sync
 62ec0bc sync
@@ -39,10 +40,9 @@ a714cc3 sync
 d0ff509 sync
 b3aeaae sync
 e3114a8 sync
-1a674bb sync
 
 -- VERSION.txt --
-1.9.81
+1.9.82
 
 -- .env.local (VALUES REDACTED) --
 GOOGLE_GENERATIVE_AI_API_KEY=<SET>
@@ -54,7 +54,7 @@ DATABASE_URL=<SET>
 ```
   app/UpdateBanner.tsx                                           2198 bytes
   app/api/catalog-meta/route.ts                                   764 bytes
-  app/api/chat/route.ts                                         36532 bytes
+  app/api/chat/route.ts                                         38743 bytes
   app/api/cloud-models/route.ts                                  6399 bytes
   app/api/convert/route.ts                                       3626 bytes
   app/api/decode/route.ts                                        2701 bytes
@@ -70,7 +70,7 @@ DATABASE_URL=<SET>
   app/globals.css                                               11191 bytes
   app/layout.tsx                                                 1047 bytes
   app/page.tsx                                                  42396 bytes
-  lib/api.ts                                                     7145 bytes
+  lib/api.ts                                                     7320 bytes
   lib/data/hx-artist-rigs.json                                  11417 bytes
   lib/data/hx-param-knowledge.json                              25770 bytes
   lib/gp-osc-types.ts                                           32327 bytes
@@ -107,7 +107,7 @@ DATABASE_URL=<SET>
   lib/server/template-modifier.ts                              221665 bytes
   lib/server/tone-lookup.ts                                     53696 bytes
   lib/sonic-lint-types.ts                                         592 bytes
-  lib/storage.ts                                                15178 bytes
+  lib/storage.ts                                                15275 bytes
   lib/types.ts                                                   2509 bytes
   scripts/audit-amp-coverage.sh                                  2095 bytes
   scripts/audit-amp-coverage.ts                                 23778 bytes
@@ -124,7 +124,7 @@ DATABASE_URL=<SET>
   scripts/run-rock-suite.mjs                                    17804 bytes
   scripts/run_lmstudio_qwen.sh                                  14795 bytes
   scripts/sync-stadium-catalog.mjs                              13081 bytes
-  scripts/verify-helix-e2e.ts                                  714742 bytes
+  scripts/verify-helix-e2e.ts                                  718041 bytes
   docs/000_Like a Stone.hsp                                     62651 bytes
   docs/README.md                                                 3250 bytes
   docs/helix_native_preset_configuration_000_like_a_stone.md    10547 bytes
@@ -137,7 +137,7 @@ DATABASE_URL=<SET>
 ```
 
 ## Core Route, Storage, Settings, Logger & Suite Runner
-### `app/api/chat/route.ts` (36532 bytes)
+### `app/api/chat/route.ts` (38743 bytes)
 ```ts
     1: import { NextRequest, NextResponse } from 'next/server'
     2: import {
@@ -175,7 +175,7 @@ DATABASE_URL=<SET>
    34:   writeChatDebugLog,
    35:   type RecordedToolCall,
    36: } from '@/lib/server/debug-logger'
-   37: import type { AiProvider, DecodedBlockSummary, WebSearchMode } from '@/lib/types'
+   37: import type { AiProvider, DecodedBlockSummary, DecodedPresetSummary, WebSearchMode } from '@/lib/types'
    38: import { buildPresetInfoMetadata } from '@/lib/server/hsp-encoder'
    39: import { type HspDocument } from '@/lib/server/helix-schema'
    40: 
@@ -185,729 +185,782 @@ DATABASE_URL=<SET>
    44: 
    45: const ALLOWED_LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
    46: 
-   47: function resolveProvider(raw?: string, hasExplicitLocalUrl?: boolean): AiProvider {
-   48:   const norm = (raw ?? '').trim().toLowerCase()
-   49:   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
-   50:     return norm
-   51:   }
-   52:   if (hasExplicitLocalUrl) {
-   53:     return 'local'
-   54:   }
-   55:   return 'gemini'
-   56: }
-   57: 
-   58: function normalizeLocalBaseUrl(raw?: string): string {
-   59:   const candidate = (raw || 'http://127.0.0.1:11434/v1').trim()
-   60:   const parsed = new URL(candidate)
-   61:   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-   62:     throw new Error('Local LLM URL must use http:// or https://')
-   63:   }
-   64:   if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
-   65:     throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
-   66:   }
-   67:   let base = parsed.toString().replace(/\/+$/, '')
-   68:   if (!base.endsWith('/v1')) base = `${base}/v1`
-   69:   return base
-   70: }
-   71: 
-   72: function resolveApiKey(provider: AiProvider, clientKey?: string): string {
-   73:   const trimmed = (clientKey ?? '').trim()
-   74:   if (provider === 'local') return trimmed || 'local-llm'
-   75:   if (trimmed) return trimmed
-   76:   if (provider === 'gemini') {
-   77:     return (
-   78:       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-   79:       process.env.GEMINI_API_KEY ||
-   80:       ''
-   81:     ).trim()
-   82:   }
-   83:   if (provider === 'anthropic') {
-   84:     return (process.env.ANTHROPIC_API_KEY || '').trim()
-   85:   }
-   86:   return (process.env.OPENAI_API_KEY || '').trim()
-   87: }
-   88: 
-   89: // [hx-custom-cloud-models-v5-9a]
-   90: function resolveModel(
-   91:   provider: AiProvider,
-   92:   clientModel?: string,
-   93:   allowExplicitCustom = false
-   94: ): string {
-   95:   const trimmed = (clientModel ?? '').trim()
-   96:   if (provider === 'local') return trimmed || 'qwen3.5'
-   97:   const candidate =
-   98:     trimmed ||
-   99:     (provider === 'gemini'
-  100:       ? process.env.GEMINI_MODEL || 'gemini-4-hydrogen'
-  101:       : provider === 'anthropic'
-  102:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
-  103:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
-  104:   const normalized = normalizeCloudModelForProvider(
-  105:     provider,
-  106:     candidate,
-  107:     allowExplicitCustom ? { allowExplicitCustom: true } : undefined
-  108:   )
-  109:   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
-  110:     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
-  111:   }
-  112:   return normalized
-  113: }
-  114: 
-  115: // [hx-final-polish-s1-route-fallback]
-  116: async function resolveLiveLocalTarget(
-  117:   baseUrl: string,
-  118:   requestedModel: string
-  119: ): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
-  120:   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
-  121:     try {
-  122:       const res = await fetch(`${candidateBase}/models`, {
-  123:         method: 'GET',
-  124:         signal: AbortSignal.timeout(1500),
-  125:       })
-  126:       if (!res.ok) return null
-  127:       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
-  128:       if (!Array.isArray(data?.data)) return null
-  129:       // [hx-tier1-stage1-route]
-  130:       return data.data
-  131:         .filter((m) => {
-  132:           const id = String(m?.id ?? '').trim()
-  133:           const typ = String(m?.type ?? '').toLowerCase()
-  134:           return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
-  135:         })
-  136:         .map((m) => String(m?.id ?? '').trim())
-  137:     } catch {
-  138:       return null
-  139:     }
-  140:   }
-  141: 
-  142:   let activeBase = baseUrl
-  143:   let loaded = await probeModels(activeBase)
-  144:   if (!loaded || loaded.length === 0) {
-  145:     const candidates = [
-  146:       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
-  147:       'http://127.0.0.1:1234/v1',
-  148:       'http://127.0.0.1:1235/v1',
-  149:       'http://127.0.0.1:11434/v1',
-  150:     ].filter((u) => Boolean(u) && u !== activeBase)
-  151:     for (const alt of candidates) {
-  152:       const altModels = await probeModels(alt)
-  153:       if (altModels && altModels.length > 0) {
-  154:         activeBase = alt
-  155:         loaded = altModels
-  156:         break
-  157:       }
-  158:     }
-  159:   }
-  160: 
-  161:   if (!loaded || loaded.length === 0) {
-  162:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
-  163:   }
-  164:   if (loaded.includes(requestedModel)) {
-  165:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
-  166:   }
-  167: 
-  168:   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
-  169:   const reqLow = requestedModel.toLowerCase()
-  170:   const reqNorm = norm(requestedModel)
-  171:   const matched = loaded.find((id) => {
-  172:     const idLow = id.toLowerCase()
-  173:     const idNorm = norm(id)
-  174:     if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
-  175:     if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
-  176:       return true
-  177:     }
-  178:     return false
-  179:   })
-  180:   if (matched) {
-  181:     return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
-  182:   }
-  183:   if (loaded.length === 1) {
-  184:     return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
-  185:   }
-  186:   return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
-  187: }
-  188: 
-  189: export async function POST(request: NextRequest) {
-  190:   console.log('[chat] request received')
-  191: 
-  192:   let body: Record<string, unknown>
-  193:   try {
-  194:     const parsedBody = await request.json()
-  195:     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
-  196:       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
-  197:     }
-  198:     body = parsedBody as Record<string, unknown>
-  199:   } catch {
-  200:     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
-  201:   }
-  202:   const {
-  203:     messages,
-  204:     currentPresetSummary: rawCurrentPresetSummary,
-  205:     currentPresetDocument: rawCurrentPresetDocument,
-  206:     lockStructure,
-  207:     targetVersion: rawTargetVersion,
-  208:     aiConfig: rawAiConfig,
-  209:   } = body as Record<string, any>
-  210:   const aiConfig = {
-  211:     provider: rawAiConfig?.provider ?? body.provider,
-  212:     model: rawAiConfig?.model ?? body.model,
-  213:     apiKey: rawAiConfig?.apiKey ?? body.apiKey,
-  214:     tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
-  215:     localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
-  216:     webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
-  217:     searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
-  218:     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
-  219:     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
-  220:     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
-  221:     customModelsByProvider: rawAiConfig?.customModelsByProvider ?? body.customModelsByProvider,
-  222:   }
-  223:   // [hx-bugfix-audit-v5-7s]
-  224:   // [hx-bugfix-audit-v5-7w]
-  225:   const MAX_PRESET_PAYLOAD_BYTES = 2 * 1024 * 1024
-  226:   if (
-  227:     typeof body.currentPresetHspString === 'string' &&
-  228:     Buffer.byteLength(body.currentPresetHspString, 'utf8') > MAX_PRESET_PAYLOAD_BYTES
-  229:   ) {
-  230:     return NextResponse.json({ error: 'Preset content exceeds 2048 KB limit' }, { status: 413 })
-  231:   }
-  232:   const isStructurallyValidPresetDoc = (cand: unknown): cand is HspDocument =>
-  233:     Boolean(
-  234:       cand &&
-  235:         typeof cand === 'object' &&
-  236:         !Array.isArray(cand) &&
-  237:         Array.isArray((cand as Record<string, any>).preset?.flow) &&
-  238:         (cand as Record<string, any>).preset.flow.length > 0 &&
-  239:         (cand as Record<string, any>).preset.flow.every(
-  240:           (fl: unknown) => Boolean(fl && typeof fl === 'object' && !Array.isArray(fl))
-  241:         )
-  242:     )
-  243:   const currentPresetDocument: HspDocument | undefined = isStructurallyValidPresetDoc(
-  244:     rawCurrentPresetDocument
-  245:   )
-  246:     ? rawCurrentPresetDocument
-  247:     : typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
-  248:       ? (() => {
-  249:           try {
-  250:             const parsed: unknown = JSON.parse(
-  251:               body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{'))
-  252:             )
-  253:             return isStructurallyValidPresetDoc(parsed) ? parsed : undefined
-  254:           } catch {
-  255:             return undefined
-  256:           }
-  257:         })()
-  258:       : undefined
-  259:   const currentPresetSummary =
-  260:     rawCurrentPresetSummary ??
-  261:     (currentPresetDocument &&
-  262:     typeof currentPresetDocument === 'object' &&
-  263:     Array.isArray(currentPresetDocument.preset?.flow)
-  264:       ? (() => {
-  265:           const flows = (currentPresetDocument.preset.flow as unknown as Array<Record<string, Record<string, unknown>>>).map(
-  266:             (fl, flowIndex) => {
-  267:               const entries = Object.entries(fl ?? {})
-  268:                 .filter(([, blk]) => blk && typeof blk === 'object')
-  269:                 .map(([blockKey, blk]) => {
-  270:                   const rawSlots = Array.isArray(blk.slot)
-  271:                     ? (blk.slot as Array<Record<string, unknown>>)
-  272:                     : []
-  273:                   const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
-  274:                   const blkEnabled =
-  275:                     typeof enObj === 'boolean'
-  276:                       ? enObj
-  277:                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
-  278:                         ? enObj.value
-  279:                         : true
-  280:                   const blkType = String(blk.type ?? 'fx')
-  281:                   const rawTrails = (
-  282:                     blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
-  283:                   )?.params?.Trails?.value
-  284:                   return {
-  285:                     flowIndex,
-  286:                     blockKey,
-  287:                     type: blkType,
-  288:                     path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
-  289:                     position: Number(blk.position ?? 0),
-  290:                     enabled: blkEnabled,
-  291:                     ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
-  292:                     ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
-  293:                     ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
-  294:                     slots: rawSlots.map((s) => {
-  295:                       const modelId = String(s?.model ?? '')
-  296:                       const catalogEntry = getModel(modelId)
-  297:                       const resolvedCat =
-  298:                         catalogEntry?.category ??
-  299:                         (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
-  300:                           ? 'cab'
-  301:                           : blkType === 'amp'
-  302:                             ? 'amp'
-  303:                             : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
-  304:                               ? 'routing'
-  305:                               : 'unknown')
-  306:                       const rawParams =
-  307:                         s && typeof s.params === 'object' && s.params
-  308:                           ? (s.params as Record<string, unknown>)
-  309:                           : {}
-  310:                       const flatParams: Record<string, number | boolean | string> = {}
-  311:                       for (const [pk, pv] of Object.entries(rawParams)) {
-  312:                         const v =
-  313:                           pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
-  314:                             ? (pv as Record<string, unknown>).value
-  315:                             : pv
-  316:                         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
-  317:                           flatParams[pk] = v
-  318:                         }
-  319:                       }
-  320:                       return {
-  321:                         modelId,
-  322:                         category: resolvedCat,
-  323:                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
-  324:                         params: flatParams,
-  325:                       }
-  326:                     }),
-  327:                   }
-  328:                 })
-  329:                 .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
-  330:               return { flowIndex, blocks: entries }
-  331:             }
-  332:           )
-  333:           // [hx-bugfix-audit-v5-7v]
-  334:           const rawSnaps = Array.isArray(currentPresetDocument.preset?.snapshots)
-  335:             ? (currentPresetDocument.preset.snapshots as unknown as Array<Record<string, unknown>>)
-  336:             : []
-  337:           return {
-  338:             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
-  339:             deviceId: Number(currentPresetDocument.meta?.device_id ?? 2490624),
-  340:             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
-  341:             activeSnapshot: Number(currentPresetDocument.preset?.params?.activesnapshot ?? 0),
-  342:             outputLevel:
-  343:               typeof currentPresetDocument.preset?.params?.outputlevel === 'number'
-  344:                 ? currentPresetDocument.preset.params.outputlevel
-  345:                 : 0,
-  346:             snapshots: rawSnaps.map((s, index) => ({
-  347:               index,
-  348:               name: String(s?.name ?? `Snapshot ${index + 1}`),
-  349:               valid: typeof s?.valid === 'boolean' ? s.valid : true,
-  350:             })),
-  351:             flows,
-  352:             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
-  353:           }
-  354:         })()
-  355:       : null)
-  356: 
-  357:   const availableVersions = getAvailableVersions()
-  358:   const defaultVersion = getDefaultVersion()
-  359:   const normalizedReqVersion =
-  360:     typeof rawTargetVersion === 'string' ? normalizeStadiumVersion(rawTargetVersion) : ''
-  361:   const targetVersion =
-  362:     normalizedReqVersion && availableVersions.includes(normalizedReqVersion)
-  363:       ? normalizedReqVersion
-  364:       : defaultVersion
-  365: 
-  366:   if (!Array.isArray(messages) || messages.length === 0) {
-  367:     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
-  368:   }
-  369: 
-  370:   const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
-  371:   for (const rawMsg of messages) {
-  372:     if (
-  373:       !rawMsg ||
-  374:       typeof rawMsg !== 'object' ||
-  375:       (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
-  376:       typeof rawMsg.content !== 'string'
-  377:     ) {
-  378:       return NextResponse.json(
-  379:         { error: 'Each message must have role ("user"|"assistant") and string content' },
-  380:         { status: 400 }
-  381:       )
-  382:     }
-  383:     cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
-  384:   }
-  385: 
-  386:   const provider = resolveProvider(
-  387:     aiConfig?.provider,
-  388:     Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
-  389:   )
-  390:   const rawUserPrompt = stripPresetContext(
-  391:     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
-  392:   )
-  393:   const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
-  394: 
-  395:   if (currentPresetSummary && cleanMessages.length > 0) {
-  396:     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
-  397:       currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
-  398:     }
-  399:     const lastIdx = cleanMessages.length - 1
-  400:     if (cleanMessages[lastIdx].role === 'user') {
-  401:       const resolvedClarification = resolveClarificationFollowUp(
-  402:         cleanMessages,
-  403:         currentPresetSummary
-  404:       )
-  405:       const recentUserText = cleanMessages
-  406:         .filter((m) => m.role === 'user')
-  407:         .slice(-2)
-  408:         .map((m) => stripPresetContext(m.content))
-  409:         .join('\n')
-  410:       const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
-  411:       // [hx-tone-lookup-qa-v5-7m]
-  412:       const latestUserOnlyForLookup = stripPresetContext(
-  413:         [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
-  414:       )
-  415:       const isToneLookupOnlyTurn = isToneLookupOnlyRequest(latestUserOnlyForLookup)
-  416: 
-  417:       // [hx-local-diet-critic-v6-0a-s2]
-  418:       const lockNote = isToneLookupOnlyTurn
-  419:         ? ''
-  420:         : provider === 'local'
-  421:           ? lockStructure
-  422:             ? '\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]'
-  423:             : '\n[Mode: lockStructure=false — unlocked edit: swap models via updates[].model or use insertBlocks/removeBlocks freely.]'
-  424:           : lockStructure
-  425:             ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=6 models ALREADY IN THE LOCKED PRESET (never fetch unlocked replacement models; use exact schema param names like Presence/ODSwitch/ODLevel/MidSwitch/Predelay, keep HD2_AmpGSG100 Master<=0.55, set enabled:false on inherited Wah/Tremolo/Delay blocks that do not fit the requested song, and for out-of-phase or pickup-voicing tones enable a bypassed EQ block like HX2_EQParametricStereo instead of leaving an inherited Wah ON). Keep structure, models, input/output, join bypass, and stereo pan/balance intact (exception: when the user requests a dry-only signal / turning off wet signals, Split blocks feeding time-based delay/reverb paths with no active non-time-based blocks may be turned off along with those time-based FX, whereas splits with active non-time-based blocks stay ON); update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
-  426:             : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
-  427: 
-  428:       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
-  429:       let duplicateNote = ''
-  430:       if (duplicateGroups.length > 0) {
-  431:         const famSummary = duplicateGroups
-  432:           .map(
-  433:             (g) =>
-  434:               `${g.category}: ${g.blocks
-  435:                 .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
-  436:                 .join(', ')}`
-  437:           )
-  438:           .join(' | ')
-  439:         if (resolvedClarification) {
-  440:           const chosenDesc = resolvedClarification.selectedBlocks
-  441:             .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
-  442:             .join(', ')
-  443:           const pitchGuidance =
-  444:             resolvedClarification.category === 'pitch'
-  445:               ? wantsSymmetricWhammy
-  446:                 ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
-  447:                 : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
-  448:               : ''
-  449:           const priorCue = resolvedClarification.priorUserRequest
-  450:             ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
-  451:             : ''
-  452:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
-  453:         } else {
-  454:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
-  455:         }
-  456:       }
-  457: 
-  458:       const symmetricWhammyNote = wantsSymmetricWhammy
-  459:         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
-  460:         : ''
-  461: 
-  462:       const wantsWdw = userRequestsWdwTopology(recentUserText)
-  463:       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
-  464:       const f0SplitModel =
-  465:         currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
-  466:       const f0SplitHint =
-  467:         f0SplitModel === 'P35_AppDSPSplitAB'
-  468:           ? ' (plus Path 1 [flowIndex:0] Split A/B RouteTo if needed)'
-  469:           : ' (leave Path 1 [flowIndex:0] Split Y untouched—it already splits evenly and has no RouteTo param)'
-  470:       const wdwConversionNote = !wantsWdw
-  471:         ? ''
-  472:         : hasExistingWdwSkeleton
-  473:           ? `\n[W/D/W Conversion Requested]: Keep Path 1 (flowIndex:0) dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Path 2 (flowIndex:1) blocks${f0SplitHint}. On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).`
-  474:           : lockStructure
-  475:             ? `\n[Locked Topology Boundary]: Active preset uses "${currentPresetSummary.topology?.shortBadge ?? '1-Flow Serial'}" routing without a 2-flow, 3-bus W/D/W split skeleton. Converting it to Wet/Dry/Wet requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host outputs—DO NOT call modify_helix_template; tell the user directly to uncheck Lock Structure and re-send the request.`
-  476:             : '\n[Unlocked Topology Rebuild -> W/D/W]: Active preset lacks a 2-flow, 3-bus W/D/W skeleton and lockStructure=false. Call generate_helix_preset with topology: "wdw", carrying over the active preset\'s amp, cab, drives, and tempo to rebuild it into a 2-flow, 3-bus Kill-Dry W/D/W rig.'
-  477: 
-  478:       const serializedPresetContext =
-  479:         provider === 'local'
-  480:           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
-  481:           : JSON.stringify(currentPresetSummary)
-  482:       cleanMessages[lastIdx] = {
-  483:         ...cleanMessages[lastIdx],
-  484:         content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
-  485:       }
-  486:     }
-  487:   }
-  488:   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
-  489:   const rawCustomMap =
-  490:     aiConfig?.customModelsByProvider && typeof aiConfig.customModelsByProvider === 'object'
-  491:       ? (aiConfig.customModelsByProvider as Record<string, unknown>)
-  492:       : undefined
-  493:   const rawCustomForProv = rawCustomMap ? rawCustomMap[provider] : undefined
-  494:   const isExplicitCustomModel = Boolean(
-  495:     typeof aiConfig?.model === 'string' &&
-  496:       aiConfig.model.trim() &&
-  497:       Array.isArray(rawCustomForProv) &&
-  498:       (rawCustomForProv as unknown[]).some(
-  499:         (m: unknown) =>
-  500:           typeof m === 'string' &&
-  501:           m.trim().replace(/^models\//i, '').toLowerCase() ===
-  502:             String(aiConfig.model).trim().replace(/^models\//i, '').toLowerCase()
-  503:       )
-  504:   )
-  505:   let model = resolveModel(provider, aiConfig?.model, isExplicitCustomModel)
-  506:   const tavilyApiKey = (
-  507:     (aiConfig?.tavilyApiKey ?? '').trim() ||
-  508:     (process.env.TAVILY_API_KEY ?? '').trim()
-  509:   )
-  510:   const webSearchMode: WebSearchMode = aiConfig?.webSearchMode ?? 'auto'
-  511:   const searxngUrl = (aiConfig?.searxngUrl ?? 'http://127.0.0.1:8080').trim()
+   47: // [hx-audit-hardening-v6-0b]
+   48: function resolveProvider(raw?: unknown, hasExplicitLocalUrl?: boolean): AiProvider {
+   49:   const norm = typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+   50:   if (norm === 'anthropic' || norm === 'openai' || norm === 'gemini' || norm === 'local') {
+   51:     return norm
+   52:   }
+   53:   if (hasExplicitLocalUrl) {
+   54:     return 'local'
+   55:   }
+   56:   return 'gemini'
+   57: }
+   58: 
+   59: function normalizeLocalBaseUrl(raw?: unknown): string {
+   60:   const candidate = (typeof raw === 'string' && raw.trim() ? raw : 'http://127.0.0.1:11434/v1').trim()
+   61:   const parsed = new URL(candidate)
+   62:   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+   63:     throw new Error('Local LLM URL must use http:// or https://')
+   64:   }
+   65:   if (!ALLOWED_LOOPBACK_HOSTS.has(parsed.hostname)) {
+   66:     throw new Error('Local LLM URL must point to localhost, 127.0.0.1, or [::1]')
+   67:   }
+   68:   let base = parsed.toString().replace(/\/+$/, '')
+   69:   if (!base.endsWith('/v1')) base = `${base}/v1`
+   70:   return base
+   71: }
+   72: 
+   73: function resolveApiKey(provider: AiProvider, clientKey?: unknown): string {
+   74:   const trimmed = typeof clientKey === 'string' ? clientKey.trim() : ''
+   75:   if (provider === 'local') return trimmed || 'local-llm'
+   76:   if (trimmed) return trimmed
+   77:   if (provider === 'gemini') {
+   78:     return (
+   79:       process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+   80:       process.env.GEMINI_API_KEY ||
+   81:       ''
+   82:     ).trim()
+   83:   }
+   84:   if (provider === 'anthropic') {
+   85:     return (process.env.ANTHROPIC_API_KEY || '').trim()
+   86:   }
+   87:   return (process.env.OPENAI_API_KEY || '').trim()
+   88: }
+   89: 
+   90: // [hx-custom-cloud-models-v5-9a]
+   91: function resolveModel(
+   92:   provider: AiProvider,
+   93:   clientModel?: unknown,
+   94:   allowExplicitCustom = false
+   95: ): string {
+   96:   const trimmed = typeof clientModel === 'string' ? clientModel.trim() : ''
+   97:   if (provider === 'local') return trimmed || 'qwen3.5'
+   98:   const candidate =
+   99:     trimmed ||
+  100:     (provider === 'gemini'
+  101:       ? process.env.GEMINI_MODEL || 'gemini-4-hydrogen'
+  102:       : provider === 'anthropic'
+  103:         ? process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-6'
+  104:         : process.env.OPENAI_MODEL || 'gpt-5-mini')
+  105:   const normalized = normalizeCloudModelForProvider(
+  106:     provider,
+  107:     candidate,
+  108:     allowExplicitCustom ? { allowExplicitCustom: true } : undefined
+  109:   )
+  110:   if (candidate && normalized !== candidate.replace(/^models\//i, '')) {
+  111:     console.log(`[chat] upgraded retired model "${candidate}" -> "${normalized}"`)
+  112:   }
+  113:   return normalized
+  114: }
+  115: 
+  116: // [hx-final-polish-s1-route-fallback]
+  117: async function resolveLiveLocalTarget(
+  118:   baseUrl: string,
+  119:   requestedModel: string
+  120: ): Promise<{ baseUrl: string; model: string; hasLoadedModels: boolean }> {
+  121:   const probeModels = async (candidateBase: string): Promise<string[] | null> => {
+  122:     try {
+  123:       const res = await fetch(`${candidateBase}/models`, {
+  124:         method: 'GET',
+  125:         signal: AbortSignal.timeout(1500),
+  126:       })
+  127:       if (!res.ok) return null
+  128:       const data = (await res.json()) as { data?: Array<{ id?: string; type?: string }> }
+  129:       if (!Array.isArray(data?.data)) return null
+  130:       // [hx-tier1-stage1-route]
+  131:       return data.data
+  132:         .filter((m) => {
+  133:           const id = String(m?.id ?? '').trim()
+  134:           const typ = String(m?.type ?? '').toLowerCase()
+  135:           return Boolean(id) && typ !== 'embedding' && !/(?:embed|nomic)/i.test(id)
+  136:         })
+  137:         .map((m) => String(m?.id ?? '').trim())
+  138:     } catch {
+  139:       return null
+  140:     }
+  141:   }
+  142: 
+  143:   let activeBase = baseUrl
+  144:   let loaded = await probeModels(activeBase)
+  145:   if (!loaded || loaded.length === 0) {
+  146:     const candidates = [
+  147:       (process.env.HX_ACTIVE_LOCAL_BASE_URL || '').trim(),
+  148:       'http://127.0.0.1:1234/v1',
+  149:       'http://127.0.0.1:1235/v1',
+  150:       'http://127.0.0.1:11434/v1',
+  151:     ].filter((u) => Boolean(u) && u !== activeBase)
+  152:     for (const alt of candidates) {
+  153:       const altModels = await probeModels(alt)
+  154:       if (altModels && altModels.length > 0) {
+  155:         activeBase = alt
+  156:         loaded = altModels
+  157:         break
+  158:       }
+  159:     }
+  160:   }
+  161: 
+  162:   if (!loaded || loaded.length === 0) {
+  163:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: false }
+  164:   }
+  165:   if (loaded.includes(requestedModel)) {
+  166:     return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+  167:   }
+  168: 
+  169:   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, '')
+  170:   const reqLow = requestedModel.toLowerCase()
+  171:   const reqNorm = norm(requestedModel)
+  172:   const matched = loaded.find((id) => {
+  173:     const idLow = id.toLowerCase()
+  174:     const idNorm = norm(id)
+  175:     if (idLow.includes(reqLow) || idNorm.includes(reqNorm)) return true
+  176:     if ((reqNorm === 'qwen3.5' || reqNorm === 'qwen35') && /qwen[\s_-]*3\.5/i.test(idLow)) {
+  177:       return true
+  178:     }
+  179:     return false
+  180:   })
+  181:   if (matched) {
+  182:     return { baseUrl: activeBase, model: matched, hasLoadedModels: true }
+  183:   }
+  184:   if (loaded.length === 1) {
+  185:     return { baseUrl: activeBase, model: loaded[0], hasLoadedModels: true }
+  186:   }
+  187:   return { baseUrl: activeBase, model: requestedModel, hasLoadedModels: true }
+  188: }
+  189: 
+  190: export async function POST(request: NextRequest) {
+  191:   console.log('[chat] request received')
+  192: 
+  193:   let body: Record<string, unknown>
+  194:   try {
+  195:     const parsedBody = await request.json()
+  196:     if (!parsedBody || typeof parsedBody !== 'object' || Array.isArray(parsedBody)) {
+  197:       return NextResponse.json({ error: 'Request body must be a JSON object' }, { status: 400 })
+  198:     }
+  199:     body = parsedBody as Record<string, unknown>
+  200:   } catch {
+  201:     return NextResponse.json({ error: 'Invalid JSON request body' }, { status: 400 })
+  202:   }
+  203:   // [hx-audit-hardening-v6-0b] Outer try/catch protects all request preparation & validation
+  204:   const reqStartMs = Date.now()
+  205:   const recordedTools: RecordedToolCall[] = []
+  206:   let logProvider: AiProvider = 'gemini'
+  207:   let logModel = ''
+  208:   let logTargetVersion = getDefaultVersion()
+  209:   let logLockStructure = false
+  210:   let logWebSearchMode: WebSearchMode = 'auto'
+  211:   let logLocalBaseUrl: string | undefined
+  212:   let logUserPrompt = ''
+  213:   let logMessageCount = 0
+  214:   let logInputSummaryMeta: { name: string; tempo: number; topology?: string } | null = null
+  215:   let logInputDoc: HspDocument | null = null
+  216: 
+  217:   try {
+  218:   const {
+  219:     messages,
+  220:     currentPresetSummary: rawCurrentPresetSummary,
+  221:     currentPresetDocument: rawCurrentPresetDocument,
+  222:     lockStructure,
+  223:     targetVersion: rawTargetVersion,
+  224:     aiConfig: rawAiConfig,
+  225:   } = body as Record<string, any>
+  226:   logLockStructure = Boolean(lockStructure)
+  227:   const aiConfig = {
+  228:     provider: rawAiConfig?.provider ?? body.provider,
+  229:     model: rawAiConfig?.model ?? body.model,
+  230:     apiKey: rawAiConfig?.apiKey ?? body.apiKey,
+  231:     tavilyApiKey: rawAiConfig?.tavilyApiKey ?? body.tavilyApiKey,
+  232:     localBaseUrl: rawAiConfig?.localBaseUrl ?? body.localBaseUrl,
+  233:     webSearchMode: rawAiConfig?.webSearchMode ?? body.webSearchMode,
+  234:     searxngUrl: rawAiConfig?.searxngUrl ?? body.searxngUrl,
+  235:     enableFallback: rawAiConfig?.enableFallback ?? body.enableFallback,
+  236:     allowLocalFallback: rawAiConfig?.allowLocalFallback ?? body.allowLocalFallback,
+  237:     fallbackTargets: rawAiConfig?.fallbackTargets ?? body.fallbackTargets,
+  238:     customModelsByProvider: rawAiConfig?.customModelsByProvider ?? body.customModelsByProvider,
+  239:   }
+  240:   // [hx-bugfix-audit-v5-7s]
+  241:   // [hx-bugfix-audit-v5-7w]
+  242:   const MAX_PRESET_PAYLOAD_BYTES = 2 * 1024 * 1024
+  243:   if (
+  244:     typeof body.currentPresetHspString === 'string' &&
+  245:     Buffer.byteLength(body.currentPresetHspString, 'utf8') > MAX_PRESET_PAYLOAD_BYTES
+  246:   ) {
+  247:     return NextResponse.json({ error: 'Preset content exceeds 2048 KB limit' }, { status: 413 })
+  248:   }
+  249:   const isStructurallyValidPresetDoc = (cand: unknown): cand is HspDocument =>
+  250:     Boolean(
+  251:       cand &&
+  252:         typeof cand === 'object' &&
+  253:         !Array.isArray(cand) &&
+  254:         Array.isArray((cand as Record<string, any>).preset?.flow) &&
+  255:         (cand as Record<string, any>).preset.flow.length > 0 &&
+  256:         (cand as Record<string, any>).preset.flow.every(
+  257:           (fl: unknown) => Boolean(fl && typeof fl === 'object' && !Array.isArray(fl))
+  258:         )
+  259:     )
+  260:   const currentPresetDocument: HspDocument | undefined = isStructurallyValidPresetDoc(
+  261:     rawCurrentPresetDocument
+  262:   )
+  263:     ? rawCurrentPresetDocument
+  264:     : typeof body.currentPresetHspString === 'string' && body.currentPresetHspString.includes('{')
+  265:       ? (() => {
+  266:           try {
+  267:             const parsed: unknown = JSON.parse(
+  268:               body.currentPresetHspString.slice(body.currentPresetHspString.indexOf('{'))
+  269:             )
+  270:             return isStructurallyValidPresetDoc(parsed) ? parsed : undefined
+  271:           } catch {
+  272:             return undefined
+  273:           }
+  274:         })()
+  275:       : undefined
+  276:   const isStructurallyValidPresetSummary = (cand: unknown): cand is DecodedPresetSummary =>
+  277:     Boolean(
+  278:       cand &&
+  279:         typeof cand === 'object' &&
+  280:         !Array.isArray(cand) &&
+  281:         Array.isArray((cand as Record<string, any>).flows) &&
+  282:         (cand as Record<string, any>).flows.every(
+  283:           (fl: unknown) =>
+  284:             Boolean(
+  285:               fl &&
+  286:                 typeof fl === 'object' &&
+  287:                 !Array.isArray(fl) &&
+  288:                 Array.isArray((fl as Record<string, any>).blocks)
+  289:             )
+  290:         )
+  291:     )
+  292:   const currentPresetSummary =
+  293:     (isStructurallyValidPresetSummary(rawCurrentPresetSummary)
+  294:       ? rawCurrentPresetSummary
+  295:       : null) ??
+  296:     (currentPresetDocument &&
+  297:     typeof currentPresetDocument === 'object' &&
+  298:     Array.isArray(currentPresetDocument.preset?.flow)
+  299:       ? (() => {
+  300:           const flows = (currentPresetDocument.preset.flow as unknown as Array<Record<string, Record<string, unknown>>>).map(
+  301:             (fl, flowIndex) => {
+  302:               const entries = Object.entries(fl ?? {})
+  303:                 .filter(([, blk]) => blk && typeof blk === 'object')
+  304:                 .map(([blockKey, blk]) => {
+  305:                   const rawSlots = Array.isArray(blk.slot)
+  306:                     ? (blk.slot as Array<Record<string, unknown>>)
+  307:                     : []
+  308:                   const enObj = blk['@enabled'] as Record<string, unknown> | boolean | undefined
+  309:                   const blkEnabled =
+  310:                     typeof enObj === 'boolean'
+  311:                       ? enObj
+  312:                       : enObj && typeof enObj === 'object' && typeof enObj.value === 'boolean'
+  313:                         ? enObj.value
+  314:                         : true
+  315:                   const blkType = String(blk.type ?? 'fx')
+  316:                   const rawTrails = (
+  317:                     blk.harness as { params?: { Trails?: { value?: unknown } } } | undefined
+  318:                   )?.params?.Trails?.value
+  319:                   return {
+  320:                     flowIndex,
+  321:                     blockKey,
+  322:                     type: blkType,
+  323:                     path: (Number(blk.path ?? 0) === 1 ? 1 : 0) as 0 | 1,
+  324:                     position: Number(blk.position ?? 0),
+  325:                     enabled: blkEnabled,
+  326:                     ...(typeof rawTrails === 'boolean' ? { trails: rawTrails } : {}),
+  327:                     ...(typeof blk.endpoint === 'string' && blk.endpoint ? { endpoint: blk.endpoint } : {}),
+  328:                     ...(typeof blk.branch === 'string' && blk.branch ? { branch: blk.branch } : {}),
+  329:                     slots: rawSlots.map((s) => {
+  330:                       const modelId = String(s?.model ?? '')
+  331:                       const catalogEntry = getModel(modelId)
+  332:                       const resolvedCat =
+  333:                         catalogEntry?.category ??
+  334:                         (blkType === 'cab' || blkType === 'ir' || isLegacyPre350CabModelId(modelId)
+  335:                           ? 'cab'
+  336:                           : blkType === 'amp'
+  337:                             ? 'amp'
+  338:                             : blkType === 'split' || blkType === 'join' || blkType === 'input' || blkType === 'output'
+  339:                               ? 'routing'
+  340:                               : 'unknown')
+  341:                       const rawParams =
+  342:                         s && typeof s.params === 'object' && s.params
+  343:                           ? (s.params as Record<string, unknown>)
+  344:                           : {}
+  345:                       const flatParams: Record<string, number | boolean | string> = {}
+  346:                       for (const [pk, pv] of Object.entries(rawParams)) {
+  347:                         const v =
+  348:                           pv && typeof pv === 'object' && 'value' in (pv as Record<string, unknown>)
+  349:                             ? (pv as Record<string, unknown>).value
+  350:                             : pv
+  351:                         if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'string') {
+  352:                           flatParams[pk] = v
+  353:                         }
+  354:                       }
+  355:                       return {
+  356:                         modelId,
+  357:                         category: resolvedCat,
+  358:                         enabled: typeof s?.['@enabled'] === 'boolean' ? Boolean(s['@enabled']) : blkEnabled,
+  359:                         params: flatParams,
+  360:                       }
+  361:                     }),
+  362:                   }
+  363:                 })
+  364:                 .sort((a, b) => (a.path !== b.path ? a.path - b.path : a.position - b.position))
+  365:               return { flowIndex, blocks: entries }
+  366:             }
+  367:           )
+  368:           // [hx-bugfix-audit-v5-7v]
+  369:           const rawSnaps = Array.isArray(currentPresetDocument.preset?.snapshots)
+  370:             ? (currentPresetDocument.preset.snapshots as unknown as Array<Record<string, unknown>>)
+  371:             : []
+  372:           return {
+  373:             name: String(currentPresetDocument.meta?.name ?? 'Attached Preset'),
+  374:             deviceId: Number(currentPresetDocument.meta?.device_id ?? 2490624),
+  375:             tempo: Number(currentPresetDocument.preset?.params?.tempo ?? 120),
+  376:             activeSnapshot: Number(currentPresetDocument.preset?.params?.activesnapshot ?? 0),
+  377:             outputLevel:
+  378:               typeof currentPresetDocument.preset?.params?.outputlevel === 'number'
+  379:                 ? currentPresetDocument.preset.params.outputlevel
+  380:                 : 0,
+  381:             snapshots: rawSnaps.map((s, index) => ({
+  382:               index,
+  383:               name: String(s?.name ?? `Snapshot ${index + 1}`),
+  384:               valid: typeof s?.valid === 'boolean' ? s.valid : true,
+  385:             })),
+  386:             flows,
+  387:             topology: analyzePresetTopology(flows as unknown as Parameters<typeof analyzePresetTopology>[0]),
+  388:           }
+  389:         })()
+  390:       : null)
+  391: 
+  392:   const availableVersions = getAvailableVersions()
+  393:   const defaultVersion = getDefaultVersion()
+  394:   const normalizedReqVersion =
+  395:     typeof rawTargetVersion === 'string' ? normalizeStadiumVersion(rawTargetVersion) : ''
+  396:   const targetVersion =
+  397:     normalizedReqVersion && availableVersions.includes(normalizedReqVersion)
+  398:       ? normalizedReqVersion
+  399:       : defaultVersion
+  400: 
+  401:   if (!Array.isArray(messages) || messages.length === 0) {
+  402:     return NextResponse.json({ error: 'Invalid messages' }, { status: 400 })
+  403:   }
+  404: 
+  405:   const cleanMessages: { role: 'user' | 'assistant'; content: string }[] = []
+  406:   for (const rawMsg of messages) {
+  407:     if (
+  408:       !rawMsg ||
+  409:       typeof rawMsg !== 'object' ||
+  410:       (rawMsg.role !== 'user' && rawMsg.role !== 'assistant') ||
+  411:       typeof rawMsg.content !== 'string'
+  412:     ) {
+  413:       return NextResponse.json(
+  414:         { error: 'Each message must have role ("user"|"assistant") and string content' },
+  415:         { status: 400 }
+  416:       )
+  417:     }
+  418:     cleanMessages.push({ role: rawMsg.role, content: rawMsg.content })
+  419:   }
+  420: 
+  421:   const provider = resolveProvider(
+  422:     aiConfig?.provider,
+  423:     Boolean((rawAiConfig?.localBaseUrl ?? body.localBaseUrl) && !(rawAiConfig?.apiKey ?? body.apiKey))
+  424:   )
+  425:   const rawUserPrompt = stripPresetContext(
+  426:     [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  427:   )
+  428:   const acousticIntent = detectAcousticGuitarIntent(rawUserPrompt)
+  429: 
+  430:   if (currentPresetSummary && cleanMessages.length > 0) {
+  431:     if (!currentPresetSummary.topology && Array.isArray(currentPresetSummary.flows)) {
+  432:       currentPresetSummary.topology = analyzePresetTopology(currentPresetSummary.flows)
+  433:     }
+  434:     const lastIdx = cleanMessages.length - 1
+  435:     if (cleanMessages[lastIdx].role === 'user') {
+  436:       const resolvedClarification = resolveClarificationFollowUp(
+  437:         cleanMessages,
+  438:         currentPresetSummary
+  439:       )
+  440:       const recentUserText = cleanMessages
+  441:         .filter((m) => m.role === 'user')
+  442:         .slice(-2)
+  443:         .map((m) => stripPresetContext(m.content))
+  444:         .join('\n')
+  445:       const wantsSymmetricWhammy = userRequestsSymmetricWhammyBar(recentUserText)
+  446:       // [hx-tone-lookup-qa-v5-7m]
+  447:       const latestUserOnlyForLookup = stripPresetContext(
+  448:         [...cleanMessages].reverse().find((m) => m.role === 'user')?.content ?? ''
+  449:       )
+  450:       const isToneLookupOnlyTurn = isToneLookupOnlyRequest(latestUserOnlyForLookup)
+  451: 
+  452:       // [hx-local-diet-critic-v6-0a-s2]
+  453:       const lockNote = isToneLookupOnlyTurn
+  454:         ? ''
+  455:         : provider === 'local'
+  456:           ? lockStructure
+  457:             ? '\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]'
+  458:             : '\n[Mode: lockStructure=false — unlocked edit: swap models via updates[].model or use insertBlocks/removeBlocks freely.]'
+  459:           : lockStructure
+  460:             ? '\n[lockStructure=true: Use modify_helix_template ONLY (no model field; OMIT slotIndex except 0 or 1 on dual-cab blocks). You may call search_rig_tone AT MOST ONCE (combine rig+tuning+BPM) and get_helix_model_params ONCE for <=6 models ALREADY IN THE LOCKED PRESET (never fetch unlocked replacement models; use exact schema param names like Presence/ODSwitch/ODLevel/MidSwitch/Predelay, keep HD2_AmpGSG100 Master<=0.55, set enabled:false on inherited Wah/Tremolo/Delay blocks that do not fit the requested song, and for out-of-phase or pickup-voicing tones enable a bypassed EQ block like HX2_EQParametricStereo instead of leaving an inherited Wah ON). Keep structure, models, input/output, join bypass, and stereo pan/balance intact (exception: when the user requests a dry-only signal / turning off wet signals, Split blocks feeding time-based delay/reverb paths with no active non-time-based blocks may be turned off along with those time-based FX, whereas splits with active non-time-based blocks stay ON); update processing @enabled states, parameters (including non-structural split/join RouteTo/Frequency/Threshold/A Level/B Level when needed), and name/tempo (pass song BPM). Note: VIC_DelayPolySustain is freeze/sustain, NOT an echo delay (use HD2_DelayCrissCrossStereo for echo). Whammy pitch uses whole-integer relative semitones (0=original pitch, -1=Eb, -2=D, +24=+2oct) with ONE of Heel/Toe anchored at 0 unless symmetric floating bar was explicitly requested. Report song tuning, never silently enable pitch unless asked, note locked-amp headroom limits honestly, and report ONLY saved finalBlocks.]'
+  461:             : '\n[lockStructure=false (Unlocked Preset Edit — NOTHING IS LOCKED): Even when the user says "tweak" or "adapt", if the target artist/song uses a different amp family than the active preset\'s amp (e.g. Marshall JCM800 / Plexi / Mesa Rectifier vs. HD2_AmpGSG100), SWAP the amp block (e.g. b08) by passing "model": "<exactVerifiedModelId>" inside updates[] (omitting "model" leaves the old model unchanged!). To insert or remove Split (P35_AppDSPSplitY/AB/XOver/Dyn), Merge (P35_AppDSPJoin), or parallel path: 1 (Path B) blocks directly on the active preset without regenerating from scratch, pass insertBlocks (with initial DSP params inline inside insertBlocks[].params—never put Path B Mix: 1.0 onto an existing Path A block in updates[]) and/or removeBlocks in modify_helix_template. Search by short 1-2 word real gear keyword + category (e.g. query: "JCM800", category: "amp"), NOT vendor prefixes ("Agoura_Amp"/"HD2_Amp") or models already in the preset. OMIT slotIndex except 0 or 1 on dual-cab blocks. Keep pre-amp FX *Mono and post-dual-cab/post-stereo FX *Stereo. Whammy pitch uses whole-integer relative semitones with ONE of Heel/Toe at 0 unless symmetric floating bar was explicitly requested. Workflow: (1) search_rig_tone ONCE only for artist/song tones (skip when gear/routing is explicit), (2) batch search_helix_models in ONE turn, (3) get_helix_model_params once for up to 10 models (including replacement amp), (4) modify_helix_template ONCE for 1-6 changed blocks. FORBIDDEN: NEVER claim any block is locked or tell the user to uncheck Lock Structure. Report ONLY saved finalBlocks.]'
+  462: 
+  463:       const duplicateGroups = findDuplicateCategoryGroups(currentPresetSummary)
+  464:       let duplicateNote = ''
+  465:       if (duplicateGroups.length > 0) {
+  466:         const famSummary = duplicateGroups
+  467:           .map(
+  468:             (g) =>
+  469:               `${g.category}: ${g.blocks
+  470:                 .map((b) => `${b.flowIndex}:${b.blockKey} ${b.modelId} (${b.enabled ? 'ON' : 'OFF'})`)
+  471:                 .join(', ')}`
+  472:           )
+  473:           .join(' | ')
+  474:         if (resolvedClarification) {
+  475:           const chosenDesc = resolvedClarification.selectedBlocks
+  476:             .map((b) => `${b.flowIndex}:${b.blockKey} (${b.modelId})`)
+  477:             .join(', ')
+  478:           const pitchGuidance =
+  479:             resolvedClarification.category === 'pitch'
+  480:               ? wantsSymmetricWhammy
+  481:                 ? ' Set equal opposite integer Heel/Toe offsets (e.g. -12/+12) with Pedal/Position=0.5 (center unison) and Mix: 1.0.'
+  482:                 : ' Set Mix: 1.0 and whole-integer relative semitones with ONE of Heel/Toe at 0 (original pitch) and the other at the target shift (e.g. -1 for Eb, -2 for D Std, +24 for +2 oct), parking Pedal/Position on the shifted endpoint.'
+  483:               : ''
+  484:           const priorCue = resolvedClarification.priorUserRequest
+  485:             ? ` ALSO apply all remaining song/name/tempo/amp/FX tweaks from the prior request: "${resolvedClarification.priorUserRequest}".`
+  486:             : ''
+  487:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Clarification Resolved]: User chose ${chosenDesc}. DO NOT repeat the clarification question—call modify_helix_template IMMEDIATELY enabling ONLY the chosen block(s) and keeping sibling variations untouched.${pitchGuidance}${priorCue}`
+  488:         } else {
+  489:           duplicateNote = `\n[Duplicate FX Families in Active Preset]: ${famSummary}\n[Duplicate FX Rules]: Follow the user's exact FX selection strictly: if they name a specific variant (e.g., WhamMono) or reply to a clarification prompt (e.g., "Option A", "Option B", "Option 1", "Option 2"), enable/tweak ONLY that chosen sibling, leave sibling variations untouched, AND apply all remaining song/tone/amp/tempo/name adjustments in the same modify_helix_template call. If the user asks to enable/disable/tweak a duplicate family WITHOUT specifying which variation (and without saying "both"/"all"), do NOT call modify_helix_template; immediately ask which specific block they mean.`
+  490:         }
+  491:       }
+  492: 
+  493:       const symmetricWhammyNote = wantsSymmetricWhammy
+  494:         ? '\n[Symmetric Floating Whammy Bar Requested]: User explicitly requested equally distributed symmetric Heel/Toe pitch offsets centered at original pitch (0 semitones). Set Heel/HeelShift = -N, Toe/ToeShift = +N (whole integers within model bounds), Pedal/Position = 0.5 (50% center unison), and Mix = 1.0.'
+  495:         : ''
+  496: 
+  497:       const wantsWdw = userRequestsWdwTopology(recentUserText)
+  498:       const hasExistingWdwSkeleton = Boolean(currentPresetSummary.topology?.isWdwFamily)
+  499:       const f0SplitModel =
+  500:         currentPresetSummary.flows?.[0]?.blocks?.find((b: DecodedBlockSummary) => b.type === 'split')?.slots?.[0]?.modelId ?? ''
+  501:       const f0SplitHint =
+  502:         f0SplitModel === 'P35_AppDSPSplitAB'
+  503:           ? ' (plus Path 1 [flowIndex:0] Split A/B RouteTo if needed)'
+  504:           : ' (leave Path 1 [flowIndex:0] Split Y untouched—it already splits evenly and has no RouteTo param)'
+  505:       const wdwConversionNote = !wantsWdw
+  506:         ? ''
+  507:         : hasExistingWdwSkeleton
+  508:           ? `\n[W/D/W Conversion Requested]: Keep Path 1 (flowIndex:0) dry-core blocks (Wah, Drive, Amp, Dual Cab) UNTOUCHED unless explicitly asked to change them—send updates ONLY for Path 2 (flowIndex:1) blocks${f0SplitHint}. On stereo dual delays (e.g. HD2_DelayCrissCrossStereo), set TempoSync1: true, TempoSync2: true, SyncSelect1 (6=1/4, 8=1/8D, 9=1/8, 12=1/16) with PanA: 0 (Left), SyncSelect2 with PanB: 1 (Right), Headroom (dB, e.g. 0), Trails: true, Mix: 1.0, and Level (dB, e.g. -6).`
+  509:           : lockStructure
+  510:             ? `\n[Locked Topology Boundary]: Active preset uses "${currentPresetSummary.topology?.shortBadge ?? '1-Flow Serial'}" routing without a 2-flow, 3-bus W/D/W split skeleton. Converting it to Wet/Dry/Wet requires adding parallel splits, cross-flow P35_OutputPath2A routing, and extra Host outputs—DO NOT call modify_helix_template; tell the user directly to uncheck Lock Structure and re-send the request.`
+  511:             : '\n[Unlocked Topology Rebuild -> W/D/W]: Active preset lacks a 2-flow, 3-bus W/D/W skeleton and lockStructure=false. Call generate_helix_preset with topology: "wdw", carrying over the active preset\'s amp, cab, drives, and tempo to rebuild it into a 2-flow, 3-bus Kill-Dry W/D/W rig.'
   512: 
-  513:   let localBaseUrl: string | undefined
-  514:   if (provider === 'local') {
-  515:     try {
-  516:       localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
-  517:     } catch (err) {
-  518:       return NextResponse.json(
-  519:         { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
-  520:         { status: 400 }
-  521:       )
-  522:     }
-  523:     const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
-  524:     localBaseUrl = resolvedLocal.baseUrl
-  525:     model = resolvedLocal.model
-  526:   }
-  527: 
-  528:   if (!apiKey && provider !== 'local') {
-  529:     return NextResponse.json(
-  530:       {
-  531:         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
-  532:       },
-  533:       { status: 400 }
-  534:     )
-  535:   }
-  536: 
-  537:   console.log(
-  538:     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
+  513:       const serializedPresetContext =
+  514:         provider === 'local'
+  515:           ? JSON.stringify(formatCompactPresetContextForLocal(currentPresetSummary))
+  516:           : JSON.stringify(currentPresetSummary)
+  517:       cleanMessages[lastIdx] = {
+  518:         ...cleanMessages[lastIdx],
+  519:         content: `${cleanMessages[lastIdx].content}\n\n[Active Helix Stadium Native Preset Context]:\n${serializedPresetContext}${lockNote}${duplicateNote}${symmetricWhammyNote}${wdwConversionNote}`,
+  520:       }
+  521:     }
+  522:   }
+  523:   const apiKey = resolveApiKey(provider, aiConfig?.apiKey)
+  524:   const rawCustomMap =
+  525:     aiConfig?.customModelsByProvider && typeof aiConfig.customModelsByProvider === 'object'
+  526:       ? (aiConfig.customModelsByProvider as Record<string, unknown>)
+  527:       : undefined
+  528:   const rawCustomForProv = rawCustomMap ? rawCustomMap[provider] : undefined
+  529:   const isExplicitCustomModel = Boolean(
+  530:     typeof aiConfig?.model === 'string' &&
+  531:       aiConfig.model.trim() &&
+  532:       Array.isArray(rawCustomForProv) &&
+  533:       (rawCustomForProv as unknown[]).some(
+  534:         (m: unknown) =>
+  535:           typeof m === 'string' &&
+  536:           m.trim().replace(/^models\//i, '').toLowerCase() ===
+  537:             String(aiConfig.model).trim().replace(/^models\//i, '').toLowerCase()
+  538:       )
   539:   )
-  540: 
-  541:   const reqStartMs = Date.now()
-  542:   const recordedTools: RecordedToolCall[] = []
-  543:   const inputSummaryMeta = currentPresetSummary
-  544:     ? {
-  545:         name: String(currentPresetSummary.name ?? ''),
-  546:         tempo: Number(currentPresetSummary.tempo ?? 120),
-  547:         ...(currentPresetSummary.topology?.shortBadge
-  548:           ? { topology: String(currentPresetSummary.topology.shortBadge) }
-  549:           : {}),
-  550:       }
-  551:     : null
-  552: 
-  553:   const secondaryTargets: CloudFallbackTarget[] = []
-  554:   if (provider !== 'local' && aiConfig.enableFallback !== false) {
-  555:     if (Array.isArray(aiConfig.fallbackTargets)) {
-  556:       for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
-  557:         if (!ft || typeof ft !== 'object') continue
-  558:         const fp = resolveProvider(String(ft.provider ?? ''))
-  559:         const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
-  560:         const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
-  561:         if (fp === 'local') {
-  562:           try {
-  563:             const fbBase = normalizeLocalBaseUrl(
-  564:               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
-  565:             )
-  566:             const live = await resolveLiveLocalTarget(fbBase, fm)
-  567:             secondaryTargets.push({
-  568:               provider: 'local',
-  569:               model: live.model,
-  570:               apiKey: 'local-llm',
-  571:               localBaseUrl: live.baseUrl,
-  572:             })
-  573:           } catch {
-  574:             // ignore invalid local fallback URL
-  575:           }
-  576:         } else if (fk) {
-  577:           secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
-  578:         }
-  579:       }
-  580:     }
-  581:     for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
-  582:       if (altProv === provider) continue
-  583:       const envKey = resolveApiKey(altProv)
-  584:       if (envKey) {
-  585:         secondaryTargets.push({
-  586:           provider: altProv,
-  587:           model: resolveModel(altProv),
-  588:           apiKey: envKey,
-  589:         })
-  590:       }
-  591:     }
-  592:     if (aiConfig.allowLocalFallback === true) {
-  593:       try {
-  594:         const candLocalBase = normalizeLocalBaseUrl(
-  595:           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
-  596:         )
-  597:         const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
-  598:         if (live.hasLoadedModels) {
-  599:           secondaryTargets.push({
-  600:             provider: 'local',
-  601:             model: live.model,
-  602:             apiKey: 'local-llm',
-  603:             localBaseUrl: live.baseUrl,
-  604:           })
-  605:         }
-  606:       } catch {
-  607:         // ignore offline local fallback
-  608:       }
-  609:     }
-  610:   }
-  611: 
-  612:   try {
-  613:     const result = await runChat({
-  614:       messages: cleanMessages,
-  615:       provider,
-  616:       model,
-  617:       allowExplicitCustomModel: isExplicitCustomModel,
-  618:       apiKey,
-  619:       tavilyApiKey,
-  620:       localBaseUrl,
-  621:       webSearchMode,
-  622:       searxngUrl,
-  623:       enableCloudFallback: aiConfig.enableFallback !== false,
-  624:       secondaryTargets,
-  625:       onFallbackAttemptReset: () => {
-  626:         recordedTools.length = 0
-  627:       },
-  628:       // [hx-local-diet-critic-v6-0a-s2]
-  629:       systemInstruction:
-  630:         provider === 'local'
-  631:           ? (() => {
-  632:               const isLookupLocal = isToneLookupOnlyRequest(rawUserPrompt)
-  633:               const localMode = isLookupLocal
-  634:                 ? 'tone_lookup'
-  635:                 : currentPresetDocument
-  636:                   ? lockStructure
-  637:                     ? 'locked_edit'
-  638:                     : 'unlocked_edit'
-  639:                   : 'fresh_generate'
-  640:               const lockedModelIds =
-  641:                 !isLookupLocal && lockStructure && currentPresetDocument
-  642:                   ? extractLockedPresetProcessingModels(currentPresetDocument)
-  643:                   : undefined
-  644:               const localPlaybook = isLookupLocal
-  645:                 ? ''
-  646:                 : selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary), {
-  647:                     lockStructure: Boolean(lockStructure && currentPresetDocument),
-  648:                     maxBlockSections: lockStructure ? 1 : 2,
-  649:                     maxRecipeSections: 1,
-  650:                     maxTotalChars: lockStructure ? 2000 : 3200,
-  651:                     lockedModelIds,
-  652:                   })
-  653:               const localProfilePrompt = buildLocalSystemPromptProfile({
-  654:                 mode: localMode,
-  655:                 targetVersion,
-  656:                 userPrompt: rawUserPrompt,
-  657:                 isIntroLicense: userMentionsIntroLicense(rawUserPrompt),
-  658:               })
-  659:               return `${localProfilePrompt}${localPlaybook}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`
-  660:             })()
-  661:           : `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
-  662:       currentPresetDocument: currentPresetDocument ?? undefined,
-  663:       lockStructure: Boolean(lockStructure),
-  664:       targetVersion,
-  665:       onToolExecuted: ({ name, input, output, durationMs }) => {
-  666:         const { ok, summary } = summarizeToolOutputForLog(name, output)
-  667:         recordedTools.push({
-  668:           seq: recordedTools.length + 1,
-  669:           name,
-  670:           input,
-  671:           durationMs,
-  672:           ok,
-  673:           outputSummary: summary,
-  674:         })
-  675:       },
-  676:     })
-  677: 
-  678:     const effectiveProvider = result.activeProvider ?? provider
-  679:     const effectiveModel = result.activeModel ?? model
-  680: 
-  681:     if (result.hsp?.summary) {
-  682:       result.hsp.sonicLint = lintDecodedPresetSummary(result.hsp.summary, {
-  683:         userPrompt: rawUserPrompt,
-  684:       })
-  685:       // [hx-hardening-v5-7r-s4]
-  686:       if (!result.hsp.presetInfo && result.hsp.document) {
-  687:         result.hsp.presetInfo = buildPresetInfoMetadata(result.hsp.document, {
-  688:           userPrompt: rawUserPrompt,
-  689:         })
-  690:       }
-  691:     }
-  692: 
-  693:     writeChatDebugLog({
-  694:       provider: effectiveProvider,
-  695:       model: effectiveModel,
-  696:       ...(result.fallbackUsed
-  697:         ? {
-  698:             requestedProvider: provider,
-  699:             requestedModel: model,
-  700:             fallbackUsed: true,
-  701:             fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
-  702:           }
-  703:         : {}),
-  704:       targetVersion,
-  705:       lockStructure: Boolean(lockStructure),
-  706:       webSearchMode,
-  707:       ...(localBaseUrl ? { localBaseUrl } : {}),
-  708:       ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
-  709:       userPrompt: rawUserPrompt,
-  710:       messageCount: cleanMessages.length,
-  711:       inputPresetSummary: inputSummaryMeta,
-  712:       inputPresetDocument: currentPresetDocument ?? null,
-  713:       toolCalls: recordedTools,
-  714:       outputPreset: result.hsp
-  715:         ? {
-  716:             filename: result.hsp.filename,
-  717:             name: result.hsp.summary.name,
-  718:             tempo: result.hsp.summary.tempo,
-  719:             ...(result.hsp.summary.topology?.shortBadge
-  720:               ? { topology: result.hsp.summary.topology.shortBadge }
-  721:               : {}),
-  722:             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
-  723:             ...(result.hsp.sonicLint
-  724:               ? {
-  725:                   sonicLint: {
-  726:                     score: result.hsp.sonicLint.score,
-  727:                     grade: result.hsp.sonicLint.grade,
-  728:                     categoryScores: result.hsp.sonicLint.categoryScores,
-  729:                     findingsCount: result.hsp.sonicLint.findings.length,
-  730:                     findings: result.hsp.sonicLint.findings.map((fn) => ({
-  731:                       id: fn.id,
-  732:                       severity: fn.severity,
-  733:                       category: fn.category,
-  734:                       ...(fn.blockRef ? { blockRef: fn.blockRef } : {}),
-  735:                       message: fn.message,
-  736:                     })),
-  737:                   },
-  738:                 }
-  739:               : {}),
-  740:           }
-  741:         : null,
-  742:       assistantMessage: result.message,
-  743:       sourcesCount: result.sources?.length ?? 0,
-  744:       totalDurationMs: Date.now() - reqStartMs,
-  745:     })
-  746: 
-  747:     console.log('[chat] done')
-  748:     return NextResponse.json(result)
-  749:   } catch (err) {
-  750:     console.error('[chat] error:', err)
-  751:     const message = err instanceof Error ? err.message : 'Internal server error'
-  752:     writeChatDebugLog({
-  753:       provider,
-  754:       model,
-  755:       targetVersion,
-  756:       lockStructure: Boolean(lockStructure),
-  757:       webSearchMode,
-  758:       ...(localBaseUrl ? { localBaseUrl } : {}),
-  759:       userPrompt: rawUserPrompt,
-  760:       messageCount: cleanMessages.length,
-  761:       inputPresetSummary: inputSummaryMeta,
-  762:       inputPresetDocument: currentPresetDocument ?? null,
-  763:       toolCalls: recordedTools,
-  764:       error: message,
-  765:       totalDurationMs: Date.now() - reqStartMs,
-  766:     })
-  767:     return NextResponse.json({ error: message }, { status: 500 })
-  768:   }
-  769: }
+  540:   let model = resolveModel(provider, aiConfig?.model, isExplicitCustomModel)
+  541:   const tavilyApiKey = (
+  542:     (typeof aiConfig?.tavilyApiKey === 'string' ? aiConfig.tavilyApiKey.trim() : '') ||
+  543:     (process.env.TAVILY_API_KEY ?? '').trim()
+  544:   )
+  545:   const validWebSearchModes = new Set<WebSearchMode>(['auto', 'tavily', 'duckduckgo', 'searxng', 'off'])
+  546:   const webSearchMode: WebSearchMode =
+  547:     typeof aiConfig?.webSearchMode === 'string' &&
+  548:     validWebSearchModes.has(aiConfig.webSearchMode as WebSearchMode)
+  549:       ? (aiConfig.webSearchMode as WebSearchMode)
+  550:       : 'auto'
+  551:   const searxngUrl =
+  552:     typeof aiConfig?.searxngUrl === 'string' && aiConfig.searxngUrl.trim()
+  553:       ? aiConfig.searxngUrl.trim()
+  554:       : 'http://127.0.0.1:8080'
+  555: 
+  556:   let localBaseUrl: string | undefined
+  557:   if (provider === 'local') {
+  558:     try {
+  559:       localBaseUrl = normalizeLocalBaseUrl(aiConfig?.localBaseUrl)
+  560:     } catch (err) {
+  561:       return NextResponse.json(
+  562:         { error: err instanceof Error ? err.message : 'Invalid local LLM URL' },
+  563:         { status: 400 }
+  564:       )
+  565:     }
+  566:     const resolvedLocal = await resolveLiveLocalTarget(localBaseUrl, model)
+  567:     localBaseUrl = resolvedLocal.baseUrl
+  568:     model = resolvedLocal.model
+  569:   }
+  570: 
+  571:   if (!apiKey && provider !== 'local') {
+  572:     return NextResponse.json(
+  573:       {
+  574:         error: `No API key configured for ${provider}. Open Settings to add your personal API key or set it in .env.local.`,
+  575:       },
+  576:       { status: 400 }
+  577:     )
+  578:   }
+  579: 
+  580:   console.log(
+  581:     `[chat] provider=${provider} model=${model} targetVersion=${targetVersion} lockStructure=${Boolean(lockStructure)} activePreset=${Boolean(currentPresetDocument)} msgs=${cleanMessages.length}`
+  582:   )
+  583: 
+  584:   const inputSummaryMeta = currentPresetSummary
+  585:     ? {
+  586:         name: String(currentPresetSummary.name ?? ''),
+  587:         tempo: Number(currentPresetSummary.tempo ?? 120),
+  588:         ...(currentPresetSummary.topology?.shortBadge
+  589:           ? { topology: String(currentPresetSummary.topology.shortBadge) }
+  590:           : {}),
+  591:       }
+  592:     : null
+  593: 
+  594:   const secondaryTargets: CloudFallbackTarget[] = []
+  595:   if (provider !== 'local' && aiConfig.enableFallback !== false) {
+  596:     if (Array.isArray(aiConfig.fallbackTargets)) {
+  597:       for (const ft of aiConfig.fallbackTargets as Array<Record<string, unknown>>) {
+  598:         if (!ft || typeof ft !== 'object') continue
+  599:         const fp = resolveProvider(String(ft.provider ?? ''))
+  600:         const fm = resolveModel(fp, typeof ft.model === 'string' ? ft.model : undefined)
+  601:         const fk = resolveApiKey(fp, typeof ft.apiKey === 'string' ? ft.apiKey : undefined)
+  602:         if (fp === 'local') {
+  603:           try {
+  604:             const fbBase = normalizeLocalBaseUrl(
+  605:               typeof ft.localBaseUrl === 'string' ? ft.localBaseUrl : aiConfig.localBaseUrl
+  606:             )
+  607:             const live = await resolveLiveLocalTarget(fbBase, fm)
+  608:             if (live.hasLoadedModels) {
+  609:               secondaryTargets.push({
+  610:                 provider: 'local',
+  611:                 model: live.model,
+  612:                 apiKey: 'local-llm',
+  613:                 localBaseUrl: live.baseUrl,
+  614:               })
+  615:             }
+  616:           } catch {
+  617:             // ignore invalid local fallback URL
+  618:           }
+  619:         } else if (fk) {
+  620:           secondaryTargets.push({ provider: fp, model: fm, apiKey: fk })
+  621:         }
+  622:       }
+  623:     }
+  624:     for (const altProv of ['gemini', 'openai', 'anthropic'] as const) {
+  625:       if (altProv === provider) continue
+  626:       const envKey = resolveApiKey(altProv)
+  627:       if (envKey) {
+  628:         secondaryTargets.push({
+  629:           provider: altProv,
+  630:           model: resolveModel(altProv),
+  631:           apiKey: envKey,
+  632:         })
+  633:       }
+  634:     }
+  635:     if (aiConfig.allowLocalFallback === true) {
+  636:       try {
+  637:         const candLocalBase = normalizeLocalBaseUrl(
+  638:           aiConfig.localBaseUrl || 'http://127.0.0.1:1234/v1'
+  639:         )
+  640:         const live = await resolveLiveLocalTarget(candLocalBase, 'qwen3.5')
+  641:         if (live.hasLoadedModels) {
+  642:           secondaryTargets.push({
+  643:             provider: 'local',
+  644:             model: live.model,
+  645:             apiKey: 'local-llm',
+  646:             localBaseUrl: live.baseUrl,
+  647:           })
+  648:         }
+  649:       } catch {
+  650:         // ignore offline local fallback
+  651:       }
+  652:     }
+  653:   }
+  654: 
+  655:   logProvider = provider
+  656:   logModel = model
+  657:   logTargetVersion = targetVersion
+  658:   logLockStructure = Boolean(lockStructure)
+  659:   logWebSearchMode = webSearchMode
+  660:   logLocalBaseUrl = localBaseUrl
+  661:   logUserPrompt = rawUserPrompt
+  662:   logMessageCount = cleanMessages.length
+  663:   logInputSummaryMeta = inputSummaryMeta
+  664:   logInputDoc = currentPresetDocument ?? null
+  665: 
+  666:     const result = await runChat({
+  667:       messages: cleanMessages,
+  668:       provider,
+  669:       model,
+  670:       allowExplicitCustomModel: isExplicitCustomModel,
+  671:       apiKey,
+  672:       tavilyApiKey,
+  673:       localBaseUrl,
+  674:       webSearchMode,
+  675:       searxngUrl,
+  676:       enableCloudFallback: aiConfig.enableFallback !== false,
+  677:       secondaryTargets,
+  678:       onFallbackAttemptReset: () => {
+  679:         recordedTools.length = 0
+  680:       },
+  681:       // [hx-local-diet-critic-v6-0a-s2]
+  682:       systemInstruction:
+  683:         provider === 'local'
+  684:           ? (() => {
+  685:               const isLookupLocal = isToneLookupOnlyRequest(rawUserPrompt)
+  686:               const localMode = isLookupLocal
+  687:                 ? 'tone_lookup'
+  688:                 : currentPresetDocument
+  689:                   ? lockStructure
+  690:                     ? 'locked_edit'
+  691:                     : 'unlocked_edit'
+  692:                   : 'fresh_generate'
+  693:               const lockedModelIds =
+  694:                 !isLookupLocal && lockStructure && currentPresetDocument
+  695:                   ? extractLockedPresetProcessingModels(currentPresetDocument)
+  696:                   : undefined
+  697:               const localPlaybook = isLookupLocal
+  698:                 ? ''
+  699:                 : selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary), {
+  700:                     lockStructure: Boolean(lockStructure && currentPresetDocument),
+  701:                     maxBlockSections: lockStructure ? 1 : 2,
+  702:                     maxRecipeSections: 1,
+  703:                     maxTotalChars: lockStructure ? 2000 : 3200,
+  704:                     lockedModelIds,
+  705:                   })
+  706:               const localProfilePrompt = buildLocalSystemPromptProfile({
+  707:                 mode: localMode,
+  708:                 targetVersion,
+  709:                 userPrompt: rawUserPrompt,
+  710:                 isIntroLicense: userMentionsIntroLicense(rawUserPrompt),
+  711:               })
+  712:               return `${localProfilePrompt}${localPlaybook}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`
+  713:             })()
+  714:           : `${SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v${targetVersion}**: Only select and generate models compatible with v${targetVersion}.${userMentionsIntroLicense(rawUserPrompt) ? '\n- **Helix Stadium Native Intro License Active**: Omit all Pitch/Synth, Wah/Filter, and Volume/Pan (HD2_VolPan*) models—those categories are disabled in the free Intro version.' : ''}${selectRelevantPlaybookGuidance(rawUserPrompt, Boolean(currentPresetSummary))}${buildAcousticSimSystemPromptDirective(acousticIntent, Boolean(currentPresetSummary), Boolean(lockStructure))}`,
+  715:       currentPresetDocument: currentPresetDocument ?? undefined,
+  716:       lockStructure: Boolean(lockStructure),
+  717:       targetVersion,
+  718:       onToolExecuted: ({ name, input, output, durationMs }) => {
+  719:         const { ok, summary } = summarizeToolOutputForLog(name, output)
+  720:         recordedTools.push({
+  721:           seq: recordedTools.length + 1,
+  722:           name,
+  723:           input,
+  724:           durationMs,
+  725:           ok,
+  726:           outputSummary: summary,
+  727:         })
+  728:       },
+  729:     })
+  730: 
+  731:     const effectiveProvider = result.activeProvider ?? provider
+  732:     const effectiveModel = result.activeModel ?? model
+  733: 
+  734:     if (result.hsp?.summary) {
+  735:       result.hsp.sonicLint = lintDecodedPresetSummary(result.hsp.summary, {
+  736:         userPrompt: rawUserPrompt,
+  737:       })
+  738:       // [hx-hardening-v5-7r-s4]
+  739:       if (!result.hsp.presetInfo && result.hsp.document) {
+  740:         result.hsp.presetInfo = buildPresetInfoMetadata(result.hsp.document, {
+  741:           userPrompt: rawUserPrompt,
+  742:         })
+  743:       }
+  744:     }
+  745: 
+  746:     writeChatDebugLog({
+  747:       provider: effectiveProvider,
+  748:       model: effectiveModel,
+  749:       ...(result.fallbackUsed
+  750:         ? {
+  751:             requestedProvider: provider,
+  752:             requestedModel: model,
+  753:             fallbackUsed: true,
+  754:             fallbackEvents: (result.fallbackEvents ?? []) as unknown as Array<Record<string, unknown>>,
+  755:           }
+  756:         : {}),
+  757:       targetVersion,
+  758:       lockStructure: Boolean(lockStructure),
+  759:       webSearchMode,
+  760:       ...(localBaseUrl ? { localBaseUrl } : {}),
+  761:       ...(webSearchMode === 'searxng' ? { searxngUrl } : {}),
+  762:       userPrompt: rawUserPrompt,
+  763:       messageCount: cleanMessages.length,
+  764:       inputPresetSummary: inputSummaryMeta,
+  765:       inputPresetDocument: currentPresetDocument ?? null,
+  766:       toolCalls: recordedTools,
+  767:       outputPreset: result.hsp
+  768:         ? {
+  769:             filename: result.hsp.filename,
+  770:             name: result.hsp.summary.name,
+  771:             tempo: result.hsp.summary.tempo,
+  772:             ...(result.hsp.summary.topology?.shortBadge
+  773:               ? { topology: result.hsp.summary.topology.shortBadge }
+  774:               : {}),
+  775:             blockCount: result.hsp.summary.flows.reduce((s, f) => s + f.blocks.length, 0),
+  776:             ...(result.hsp.sonicLint
+  777:               ? {
+  778:                   sonicLint: {
+  779:                     score: result.hsp.sonicLint.score,
+  780:                     grade: result.hsp.sonicLint.grade,
+  781:                     categoryScores: result.hsp.sonicLint.categoryScores,
+  782:                     findingsCount: result.hsp.sonicLint.findings.length,
+  783:                     findings: result.hsp.sonicLint.findings.map((fn) => ({
+  784:                       id: fn.id,
+  785:                       severity: fn.severity,
+  786:                       category: fn.category,
+  787:                       ...(fn.blockRef ? { blockRef: fn.blockRef } : {}),
+  788:                       message: fn.message,
+  789:                     })),
+  790:                   },
+  791:                 }
+  792:               : {}),
+  793:           }
+  794:         : null,
+  795:       assistantMessage: result.message,
+  796:       sourcesCount: result.sources?.length ?? 0,
+  797:       totalDurationMs: Date.now() - reqStartMs,
+  798:     })
+  799: 
+  800:     console.log('[chat] done')
+  801:     return NextResponse.json(result)
+  802:   } catch (err) {
+  803:     console.error('[chat] error:', err)
+  804:     const message = err instanceof Error ? err.message : 'Internal server error'
+  805:     writeChatDebugLog({
+  806:       provider: logProvider,
+  807:       model: logModel,
+  808:       targetVersion: logTargetVersion,
+  809:       lockStructure: logLockStructure,
+  810:       webSearchMode: logWebSearchMode,
+  811:       ...(logLocalBaseUrl ? { localBaseUrl: logLocalBaseUrl } : {}),
+  812:       userPrompt: logUserPrompt,
+  813:       messageCount: logMessageCount,
+  814:       inputPresetSummary: logInputSummaryMeta,
+  815:       inputPresetDocument: logInputDoc,
+  816:       toolCalls: recordedTools,
+  817:       error: message,
+  818:       totalDurationMs: Date.now() - reqStartMs,
+  819:     })
+  820:     return NextResponse.json({ error: message }, { status: 500 })
+  821:   }
+  822: }
 ```
 
 ### `lib/types.ts` (2509 bytes)
@@ -1024,7 +1077,7 @@ DATABASE_URL=<SET>
   110: }
 ```
 
-### `lib/storage.ts` (15178 bytes)
+### `lib/storage.ts` (15275 bytes)
 ```ts
     1: import { v4 as uuidv4 } from 'uuid'
     2: import type { AiProvider, AiSettings, ChatMessage, Conversation, HspPresetResult, LibraryPresetItem } from './types'
@@ -1309,149 +1362,154 @@ DATABASE_URL=<SET>
   281: 
   282: export type AppTheme = 'dark' | 'oled' | 'oxblood' | 'tweed'
   283: 
-  284: export function getTheme(): AppTheme {
-  285:   if (typeof window === 'undefined') return 'dark'
-  286:   const val = localStorage.getItem(THEME_KEY)
-  287:   if (val === 'oled' || val === 'oxblood' || val === 'tweed' || val === 'dark') return val
-  288:   return 'dark'
-  289: }
-  290: 
-  291: export function setTheme(theme: AppTheme): void {
-  292:   if (typeof window === 'undefined') return
-  293:   safeLocalStorageSet(THEME_KEY, theme)
-  294:   document.documentElement.setAttribute('data-theme', theme)
-  295: }
-  296: 
-  297: export function loadLibrary(): LibraryPresetItem[] {
-  298:   if (typeof window === 'undefined') return []
-  299:   try {
-  300:     const raw = localStorage.getItem(LIBRARY_KEY)
-  301:     if (!raw) return []
-  302:     const parsed = JSON.parse(raw)
-  303:     if (!Array.isArray(parsed)) return []
-  304:     return (parsed as LibraryPresetItem[]).map((item) =>
-  305:       item?.hsp ? { ...item, hsp: rehydrateHspDocument(item.hsp) } : item
-  306:     )
-  307:   } catch {
-  308:     return []
-  309:   }
-  310: }
-  311: 
-  312: export function saveToLibrary(hsp: HspPresetResult): LibraryPresetItem {
-  313:   const item: LibraryPresetItem = {
-  314:     id: uuidv4(),
-  315:     presetName: hsp.summary.name || hsp.filename.replace(/\.hsp$/i, ''),
-  316:     filename: hsp.filename,
-  317:     timestamp: Date.now(),
-  318:     hsp,
-  319:   }
-  320:   let next = [item, ...loadLibrary()].slice(0, MAX_LIBRARY)
-  321:   if (!safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
-  322:     // Strip redundant HspDocument copies from older entries first, then trim oldest items
-  323:     next = next.map((entry, idx) =>
-  324:       idx === 0 ? entry : { ...entry, hsp: stripDocumentFromHsp(entry.hsp) }
-  325:     )
-  326:     while (next.length > 1 && !safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
-  327:       next = next.slice(0, -1)
-  328:     }
-  329:     if (next.length === 1) {
-  330:       safeLocalStorageSet(
-  331:         LIBRARY_KEY,
-  332:         JSON.stringify([{ ...next[0], hsp: stripDocumentFromHsp(next[0].hsp) }])
-  333:       )
-  334:     }
-  335:   }
-  336:   return item
-  337: }
-  338: 
-  339: export function deleteLibraryItem(id: string): void {
-  340:   const next = loadLibrary().filter((i) => i.id !== id)
-  341:   safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))
+  284: // [hx-audit-hardening-v6-0b]
+  285: export function getTheme(): AppTheme {
+  286:   if (typeof window === 'undefined') return 'dark'
+  287:   try {
+  288:     const val = localStorage.getItem(THEME_KEY)
+  289:     if (val === 'oled' || val === 'oxblood' || val === 'tweed' || val === 'dark') return val
+  290:   } catch {
+  291:     /* ignore storage access errors */
+  292:   }
+  293:   return 'dark'
+  294: }
+  295: 
+  296: export function setTheme(theme: AppTheme): void {
+  297:   if (typeof window === 'undefined') return
+  298:   safeLocalStorageSet(THEME_KEY, theme)
+  299:   document.documentElement.setAttribute('data-theme', theme)
+  300: }
+  301: 
+  302: export function loadLibrary(): LibraryPresetItem[] {
+  303:   if (typeof window === 'undefined') return []
+  304:   try {
+  305:     const raw = localStorage.getItem(LIBRARY_KEY)
+  306:     if (!raw) return []
+  307:     const parsed = JSON.parse(raw)
+  308:     if (!Array.isArray(parsed)) return []
+  309:     return (parsed as LibraryPresetItem[]).map((item) =>
+  310:       item?.hsp ? { ...item, hsp: rehydrateHspDocument(item.hsp) } : item
+  311:     )
+  312:   } catch {
+  313:     return []
+  314:   }
+  315: }
+  316: 
+  317: export function saveToLibrary(hsp: HspPresetResult): LibraryPresetItem {
+  318:   const item: LibraryPresetItem = {
+  319:     id: uuidv4(),
+  320:     presetName: hsp.summary.name || hsp.filename.replace(/\.hsp$/i, ''),
+  321:     filename: hsp.filename,
+  322:     timestamp: Date.now(),
+  323:     hsp,
+  324:   }
+  325:   let next = [item, ...loadLibrary()].slice(0, MAX_LIBRARY)
+  326:   if (!safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
+  327:     // Strip redundant HspDocument copies from older entries first, then trim oldest items
+  328:     next = next.map((entry, idx) =>
+  329:       idx === 0 ? entry : { ...entry, hsp: stripDocumentFromHsp(entry.hsp) }
+  330:     )
+  331:     while (next.length > 1 && !safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))) {
+  332:       next = next.slice(0, -1)
+  333:     }
+  334:     if (next.length === 1) {
+  335:       safeLocalStorageSet(
+  336:         LIBRARY_KEY,
+  337:         JSON.stringify([{ ...next[0], hsp: stripDocumentFromHsp(next[0].hsp) }])
+  338:       )
+  339:     }
+  340:   }
+  341:   return item
   342: }
   343: 
-  344: export function clearLibrary(): void {
-  345:   safeLocalStorageRemove(LIBRARY_KEY)
-  346: }
-  347: 
-  348: export function loadConversations(): Conversation[] {
-  349:   if (typeof window === 'undefined') return []
-  350:   try {
-  351:     const raw = localStorage.getItem(CONV_KEY)
-  352:     if (!raw) return []
-  353:     const parsed = JSON.parse(raw)
-  354:     if (!Array.isArray(parsed)) return []
-  355:     return (parsed as Conversation[]).map((conv) =>
-  356:       conv?.lastHsp ? { ...conv, lastHsp: rehydrateHspDocument(conv.lastHsp) } : conv
-  357:     )
-  358:   } catch {
-  359:     return []
-  360:   }
-  361: }
-  362: 
-  363: function compactConversationForStorage(conv: Conversation, keepLastDocument: boolean): Conversation {
-  364:   return {
-  365:     ...conv,
-  366:     lastHsp: conv.lastHsp
-  367:       ? keepLastDocument
-  368:         ? conv.lastHsp
-  369:         : stripDocumentFromHsp(conv.lastHsp)
-  370:       : null,
-  371:     messages: conv.messages.map((m) =>
-  372:       m.hsp ? { ...m, hsp: stripDocumentFromHsp(m.hsp) } : m
-  373:     ),
-  374:   }
-  375: }
-  376: 
-  377: function saveConversations(convs: Conversation[]): void {
-  378:   let trimmed = convs.slice(0, MAX_CONVERSATIONS)
-  379:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
-  380: 
-  381:   // Pass 1: Deduplicate redundant HspDocument blobs inside message history (keep lastHsp.document on active/recent chats)
-  382:   trimmed = trimmed.map((c, idx) => compactConversationForStorage(c, idx < 5))
-  383:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
-  384: 
-  385:   // Pass 2: Progressively prune oldest conversations until storage fits
-  386:   while (trimmed.length > 1 && !safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) {
-  387:     trimmed = trimmed.slice(0, -1)
-  388:   }
-  389:   if (trimmed.length === 1) {
-  390:     safeLocalStorageSet(CONV_KEY, JSON.stringify([compactConversationForStorage(trimmed[0], false)]))
-  391:   }
-  392: }
-  393: 
-  394: export function upsertConversation(conv: Conversation): void {
-  395:   const all = loadConversations()
-  396:   const idx = all.findIndex((c) => c.id === conv.id)
-  397:   if (idx >= 0) all[idx] = conv
-  398:   else all.unshift(conv)
-  399:   all.sort((a, b) => b.updatedAt - a.updatedAt)
-  400:   saveConversations(all)
-  401: }
-  402: 
-  403: export function deleteConversation(id: string): void {
-  404:   saveConversations(loadConversations().filter((c) => c.id !== id))
-  405: }
-  406: 
-  407: export function clearAllConversations(): void {
-  408:   safeLocalStorageRemove(CONV_KEY)
-  409: }
-  410: 
-  411: export function autoTitle(messages: ChatMessage[]): string {
-  412:   const first = messages.find((m) => m.role === 'user')?.content ?? 'New preset'
-  413:   return first.length > 42 ? first.slice(0, 42).trimEnd() + '…' : first
+  344: export function deleteLibraryItem(id: string): void {
+  345:   const next = loadLibrary().filter((i) => i.id !== id)
+  346:   safeLocalStorageSet(LIBRARY_KEY, JSON.stringify(next))
+  347: }
+  348: 
+  349: export function clearLibrary(): void {
+  350:   safeLocalStorageRemove(LIBRARY_KEY)
+  351: }
+  352: 
+  353: export function loadConversations(): Conversation[] {
+  354:   if (typeof window === 'undefined') return []
+  355:   try {
+  356:     const raw = localStorage.getItem(CONV_KEY)
+  357:     if (!raw) return []
+  358:     const parsed = JSON.parse(raw)
+  359:     if (!Array.isArray(parsed)) return []
+  360:     return (parsed as Conversation[]).map((conv) =>
+  361:       conv?.lastHsp ? { ...conv, lastHsp: rehydrateHspDocument(conv.lastHsp) } : conv
+  362:     )
+  363:   } catch {
+  364:     return []
+  365:   }
+  366: }
+  367: 
+  368: function compactConversationForStorage(conv: Conversation, keepLastDocument: boolean): Conversation {
+  369:   return {
+  370:     ...conv,
+  371:     lastHsp: conv.lastHsp
+  372:       ? keepLastDocument
+  373:         ? conv.lastHsp
+  374:         : stripDocumentFromHsp(conv.lastHsp)
+  375:       : null,
+  376:     messages: conv.messages.map((m) =>
+  377:       m.hsp ? { ...m, hsp: stripDocumentFromHsp(m.hsp) } : m
+  378:     ),
+  379:   }
+  380: }
+  381: 
+  382: function saveConversations(convs: Conversation[]): void {
+  383:   let trimmed = convs.slice(0, MAX_CONVERSATIONS)
+  384:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
+  385: 
+  386:   // Pass 1: Deduplicate redundant HspDocument blobs inside message history (keep lastHsp.document on active/recent chats)
+  387:   trimmed = trimmed.map((c, idx) => compactConversationForStorage(c, idx < 5))
+  388:   if (safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) return
+  389: 
+  390:   // Pass 2: Progressively prune oldest conversations until storage fits
+  391:   while (trimmed.length > 1 && !safeLocalStorageSet(CONV_KEY, JSON.stringify(trimmed))) {
+  392:     trimmed = trimmed.slice(0, -1)
+  393:   }
+  394:   if (trimmed.length === 1) {
+  395:     safeLocalStorageSet(CONV_KEY, JSON.stringify([compactConversationForStorage(trimmed[0], false)]))
+  396:   }
+  397: }
+  398: 
+  399: export function upsertConversation(conv: Conversation): void {
+  400:   const all = loadConversations()
+  401:   const idx = all.findIndex((c) => c.id === conv.id)
+  402:   if (idx >= 0) all[idx] = conv
+  403:   else all.unshift(conv)
+  404:   all.sort((a, b) => b.updatedAt - a.updatedAt)
+  405:   saveConversations(all)
+  406: }
+  407: 
+  408: export function deleteConversation(id: string): void {
+  409:   saveConversations(loadConversations().filter((c) => c.id !== id))
+  410: }
+  411: 
+  412: export function clearAllConversations(): void {
+  413:   safeLocalStorageRemove(CONV_KEY)
   414: }
   415: 
-  416: export function relativeTime(ts: number): string {
-  417:   const diff = Date.now() - ts
-  418:   if (diff < 60_000) return 'just now'
-  419:   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
-  420:   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
-  421:   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`
-  422:   return new Date(ts).toLocaleDateString()
-  423: }
+  416: export function autoTitle(messages: ChatMessage[]): string {
+  417:   const first = messages.find((m) => m.role === 'user')?.content ?? 'New preset'
+  418:   return first.length > 42 ? first.slice(0, 42).trimEnd() + '…' : first
+  419: }
+  420: 
+  421: export function relativeTime(ts: number): string {
+  422:   const diff = Date.now() - ts
+  423:   if (diff < 60_000) return 'just now'
+  424:   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`
+  425:   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`
+  426:   if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)}d ago`
+  427:   return new Date(ts).toLocaleDateString()
+  428: }
 ```
 
-### `lib/api.ts` (7145 bytes)
+### `lib/api.ts` (7320 bytes)
 ```ts
     1: import type { AiProvider, DecodedPresetSummary, HspPresetResult, Message } from './types'
     2: import type { SonicLintReport } from './sonic-lint-types'
@@ -1517,179 +1575,183 @@ DATABASE_URL=<SET>
    62:         localBaseUrl: aiSettings.localBaseUrl ?? 'http://127.0.0.1:1234/v1',
    63:         webSearchMode: aiSettings.webSearchMode ?? 'auto',
    64:         searxngUrl: aiSettings.searxngUrl ?? 'http://127.0.0.1:8080',
-   65:       },
-   66:     }),
-   67:   })
-   68: 
-   69:   if (!res.ok) {
-   70:     let message = `Server error ${res.status}`
-   71:     try {
-   72:       const body = await res.json()
-   73:       if (body?.error && typeof body.error === 'string') message = body.error
-   74:     } catch {
-   75:       /* ignore parse errors */
-   76:     }
-   77:     throw new Error(message)
-   78:   }
-   79: 
-   80:   const data = await res.json()
-   81:   return {
-   82:     message: data.message ?? '',
-   83:     hsp: data.hsp,
-   84:     sources: data.sources,
-   85:     ...(data.activeProvider ? { activeProvider: data.activeProvider } : {}),
-   86:     ...(typeof data.activeModel === 'string' ? { activeModel: data.activeModel } : {}),
-   87:     ...(data.fallbackUsed === true ? { fallbackUsed: true } : {}),
-   88:     ...(Array.isArray(data.fallbackEvents) ? { fallbackEvents: data.fallbackEvents } : {}),
-   89:   }
-   90: }
-   91: 
-   92: export async function decodeHspFile(
-   93:   file: File
-   94: ): Promise<{
-   95:   summary: DecodedPresetSummary
-   96:   document: HspDocument
-   97:   hspString: string
-   98:   filename: string
-   99:   sonicLint?: SonicLintReport
-  100:   // [hx-bugfix-audit-v5-7s]
-  101:   presetInfo?: HspPresetInfoMetadata
-  102: }> {
-  103:   const formData = new FormData()
-  104:   formData.append('file', file)
-  105:   const res = await fetch(`${BASE}/decode`, {
-  106:     method: 'POST',
-  107:     body: formData,
-  108:   })
-  109:   let data: Record<string, any> | null = null
-  110:   try {
-  111:     data = await res.json()
-  112:   } catch {
-  113:     data = null
-  114:   }
-  115:   if (!res.ok || !data) {
-  116:     throw new Error(
-  117:       (typeof data?.error === 'string' && data.error) ||
-  118:         `Failed to decode .hsp file (HTTP ${res.status})`
-  119:     )
-  120:   }
-  121:   const hspString = await file.text()
-  122:   return {
-  123:     summary: data.summary,
-  124:     document: data.document,
-  125:     hspString,
-  126:     filename: file.name.endsWith('.hsp') ? file.name : `${file.name}.hsp`,
-  127:     ...(data.sonicLint ? { sonicLint: data.sonicLint as SonicLintReport } : {}),
-  128:     ...(data.presetInfo ? { presetInfo: data.presetInfo as HspPresetInfoMetadata } : {}),
-  129:   }
-  130: }
-  131: 
-  132: export function downloadHspFile(filename: string, hspString: string): void {
-  133:   const baseCleaned = filename
-  134:     .trim()
-  135:     .replace(/\.hsp$/i, '')
-  136:     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
-  137:     .replace(/\s+/g, ' ')
-  138:     .slice(0, 80)
-  139:   const safeName = `${baseCleaned || 'Helix_Stadium_Preset'}.hsp`
-  140:   const blob = new Blob([hspString], { type: 'application/octet-stream' })
-  141:   const url = URL.createObjectURL(blob)
-  142:   const a = document.createElement('a')
-  143:   a.href = url
-  144:   a.download = safeName
-  145:   document.body.appendChild(a)
-  146:   a.click()
-  147:   document.body.removeChild(a)
-  148:   URL.revokeObjectURL(url)
-  149: }
-  150: 
-  151: export async function pushPresetToGigPerformer(payload: GpOscSyncRequest): Promise<GpOscSyncResponse> {
-  152:   const res = await fetch(`${BASE}/gp-sync`, {
-  153:     method: 'POST',
-  154:     headers: { 'Content-Type': 'application/json' },
-  155:     body: JSON.stringify(payload),
-  156:   })
-  157:   let data: GpOscSyncResponse | null = null
-  158:   try { data = (await res.json()) as GpOscSyncResponse } catch { data = null }
-  159:   if (!res.ok || !data) {
-  160:     throw new Error((data && typeof data.error === 'string' && data.error) || `Gig Performer OSC sync failed (HTTP ${res.status})`)
-  161:   }
-  162:   return data
-  163: }
-  164: 
-  165: // [hx-gp-osc-verify-v5-8a-s2]
-  166: export async function pingGigPerformerWidget(
-  167:   host: string,
-  168:   port: number,
-  169:   oscHandle: string,
-  170:   testValue = 0.75,
-  171:   opts?: { replyPort?: number; verifyDelivery?: boolean }
-  172: ): Promise<GpOscSyncResponse> {
-  173:   return pushPresetToGigPerformer({
-  174:     host,
-  175:     port,
-  176:     ...(typeof opts?.replyPort === 'number' ? { replyPort: opts.replyPort } : {}),
-  177:     verifyDelivery: opts?.verifyDelivery !== false,
-  178:     bindings: [],
-  179:     testHandle: oscHandle,
-  180:     testValue,
-  181:   })
-  182: }
-  183: 
-  184: export async function comparePresetWithGigPerformer(
-  185:   payload: Omit<GpOscSyncRequest, 'compareOnly' | 'dryRun' | 'mode'>
-  186: ): Promise<GpOscSyncResponse> {
-  187:   return pushPresetToGigPerformer({
-  188:     ...payload,
-  189:     mode: 'full',
-  190:     compareOnly: true,
-  191:     verifyDelivery: true,
-  192:     dryRun: false,
-  193:   })
-  194: }
-  195: 
-  196: // [hx-gp-osc-v5-5b]
-  197: export interface GpRackspaceExportResponse extends GpRackspaceExportMeta {
-  198:   zipBase64: string
-  199: }
-  200: 
-  201: export async function exportGigPerformerRackspace(
-  202:   payload: GpRackspaceExportRequest
-  203: ): Promise<GpRackspaceExportResponse> {
-  204:   const res = await fetch(`${BASE}/gp-export-rackspace`, {
-  205:     method: 'POST',
-  206:     headers: { 'Content-Type': 'application/json' },
-  207:     body: JSON.stringify(payload),
-  208:   })
-  209:   let data: (GpRackspaceExportResponse & { error?: string }) | null = null
-  210:   try {
-  211:     data = (await res.json()) as GpRackspaceExportResponse & { error?: string }
-  212:   } catch {
-  213:     data = null
-  214:   }
-  215:   if (!res.ok || !data || !data.ok) {
-  216:     throw new Error(
-  217:       (data && typeof data.error === 'string' && data.error) ||
-  218:         `Failed to export Gig Performer rackspace (HTTP ${res.status})`
-  219:     )
-  220:   }
-  221:   return data
-  222: }
-  223: 
-  224: export function downloadBase64ZipFile(filename: string, zipBase64: string): void {
-  225:   const binary = atob(zipBase64)
-  226:   const bytes = new Uint8Array(binary.length)
-  227:   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
-  228:   const blob = new Blob([bytes], { type: 'application/zip' })
-  229:   const url = URL.createObjectURL(blob)
-  230:   const a = document.createElement('a')
-  231:   a.href = url
-  232:   a.download = filename
-  233:   document.body.appendChild(a)
-  234:   a.click()
-  235:   document.body.removeChild(a)
-  236:   URL.revokeObjectURL(url)
-  237: }
+   65:         // [hx-audit-hardening-v6-0b]
+   66:         ...(aiSettings.customModelsByProvider
+   67:           ? { customModelsByProvider: aiSettings.customModelsByProvider }
+   68:           : {}),
+   69:       },
+   70:     }),
+   71:   })
+   72: 
+   73:   if (!res.ok) {
+   74:     let message = `Server error ${res.status}`
+   75:     try {
+   76:       const body = await res.json()
+   77:       if (body?.error && typeof body.error === 'string') message = body.error
+   78:     } catch {
+   79:       /* ignore parse errors */
+   80:     }
+   81:     throw new Error(message)
+   82:   }
+   83: 
+   84:   const data = await res.json()
+   85:   return {
+   86:     message: data.message ?? '',
+   87:     hsp: data.hsp,
+   88:     sources: data.sources,
+   89:     ...(data.activeProvider ? { activeProvider: data.activeProvider } : {}),
+   90:     ...(typeof data.activeModel === 'string' ? { activeModel: data.activeModel } : {}),
+   91:     ...(data.fallbackUsed === true ? { fallbackUsed: true } : {}),
+   92:     ...(Array.isArray(data.fallbackEvents) ? { fallbackEvents: data.fallbackEvents } : {}),
+   93:   }
+   94: }
+   95: 
+   96: export async function decodeHspFile(
+   97:   file: File
+   98: ): Promise<{
+   99:   summary: DecodedPresetSummary
+  100:   document: HspDocument
+  101:   hspString: string
+  102:   filename: string
+  103:   sonicLint?: SonicLintReport
+  104:   // [hx-bugfix-audit-v5-7s]
+  105:   presetInfo?: HspPresetInfoMetadata
+  106: }> {
+  107:   const formData = new FormData()
+  108:   formData.append('file', file)
+  109:   const res = await fetch(`${BASE}/decode`, {
+  110:     method: 'POST',
+  111:     body: formData,
+  112:   })
+  113:   let data: Record<string, any> | null = null
+  114:   try {
+  115:     data = await res.json()
+  116:   } catch {
+  117:     data = null
+  118:   }
+  119:   if (!res.ok || !data) {
+  120:     throw new Error(
+  121:       (typeof data?.error === 'string' && data.error) ||
+  122:         `Failed to decode .hsp file (HTTP ${res.status})`
+  123:     )
+  124:   }
+  125:   const hspString = await file.text()
+  126:   return {
+  127:     summary: data.summary,
+  128:     document: data.document,
+  129:     hspString,
+  130:     filename: file.name.endsWith('.hsp') ? file.name : `${file.name}.hsp`,
+  131:     ...(data.sonicLint ? { sonicLint: data.sonicLint as SonicLintReport } : {}),
+  132:     ...(data.presetInfo ? { presetInfo: data.presetInfo as HspPresetInfoMetadata } : {}),
+  133:   }
+  134: }
+  135: 
+  136: export function downloadHspFile(filename: string, hspString: string): void {
+  137:   const baseCleaned = filename
+  138:     .trim()
+  139:     .replace(/\.hsp$/i, '')
+  140:     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+  141:     .replace(/\s+/g, ' ')
+  142:     .slice(0, 80)
+  143:   const safeName = `${baseCleaned || 'Helix_Stadium_Preset'}.hsp`
+  144:   const blob = new Blob([hspString], { type: 'application/octet-stream' })
+  145:   const url = URL.createObjectURL(blob)
+  146:   const a = document.createElement('a')
+  147:   a.href = url
+  148:   a.download = safeName
+  149:   document.body.appendChild(a)
+  150:   a.click()
+  151:   document.body.removeChild(a)
+  152:   URL.revokeObjectURL(url)
+  153: }
+  154: 
+  155: export async function pushPresetToGigPerformer(payload: GpOscSyncRequest): Promise<GpOscSyncResponse> {
+  156:   const res = await fetch(`${BASE}/gp-sync`, {
+  157:     method: 'POST',
+  158:     headers: { 'Content-Type': 'application/json' },
+  159:     body: JSON.stringify(payload),
+  160:   })
+  161:   let data: GpOscSyncResponse | null = null
+  162:   try { data = (await res.json()) as GpOscSyncResponse } catch { data = null }
+  163:   if (!res.ok || !data) {
+  164:     throw new Error((data && typeof data.error === 'string' && data.error) || `Gig Performer OSC sync failed (HTTP ${res.status})`)
+  165:   }
+  166:   return data
+  167: }
+  168: 
+  169: // [hx-gp-osc-verify-v5-8a-s2]
+  170: export async function pingGigPerformerWidget(
+  171:   host: string,
+  172:   port: number,
+  173:   oscHandle: string,
+  174:   testValue = 0.75,
+  175:   opts?: { replyPort?: number; verifyDelivery?: boolean }
+  176: ): Promise<GpOscSyncResponse> {
+  177:   return pushPresetToGigPerformer({
+  178:     host,
+  179:     port,
+  180:     ...(typeof opts?.replyPort === 'number' ? { replyPort: opts.replyPort } : {}),
+  181:     verifyDelivery: opts?.verifyDelivery !== false,
+  182:     bindings: [],
+  183:     testHandle: oscHandle,
+  184:     testValue,
+  185:   })
+  186: }
+  187: 
+  188: export async function comparePresetWithGigPerformer(
+  189:   payload: Omit<GpOscSyncRequest, 'compareOnly' | 'dryRun' | 'mode'>
+  190: ): Promise<GpOscSyncResponse> {
+  191:   return pushPresetToGigPerformer({
+  192:     ...payload,
+  193:     mode: 'full',
+  194:     compareOnly: true,
+  195:     verifyDelivery: true,
+  196:     dryRun: false,
+  197:   })
+  198: }
+  199: 
+  200: // [hx-gp-osc-v5-5b]
+  201: export interface GpRackspaceExportResponse extends GpRackspaceExportMeta {
+  202:   zipBase64: string
+  203: }
+  204: 
+  205: export async function exportGigPerformerRackspace(
+  206:   payload: GpRackspaceExportRequest
+  207: ): Promise<GpRackspaceExportResponse> {
+  208:   const res = await fetch(`${BASE}/gp-export-rackspace`, {
+  209:     method: 'POST',
+  210:     headers: { 'Content-Type': 'application/json' },
+  211:     body: JSON.stringify(payload),
+  212:   })
+  213:   let data: (GpRackspaceExportResponse & { error?: string }) | null = null
+  214:   try {
+  215:     data = (await res.json()) as GpRackspaceExportResponse & { error?: string }
+  216:   } catch {
+  217:     data = null
+  218:   }
+  219:   if (!res.ok || !data || !data.ok) {
+  220:     throw new Error(
+  221:       (data && typeof data.error === 'string' && data.error) ||
+  222:         `Failed to export Gig Performer rackspace (HTTP ${res.status})`
+  223:     )
+  224:   }
+  225:   return data
+  226: }
+  227: 
+  228: export function downloadBase64ZipFile(filename: string, zipBase64: string): void {
+  229:   const binary = atob(zipBase64)
+  230:   const bytes = new Uint8Array(binary.length)
+  231:   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
+  232:   const blob = new Blob([bytes], { type: 'application/zip' })
+  233:   const url = URL.createObjectURL(blob)
+  234:   const a = document.createElement('a')
+  235:   a.href = url
+  236:   a.download = filename
+  237:   document.body.appendChild(a)
+  238:   a.click()
+  239:   document.body.removeChild(a)
+  240:   URL.revokeObjectURL(url)
+  241: }
 ```
 
 ### `lib/server/debug-logger.ts` (11052 bytes)
@@ -4018,7 +4080,7 @@ DATABASE_URL=<SET>
  3367: }
 ```
 
-### `scripts/verify-helix-e2e.ts` Slices (total 15290 lines)
+### `scripts/verify-helix-e2e.ts` Slices (total 15358 lines)
 
 `[scripts/verify-helix-e2e.ts lines 1..40]`
 ```ts
@@ -4382,76 +4444,8 @@ DATABASE_URL=<SET>
  5752:     cabArchParams.Delay === expectedBritAutoDelay &&
 ```
 
-`[scripts/verify-helix-e2e.ts lines 15130..15290]`
+`[scripts/verify-helix-e2e.ts lines 15198..15358]`
 ```ts
-15130:                           }),
-15131:                         },
-15132:                       },
-15133:                     ],
-15134:                   },
-15135:                 },
-15136:               ],
-15137:             }),
-15138:             { status: 200, headers: { 'Content-Type': 'application/json' } }
-15139:           )
-15140:         }
-15141: 
-15142:         turn3ToolsJson = toolsJson
-15143:         return new Response(
-15144:           JSON.stringify({
-15145:             choices: [
-15146:               {
-15147:                 finish_reason: 'stop',
-15148:                 message: {
-15149:                   role: 'assistant',
-15150:                   content: 'Saved auto-repaired 001_Super Natural (72 BPM) in E Standard.',
-15151:                 },
-15152:               },
-15153:             ],
-15154:           }),
-15155:           { status: 200, headers: { 'Content-Type': 'application/json' } }
-15156:         )
-15157:       }) as typeof fetch
-15158: 
-15159:       const compactCtx = JSON.stringify(
-15160:         aiReExp.formatCompactPresetContextForLocal(decodedSample.summary!)
-15161:       )
-15162:       const localRepairRes = await aiReExp.runChat({
-15163:         provider: 'local',
-15164:         model: 'qwen3.5-9b-mlx',
-15165:         apiKey: 'local-llm',
-15166:         localBaseUrl: 'http://127.0.0.1:1234/v1',
-15167:         targetVersion: '1.3.3.1',
-15168:         lockStructure: true,
-15169:         currentPresetDocument: structuredClone(decodedSample.document!),
-15170:         webSearchMode: 'off',
-15171:         systemInstruction: `${aiReExp.SYSTEM_PROMPT_FULL}\n\n## Active Target Version\n- **Helix Stadium Native v1.3.3.1**\n${pgPlaybookLocked}`,
-15172:         messages: [
-15173:           {
-15174:             role: 'user',
-15175:             content: `${superNatPrompt}\n\n[Active Helix Stadium Native Preset Context]:\n${compactCtx}\n[Mode: lockStructure=true — edit existing preset blocks in place via modify_helix_template ONLY; no model swaps or block inserts.]`,
-15176:           },
-15177:         ],
-15178:       })
-15179: 
-15180:       const repDoc = localRepairRes.hsp?.document
-15181:       const repLint = localRepairRes.hsp?.summary
-15182:         ? lintDecodedPresetSummary(localRepairRes.hsp.summary, { userPrompt: superNatPrompt })
-15183:         : null
-15184: 
-15185:       assert(
-15186:         localFetchCalls === 3 &&
-15187:           turn1EstimatedTokens > 1500 &&
-15188:           turn1EstimatedTokens < 4500 &&
-15189:           turn1SysText.includes('[LOCAL PROFILE: locked_edit]') &&
-15190:           !turn1SysText.includes('## Platform Rules (Helix Stadium Native') &&
-15191:           leakedForeignInLiveLocked.length === 0 &&
-15192:           turn1ToolsJson === turn2ToolsJson &&
-15193:           turn2ToolsJson === turn3ToolsJson &&
-15194:           Boolean(turn2CriticPayload && turn2CriticPayload.required === true) &&
-15195:           Array.isArray(turn2CriticPayload?.issues) &&
-15196:           turn2CriticPayload!.issues.some((i: string) => i.includes('Hype')) &&
-15197:           turn2CriticPayload!.issues.some((i: string) => i.includes('gain_headroom')) &&
 15198:           repDoc?.preset.flow[0]?.b05?.['@enabled']?.value === false &&
 15199:           repDoc?.preset.flow[0]?.b08?.slot?.[0]?.params?.ODSwitch?.value === false &&
 15200:           Math.abs(Number(repDoc?.preset.flow[1]?.b07?.slot?.[0]?.params?.Level?.value) - -6.5) < 1e-4 &&
@@ -4515,35 +4509,103 @@ DATABASE_URL=<SET>
 15258:     )
 15259:   }
 15260: 
-15261: 
-15262: 
-15263: 
-15264: 
-15265: 
-15266: 
-15267: 
-15268: 
-15269: 
-15270: 
-15271: 
-15272: 
-15273: 
-15274: 
-15275: 
-15276: 
-15277: 
-15278: 
-15279: 
-15280: 
-15281: 
-15282: 
-15283: 
-15284: 
-15285: }
-15286: 
-15287: main().catch((err) => {
-15288:   console.error(err)
-15289:   process.exit(1)
-15290: })
+15261:   // [hx-audit-hardening-v6-0b]
+15262:   // Verify V6.0b: route.ts validation/outer-try-catch/fallbackTargets hasLoadedModels,
+15263:   // storage.ts getTheme() try/catch, & api.ts customModelsByProvider passthrough
+15264:   {
+15265:     const { getTheme } = await import('../lib/storage')
+15266:     const origWindow = (globalThis as Record<string, unknown>).window
+15267:     const origLocalStorage = (globalThis as Record<string, unknown>).localStorage
+15268:     try {
+15269:       ;(globalThis as Record<string, unknown>).window = {}
+15270:       ;(globalThis as Record<string, unknown>).localStorage = {
+15271:         getItem() {
+15272:           throw new Error('SecurityError: storage blocked')
+15273:         },
+15274:       }
+15275:       assert(
+15276:         getTheme() === 'dark',
+15277:         'V6.0b expected getTheme() to return "dark" safely when localStorage.getItem throws'
+15278:       )
+15279:     } finally {
+15280:       if (origWindow === undefined) delete (globalThis as Record<string, unknown>).window
+15281:       else (globalThis as Record<string, unknown>).window = origWindow
+15282:       if (origLocalStorage === undefined) delete (globalThis as Record<string, unknown>).localStorage
+15283:       else (globalThis as Record<string, unknown>).localStorage = origLocalStorage
+15284:     }
+15285: 
+15286:     const apiDiskV60b = fs.readFileSync(path.join(process.cwd(), 'lib', 'api.ts'), 'utf8')
+15287:     const routeDiskV60b = fs.readFileSync(path.join(process.cwd(), 'app', 'api', 'chat', 'route.ts'), 'utf8')
+15288: 
+15289:     assert(
+15290:       apiDiskV60b.includes('customModelsByProvider: aiSettings.customModelsByProvider') &&
+15291:         routeDiskV60b.includes('isStructurallyValidPresetSummary') &&
+15292:         (routeDiskV60b.match(/if\s*\(\s*live\.hasLoadedModels\s*\)/g) ?? []).length >= 2,
+15293:       'V6.0b expected api.ts customModelsByProvider passthrough and route.ts summary validation + 2x hasLoadedModels guards'
+15294:     )
+15295: 
+15296:     // Invoke POST /api/chat directly with malformed currentPresetSummary & non-string aiConfig fields
+15297:     // Uses non-loopback localBaseUrl so it deterministically returns HTTP 400 after validation with zero network I/O
+15298:     const { POST: chatPostV60b } = await import('../app/api/chat/route')
+15299:     const badReq = new Request('http://localhost:3000/api/chat', {
+15300:       method: 'POST',
+15301:       headers: { 'Content-Type': 'application/json' },
+15302:       body: JSON.stringify({
+15303:         messages: [{ role: 'user', content: 'Test malformed summary safety' }],
+15304:         currentPresetSummary: { name: 'Broken Summary Without Flows' },
+15305:         aiConfig: {
+15306:           provider: 'local',
+15307:           localBaseUrl: 'http://evil.example.com/v1',
+15308:           apiKey: 12345,
+15309:           model: false,
+15310:           tavilyApiKey: 999,
+15311:           searxngUrl: 42,
+15312:         },
+15313:       }),
+15314:     })
+15315:     const badResp = await chatPostV60b(badReq as unknown as Parameters<typeof chatPostV60b>[0])
+15316:     const badJson = (await badResp.json()) as { error?: string }
+15317:     assert(
+15318:       badResp.status === 400 &&
+15319:         typeof badJson.error === 'string' &&
+15320:         badJson.error.includes('localhost'),
+15321:       `V6.0b expected malformed currentPresetSummary + non-string aiConfig to pass prep safely and return 400 loopback guard; got status=${badResp.status} body=${JSON.stringify(badJson)}`
+15322:     )
+15323: 
+15324:     console.log(
+15325:       '[PASS] Crash Hardening V6.0b: route.ts summary validation/outer try-catch/fallbackTargets guard, storage.ts getTheme(), & api.ts customModelsByProvider verified'
+15326:     )
+15327:   }
+15328: 
+15329: 
+15330: 
+15331: 
+15332: 
+15333: 
+15334: 
+15335: 
+15336: 
+15337: 
+15338: 
+15339: 
+15340: 
+15341: 
+15342: 
+15343: 
+15344: 
+15345: 
+15346: 
+15347: 
+15348: 
+15349: 
+15350: 
+15351: 
+15352: 
+15353: }
+15354: 
+15355: main().catch((err) => {
+15356:   console.error(err)
+15357:   process.exit(1)
+15358: })
 ```
 

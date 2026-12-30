@@ -281,10 +281,15 @@ export function saveLockedGpTopologyBaseline(
 
 export type AppTheme = 'dark' | 'oled' | 'oxblood' | 'tweed'
 
+// [hx-audit-hardening-v6-0b]
 export function getTheme(): AppTheme {
   if (typeof window === 'undefined') return 'dark'
-  const val = localStorage.getItem(THEME_KEY)
-  if (val === 'oled' || val === 'oxblood' || val === 'tweed' || val === 'dark') return val
+  try {
+    const val = localStorage.getItem(THEME_KEY)
+    if (val === 'oled' || val === 'oxblood' || val === 'tweed' || val === 'dark') return val
+  } catch {
+    /* ignore storage access errors */
+  }
   return 'dark'
 }
 
