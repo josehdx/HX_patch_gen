@@ -75,10 +75,12 @@ import {
   applyModifyHelixTemplate,
 } from './template-modifier'
 // [hx-local-diet-critic-v6-0a-s2]
+// [hx-local-fresh-params-v6-0c]
 import {
   buildCompactLocalToolSchema,
   evaluateLocalSaveCritic,
   replaceFullSystemPromptForLocal,
+  sanitizeLocalGeneratePresetArgs,
   type LocalPromptMode,
 } from './local-prompt-profiles'
 import type { HspResult, RunChatOptions, RunChatResult } from './ai-tools'
@@ -2469,6 +2471,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                 argsRec.flows = recoveredFlows
               }
             }
+            // [hx-local-fresh-params-v6-0c] Hoist misplaced C63_Input*/Output* out of blocks[] & normalize FX types before Stage 3
+            sanitizeLocalGeneratePresetArgs(argsRec)
             compileDeterministicAdvancedSplits(argsRec, latestUserMessage, {
               targetVersion: opts.targetVersion,
               inspectedModelIds: Array.from(seenLocalParamModelIds),
@@ -2531,6 +2535,8 @@ async function runOpenAIChat(opts: RunChatOptions): Promise<RunChatResult> {
                     toolOutput: output,
                     userPrompt: latestUserMessage,
                     lockStructure: Boolean(opts.lockStructure && opts.currentPresetDocument),
+                    toolInput: args,
+                    isDenseGrid: isDenseLocalGrid || hasPreSeededFastPath,
                   })
                 : null
             if (criticReport?.needsRepair) {

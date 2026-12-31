@@ -15326,6 +15326,214 @@ async function main() {
     )
   }
 
+  // [hx-local-fresh-params-v6-0c]
+  // Verify V6.0c: Replay `073547_n4dytz` ("Peter Green - The Supernatural") fresh local qwen3.5-9b-mlx trace:
+  //   1. `sanitizeLocalGeneratePresetArgs` hoists `C63_InputHost` (`type: "amp"`) out of `blocks[]`, normalizes
+  //      `"eq"`/`"reverb"` -> `"fx"`, and drops empty `flows[1]`, so Stage 3 pairs matched `2x12SilverBell`
+  //      (not `4x12BritV30`) with `HD2_AmpA30FawnNrm` and tunes pre-amp `HX2_EQParametricMono` in place (no duplicate EQ).
+  //   2. `evaluateLocalSaveCritic` flags omitted `params` on `generate_helix_preset` with exact `flowIndex:blockKey`
+  //      coordinates, and the 1-turn warm-KV auto-repair dials custom amp & spring reverb settings via `modify_helix_template`.
+  {
+    const lpV60c = await import('../lib/server/local-prompt-profiles')
+    const aiV60c = await import('../lib/server/ai-tools')
+
+    assert(
+      lpV60c.sanitizeLocalGeneratePresetArgs === aiV60c.sanitizeLocalGeneratePresetArgs,
+      'V6.0c expected referential barrel re-export parity for sanitizeLocalGeneratePresetArgs'
+    )
+
+    const origFetchV60c = globalThis.fetch
+    try {
+      let localCallsV60c = 0
+      let turn2CriticV60c: Record<string, any> | null = null
+      let turn1ToolsV60c = ''
+      let turn2ToolsV60c = ''
+
+      globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        localCallsV60c++
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          tools?: Array<Record<string, any>>
+          messages?: Array<Record<string, any>>
+        }
+        const toolsStr = JSON.stringify(body.tools ?? [])
+
+        if (localCallsV60c === 1) {
+          turn1ToolsV60c = toolsStr
+          // Exact raw Turn-1 save payload emitted by qwen3.5-9b-mlx in `chat_20261231_073547_n4dytz.json`
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [
+                      {
+                        id: 'call_v60c_fresh1',
+                        type: 'function',
+                        function: {
+                          name: 'generate_helix_preset',
+                          arguments: JSON.stringify({
+                            name: 'Peter Green - The Supernatural',
+                            tempo: 60,
+                            topology: 'standard',
+                            flows: JSON.stringify([
+                              {
+                                blocks: [
+                                  { modelId: 'C63_InputHost', type: 'amp', path: 0, position: 1 },
+                                  { modelId: 'HX2_EQParametricMono', type: 'eq', path: 0, position: 2 },
+                                  { modelId: 'HD2_AmpA30FawnNrm', type: 'amp', path: 0, position: 3 },
+                                  { modelId: 'HD2_Reverb63SpringStereo', type: 'reverb', path: 0, position: 4 },
+                                ],
+                                inputParams: { noiseGate: true, threshold: -48, decay: 0.1 },
+                                outputModelId: 'P35_OutputHost',
+                                outputParams: { gain: 0.7, pan: 0 },
+                              },
+                              {
+                                blocks: [],
+                                inputModelId: 'C63_InputNone',
+                                outputModelId: 'P35_OutputPath2A',
+                              },
+                            ]),
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+
+        if (localCallsV60c === 2) {
+          turn2ToolsV60c = toolsStr
+          const lastMsg = body.messages?.[body.messages.length - 1]
+          const parsedToolMsg = JSON.parse(String(lastMsg?.content ?? '{}')) as Record<string, any>
+          turn2CriticV60c = parsedToolMsg.autoRepairCritic ?? null
+          const instrText = String(turn2CriticV60c?.instruction ?? '')
+          const ampCoordKey = /0:(b\d+)\s*\(HD2_AmpA30FawnNrm\)/.exec(instrText)?.[1] ?? 'b03'
+          const revCoordKey = /0:(b\d+)\s*\(HD2_Reverb63SpringStereo\)/.exec(instrText)?.[1] ?? 'b05'
+
+          // Auto-repair turn: uses exact coordinates provided by critic (0..1 normalized Decay on HD2_Reverb63SpringStereo)
+          return new Response(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: '',
+                    tool_calls: [
+                      {
+                        id: 'call_v60c_repair2',
+                        type: 'function',
+                        function: {
+                          name: 'modify_helix_template',
+                          arguments: JSON.stringify({
+                            updates: [
+                              {
+                                flowIndex: 0,
+                                blockKey: ampCoordKey,
+                                params: {
+                                  Drive: 0.42,
+                                  Bass: 0.46,
+                                  Treble: 0.54,
+                                  Master: 0.74,
+                                  Hum: 0.1,
+                                  Ripple: 0.1,
+                                },
+                              },
+                              {
+                                flowIndex: 0,
+                                blockKey: revCoordKey,
+                                params: {
+                                  Mix: 0.28,
+                                  Decay: 0.68,
+                                  Predelay: 0.035,
+                                },
+                              },
+                            ],
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          )
+        }
+
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  role: 'assistant',
+                  content: 'Generated and tuned Peter Green - The Supernatural (60 BPM) with A30 Fawn, 2x12 Silver Bell, and lush 63 Spring reverb.',
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      }) as typeof fetch
+
+      const pgPromptV60c = 'create a preset to sound like peter green in the supernatural song'
+      const freshResV60c = await aiV60c.runChat({
+        provider: 'local',
+        model: 'qwen3.5-9b-mlx',
+        apiKey: 'local-llm',
+        localBaseUrl: 'http://127.0.0.1:1234/v1',
+        targetVersion: '1.3.3.1',
+        lockStructure: false,
+        webSearchMode: 'off',
+        systemInstruction: lpV60c.buildLocalSystemPromptProfile({
+          mode: 'fresh_generate',
+          targetVersion: '1.3.3.1',
+          userPrompt: pgPromptV60c,
+        }),
+        messages: [{ role: 'user', content: pgPromptV60c }],
+      })
+
+      const fSummary = freshResV60c.hsp?.summary
+      const f0Blocks = fSummary?.flows?.[0]?.blocks ?? []
+      const eqBlocks = f0Blocks.filter((b) => b.slots[0]?.modelId === 'HX2_EQParametricMono')
+      const ampBlk = f0Blocks.find((b) => b.slots[0]?.modelId === 'HD2_AmpA30FawnNrm')
+      const cabBlk = f0Blocks.find((b) => b.type === 'cab')
+      const revBlk = f0Blocks.find((b) => b.slots[0]?.modelId === 'HD2_Reverb63SpringStereo')
+
+      assert(
+        localCallsV60c === 3 &&
+          turn1ToolsV60c === turn2ToolsV60c &&
+          Boolean(turn2CriticV60c && turn2CriticV60c.required === true) &&
+          Array.isArray(turn2CriticV60c?.issues) &&
+          turn2CriticV60c!.issues.some((i: string) => i.includes('Omitted block params')) &&
+          /0:b\d+\s*\(HD2_AmpA30FawnNrm\)/.test(String(turn2CriticV60c!.instruction ?? '')) &&
+          !String(turn2CriticV60c!.instruction ?? '').includes('do NOT call any tool') &&
+          (fSummary?.flows?.length ?? 0) === 1 &&
+          eqBlocks.length === 1 &&
+          Boolean(cabBlk?.slots[0]?.modelId) &&
+          cabBlk?.slots[0]?.modelId !== 'HD2_CabMicIr_4x12BritV30WithPan' &&
+          /2x12|Blue|Silver/i.test(cabBlk?.slots[0]?.modelId ?? '') &&
+          Math.abs(Number(ampBlk?.slots[0]?.params?.Drive) - 0.42) < 1e-3 &&
+          Math.abs(Number(revBlk?.slots[0]?.params?.Decay) - 0.68) < 1e-3,
+        `V6.0c Peter Green Supernatural fresh local trace failed: calls=${localCallsV60c} eqCount=${eqBlocks.length} cab=${cabBlk?.slots[0]?.modelId} ampDrive=${ampBlk?.slots[0]?.params?.Drive} revDecay=${revBlk?.slots[0]?.params?.Decay} critic=${JSON.stringify(turn2CriticV60c)}`
+      )
+    } finally {
+      globalThis.fetch = origFetchV60c
+    }
+
+    console.log(
+      '[PASS] Local Fresh-Build Parameter Grounding & Endpoint Sanitizer V6.0c: C63_InputHost hoist, matched 2x12SilverBell auto-cab, single in-place EQ, & warm-KV empty-params auto-repair verified'
+    )
+  }
+
 
 
 

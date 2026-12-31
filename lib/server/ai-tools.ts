@@ -241,10 +241,12 @@ export type {
   NativeOpenAiToolCallEntry,
 } from './provider-chat-runners'
 // [hx-local-diet-critic-v6-0a-s2]
+// [hx-local-fresh-params-v6-0c]
 export {
   buildLocalSystemPromptProfile,
   replaceFullSystemPromptForLocal,
   buildCompactLocalToolSchema,
+  sanitizeLocalGeneratePresetArgs,
   evaluateLocalSaveCritic,
 } from './local-prompt-profiles'
 export type {

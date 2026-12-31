@@ -61,16 +61,17 @@ const LOCAL_CORE_UNLOCKED_EDIT = `You are an expert guitar tone engineer for **L
 - **Specialty & Pitch**: \`VIC_DelayPolySustain\` & \`VIC_FeedbackSim\` (on-demand) load OFF (\`Trails: true\`); EBow uses \`VIC_FeedbackSim\` ON + \`DryCtrl: 2\`. Whammy uses whole integers with one endpoint at \`0\` unless symmetric bar is requested.
 - **Ground-Truth Reporting**: Report ONLY actual saved \`finalBlocks\` and never invent unlisted parameters.`
 
+// [hx-local-fresh-params-v6-0c]
 const LOCAL_CORE_FRESH = `You are an expert guitar tone engineer for **Line 6 Helix Stadium Native** (DAW plugin).
 
 [LOCAL PROFILE: fresh_generate]
 ## Mode: NEW PRESET GENERATION (\`generate_helix_preset\`)
-- **2-Path Grid ONLY** (never 3 or 4 flows): \`flows\` MUST be a JSON array (never a quoted string) of **1 or 2** flow objects (\`flows[0]\`=Path 1, \`flows[1]\`=Path 2; max 12 slots/sub-path; bridge Path 1->2 via \`outputModelId: "P35_OutputPath2A"\` -> \`inputModelId: "C63_InputNone"\`; never place \`C63_Output*\`/\`P35_Output*\` inside \`blocks[]\`). Valid \`type\`: \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\`.
+- **2-Path Grid ONLY** (never 3 or 4 flows): \`flows\` MUST be a JSON array (never a quoted string) of **1 or 2** flow objects (\`flows[0]\`=Path 1, \`flows[1]\`=Path 2; omit \`flows[1]\` when \`flows[1].blocks\` is empty; max 12 slots/sub-path; bridge Path 1->2 via \`outputModelId: "P35_OutputPath2A"\` -> \`inputModelId: "C63_InputNone"\`). NEVER place \`C63_Input*\`, \`C63_Output*\`, or \`P35_Output*\` inside \`blocks[]\`. Valid \`type\`: \`"amp"\`, \`"cab"\`, \`"fx"\`, \`"split"\`, \`"join"\` (use \`"fx"\` for EQ/Drive/Mod/Delay/Reverb).
 - **Workflow**:
   1. **Research (optional, MAX 1 call)**: Skip whenever amps/pedals/cabs/routing are explicit; otherwise call \`search_rig_tone\` ONCE (rig + tuning + BPM).
-  2. **Search Models (1 batch turn)**: Batch \`search_helix_models\` with short 1–2 word gear keywords + \`category\` (prefer \`Agoura_Amp*\` / \`HD2_Amp*\`, \`HD2_CabMicIr_*WithPan\`, \`HD2_*\`/\`HX2_*\`/\`VIC_*\`/\`L6SPB_*\`).
-  3. **Inspect Params (1 batch turn)**: Call \`get_helix_model_params\` ONCE for up to 10 chosen \`modelId\`s.
-  4. **Generate (1 call)**: Call \`generate_helix_preset\` ONCE with verified modelIds and exact schema params. Emit **ZERO prose** on tool-calling turns.
+  2. **Search Models (1 batch turn)**: Batch ALL \`search_helix_models\` calls (including amp, matching cab, and FX) in ONE turn with short 1–2 word gear keywords + \`category\` (prefer \`Agoura_Amp*\` / \`HD2_Amp*\`, \`HD2_CabMicIr_*WithPan\`, \`HD2_*\`/\`HX2_*\`/\`VIC_*\`/\`L6SPB_*\`).
+  3. **Inspect Params (1 batch turn)**: Call \`get_helix_model_params\` ONCE for up to 10 chosen \`modelId\`s (including your cab).
+  4. **Generate (1 call)**: Call \`generate_helix_preset\` ONCE with verified modelIds AND non-empty \`params: { ... }\` on EVERY amp, cab, EQ, drive, delay, and reverb block (NEVER omit \`params\` or leave amp/FX blocks at flat \`0.5\` defaults). Emit **ZERO prose** on tool-calling turns.
 
 ## Core Signal-Chain & Tone Rules
 - **Mono vs. Stereo**: Pre-amp FX (Wah, Pitch, Comp, Drive, Fuzz) MUST be \`*Mono\`. Place \`*Stereo\` EQ/Mod/Delay/Reverb after the Cab.
@@ -303,25 +304,39 @@ export function buildCompactLocalToolSchema(
   }
 
   if (fn.name === 'generate_helix_preset') {
+    const flowItemProps = (
+      ((cloned.properties as Record<string, unknown> | undefined)?.flows as Record<string, unknown> | undefined)
+        ?.items as Record<string, unknown> | undefined
+    )?.properties as Record<string, Record<string, unknown>> | undefined
     const wantsMultiInput =
       /\b(?:dual[-\s]*inputs?|(?:2|3|4|two|three|four)\s+independent\s+(?:host\s+)?(?:inputs?|paths?|buses)|multi[-\s]*input|gig\s*performer|path\s*[12]b\s+(?:host\s+)?input)\b/i.test(
         opts.userPrompt ?? ''
       )
-    if (!wantsMultiInput) {
-      const flowItemProps = (
-        ((cloned.properties as Record<string, unknown> | undefined)?.flows as Record<string, unknown> | undefined)
-          ?.items as Record<string, unknown> | undefined
-      )?.properties as Record<string, unknown> | undefined
-      if (flowItemProps) {
-        delete flowItemProps.path1InputModelId
-        delete flowItemProps.path1InputParams
+    if (!wantsMultiInput && flowItemProps) {
+      delete flowItemProps.path1InputModelId
+      delete flowItemProps.path1InputParams
+    }
+    const blockItemProps = (
+      (flowItemProps?.blocks?.items as Record<string, unknown> | undefined)?.properties as
+        | Record<string, Record<string, unknown>>
+        | undefined
+    )
+    if (blockItemProps) {
+      if (blockItemProps.type) {
+        blockItemProps.type.description =
+          'Strictly "amp", "cab", "fx", "split", or "join" (use "fx" for eq/reverb/delay/drive; NEVER put C63_Input* or C63_Output* in blocks[]).'
+      }
+      if (blockItemProps.params) {
+        blockItemProps.params.description =
+          'Non-empty verified DSP parameter map (e.g. Drive, Bass, Mid, Treble, Master, LowCut, HighCut, Mix, Decay)—never omit on amp/FX blocks.'
       }
     }
     return {
       type: 'function',
       function: {
         name: fn.name,
-        description: 'Generate a new Helix Stadium Native .hsp preset from 1 or 2 flow objects.',
+        description:
+          'Generate a new Helix Stadium Native .hsp preset from 1 or 2 flow objects with explicit verified params on amp/cab/FX blocks.',
         parameters: cloned,
       },
     }
@@ -337,15 +352,175 @@ export function buildCompactLocalToolSchema(
   }
 }
 
+const NON_SCHEMA_FX_TYPES = new Set([
+  'eq',
+  'reverb',
+  'delay',
+  'modulation',
+  'distortion',
+  'dynamics',
+  'filter',
+  'pitch',
+  'synth',
+  'wah',
+  'other',
+])
+
+/**
+ * Deterministically cleans raw local `generate_helix_preset` arguments BEFORE Stage 3 auto-cab
+ * and pre-amp recipe guards execute:
+ *  - Hoists misplaced `C63_Input*` / `P35_Input*` / `C63_Output*` / `P35_Output*` endpoints out of
+ *    `flows[].blocks[]` so a `C63_InputHost` mislabeled `type: "amp"` never triggers a bogus
+ *    `4x12BritV30` auto-cab or hides pre-amp EQs behind `firstAmpIdx`.
+ *  - Normalizes category strings (`"eq"`, `"reverb"`, `"delay"`, etc.) to `"fx"` so pre-amp guards
+ *    recognize and tune existing EQ/drive blocks in place instead of inserting duplicate blocks.
+ *  - Prunes redundant empty `flows[1]` (`blocks: []`) on non-W/D/W single-path chains (`<= 12` blocks).
+ */
+export function sanitizeLocalGeneratePresetArgs(argsRec: Record<string, unknown>): void {
+  if (!Array.isArray(argsRec.flows) || argsRec.flows.length === 0) return
+
+  for (const rawFl of argsRec.flows) {
+    if (!rawFl || typeof rawFl !== 'object' || Array.isArray(rawFl)) continue
+    const fl = rawFl as Record<string, unknown>
+    if (typeof fl.outputModelId === 'string' && /^P35_OutputHost$/i.test(fl.outputModelId.trim())) {
+      fl.outputModelId = 'C63_OutputHost'
+    }
+    if (!Array.isArray(fl.blocks)) continue
+
+    const cleanedBlocks: Array<Record<string, unknown>> = []
+    for (const rawBlk of fl.blocks) {
+      if (!rawBlk || typeof rawBlk !== 'object' || Array.isArray(rawBlk)) continue
+      const blk = rawBlk as Record<string, unknown>
+      const mid = typeof blk.modelId === 'string' ? blk.modelId.trim() : ''
+      if (!mid) continue
+
+      if (/^(?:C63|P35)_Input[A-Za-z0-9_]*$/i.test(mid) || blk.type === 'input') {
+        if (typeof fl.inputModelId !== 'string' || !fl.inputModelId.trim()) {
+          fl.inputModelId = mid || 'C63_InputHost'
+        }
+        continue
+      }
+      if (/^(?:C63|P35)_Output[A-Za-z0-9_]*$/i.test(mid) || blk.type === 'output') {
+        const normOut = /^P35_OutputHost$/i.test(mid) ? 'C63_OutputHost' : mid
+        if (typeof fl.outputModelId !== 'string' || !fl.outputModelId.trim()) {
+          fl.outputModelId = normOut || 'C63_OutputHost'
+        }
+        continue
+      }
+
+      const rawType = typeof blk.type === 'string' ? blk.type.trim().toLowerCase() : ''
+      if (NON_SCHEMA_FX_TYPES.has(rawType)) {
+        blk.type = 'fx'
+      }
+      cleanedBlocks.push(blk)
+    }
+    fl.blocks = cleanedBlocks
+  }
+
+  if (argsRec.flows.length === 2 && String(argsRec.topology ?? '').toLowerCase() !== 'wdw') {
+    const f0 = argsRec.flows[0] as Record<string, unknown> | undefined
+    const f1 = argsRec.flows[1] as Record<string, unknown> | undefined
+    const f0Blocks = Array.isArray(f0?.blocks) ? f0!.blocks : []
+    const f1Blocks = Array.isArray(f1?.blocks) ? f1!.blocks : []
+    if (f1Blocks.length === 0 && f0Blocks.length > 0 && f0Blocks.length <= 12) {
+      argsRec.flows = [f0]
+      if (f0 && typeof f0.outputModelId === 'string' && /^P35_OutputPath2/i.test(f0.outputModelId.trim())) {
+        f0.outputModelId = 'C63_OutputHost'
+      }
+    }
+  }
+}
+
 export function evaluateLocalSaveCritic(args: {
   hsp: HspResult
   toolName: string
   toolOutput: Record<string, unknown>
   userPrompt: string
   lockStructure: boolean
+  toolInput?: Record<string, unknown>
+  isDenseGrid?: boolean
 }): LocalSaveCriticReport {
   const lint = lintDecodedPresetSummary(args.hsp.summary, { userPrompt: args.userPrompt })
   const issues: string[] = []
+  let hasUntunedFreshBlocks = false
+
+  const userExplicitlyWantsDefaults =
+    /\b(?:default\s+(?:settings|params|parameters|knobs|values)|stock\s+defaults?|flat\s+defaults?)\b/i.test(
+      args.userPrompt ?? ''
+    )
+
+  if (
+    args.toolName === 'generate_helix_preset' &&
+    !args.isDenseGrid &&
+    !userExplicitlyWantsDefaults &&
+    args.toolInput &&
+    Array.isArray(args.toolInput.flows)
+  ) {
+    const submittedToneBlocks: Array<{ modelId: string; kind: 'amp' | 'fx'; paramCount: number }> = []
+    for (const rawFl of args.toolInput.flows) {
+      if (!rawFl || typeof rawFl !== 'object' || !Array.isArray((rawFl as { blocks?: unknown }).blocks)) {
+        continue
+      }
+      for (const rawBlk of (rawFl as { blocks: Array<Record<string, unknown>> }).blocks) {
+        if (!rawBlk || typeof rawBlk !== 'object') continue
+        const mid = typeof rawBlk.modelId === 'string' ? rawBlk.modelId.trim() : ''
+        if (!mid || /^(?:C63|P35)_/i.test(mid)) continue
+        const cat = getModel(mid)?.category
+        const bType = typeof rawBlk.type === 'string' ? rawBlk.type.toLowerCase() : ''
+        if (
+          bType === 'cab' ||
+          bType === 'split' ||
+          bType === 'join' ||
+          bType === 'input' ||
+          bType === 'output' ||
+          cat === 'cab' ||
+          cat === 'routing'
+        ) {
+          continue
+        }
+        const kind: 'amp' | 'fx' =
+          bType === 'amp' || cat === 'amp' || /(?:^|_)(?:amp|preamp)/i.test(mid) ? 'amp' : 'fx'
+        const pObj =
+          rawBlk.params && typeof rawBlk.params === 'object' && !Array.isArray(rawBlk.params)
+            ? (rawBlk.params as Record<string, unknown>)
+            : undefined
+        const paramCount = pObj
+          ? Object.keys(pObj).filter((k) => {
+              const kl = k.toLowerCase()
+              return kl !== 'enabled' && kl !== '@enabled'
+            }).length
+          : 0
+        submittedToneBlocks.push({ modelId: mid, kind, paramCount })
+      }
+    }
+
+    const ampBlocks = submittedToneBlocks.filter((b) => b.kind === 'amp')
+    const untunedToneBlocks = submittedToneBlocks.filter((b) => b.paramCount === 0)
+    const allAmpsUntuned = ampBlocks.length > 0 && ampBlocks.every((b) => b.paramCount === 0)
+    const majorityToneUntuned =
+      submittedToneBlocks.length >= 2 &&
+      untunedToneBlocks.length >= Math.ceil(submittedToneBlocks.length * 0.67)
+
+    if (allAmpsUntuned || majorityToneUntuned) {
+      hasUntunedFreshBlocks = true
+      const savedCoordMap = args.hsp.summary.flows
+        .flatMap((fl) =>
+          fl.blocks
+            .filter(
+              (b) => b.type === 'amp' || b.type === 'cab' || b.type === 'fx'
+            )
+            .map((b) => `${fl.flowIndex}:${b.blockKey} (${b.slots[0]?.modelId ?? b.type})`)
+        )
+        .slice(0, 10)
+        .join(', ')
+      const untunedNames = Array.from(new Set(untunedToneBlocks.map((b) => b.modelId)))
+        .slice(0, 6)
+        .join(', ')
+      issues.push(
+        `Omitted block params on fresh preset generation (${untunedNames} left at flat stock defaults). Saved block coordinates: ${savedCoordMap} — pass explicit song-appropriate params (e.g. Amp Drive/Bass/Mid/Treble/Master, Cab LowCut/HighCut, Reverb/Delay Mix/Decay/Predelay) via modify_helix_template.`
+      )
+    }
+  }
 
   const droppedParams = Array.isArray(args.toolOutput.droppedParams)
     ? (args.toolOutput.droppedParams as unknown[]).map(String).filter(Boolean)
@@ -399,12 +574,13 @@ export function evaluateLocalSaveCritic(args: {
   }
 
   const needsRepair = issues.length > 0
+  const repairClosing = hasUntunedFreshBlocks
+    ? 'Call modify_helix_template ONCE now with updates[] targeting the exact flowIndex and blockKey coordinates listed above to dial in song-accurate parameters (emit ZERO prose).'
+    : 'Call modify_helix_template ONCE now with ONLY the targeted block fix(es) to resolve these issues (emit ZERO prose). If every listed item is strictly intentional for this prompt, do NOT call any tool and write your concise preset summary directly.'
   const repairInstruction = needsRepair
     ? `AUTO-REPAIR SELF-CHECK (1/1): Your saved preset scored ${lint.score}/100 (Grade ${lint.grade}) with ${issues.length} actionable issue(s):\n${issues
         .map((it, idx) => `${idx + 1}. ${it}`)
-        .join(
-          '\n'
-        )}\nCall modify_helix_template ONCE now with ONLY the targeted block fix(es) to resolve these issues (emit ZERO prose). If every listed item is strictly intentional for this prompt, do NOT call any tool and write your concise preset summary directly.`
+        .join('\n')}\n${repairClosing}`
     : ''
 
   return {
