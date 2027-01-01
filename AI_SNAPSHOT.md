@@ -3,8 +3,8 @@
 ## Automated Blocks Readiness & Preset Build Confidence
 
 - **Catalog Parameter Verification:** `758/764` verified models (99.2%)
-- **Compiler & Safety Guard Suite:** `7/11` active deterministic guards | `78` Stage 6 E2E `[PASS]` milestones | `39` Playbook recipes
-- **Cloud Loop Parity Check:** `inspectedModelIds` passed in Gemini/Claude = `False` | pre-save split retry gate in Gemini/Claude = `False`
+- **Compiler & Safety Guard Suite:** `11/11` active deterministic guards | `78` Stage 6 E2E `[PASS]` milestones | `39` Playbook recipes
+- **Cloud Loop Parity Check:** `inspectedModelIds` passed in Gemini/Claude = `True` | pre-save split retry gate in Gemini/Claude = `True`
 
 ### Blocks Readiness by Category
 | Category | Total | Param-Verified | Readiness | v1.3.3.1 | v1.4.0 |
@@ -32,6 +32,7 @@
 ```
 
 -- git log -n 8 --oneline --
+f5c6385 sync
 9971154 sync
 a2d9deb sync
 2171ca6 sync
@@ -39,7 +40,6 @@ a2d9deb sync
 62ec0bc sync
 a714cc3 sync
 d0ff509 sync
-b3aeaae sync
 
 -- VERSION.txt --
 1.9.83
